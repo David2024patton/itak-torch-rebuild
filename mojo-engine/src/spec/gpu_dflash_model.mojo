@@ -84,7 +84,7 @@ from kernels.q5k_gemv import (
     ROWS_PER_WG as Q5_ROWS_PER_WG,
 )
 from kernels.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
-from model.gpu_layer import GATE_THREADS, attn_gate_kernel
+from model.gpu_layer import GATE_THREADS
 from model.model import DT_F32, TensorSlot
 from ops.gpu_embedding import EMB_THREADS, embedding_dequant_kernel
 from ops.residual import residual_add_kernel
@@ -131,16 +131,22 @@ def _upload_values(
 
 
 def _norm_ordinal(suffix_index: Int) -> Int:
-    """Norm suffixes (0 input, 4 Q, 5 K, 9 FFN) map to
-    ordinals 0..3 for the flat norm-buffer list; -1 for
-    projection suffixes."""
+    """Norm suffixes map to ordinals 0..3 for the flat
+    norm-buffer list; -1 for projection suffixes. The
+    draft's 11 suffixes, in the CPU model's own order
+    (spec/dflash_model.mojo): 0 input norm, 4 Q norm,
+    5 K norm, 7 FFN norm. The draft has NO attention
+    gate: 8/9/10 are ffn gate/up/down. (The first card
+    window caught a target-layout assumption here by
+    name: spec_dflash_device_norm_dtype fired on
+    blk.0.ffn_up.weight, suffix 9.)"""
     if suffix_index == 0:
         return 0
     if suffix_index == 4:
         return 1
     if suffix_index == 5:
         return 2
-    if suffix_index == 9:
+    if suffix_index == 7:
         return 3
     return -1
 
@@ -912,17 +918,11 @@ struct DeviceDflashModel(Movable):
                 grid_dim=rows * cfg.q_heads,
                 block_dim=cfg.value_length,
             )
-            var gate = self._proj_rows(rt, layer, 7, h, rows, hidden, q_w)
-            var gated = create_zero_f32(rt, rows * q_w)
-            rt.ctx.enqueue_function[attn_gate_kernel](
-                attn,
-                gate,
-                gated,
-                Int32(rows * q_w),
-                grid_dim=(rows * q_w + GATE_THREADS - 1) // GATE_THREADS,
-                block_dim=GATE_THREADS,
+            # No attention gate in the draft (the CPU chain
+            # goes attention -> out projection directly).
+            var out = self._proj_rows(
+                rt, layer, 6, attn, rows, cfg.attn_out_width(), hidden
             )
-            var out = self._proj_rows(rt, layer, 6, gated, rows, q_w, hidden)
             if self.weights.has_post_attn[layer]:
                 out = _norm_block(
                     rt,
@@ -942,11 +942,11 @@ struct DeviceDflashModel(Movable):
                 block_dim=GATE_THREADS,
             )
             var h2 = _norm_block(
-                rt, x2, self.weights.norm_buffer(layer, 9), rows, hidden, cfg.rms_eps
+                rt, x2, self.weights.norm_buffer(layer, 7), rows, hidden, cfg.rms_eps
             )
-            var ffn_w = self.cpu.slot(layer, 10).rows
-            var g = self._proj_rows(rt, layer, 10, h2, rows, hidden, ffn_w)
-            var u = self._proj_rows(rt, layer, 11, h2, rows, hidden, ffn_w)
+            var ffn_w = self.cpu.slot(layer, 8).rows
+            var g = self._proj_rows(rt, layer, 8, h2, rows, hidden, ffn_w)
+            var u = self._proj_rows(rt, layer, 9, h2, rows, hidden, ffn_w)
             var act = create_zero_f32(rt, rows * ffn_w)
             rt.ctx.enqueue_function[swiglu_kernel](
                 g,
@@ -956,7 +956,7 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(rows * ffn_w + GATE_THREADS - 1) // GATE_THREADS,
                 block_dim=GATE_THREADS,
             )
-            var ffn = self._proj_rows(rt, layer, 12, act, rows, ffn_w, hidden)
+            var ffn = self._proj_rows(rt, layer, 10, act, rows, ffn_w, hidden)
             if self.weights.has_post_ffw[layer]:
                 ffn = _norm_block(
                     rt,

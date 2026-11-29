@@ -28,15 +28,20 @@
 # attention over cache + block rows under the file's mask,
 # gate, output, optional post norms, residuals, SwiGLU
 # FFN), and finishes with the draft output norm + the
-# borrowed head. The forward does NOT insert the block's
+# resolved head. The forward does NOT insert the block's
 # rows into the cache (they were drafted from mask tokens;
 # only inject()ed conditioning rows are cached - the CPU
 # model's rule).
 #
-# The model borrows the caller's GpuRuntime per call (the
-# target model's), because its buffers must live in the
-# same device context as the target weights it reads for
-# embedding and head. It owns no runtime.
+# CONTEXT OWNERSHIP: the model is SELF-CONTAINED in one
+# runtime's context - the resolved embedding and output
+# slots (the CPU loader already settled borrowed-vs-own)
+# upload as the draft's own beside its layer weights, so
+# the speculator owns a runtime and the draft model, and
+# the session passes only host data (logits, captures)
+# between the draft context and the target context,
+# exactly the CPU architecture's shape. Callers pass that
+# runtime per call; the model stores none.
 #
 # Refusals: the CPU model's names where the check is the
 # same (spec_dflash_empty_input, spec_dflash_position_
@@ -57,7 +62,6 @@ from gpu.device_kv import kv_row_copy_kernel
 from gpu.weights import (
     DeviceSlotF32,
     DeviceSlotU8,
-    DeviceWeights,
     upload_slot,
     upload_values,
 )
@@ -79,8 +83,8 @@ from kernels.q5k_gemv import (
 )
 from kernels.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
 from model.gpu_layer import GATE_THREADS, attn_gate_kernel
-from model.model import DT_F32, GlimmerModel, TensorSlot
-from ops.gpu_embedding import gpu_embed_token_device
+from model.model import DT_F32, TensorSlot
+from ops.gpu_embedding import EMB_THREADS, embedding_dequant_kernel
 from ops.residual import residual_add_kernel
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 from ops.swiglu import swiglu_kernel
@@ -236,7 +240,7 @@ def _row_place(
     src: DeviceBuffer[DType.float32],
     row: Int,
     row_len: Int,
-):
+) raises:
     """Copy a single-row buffer into a resident block
     buffer at `row`."""
     rt.ctx.enqueue_function[kv_row_copy_kernel](
@@ -277,6 +281,10 @@ def _norm_block(
 struct DeviceDflashWeights(Movable):
     var fc_u8: List[DeviceSlotU8]
     var fc_f32: List[DeviceSlotF32]
+    var embd_u8: List[DeviceSlotU8]
+    var embd_f32: List[DeviceSlotF32]
+    var out_u8: List[DeviceSlotU8]
+    var out_f32: List[DeviceSlotF32]
     var layer_u8: List[DeviceSlotU8]
     var layer_f32: List[DeviceSlotF32]
     var layer_u8_count: List[Int]
@@ -304,6 +312,24 @@ struct DeviceDflashWeights(Movable):
             fc_f32.append(upload_slot(rt, cpu.fc.copy()))
         else:
             fc_u8.append(upload_slot(rt, cpu.fc.copy()))
+        # The resolved embedding and output slots (the CPU
+        # loader already settled borrowed-vs-own) upload as
+        # the draft's own: the device draft model is
+        # self-contained in its runtime's context, and the
+        # session passes only host data between the draft
+        # and target contexts.
+        var embd_u8 = List[DeviceSlotU8]()
+        var embd_f32 = List[DeviceSlotF32]()
+        if cpu.embd.type_id == DT_F32:
+            embd_f32.append(upload_slot(rt, cpu.embd.copy()))
+        else:
+            embd_u8.append(upload_slot(rt, cpu.embd.copy()))
+        var out_u8 = List[DeviceSlotU8]()
+        var out_f32 = List[DeviceSlotF32]()
+        if cpu.output.type_id == DT_F32:
+            out_f32.append(upload_slot(rt, cpu.output.copy()))
+        else:
+            out_u8.append(upload_slot(rt, cpu.output.copy()))
         var layer_u8 = List[DeviceSlotU8]()
         var layer_f32 = List[DeviceSlotF32]()
         var layer_u8_count = List[Int]()
@@ -349,6 +375,10 @@ struct DeviceDflashWeights(Movable):
         return DeviceDflashWeights(
             fc_u8^,
             fc_f32^,
+            embd_u8^,
+            embd_f32^,
+            out_u8^,
+            out_f32^,
             layer_u8^,
             layer_f32^,
             layer_u8_count^,
@@ -366,6 +396,10 @@ struct DeviceDflashWeights(Movable):
         out self,
         var fc_u8: List[DeviceSlotU8],
         var fc_f32: List[DeviceSlotF32],
+        var embd_u8: List[DeviceSlotU8],
+        var embd_f32: List[DeviceSlotF32],
+        var out_u8: List[DeviceSlotU8],
+        var out_f32: List[DeviceSlotF32],
         var layer_u8: List[DeviceSlotU8],
         var layer_f32: List[DeviceSlotF32],
         var layer_u8_count: List[Int],
@@ -380,6 +414,10 @@ struct DeviceDflashWeights(Movable):
     ):
         self.fc_u8 = fc_u8^
         self.fc_f32 = fc_f32^
+        self.embd_u8 = embd_u8^
+        self.embd_f32 = embd_f32^
+        self.out_u8 = out_u8^
+        self.out_f32 = out_f32^
         self.layer_u8 = layer_u8^
         self.layer_f32 = layer_f32^
         self.layer_u8_count = layer_u8_count^
@@ -661,20 +699,65 @@ struct DeviceDflashModel(Movable):
             + String(self.cache.len()),
         )
 
+    def _embed_row_device(
+        self, mut rt: GpuRuntime, token: Int
+    ) raises -> DeviceBuffer[DType.float32]:
+        """One embedding row from the draft's own resolved
+        embd slot: gpu_embed_token_device's launch over the
+        local view (byte tables dequantize; an F32 table is
+        a row copy)."""
+        var hidden = self.cpu.cfg.hidden
+        if token < 0 or token >= self.cpu.embd.rows:
+            raise Error(
+                "gpu_embedding_bad_token: token "
+                + String(token)
+                + " outside vocab 0.."
+                + String(self.cpu.embd.rows)
+            )
+        if self.cpu.embd.type_id == DT_F32:
+            if len(self.weights.embd_f32) != 1:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: embd has no"
+                    " F32 device view"
+                )
+            var fview = self.weights.embd_f32[0].copy()
+            _check_slot(
+                fview.name, fview.type_id, fview.rows, fview.cols, self.cpu.embd
+            )
+            return _row_slice(rt, fview.buffer, token, hidden)
+        if len(self.weights.embd_u8) != 1:
+            raise Error(
+                "spec_dflash_device_slot_mismatch: embd has no byte"
+                " device view"
+            )
+        var view = self.weights.embd_u8[0].copy()
+        _check_slot(view.name, view.type_id, view.rows, view.cols, self.cpu.embd)
+        var out_dev = create_zero_f32(rt, hidden)
+        var grid = (hidden + EMB_THREADS - 1) // EMB_THREADS
+        rt.ctx.enqueue_function[embedding_dequant_kernel](
+            view.buffer,
+            out_dev,
+            Int32(token),
+            Int32(hidden),
+            Int32(view.type_id),
+            grid_dim=grid,
+            block_dim=EMB_THREADS,
+        )
+        return out_dev^
+
     def forward_block_device(
         mut self,
         mut rt: GpuRuntime,
-        target_weights: DeviceWeights,
-        target_cpu: GlimmerModel,
         tokens: List[Int],
         start_position: Int,
     ) raises -> List[Float32]:
         """DflashModel.forward_block on device: embed the
-        block through the TARGET's device embedding, run
-        the layer stack, finish with the draft output norm
-        + the TARGET's head (no scale/softcap). Returns
-        logits [rows][vocab]. The block's rows are NOT
-        inserted into the cache (the CPU model's rule)."""
+        block through the draft's resolved embedding slot,
+        run the layer stack, finish with the draft output
+        norm + the resolved head (no scale/softcap).
+        Returns logits [rows][vocab]. The block's rows are
+        NOT inserted into the cache (the CPU model's
+        rule)."""
         var cfg = self.cpu.cfg.copy()
         if len(tokens) == 0:
             raise Error("spec_dflash_empty_input: forward_block with no tokens")
@@ -698,9 +781,8 @@ struct DeviceDflashModel(Movable):
         var hidden = cfg.hidden
         var x = create_zero_f32(rt, rows * hidden)
         for r in range(rows):
-            var row_buf = gpu_embed_token_device(rt, target_weights, tokens[r])
+            var row_buf = self._embed_row_device(rt, tokens[r])
             _row_place(rt, x, row_buf, r, hidden)
-            rt.release_f32(row_buf^, hidden)
         var pos_buf = rt.ctx.enqueue_create_buffer[DType.int32](rows)
         var pos_list = List[Int32](capacity=rows)
         for r in range(rows):
@@ -870,29 +952,39 @@ struct DeviceDflashModel(Movable):
         var normed = _norm_block(
             rt, x, self.weights.output_norm_buf, rows, hidden, cfg.rms_eps
         )
-        var vocab = target_cpu.output.rows
+        var vocab = self.cpu.output.rows
         var logits = create_zero_f32(rt, rows * vocab)
         for r in range(rows):
             var x_row = _row_slice(rt, normed, r, hidden)
             var y_row: DeviceBuffer[DType.float32]
-            if target_cpu.output.type_id == DT_F32:
-                var fview = target_weights.output_f32()
+            if self.cpu.output.type_id == DT_F32:
+                if len(self.weights.out_f32) != 1:
+                    raise Error(
+                        "spec_dflash_device_slot_mismatch: output has"
+                        " no F32 device view"
+                    )
+                var fview = self.weights.out_f32[0].copy()
                 _check_slot(
                     fview.name,
                     fview.type_id,
                     fview.rows,
                     fview.cols,
-                    target_cpu.output,
+                    self.cpu.output,
                 )
                 y_row = _gemv_f32(rt, fview, x_row)
             else:
-                var view = target_weights.output_u8()
+                if len(self.weights.out_u8) != 1:
+                    raise Error(
+                        "spec_dflash_device_slot_mismatch: output has"
+                        " no byte device view"
+                    )
+                var view = self.weights.out_u8[0].copy()
                 _check_slot(
                     view.name,
                     view.type_id,
                     view.rows,
                     view.cols,
-                    target_cpu.output,
+                    self.cpu.output,
                 )
                 y_row = _gemv_u8(rt, view, x_row)
             _row_place(rt, logits, y_row, r, vocab)

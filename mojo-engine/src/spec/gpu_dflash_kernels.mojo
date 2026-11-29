@@ -54,7 +54,7 @@
 
 from std.math import cos, exp, pow, sin
 from std.memory import stack_allocation
-from std.sys import AddressSpace
+from max.gpu.memory import AddressSpace
 
 from max.gpu import barrier, block_dim, block_idx, thread_idx
 
@@ -176,7 +176,7 @@ def dflash_block_attend_kernel(
     scores: Pointer[Float32, MutAnyOrigin],
     values_a: Pointer[Float32, MutAnyOrigin],
     values_b: Pointer[Float32, MutAnyOrigin],
-    out: Pointer[Float32, MutAnyOrigin],
+    out_buf: Pointer[Float32, MutAnyOrigin],
     layout: Pointer[Int32, MutAnyOrigin],
     committed: Int32,
     total: Int32,
@@ -234,7 +234,7 @@ def dflash_block_attend_kernel(
                 layout[unsafe_offset=DFLASH_LAYOUT_V_B_STRIDE]
             ) + kv_head * Int(value_len)
             acc += prob * values_b[unsafe_offset=v_base + d]
-    out[unsafe_offset=rh * Int(value_len) + d] = acc
+    out_buf[unsafe_offset=rh * Int(value_len) + d] = acc
 
 
 def dflash_inject_src_rows(

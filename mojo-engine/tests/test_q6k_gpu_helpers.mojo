@@ -26,7 +26,13 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels import dequant
-from kernels.q6k_gemv import f16_to_f32_gpu, load_word, q6k_stream_quads
+from kernels.q6k_gemv import (
+    f16_to_f32_gpu,
+    load_word,
+    q6k_stream_quads,
+    q6k_w32_assignment,
+    q6k_w32_quants,
+)
 
 
 def lcg_next(state: UInt32) -> UInt32:
@@ -67,9 +73,11 @@ def test_load_word_matches_byte_assembly() raises:
     for i in range(len(sb)):
         state = lcg_next(state)
         sb[i] = UInt8((state >> 16) & 0xFF)
-    var w16 = sb.unsafe_ptr().unsafe_bitcast[UInt16]().unsafe_origin_cast[
-        MutAnyOrigin
-    ]()
+    var w16 = (
+        sb.unsafe_ptr()
+        .unsafe_bitcast[UInt16]()
+        .unsafe_origin_cast[MutAnyOrigin]()
+    )
     # In-block word offsets are multiples of 4; block starts
     # are 0, 210, 420 (odd blocks start two bytes into a u32).
     for base_idx in range(3):
@@ -141,6 +149,78 @@ def test_stream_quads_match_element_route() raises:
                         expected,
                         "stream quad disagrees with the element route",
                     )
+
+
+def test_w32_assignment_tiles_the_block() raises:
+    # The 32 striped threads must cover the super-block's
+    # 256 elements exactly once (8 per thread: two in each
+    # of the four streams of one block half).
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    for t in range(32):
+        var a = q6k_w32_assignment(t)
+        for s in range(4):
+            for j in range(2):
+                seen[128 * a[0] + 32 * s + 2 * a[1] + j] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "every element covered exactly once")
+
+
+def test_w32_quants_match_element_route() raises:
+    # Same tamed block as the stream-quads test (d a power
+    # of two, scales small nonzero integers) so the
+    # back-division is exact: each striped thread's 8
+    # centered quants must equal the per-element route's.
+    var sb = List[UInt8](capacity=210)
+    sb.resize(210, UInt8(0))
+    var state: UInt32 = 4242
+    for i in range(len(sb)):
+        state = lcg_next(state)
+        sb[i] = UInt8((state >> 16) & 0xFF)
+    sb[208] = 0x00
+    sb[209] = 0x1C  # d = 0.0078125
+    var scale_pattern = List[UInt8](capacity=16)
+    scale_pattern.append(3)
+    scale_pattern.append(251)
+    scale_pattern.append(7)
+    scale_pattern.append(16)
+    scale_pattern.append(200)
+    scale_pattern.append(1)
+    scale_pattern.append(9)
+    scale_pattern.append(254)
+    scale_pattern.append(5)
+    scale_pattern.append(13)
+    scale_pattern.append(240)
+    scale_pattern.append(2)
+    scale_pattern.append(11)
+    scale_pattern.append(6)
+    scale_pattern.append(250)
+    scale_pattern.append(4)
+    for i in range(16):
+        sb[192 + i] = scale_pattern[i]
+    var d = dequant.f16_to_f32(UInt16(0x1C00))
+    for t in range(32):
+        var a = q6k_w32_assignment(t)
+        var quants = q6k_w32_quants(
+            byte_word(sb, a[2]),
+            byte_word(sb, a[2] + 32),
+            byte_word(sb, a[3]),
+        )
+        for s in range(4):
+            var sc = signed_scale_list(sb, a[4] + 2 * s)
+            for j in range(2):
+                var within = 128 * a[0] + 32 * s + 2 * a[1] + j
+                var val = dequant.q6k_element_list(sb, 0, within)
+                var expected = val / (d * sc)
+                var got = quants[0][j] if s == 0 else (
+                    quants[1][j] if s
+                    == 1 else (quants[2][j] if s == 2 else quants[3][j])
+                )
+                assert_equal(
+                    got,
+                    expected,
+                    "w32 quant disagrees with the element route",
+                )
 
 
 def main() raises:

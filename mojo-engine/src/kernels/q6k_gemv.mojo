@@ -41,10 +41,17 @@
 # read as a single u16 so the last block of a tensor never
 # reads past its end.
 #
+# Wave F1-B (2026-11-29): q6k_gemv_kernel_w32 below restripes
+# the same math over a full wave32 (two elements per stream
+# per thread; butterfly across the aligned 32) behind
+# MOJO_ENGINE_GEMV_WAVE32. The tuned kernel above stays the
+# default; the standalone entry takes --w32 to time the
+# variant on the fixture.
+#
 # Every bad input shape gets a named REFUSAL line and exit 2.
 # Standalone usage mirrors k1_gemv:
 #   q6k_gemv <fixture_dir> [--rows N] [--cols N] [--iters N]
-#            [--warmup N] [--out PATH]
+#            [--warmup N] [--out PATH] [--w32]
 # Defaults: rows 6656, cols 19968 (ffn_down), fixture files
 # weights_q6k.bin / input_f32.bin in the fixture dir.
 
@@ -238,6 +245,139 @@ def q6k_gemv_kernel(
         y[unsafe_offset=row] = s
 
 
+comptime W32_THREADS = 256
+comptime W32_GROUP_THREADS = 32
+comptime W32_GROUPS = W32_THREADS // W32_GROUP_THREADS
+
+
+def q6k_w32_assignment(
+    t: Int,
+) -> Tuple[Int, Int, Int, Int, Int]:
+    """The wave32 striping assignment (Wave F1-B): thread t
+    of a 32-thread group owns 8 elements of the super-block,
+    two per stream. Returns (half, v, ql_off, qh_off,
+    scale_base): the thread serves block half `half` at byte
+    column 2v within each stream's 32-byte span (v = t % 16,
+    half = t // 16); ql_off is the byte offset of its first
+    ql word (the second, serving streams 1 and 3, sits 32
+    bytes later; the word covers bytes 2v..2v+3, of which the
+    thread uses bytes 0 and 1 - the overlap with the next
+    thread's word is a shared read, never a shared write);
+    qh_off is its qh word's byte offset; scale_base is
+    8*half + v//8, and stream s reads its signed scale at
+    block byte 192 + scale_base + 2s. Element (s, j) of the
+    thread is block element 128*half + 32*s + 2v + j. The 32
+    assignments tile the block's 256 elements exactly once
+    (the VM helper test proves the tiling)."""
+    var half = t // 16
+    var v = t % 16
+    return (
+        half,
+        v,
+        64 * half + 2 * v,
+        128 + 32 * half + 2 * v,
+        8 * half + v // 8,
+    )
+
+
+def q6k_w32_quants(
+    ql0: UInt32, ql32: UInt32, qhw: UInt32
+) -> Tuple[
+    SIMD[DType.float32, 2],
+    SIMD[DType.float32, 2],
+    SIMD[DType.float32, 2],
+    SIMD[DType.float32, 2],
+]:
+    # The thread's centered quants (q - 32 as f32), one pair
+    # per stream, from bytes 0 and 1 of its words: the same
+    # ggml masks as q6k_stream_quads, narrowed from that
+    # helper's 4-wide quads to the 2-wide slice a striped
+    # thread owns (the VM helper test proves the pairs equal
+    # the per-element route on every element).
+    var c32 = SIMD[DType.float32, 4](32.0)
+    var q0 = unpack4_f32((ql0 & 0x0F0F0F0F) | ((qhw & 0x03030303) << 4)) - c32
+    var q1 = unpack4_f32((ql32 & 0x0F0F0F0F) | ((qhw & 0x0C0C0C0C) << 2)) - c32
+    var q2 = unpack4_f32(((ql0 >> 4) & 0x0F0F0F0F) | (qhw & 0x30303030)) - c32
+    var q3 = (
+        unpack4_f32(((ql32 >> 4) & 0x0F0F0F0F) | ((qhw & 0xC0C0C0C0) >> 2))
+        - c32
+    )
+    return (
+        SIMD[DType.float32, 2](q0[0], q0[1]),
+        SIMD[DType.float32, 2](q1[0], q1[1]),
+        SIMD[DType.float32, 2](q2[0], q2[1]),
+        SIMD[DType.float32, 2](q3[0], q3[1]),
+    )
+
+
+def q6k_gemv_kernel_w32(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+):
+    # The wave32-striped shape (Wave F1-B): one workgroup
+    # covers one row, as the tuned kernel; inside it,
+    # W32_GROUPS groups of 32 threads each own one
+    # super-block at a time, each thread owning 8 elements
+    # (two per stream) instead of the 16-thread shape's 16.
+    # Same per-element math, same d * scale * (q - 32) terms;
+    # the butterfly runs xor 1/2/4/8/16 inside the aligned 32
+    # (the native RDNA reduction unit), then the shared
+    # finish across groups. Behind MOJO_ENGINE_GEMV_WAVE32;
+    # the tuned kernel above stays the default until card
+    # proof promotes this one.
+    var row = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var group = lane // W32_GROUP_THREADS
+    var t = lane % W32_GROUP_THREADS
+    var assign = q6k_w32_assignment(t)
+    var half = assign[0]
+    var v = assign[1]
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var base = row * blocks_per_row * SB_BYTES
+    var w16 = w.unsafe_bitcast[UInt16]()
+    var shared = stack_allocation[
+        W32_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = Float32(0.0)
+    for blk in range(group, blocks_per_row, W32_GROUPS):
+        var xb = blk * SB_ELEMS + 128 * half + 2 * v
+        var xa = x.unsafe_load[width=2](xb)
+        var xbq = x.unsafe_load[width=2](xb + 32)
+        var xc = x.unsafe_load[width=2](xb + 64)
+        var xd = x.unsafe_load[width=2](xb + 96)
+        var sb_off = base + blk * SB_BYTES
+        var quants = q6k_w32_quants(
+            load_word(w16, sb_off + assign[2]),
+            load_word(w16, sb_off + assign[2] + 32),
+            load_word(w16, sb_off + assign[3]),
+        )
+        var d = f16_to_f32_gpu(
+            UInt32(w16.unsafe_load[width=1]((sb_off + 208) // 2))
+        )
+        var sc_base = sb_off + 192 + assign[4]
+        acc += d * (
+            signed_scale(w, sc_base) * (quants[0] * xa).reduce_add()
+            + signed_scale(w, sc_base + 2) * (quants[1] * xbq).reduce_add()
+            + signed_scale(w, sc_base + 4) * (quants[2] * xc).reduce_add()
+            + signed_scale(w, sc_base + 6) * (quants[3] * xd).reduce_add()
+        )
+    acc += shuffle_xor(acc, UInt32(1))
+    acc += shuffle_xor(acc, UInt32(2))
+    acc += shuffle_xor(acc, UInt32(4))
+    acc += shuffle_xor(acc, UInt32(8))
+    acc += shuffle_xor(acc, UInt32(16))
+    if t == 0:
+        shared[unsafe_offset=group] = acc
+    barrier()
+    if lane == 0:
+        var s = Float32(0.0)
+        for g in range(W32_GROUPS):
+            s += shared[unsafe_offset=g]
+        y[unsafe_offset=row] = s
+
+
 def q6k_gemv_cpu(
     w: List[UInt8], x: List[Float32], rows: Int, cols: Int
 ) raises -> List[Float32]:
@@ -304,6 +444,13 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
     return default
 
 
+def arg_present(args: List[String], flag: String) -> Bool:
+    for i in range(len(args)):
+        if args[i] == flag:
+            return True
+    return False
+
+
 def main() raises:
     var args = List[String]()
     for a in argv():
@@ -322,6 +469,7 @@ def main() raises:
     var iters = Int(arg_value(args, "--iters", "0"))
     var warmup = Int(arg_value(args, "--warmup", "3"))
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
+    var w32 = arg_present(args, "--w32")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",
@@ -359,9 +507,19 @@ def main() raises:
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
     _ = log_debug("q6k_gemv.device", "fixture uploaded")
 
-    ctx.enqueue_function[q6k_gemv_kernel](
-        w_dev, x_dev, o_dev, Int32(cols), grid_dim=rows, block_dim=THREADS
-    )
+    if w32:
+        ctx.enqueue_function[q6k_gemv_kernel_w32](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            grid_dim=rows,
+            block_dim=W32_THREADS,
+        )
+    else:
+        ctx.enqueue_function[q6k_gemv_kernel](
+            w_dev, x_dev, o_dev, Int32(cols), grid_dim=rows, block_dim=THREADS
+        )
     ctx.synchronize()
     _ = log_debug("q6k_gemv.run", "correctness launch done")
 
@@ -379,25 +537,45 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            ctx.enqueue_function[q6k_gemv_kernel](
-                w_dev,
-                x_dev,
-                o_dev,
-                Int32(cols),
-                grid_dim=rows,
-                block_dim=THREADS,
-            )
+            if w32:
+                ctx.enqueue_function[q6k_gemv_kernel_w32](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows,
+                    block_dim=W32_THREADS,
+                )
+            else:
+                ctx.enqueue_function[q6k_gemv_kernel](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            ctx.enqueue_function[q6k_gemv_kernel](
-                w_dev,
-                x_dev,
-                o_dev,
-                Int32(cols),
-                grid_dim=rows,
-                block_dim=THREADS,
-            )
+            if w32:
+                ctx.enqueue_function[q6k_gemv_kernel_w32](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows,
+                    block_dim=W32_THREADS,
+                )
+            else:
+                ctx.enqueue_function[q6k_gemv_kernel](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var elapsed = Float64(perf_counter_ns() - t0) / 1.0e9
         var streamed = Float64(weights_bytes) * Float64(iters)

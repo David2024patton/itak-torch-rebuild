@@ -60,6 +60,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
+from kernels.k1_gemv import vdr_grid
 from kernels.dequant import q5k_element_list, note_loaded
 
 comptime THREADS = 128
@@ -319,6 +320,139 @@ def q5k_gemv_kernel(
             s1 += shared[unsafe_offset=GROUPS + g]
             s2 += shared[unsafe_offset=2 * GROUPS + g]
             s3 += shared[unsafe_offset=3 * GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+        y[unsafe_offset=row0 + 2] = s2
+        y[unsafe_offset=row0 + 3] = s3
+
+
+comptime VDR_THREADS = 64
+comptime VDR_GROUP_THREADS = 8
+comptime VDR_GROUPS = VDR_THREADS // VDR_GROUP_THREADS
+
+
+def q5k_vdr_assignment(t: Int) -> Tuple[Int, Int, Int, Int]:
+    """The VDR assignment for Q5_K (Tuning wave C2, block
+    0007's recipe): thread t of an 8-thread group owns BOTH
+    halves of the super-block at column v = t, 32 elements
+    per block, double the tuned kernel's 16. Returns
+    (w0_off_h0, w0_off_h1, yv_h0, yv_h1): the qs word
+    offsets (u32 units, header included) and quad-column
+    bases of halves 0 and 1, exactly the tuned kernel's
+    formulas at h = 0 and h = 1 with v = t. The qh word
+    offset (4 + t) is half-independent and not returned.
+    The 8 threads' assignments tile the block's 256
+    elements exactly once (the VM helper test proves the
+    tiling)."""
+    return (12 + t, 12 + 8 + t, t, 16 + t)
+
+
+def q5k_gemv_kernel_vdr(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape (Tuning wave C2): the tuned kernel's
+    # 4-row tile and per-element math (through the factored
+    # q5k_block_dot, called once per half), but groups are
+    # 8 threads wide and each thread serves both halves of
+    # its block (32 elements). NOT the wave32 striping
+    # assignment (measured slower on gfx1100 and rejected):
+    # the group stays narrow, the per-thread load widens.
+    # The grid carries the recipe's stall pad (vdr_grid,
+    # in k1_gemv); padded workgroups return before any
+    # load. Reduction: butterfly xor 1/2/4 inside the
+    # aligned 8, then the shared finish across groups.
+    var row0 = Int(block_idx.x) * ROWS_PER_WG
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q5k_vdr_assignment(t)
+    var qh_off = 4 + t
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        ROWS_PER_WG * VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    var acc2 = Float32(0.0)
+    var acc3 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var se = xe.reduce_add()
+        var sf = xf.reduce_add()
+        var sg = xg.reduce_add()
+        var sh = xh.reduce_add()
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
+        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        acc0 += q5k_block_dot(
+            w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw0, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc1 += q5k_block_dot(
+            w32, bw1, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw1, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc2 += q5k_block_dot(
+            w32, bw2, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw2, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc3 += q5k_block_dot(
+            w32, bw3, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw3, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    acc2 += shuffle_xor(acc2, UInt32(1))
+    acc2 += shuffle_xor(acc2, UInt32(2))
+    acc2 += shuffle_xor(acc2, UInt32(4))
+    acc3 += shuffle_xor(acc3, UInt32(1))
+    acc3 += shuffle_xor(acc3, UInt32(2))
+    acc3 += shuffle_xor(acc3, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_GROUPS + group] = acc1
+        shared[unsafe_offset=2 * VDR_GROUPS + group] = acc2
+        shared[unsafe_offset=3 * VDR_GROUPS + group] = acc3
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        var s2 = Float32(0.0)
+        var s3 = Float32(0.0)
+        for g in range(VDR_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_GROUPS + g]
+            s2 += shared[unsafe_offset=2 * VDR_GROUPS + g]
+            s3 += shared[unsafe_offset=3 * VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
         y[unsafe_offset=row0 + 1] = s1
         y[unsafe_offset=row0 + 2] = s2
@@ -620,6 +754,7 @@ def main() raises:
     var warmup = Int(arg_value(args, "--warmup", "3"))
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
+    var vdr = arg_present(args, "--vdr")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",
@@ -663,7 +798,17 @@ def main() raises:
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
     _ = log_debug("q5k_gemv.device", "fixture uploaded")
 
-    if w32:
+    if vdr:
+        ctx.enqueue_function[q5k_gemv_kernel_vdr](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            Int32(rows),
+            grid_dim=vdr_grid(rows, ROWS_PER_WG),
+            block_dim=VDR_THREADS,
+        )
+    elif w32:
         ctx.enqueue_function[q5k_gemv_kernel_w32](
             w_dev,
             x_dev,
@@ -698,7 +843,17 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[q5k_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, ROWS_PER_WG),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[q5k_gemv_kernel_w32](
                     w_dev,
                     x_dev,
@@ -719,7 +874,17 @@ def main() raises:
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[q5k_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, ROWS_PER_WG),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[q5k_gemv_kernel_w32](
                     w_dev,
                     x_dev,

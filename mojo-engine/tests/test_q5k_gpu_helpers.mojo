@@ -28,6 +28,7 @@ from kernels.q5k_gemv import (
     q5k_gemv_cpu,
     q5k_packed_scales,
     q5k_qh_bit_quads,
+    q5k_vdr_assignment,
     q5k_w32_assignment,
     q5k_w32_bit_pair,
     q5k_w32_scale_pair,
@@ -239,6 +240,113 @@ def test_w32_thread_partials_match_cpu_twin() raises:
     assert_true(
         diff / scale <= Float32(1.0e-4),
         "striped partials must meet the GEMV bar against the CPU twin",
+    )
+
+
+def test_vdr_assignment_tiles_the_block() raises:
+    # Tuning wave C2: the 8 VDR threads must cover the
+    # super-block's 256 elements exactly once (32 per
+    # thread) and read 32 distinct qs words.
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    var words = List[Int](capacity=44)
+    words.resize(44, 0)
+    for t in range(8):
+        var a = q5k_vdr_assignment(t)
+        for h in range(2):
+            var w0 = a[0] if h == 0 else a[1]
+            var yv = a[2] if h == 0 else a[3]
+            words[w0] += 1
+            words[w0 + 16] += 1
+            for k in range(4):
+                seen[yv * 4 + k] += 1
+                seen[yv * 4 + 32 + k] += 1
+                seen[yv * 4 + 128 + k] += 1
+                seen[yv * 4 + 160 + k] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "vdr: every element covered exactly once")
+    for w in range(12, 44):
+        assert_equal(words[w], 1, "vdr: every qs word read exactly once")
+
+
+def vdr_q5k_half_partial(
+    w: List[UInt8], x: List[Float32], t: Int, half: Int
+) -> Float32:
+    # One VDR thread's contribution from one block half,
+    # restated over host bytes from the same helpers the
+    # kernel's q5k_block_dot uses.
+    var a = q5k_vdr_assignment(t)
+    var w0_off = a[0] if half == 0 else a[1]
+    var yv = a[2] if half == 0 else a[3]
+    var xa = SIMD[DType.float32, 4](
+        x[yv * 4], x[yv * 4 + 1], x[yv * 4 + 2], x[yv * 4 + 3]
+    )
+    var xbq = SIMD[DType.float32, 4](
+        x[yv * 4 + 32], x[yv * 4 + 33], x[yv * 4 + 34], x[yv * 4 + 35]
+    )
+    var xc = SIMD[DType.float32, 4](
+        x[yv * 4 + 128], x[yv * 4 + 129], x[yv * 4 + 130], x[yv * 4 + 131]
+    )
+    var xd = SIMD[DType.float32, 4](
+        x[yv * 4 + 160], x[yv * 4 + 161], x[yv * 4 + 162], x[yv * 4 + 163]
+    )
+    var d = dequant.f16_to_f32(UInt16(w[0]) | (UInt16(w[1]) << 8))
+    var dmin = dequant.f16_to_f32(UInt16(w[2]) | (UInt16(w[3]) << 8))
+    var scales = q5k_packed_scales(
+        sb_word(w, 0, 4), sb_word(w, 0, 8), sb_word(w, 0, 12), half
+    )
+    var bits = q5k_qh_bit_quads(sb_word(w, 0, (4 + t) * 4), half)
+    var w0 = sb_word(w, 0, w0_off * 4)
+    var w1 = sb_word(w, 0, (w0_off + 16) * 4)
+    var qa = unpack4_f32(w0 & 0x0F0F0F0F) + Float32(16.0) * bits[0]
+    var qb = unpack4_f32((w0 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[1]
+    var qc = unpack4_f32(w1 & 0x0F0F0F0F) + Float32(16.0) * bits[2]
+    var qd = unpack4_f32((w1 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[3]
+    return d * (
+        scales[0][0] * (qa * xa).reduce_add()
+        + scales[0][1] * (qb * xbq).reduce_add()
+        + scales[1][0] * (qc * xc).reduce_add()
+        + scales[1][1] * (qd * xd).reduce_add()
+    ) - dmin * (
+        scales[0][2] * xa.reduce_add()
+        + scales[0][3] * xbq.reduce_add()
+        + scales[1][2] * xc.reduce_add()
+        + scales[1][3] * xd.reduce_add()
+    )
+
+
+def test_vdr_thread_partials_match_cpu_twin() raises:
+    var state: UInt32 = 24680
+    var w = List[UInt8](capacity=176)
+    w.resize(176, UInt8(0))
+    for i in range(176):
+        state = lcg_next(state)
+        w[i] = UInt8((state >> 16) & 0xFF)
+    w[0] = UInt8(0x00)
+    w[1] = UInt8(0x3C)
+    w[2] = UInt8(0x00)
+    w[3] = UInt8(0x38)
+    var x = List[Float32](capacity=256)
+    x.resize(256, Float32(0.0))
+    for i in range(256):
+        state = lcg_next(state)
+        x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(128.0)
+    var total = Float32(0.0)
+    for t in range(8):
+        total += vdr_q5k_half_partial(w, x, t, 0)
+        total += vdr_q5k_half_partial(w, x, t, 1)
+    var cpu_row = q5k_gemv_cpu(w, x, 1, 256)
+    var diff = total - cpu_row[0]
+    if diff < Float32(0.0):
+        diff = -diff
+    var scale = cpu_row[0]
+    if scale < Float32(0.0):
+        scale = -scale
+    if scale < Float32(1.0):
+        scale = Float32(1.0)
+    assert_true(
+        diff / scale <= Float32(1.0e-4),
+        "vdr partials must meet the GEMV bar against the CPU twin",
     )
 
 

@@ -148,6 +148,7 @@ def _gpu_generate_phase(
     fuse_gate_up: Bool,
     fuse_qkv: Bool,
     fuse_qkv_mixed_v: Bool,
+    gemv_vdr: Bool,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -172,6 +173,7 @@ def _gpu_generate_phase(
         fuse_gate_up,
         fuse_qkv,
         fuse_qkv_mixed_v,
+        gemv_vdr,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -197,6 +199,7 @@ def _gpu_prefill_phase(
     fuse_gate_up: Bool,
     fuse_qkv: Bool,
     fuse_qkv_mixed_v: Bool,
+    gemv_vdr: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -216,6 +219,7 @@ def _gpu_prefill_phase(
         fuse_gate_up,
         fuse_qkv,
         fuse_qkv_mixed_v,
+        gemv_vdr,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -239,6 +243,7 @@ def _run_gpu(
     fuse_gate_up: Bool,
     fuse_qkv: Bool,
     fuse_qkv_mixed_v: Bool,
+    gemv_vdr: Bool,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -261,6 +266,7 @@ def _run_gpu(
         fuse_gate_up,
         fuse_qkv,
         fuse_qkv_mixed_v,
+        gemv_vdr,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -281,6 +287,7 @@ def _run_gpu(
         fuse_gate_up,
         fuse_qkv,
         fuse_qkv_mixed_v,
+        gemv_vdr,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -331,6 +338,7 @@ def run() raises:
             config.fuse_gate_up,
             config.fuse_qkv,
             config.fuse_qkv_mixed_v,
+            config.gemv_vdr,
         )
         return
 

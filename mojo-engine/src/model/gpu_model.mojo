@@ -154,6 +154,9 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # Tuning wave C1: the mixed-V fused QKV knob (default
     # off; same plumbing and promotion law).
     var fuse_qkv_mixed_v: Bool
+    # Tuning wave C2: the VDR GEMV knob (default off; same
+    # plumbing and promotion law).
+    var gemv_vdr: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -176,6 +179,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         fuse_gate_up: Bool = False,
         fuse_qkv: Bool = False,
         fuse_qkv_mixed_v: Bool = False,
+        gemv_vdr: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -218,6 +222,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.fuse_gate_up = fuse_gate_up
         self.fuse_qkv = fuse_qkv
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
+        self.gemv_vdr = gemv_vdr
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -412,6 +417,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.fuse_gate_up,
                 self.fuse_qkv,
                 self.fuse_qkv_mixed_v,
+                self.gemv_vdr,
             )
         _ = log_debug(
             "model",
@@ -432,7 +438,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         host-side argmax genuinely needs. Consumes the
         hidden buffer (the head chain releases it)."""
         var y_dev = gpu_logits_buf(
-            self.rt, self.weights, self.cpu, hidden_dev^, self.gemv_wave32
+            self.rt,
+            self.weights,
+            self.cpu,
+            hidden_dev^,
+            self.gemv_wave32,
+            self.gemv_vdr,
         )
         var raw_len = self.cpu.output.rows
         var out = download_f32(self.rt, y_dev, raw_len)

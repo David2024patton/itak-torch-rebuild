@@ -126,6 +126,13 @@ comptime DEFAULT_FUSE_GATE_UP = False
 # block-dot route the Q/K segments already use).
 comptime DEFAULT_FUSE_QKV_MIXED_V = False
 
+# Tuning wave flag (2026-11-29, C2), appended after the
+# C1 flag under the same law: GEMV_VDR routes the decode
+# GEMVs (Q4_K, Q5_K, Q6_K) through the wider-load VDR
+# kernel variants (block 0007's recipe: more elements per
+# thread plus the grid-stall pad).
+comptime DEFAULT_GEMV_VDR = False
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -621,6 +628,12 @@ def parse_fuse_qkv_mixed_v(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_FUSE_QKV_MIXED_V")
 
 
+def parse_gemv_vdr(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GEMV_VDR: run the decode GEMVs through
+    the wider-load VDR kernel variants (Tuning wave C2)."""
+    return parse_flag(raw, "MOJO_ENGINE_GEMV_VDR")
+
+
 struct EngineConfig(Copyable, Movable):
     """One loaded configuration; build via EngineConfig.load()."""
 
@@ -676,6 +689,9 @@ struct EngineConfig(Copyable, Movable):
     # -- Tuning wave C1 flag (2026-11-29): appended after
     # the F1-B flags, same positional-safety rule.
     var fuse_qkv_mixed_v: Bool
+    # -- Tuning wave C2 flag (2026-11-29): appended after
+    # the C1 flag, same positional-safety rule.
+    var gemv_vdr: Bool
 
     def __init__(
         out self,
@@ -714,6 +730,7 @@ struct EngineConfig(Copyable, Movable):
         fuse_qkv: Bool = DEFAULT_FUSE_QKV,
         fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
+        gemv_vdr: Bool = DEFAULT_GEMV_VDR,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -750,6 +767,7 @@ struct EngineConfig(Copyable, Movable):
         self.fuse_qkv = fuse_qkv
         self.fuse_gate_up = fuse_gate_up
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
+        self.gemv_vdr = gemv_vdr
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -928,6 +946,11 @@ struct EngineConfig(Copyable, Movable):
         if raw_mixed_v != "":
             fuse_qkv_mixed_v = parse_fuse_qkv_mixed_v(raw_mixed_v)
 
+        var gemv_vdr = DEFAULT_GEMV_VDR
+        var raw_vdr = getenv("MOJO_ENGINE_GEMV_VDR")
+        if raw_vdr != "":
+            gemv_vdr = parse_gemv_vdr(raw_vdr)
+
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
                 "mojo_engine_config: MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS"
@@ -970,4 +993,5 @@ struct EngineConfig(Copyable, Movable):
             fuse_qkv,
             fuse_gate_up,
             fuse_qkv_mixed_v,
+            gemv_vdr,
         )

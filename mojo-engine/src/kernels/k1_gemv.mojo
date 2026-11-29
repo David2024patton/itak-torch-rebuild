@@ -415,6 +415,164 @@ def k1_gemv_kernel_w32(
         y[unsafe_offset=row0 + 1] = s1
 
 
+comptime VDR_THREADS = 64
+comptime VDR_GROUP_THREADS = 8
+comptime VDR_GROUPS = VDR_THREADS // VDR_GROUP_THREADS
+comptime VDR_GRID_PAD = 8
+
+
+def k1_vdr_assignment(t: Int) -> Tuple[Int, Int, Int, Int]:
+    """The VDR assignment (Tuning wave C2, block 0007's
+    recipe): thread t of an 8-thread group owns BOTH halves
+    of the super-block at column v = t, that is 4 qs words
+    and 32 elements per block, double the tuned kernel's 2
+    words / 16 elements per thread. Returns (w0_off_h0,
+    w0_off_h1, yv_h0, yv_h1): the qs word offsets (u32
+    units, header included) and the quad-column bases of
+    halves 0 and 1, exactly the tuned kernel's w0_off / yv
+    formulas at h = 0 and h = 1 with t % 8 = t. The 8
+    threads' assignments tile the block's 256 elements
+    exactly once (the VM helper test proves the tiling)."""
+    return (4 + t, 4 + 8 + t, t, 16 + t)
+
+
+def vdr_grid(rows: Int, rows_per_wg: Int) -> Int:
+    """The VDR launch grid (Tuning wave C2): the row
+    workgroups rounded UP to a multiple of VDR_GRID_PAD,
+    block 0007's grid-stall pad: the padded tail workgroups
+    guard out on their row index and exit, absorbing the
+    launch tail instead of stalling a partial wave on real
+    rows. Pure host arithmetic, pinned by the helper tests.
+    """
+    var wgs = rows // rows_per_wg
+    return ((wgs + VDR_GRID_PAD - 1) // VDR_GRID_PAD) * VDR_GRID_PAD
+
+
+
+def k1_vdr_block_dot(
+    w32: Pointer[UInt32, MutAnyOrigin],
+    bw: Int,
+    half: Int,
+    w0_off: Int,
+    xa: SIMD[DType.float32, 4],
+    xbq: SIMD[DType.float32, 4],
+    xc: SIMD[DType.float32, 4],
+    xd: SIMD[DType.float32, 4],
+    sa: Float32,
+    sb: Float32,
+    sc_: Float32,
+    sd: Float32,
+) -> Float32:
+    # One row's contribution from one half-serving call:
+    # the factored block-dot expression the gate/up fusion
+    # also uses (gate_up_block_dot), restated here over
+    # this module's own helpers because gate_up_gemv
+    # imports k1_gemv, not the reverse. Same helpers
+    # (k1_w32_scales, unpack_q_f32), same expression; the
+    # VM helper mirror proves the assembly against the CPU
+    # twin inside the family bar.
+    var hdr = w32.unsafe_load[width=4](bw)
+    var d = f16_to_f32_gpu(hdr[0] & 0xFFFF)
+    var dmin = f16_to_f32_gpu(hdr[0] >> 16)
+    var pair_lo = k1_w32_scales(hdr[1], hdr[2], hdr[3], half)
+    var pair_hi = k1_w32_scales(hdr[1], hdr[2], hdr[3], half + 2)
+    var q0 = unpack_q_f32(w32.unsafe_load[width=1](bw + w0_off))
+    var q1 = unpack_q_f32(w32.unsafe_load[width=1](bw + w0_off + 16))
+    return d * (
+        pair_lo[0] * (q0[0] * xa).reduce_add()
+        + pair_lo[1] * (q0[1] * xbq).reduce_add()
+        + pair_hi[0] * (q1[0] * xc).reduce_add()
+        + pair_hi[1] * (q1[1] * xd).reduce_add()
+    ) - dmin * (
+        pair_lo[2] * sa + pair_lo[3] * sb + pair_hi[2] * sc_ + pair_hi[3] * sd
+    )
+
+def k1_gemv_kernel_vdr(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape (Tuning wave C2, block 0007's recipe):
+    # the same 2-row tile and the same per-element math as
+    # k1_gemv_kernel (through the factored gate/up block
+    # dot, the same expression), but each thread loads 4 qs
+    # words and serves 32 elements of the block (both
+    # halves at its column), in groups of 8 threads. This
+    # is NOT the wave32 striping assignment (one qs word
+    # per thread across a 32-thread group; measured 18.5%
+    # slower on gfx1100 and rejected, bench F1-B card
+    # window): the group stays narrow, the per-thread load
+    # widens. The grid carries the recipe's stall pad
+    # (vdr_grid); padded workgroups return before any load.
+    # Reduction: butterfly xor 1/2/4 inside the aligned 8,
+    # then the shared finish across groups, per row.
+    var row0 = Int(block_idx.x) * ROWS_PER_WG
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = k1_vdr_assignment(t)
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        ROWS_PER_WG * VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        acc0 += k1_vdr_block_dot(
+            w32, bw0, 0, assign[0], xa, xbq, xc, xd,
+            xa.reduce_add(), xbq.reduce_add(), xc.reduce_add(),
+            xd.reduce_add(),
+        ) + k1_vdr_block_dot(
+            w32, bw0, 1, assign[1], xe, xf, xg, xh,
+            xe.reduce_add(), xf.reduce_add(), xg.reduce_add(),
+            xh.reduce_add(),
+        )
+        acc1 += k1_vdr_block_dot(
+            w32, bw1, 0, assign[0], xa, xbq, xc, xd,
+            xa.reduce_add(), xbq.reduce_add(), xc.reduce_add(),
+            xd.reduce_add(),
+        ) + k1_vdr_block_dot(
+            w32, bw1, 1, assign[1], xe, xf, xg, xh,
+            xe.reduce_add(), xf.reduce_add(), xg.reduce_add(),
+            xh.reduce_add(),
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_GROUPS + group] = acc1
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        for g in range(VDR_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+
+
 def scale_min_k4_list(
     j: Int, w: List[UInt8], sb_off: Int
 ) -> Tuple[Float32, Float32]:
@@ -548,6 +706,7 @@ def main() raises:
     var warmup = Int(arg_value(args, "--warmup", "3"))
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
+    var vdr = arg_present(args, "--vdr")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",
@@ -592,7 +751,17 @@ def main() raises:
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
     _ = log_debug("k1_gemv.device", "fixture uploaded")
 
-    if w32:
+    if vdr:
+        ctx.enqueue_function[k1_gemv_kernel_vdr](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            Int32(rows),
+            grid_dim=vdr_grid(rows, ROWS_PER_WG),
+            block_dim=VDR_THREADS,
+        )
+    elif w32:
         ctx.enqueue_function[k1_gemv_kernel_w32](
             w_dev,
             x_dev,
@@ -627,7 +796,17 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[k1_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, ROWS_PER_WG),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[k1_gemv_kernel_w32](
                     w_dev,
                     x_dev,
@@ -648,7 +827,17 @@ def main() raises:
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[k1_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, ROWS_PER_WG),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[k1_gemv_kernel_w32](
                     w_dev,
                     x_dev,

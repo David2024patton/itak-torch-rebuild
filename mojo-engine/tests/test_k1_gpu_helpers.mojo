@@ -25,8 +25,10 @@ from kernels.k1_gemv import (
     f16_to_f32,
     f16_to_f32_gpu,
     k1_gemv_cpu,
+    k1_vdr_assignment,
     k1_w32_assignment,
     k1_w32_scales,
+    vdr_grid,
     scale_min_k4_list,
     unpack4_f32,
     unpack_q_f32,
@@ -225,6 +227,120 @@ def test_w32_thread_partials_match_cpu_twin() raises:
     assert_true(
         diff / scale <= Float32(1.0e-4),
         "striped partials must meet the GEMV bar against the CPU twin",
+    )
+
+
+def test_vdr_assignment_tiles_the_block() raises:
+    # Tuning wave C2: the 8 VDR threads must cover the
+    # super-block's 256 elements exactly once (32 per
+    # thread) and read 32 distinct qs words.
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    var words = List[Int](capacity=36)
+    words.resize(36, 0)
+    for t in range(8):
+        var a = k1_vdr_assignment(t)
+        for h in range(2):
+            var w0 = a[0] if h == 0 else a[1]
+            var yv = a[2] if h == 0 else a[3]
+            words[w0] += 1
+            words[w0 + 16] += 1
+            for k in range(4):
+                seen[yv * 4 + k] += 1
+                seen[yv * 4 + 32 + k] += 1
+                seen[yv * 4 + 128 + k] += 1
+                seen[yv * 4 + 160 + k] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "vdr: every element covered exactly once")
+    for w in range(4, 36):
+        assert_equal(words[w], 1, "vdr: every qs word read exactly once")
+
+
+def test_vdr_grid_pad() raises:
+    # The grid-stall pad rounds workgroups up to the pad
+    # multiple; exact multiples stay, zero stays zero.
+    assert_equal(vdr_grid(0, 2), 0, "vdr grid of no rows")
+    assert_equal(vdr_grid(16, 2), 8, "vdr grid exact multiple")
+    assert_equal(vdr_grid(18, 2), 16, "vdr grid rounds up")
+    assert_equal(vdr_grid(1024, 1), 1024, "vdr grid q6k shape")
+    assert_equal(vdr_grid(1025, 1), 1032, "vdr grid q6k rounds up")
+
+
+def vdr_half_partial(
+    w: List[UInt8], x: List[Float32], t: Int, half: Int
+) -> Float32:
+    # One VDR thread's contribution from one block half,
+    # restated over host bytes from the same helpers the
+    # kernel's k1_vdr_block_dot uses.
+    var a = k1_vdr_assignment(t)
+    var w0_off = a[0] if half == 0 else a[1]
+    var yv = a[2] if half == 0 else a[3]
+    var xa = SIMD[DType.float32, 4](
+        x[yv * 4], x[yv * 4 + 1], x[yv * 4 + 2], x[yv * 4 + 3]
+    )
+    var xbq = SIMD[DType.float32, 4](
+        x[yv * 4 + 32], x[yv * 4 + 33], x[yv * 4 + 34], x[yv * 4 + 35]
+    )
+    var xc = SIMD[DType.float32, 4](
+        x[yv * 4 + 128], x[yv * 4 + 129], x[yv * 4 + 130], x[yv * 4 + 131]
+    )
+    var xd = SIMD[DType.float32, 4](
+        x[yv * 4 + 160], x[yv * 4 + 161], x[yv * 4 + 162], x[yv * 4 + 163]
+    )
+    var d = f16_to_f32(UInt16(w[0]) | (UInt16(w[1]) << 8))
+    var dmin = f16_to_f32(UInt16(w[2]) | (UInt16(w[3]) << 8))
+    var w1 = sb_word(w, 0, 4)
+    var w2 = sb_word(w, 0, 8)
+    var w3 = sb_word(w, 0, 12)
+    var pair_lo = k1_w32_scales(w1, w2, w3, half)
+    var pair_hi = k1_w32_scales(w1, w2, w3, half + 2)
+    var q0 = unpack_q_f32(sb_word(w, 0, w0_off * 4))
+    var q1 = unpack_q_f32(sb_word(w, 0, (w0_off + 16) * 4))
+    return d * (
+        pair_lo[0] * (q0[0] * xa).reduce_add()
+        + pair_lo[1] * (q0[1] * xbq).reduce_add()
+        + pair_hi[0] * (q1[0] * xc).reduce_add()
+        + pair_hi[1] * (q1[1] * xd).reduce_add()
+    ) - dmin * (
+        pair_lo[2] * xa.reduce_add()
+        + pair_lo[3] * xbq.reduce_add()
+        + pair_hi[2] * xc.reduce_add()
+        + pair_hi[3] * xd.reduce_add()
+    )
+
+
+def test_vdr_thread_partials_match_cpu_twin() raises:
+    var state: UInt32 = 515151
+    var w = List[UInt8](capacity=144)
+    w.resize(144, UInt8(0))
+    for i in range(144):
+        state = lcg_next(state)
+        w[i] = UInt8((state >> 16) & 0xFF)
+    w[0] = UInt8(0x00)
+    w[1] = UInt8(0x3C)
+    w[2] = UInt8(0x00)
+    w[3] = UInt8(0x38)
+    var x = List[Float32](capacity=256)
+    x.resize(256, Float32(0.0))
+    for i in range(256):
+        state = lcg_next(state)
+        x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(128.0)
+    var total = Float32(0.0)
+    for t in range(8):
+        total += vdr_half_partial(w, x, t, 0)
+        total += vdr_half_partial(w, x, t, 1)
+    var cpu_row = k1_gemv_cpu(w, x, 1, 256)
+    var diff = total - cpu_row[0]
+    if diff < Float32(0.0):
+        diff = -diff
+    var scale = cpu_row[0]
+    if scale < Float32(0.0):
+        scale = -scale
+    if scale < Float32(1.0):
+        scale = Float32(1.0)
+    assert_true(
+        diff / scale <= Float32(1.0e-4),
+        "vdr partials must meet the GEMV bar against the CPU twin",
     )
 
 

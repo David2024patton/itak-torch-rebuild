@@ -42,6 +42,7 @@ echo "$out" | grep -q "gemv_wave32 False" || fail "probe default wave32 flag"
 echo "$out" | grep -q "fuse_qkv False" || fail "probe default fuse qkv flag"
 echo "$out" | grep -q "fuse_gate_up False" || fail "probe default fuse gate/up flag"
 echo "$out" | grep -q "fuse_qkv_mixed_v False" || fail "probe default fuse qkv mixed-v flag"
+echo "$out" | grep -q "gemv_vdr False" || fail "probe default gemv vdr flag"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \

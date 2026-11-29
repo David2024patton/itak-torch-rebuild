@@ -167,21 +167,28 @@ from model.model import (
 )
 from kernels.k1_gemv import (
     k1_gemv_kernel,
+    k1_gemv_kernel_vdr,
     k1_gemv_kernel_w32,
+    vdr_grid,
     THREADS as K1_THREADS,
+    VDR_THREADS as K1_VDR_THREADS,
     W32_THREADS as K1_W32_THREADS,
     ROWS_PER_WG as K1_ROWS_PER_WG,
 )
 from kernels.q6k_gemv import (
     q6k_gemv_kernel,
+    q6k_gemv_kernel_vdr,
     q6k_gemv_kernel_w32,
     THREADS as Q6_THREADS,
+    VDR_THREADS as Q6_VDR_THREADS,
     W32_THREADS as Q6_W32_THREADS,
 )
 from kernels.q5k_gemv import (
     q5k_gemv_kernel,
+    q5k_gemv_kernel_vdr,
     q5k_gemv_kernel_w32,
     THREADS as Q5_THREADS,
+    VDR_THREADS as Q5_VDR_THREADS,
     W32_THREADS as Q5_W32_THREADS,
     ROWS_PER_WG as Q5_ROWS_PER_WG,
 )
@@ -1020,11 +1027,22 @@ def _gemv_u8_buf(
     x_buf: DeviceBuffer[DType.float32],
     x_len: Int,
     wave32: Bool = False,
+    vdr: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     gpu_layer_check_proj(view.name, view.type_id, view.rows, view.cols, x_len)
     var y_dev = _alloc_f32(rt, view.rows)
     if view.type_id == DT_Q4_K:
-        if wave32:
+        if vdr:
+            rt.ctx.enqueue_function[k1_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, K1_ROWS_PER_WG),
+                block_dim=K1_VDR_THREADS,
+            )
+        elif wave32:
             rt.ctx.enqueue_function[k1_gemv_kernel_w32](
                 view.buffer,
                 x_buf,
@@ -1043,7 +1061,17 @@ def _gemv_u8_buf(
                 block_dim=K1_THREADS,
             )
     elif view.type_id == DT_Q6_K:
-        if wave32:
+        if vdr:
+            rt.ctx.enqueue_function[q6k_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, 1),
+                block_dim=Q6_VDR_THREADS,
+            )
+        elif wave32:
             rt.ctx.enqueue_function[q6k_gemv_kernel_w32](
                 view.buffer,
                 x_buf,
@@ -1062,7 +1090,17 @@ def _gemv_u8_buf(
                 block_dim=Q6_THREADS,
             )
     elif view.type_id == DT_Q5_K:
-        if wave32:
+        if vdr:
+            rt.ctx.enqueue_function[q5k_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
+                block_dim=Q5_VDR_THREADS,
+            )
+        elif wave32:
             rt.ctx.enqueue_function[q5k_gemv_kernel_w32](
                 view.buffer,
                 x_buf,
@@ -1101,8 +1139,11 @@ def _gemv_u8_buf(
         "gemv resident "
         + view.name
         + (
-            " variant=wave32" if wave32
-            and view.type_id != DT_F16 else " variant=tuned"
+            " variant=vdr" if vdr
+            and view.type_id != DT_F16 else (
+                " variant=wave32" if wave32
+                and view.type_id != DT_F16 else " variant=tuned"
+            )
         ),
     )
     return y_dev^
@@ -1136,6 +1177,7 @@ def _proj_layer_buf(
     x_buf: DeviceBuffer[DType.float32],
     x_len: Int,
     wave32: Bool = False,
+    vdr: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
     if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
@@ -1166,7 +1208,7 @@ def _proj_layer_buf(
     _check_view(
         name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
     )
-    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32)
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr)
 
 
 struct _GateUpPair(Movable):
@@ -1420,6 +1462,7 @@ def _proj_output_buf(
     x_buf: DeviceBuffer[DType.float32],
     x_len: Int,
     wave32: Bool = False,
+    vdr: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     var cpu_type = cpu_model.output.type_id
     var cpu_rows = cpu_model.output.rows
@@ -1446,7 +1489,7 @@ def _proj_output_buf(
         cpu_rows,
         cpu_cols,
     )
-    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32)
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr)
 
 
 def _rope_buf(
@@ -1878,6 +1921,7 @@ def gpu_logits_buf(
     cpu_model: GlimmerModel,
     var hidden_dev: DeviceBuffer[DType.float32],
     wave32: Bool = False,
+    vdr: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """The head chain over a RESIDENT hidden row (Wave F,
     Lane F1-A item 1): final rms_norm (grid 1) + head GEMV +
@@ -1901,7 +1945,7 @@ def gpu_logits_buf(
     )
     rt.release_f32(hidden_dev^, cfg.hidden)
     var raw = _proj_output_buf(
-        rt, weights, cpu_model, normed, cfg.hidden, wave32
+        rt, weights, cpu_model, normed, cfg.hidden, wave32, vdr
     )
     rt.release_f32(normed^, cfg.hidden)
     var raw_len = cpu_model.output.rows
@@ -2109,6 +2153,7 @@ def gpu_layer_step_buf(
     fuse_gate_up: Bool = False,
     fuse_qkv: Bool = False,
     fuse_qkv_mixed_v: Bool = False,
+    gemv_vdr: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -2197,13 +2242,13 @@ def gpu_layer_step_buf(
         v = triple.v
     else:
         q_proj = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32, gemv_vdr
         )
         k_proj = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32, gemv_vdr
         )
         v = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32, gemv_vdr
         )
     var q = _rms_norm_buf(
         rt,
@@ -2260,14 +2305,14 @@ def gpu_layer_step_buf(
     )
     rt.release_f32(q^, q_w)
     var gate = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 7, h, cfg.hidden, wave32
+        rt, weights, cpu_model, layer, 7, h, cfg.hidden, wave32, gemv_vdr
     )
     rt.release_f32(h^, cfg.hidden)
     var gated = _attn_gate_buf(rt, attn, gate, q_w)
     rt.release_f32(attn^, q_w)
     rt.release_f32(gate^, q_w)
     var out_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 6, gated, q_w, wave32
+        rt, weights, cpu_model, layer, 6, gated, q_w, wave32, gemv_vdr
     )
     rt.release_f32(gated^, q_w)
     var out = _rms_norm_buf(
@@ -2300,17 +2345,17 @@ def gpu_layer_step_buf(
         up_ffn = pair.up
     else:
         gate_ffn = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32, gemv_vdr
         )
         up_ffn = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32, gemv_vdr
         )
     rt.release_f32(h2^, cfg.hidden)
     var act = _swiglu_buf(rt, gate_ffn, up_ffn, ffn_w)
     rt.release_f32(gate_ffn^, ffn_w)
     rt.release_f32(up_ffn^, ffn_w)
     var ffn_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 12, act, ffn_w, wave32
+        rt, weights, cpu_model, layer, 12, act, ffn_w, wave32, gemv_vdr
     )
     rt.release_f32(act^, ffn_w)
     var ffn = _rms_norm_buf(
@@ -2343,6 +2388,7 @@ def gpu_layer_step_cfg(
     fuse_gate_up: Bool = False,
     fuse_qkv: Bool = False,
     fuse_qkv_mixed_v: Bool = False,
+    gemv_vdr: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -2401,6 +2447,7 @@ def gpu_layer_step_cfg(
         fuse_gate_up,
         fuse_qkv,
         fuse_qkv_mixed_v,
+        gemv_vdr,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

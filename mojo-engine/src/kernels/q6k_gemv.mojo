@@ -64,6 +64,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
+from kernels.k1_gemv import vdr_grid
 from kernels.dequant import q6k_element_list, note_loaded
 
 comptime THREADS = 256
@@ -241,6 +242,110 @@ def q6k_gemv_kernel(
     if lane == 0:
         var s = Float32(0.0)
         for g in range(GROUPS):
+            s += shared[unsafe_offset=g]
+        y[unsafe_offset=row] = s
+
+
+comptime VDR_THREADS = 128
+comptime VDR_GROUP_THREADS = 8
+comptime VDR_GROUPS = VDR_THREADS // VDR_GROUP_THREADS
+
+
+def q6k_vdr_assignment(
+    t: Int,
+) -> Tuple[Int, Int, Int, Int, Int, Int]:
+    """The VDR assignment for Q6_K (Tuning wave C2, block
+    0007's recipe): thread t of an 8-thread group owns BOTH
+    halves of the super-block at column v = t, that is the
+    four streams' quads of both halves, 32 elements per
+    block, double the tuned kernel's 16 (the recipe's 1-to-2
+    widening for Q6_K). Returns (ql0_off_h0, ql0_off_h1,
+    qh_off_h0, qh_off_h1, yv_h0, yv_h1): the byte offsets
+    and activation quad bases of halves 0 and 1, exactly
+    the tuned kernel's formulas at h = 0 and h = 1 with
+    v_in = t. The 8 threads' assignments tile the block's
+    256 elements exactly once (the VM helper test proves
+    the tiling)."""
+    return (
+        4 * t,
+        64 + 4 * t,
+        128 + 4 * t,
+        128 + 32 + 4 * t,
+        t,
+        32 + t,
+    )
+
+
+def q6k_gemv_kernel_vdr(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape (Tuning wave C2): one workgroup covers
+    # one row, like the tuned kernel, but groups are 8
+    # threads wide and each thread serves both halves of
+    # its block (32 elements, 8 quads) through the proven
+    # q6k_stream_quads route. NOT the wave32 striping
+    # assignment (32-thread groups, 8 elements per thread;
+    # measured slower on gfx1100 and rejected): the group
+    # stays narrow, the per-thread load widens. The grid
+    # carries the recipe's stall pad (vdr_grid, in
+    # k1_gemv); padded workgroups return before any load.
+    # Reduction: butterfly xor 1/2/4 inside the aligned 8,
+    # then the shared finish across groups.
+    var row = Int(block_idx.x)
+    if row >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q6k_vdr_assignment(t)
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var base = row * blocks_per_row * SB_BYTES
+    var w16 = w.unsafe_bitcast[UInt16]()
+    var shared = stack_allocation[
+        VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var sb_off = base + blk * SB_BYTES
+        var d = f16_to_f32_gpu(
+            UInt32(w16.unsafe_load[width=1]((sb_off + 208) // 2))
+        )
+        for h in range(2):
+            var ql0_off = assign[0] if h == 0 else assign[1]
+            var qh_off = assign[2] if h == 0 else assign[3]
+            var yv = assign[4] if h == 0 else assign[5]
+            var s_off = 8 * h + t // 4
+            var xb = blk * SB_ELEMS + yv * 4
+            var xa = x.unsafe_load[width=4](xb)
+            var xbq = x.unsafe_load[width=4](xb + 32)
+            var xc = x.unsafe_load[width=4](xb + 64)
+            var xd = x.unsafe_load[width=4](xb + 96)
+            var quads = q6k_stream_quads(
+                load_word(w16, sb_off + ql0_off),
+                load_word(w16, sb_off + ql0_off + 32),
+                load_word(w16, sb_off + qh_off),
+            )
+            var sc_base = sb_off + 192 + s_off
+            acc += d * (
+                signed_scale(w, sc_base) * (quads[0] * xa).reduce_add()
+                + signed_scale(w, sc_base + 2)
+                * (quads[1] * xbq).reduce_add()
+                + signed_scale(w, sc_base + 4) * (quads[2] * xc).reduce_add()
+                + signed_scale(w, sc_base + 6) * (quads[3] * xd).reduce_add()
+            )
+    acc += shuffle_xor(acc, UInt32(1))
+    acc += shuffle_xor(acc, UInt32(2))
+    acc += shuffle_xor(acc, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc
+    barrier()
+    if lane == 0:
+        var s = Float32(0.0)
+        for g in range(VDR_GROUPS):
             s += shared[unsafe_offset=g]
         y[unsafe_offset=row] = s
 
@@ -470,6 +575,7 @@ def main() raises:
     var warmup = Int(arg_value(args, "--warmup", "3"))
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
+    var vdr = arg_present(args, "--vdr")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",
@@ -507,7 +613,17 @@ def main() raises:
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
     _ = log_debug("q6k_gemv.device", "fixture uploaded")
 
-    if w32:
+    if vdr:
+        ctx.enqueue_function[q6k_gemv_kernel_vdr](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            Int32(rows),
+            grid_dim=vdr_grid(rows, 1),
+            block_dim=VDR_THREADS,
+        )
+    elif w32:
         ctx.enqueue_function[q6k_gemv_kernel_w32](
             w_dev,
             x_dev,
@@ -537,7 +653,17 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[q6k_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, 1),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[q6k_gemv_kernel_w32](
                     w_dev,
                     x_dev,
@@ -558,7 +684,17 @@ def main() raises:
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            if w32:
+            if vdr:
+                ctx.enqueue_function[q6k_gemv_kernel_vdr](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    Int32(rows),
+                    grid_dim=vdr_grid(rows, 1),
+                    block_dim=VDR_THREADS,
+                )
+            elif w32:
                 ctx.enqueue_function[q6k_gemv_kernel_w32](
                     w_dev,
                     x_dev,

@@ -30,6 +30,7 @@ from kernels.q6k_gemv import (
     f16_to_f32_gpu,
     load_word,
     q6k_stream_quads,
+    q6k_vdr_assignment,
     q6k_w32_assignment,
     q6k_w32_quants,
 )
@@ -221,6 +222,83 @@ def test_w32_quants_match_element_route() raises:
                     expected,
                     "w32 quant disagrees with the element route",
                 )
+
+
+def test_vdr_assignment_tiles_the_block() raises:
+    # Tuning wave C2: the 8 VDR threads must cover the
+    # super-block's 256 elements exactly once (32 per
+    # thread: the four streams' quads of both halves).
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    for t in range(8):
+        var a = q6k_vdr_assignment(t)
+        for h in range(2):
+            var yv = a[4] if h == 0 else a[5]
+            for s in range(4):
+                for j in range(4):
+                    seen[yv * 4 + 32 * s + j] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "vdr: every element covered exactly once")
+
+
+def test_vdr_quants_match_element_route() raises:
+    # Same tamed block as the stream-quads test: each VDR
+    # thread's 8 centered quants (both halves, four
+    # streams) must equal the per-element route's.
+    var sb = List[UInt8](capacity=210)
+    sb.resize(210, UInt8(0))
+    var state: UInt32 = 4242
+    for i in range(len(sb)):
+        state = lcg_next(state)
+        sb[i] = UInt8((state >> 16) & 0xFF)
+    sb[208] = 0x00
+    sb[209] = 0x1C  # d = 0.0078125
+    var scale_pattern = List[UInt8](capacity=16)
+    scale_pattern.append(3)
+    scale_pattern.append(251)
+    scale_pattern.append(7)
+    scale_pattern.append(16)
+    scale_pattern.append(200)
+    scale_pattern.append(1)
+    scale_pattern.append(9)
+    scale_pattern.append(254)
+    scale_pattern.append(5)
+    scale_pattern.append(13)
+    scale_pattern.append(240)
+    scale_pattern.append(2)
+    scale_pattern.append(11)
+    scale_pattern.append(6)
+    scale_pattern.append(250)
+    scale_pattern.append(4)
+    for i in range(16):
+        sb[192 + i] = scale_pattern[i]
+    var d = dequant.f16_to_f32(UInt16(0x1C00))
+    for t in range(8):
+        var a = q6k_vdr_assignment(t)
+        for h in range(2):
+            var ql0_off = a[0] if h == 0 else a[1]
+            var qh_off = a[2] if h == 0 else a[3]
+            var quads = q6k_stream_quads(
+                byte_word(sb, ql0_off),
+                byte_word(sb, ql0_off + 32),
+                byte_word(sb, qh_off),
+            )
+            var is_ = t // 4
+            for s in range(4):
+                var sc = signed_scale_list(sb, h * 8 + is_ + 2 * s)
+                for j in range(4):
+                    var within = h * 128 + s * 32 + 4 * t + j
+                    var val = dequant.q6k_element_list(sb, 0, within)
+                    var expected = val / (d * sc)
+                    var got = quads[0][j] if s == 0 else (
+                        quads[1][j] if s
+                        == 1 else (quads[2][j] if s == 2 else quads[3][j])
+                    )
+                    assert_equal(
+                        got,
+                        expected,
+                        "vdr quant disagrees with the element route",
+                    )
 
 
 def main() raises:

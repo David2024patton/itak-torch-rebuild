@@ -42,6 +42,24 @@
 # the layout helpers, and the kernel standalone-compiles for
 # gfx1100.
 #
+# GPU-SPEC EXTENSION (the device verify forward's engine):
+# the class now covers every slot dtype the target's
+# projections use - Q5_K, Q6_K, F32, F16 beside Q4_K - each
+# with the same shape of kernel (one workgroup per output
+# row, the block's weight data loaded ONCE and shared by
+# all T activation rows, per-T register accumulators, a
+# shared-memory finish per T) built from that dtype's own
+# proven GEMV helpers (q5k_packed_scales / q5k_qh_bit_quads,
+# q6k_stream_quads), and a typed CPU twin
+# (verify_gemv_cpu_typed) delegating per row to that
+# dtype's CPU GEMV, bit-identical by construction.
+# verify_gemv_device_u8 / verify_gemv_device_f32 are the
+# launchers the verify forward calls; an unlisted dtype
+# refuses spec_verify_dtype_unsupported by name. The new
+# kernels' parity against their twins is the same family
+# bar (rel <= 1e-4) and the same card-window obligation as
+# the Q4_K kernel's; on host they are compile-gated.
+#
 # Standalone usage mirrors k1_gemv:
 #   verify_gemv <fixture_dir> [--rows N] [--cols N] [--t N]
 #               [--iters N] [--warmup N] [--out PATH]
@@ -57,7 +75,12 @@ from max.gpu.memory import AddressSpace
 from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
+from max.gpu.host import DeviceBuffer
+
 from diag import log_debug
+from gpu.context import GpuRuntime
+from gpu.weights import DeviceSlotF32, DeviceSlotU8
+from kernels.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
 from kernels.k1_gemv import (
     SB_BYTES,
     SB_ELEMS,
@@ -67,6 +90,39 @@ from kernels.k1_gemv import (
     k1_w32_scales,
     unpack_q_f32,
 )
+from kernels.q5k_gemv import (
+    q5k_gemv_cpu,
+    q5k_packed_scales,
+    q5k_qh_bit_quads,
+    unpack4_f32 as q5k_unpack4_f32,
+    SB_BYTES as Q5K_SB_BYTES,
+    SB_ELEMS as Q5K_SB_ELEMS,
+    SB_WORDS as Q5K_SB_WORDS,
+)
+from kernels.q6k_gemv import (
+    load_word as q6k_load_word,
+    q6k_gemv_cpu,
+    q6k_stream_quads,
+    signed_scale as q6k_signed_scale,
+    SB_BYTES as Q6K_SB_BYTES,
+    SB_ELEMS as Q6K_SB_ELEMS,
+)
+
+# ggml type ids, the gpu_embedding.mojo local-constant
+# pattern (this module sits below model/ in the layering).
+comptime DT_F32 = 0
+comptime DT_F16 = 1
+comptime DT_Q4_K = 12
+comptime DT_Q5_K = 13
+comptime DT_Q6_K = 14
+
+# Q6_K verify geometry (q6k_gemv_kernel's assignment).
+comptime Q6K_THREADS = 256
+comptime Q6K_GROUP_THREADS = 16
+comptime Q6K_GROUPS = Q6K_THREADS // Q6K_GROUP_THREADS
+# Dense (F32/F16) verify geometry: threads stride the row.
+comptime DENSE_THREADS = 256
+comptime DENSE_WARPS = DENSE_THREADS // 32
 
 comptime THREADS = 128
 comptime GROUP_THREADS = 16
@@ -272,6 +328,505 @@ def verify_gemv_cpu(
         + String(cols),
     )
     return out^
+
+
+# ---------------------------------------------------------------------------
+# GPU-SPEC extension: the remaining slot dtypes (Q5_K, Q6_K,
+# F32, F16), their kernels, the typed twin, and the device
+# launchers. See the module header.
+# ---------------------------------------------------------------------------
+
+
+def verify_block_dot_q5k_t(
+    w32: Pointer[UInt32, MutAnyOrigin],
+    bw: Int,
+    half: Int,
+    w0_off: Int,
+    xs: Pointer[Float32, MutAnyOrigin],
+    blk: Int,
+    cols: Int,
+    t_count: Int,
+    acc: Pointer[Float32, MutUntrackedOrigin],
+):
+    """One Q5_K super-block's contribution to all T rows of
+    one output row: q5k_block_dot's expression with the
+    block's header, packed scales, fifth-bit quads, and qs
+    words loaded ONCE (this function) and only the
+    activation quads per T. yv follows q5k_gemv_kernel's
+    assignment (w0_off = 12 + 8*half + v, yv = 16*half + v).
+    """
+    var yv = w0_off - 12 + 8 * half
+    var xb = blk * Q5K_SB_ELEMS + yv * 4
+    var hdr = w32.unsafe_load[width=4](bw)
+    var d = f16_to_f32_gpu(hdr[0] & 0xFFFF)
+    var dmin = f16_to_f32_gpu(hdr[0] >> 16)
+    var scales = q5k_packed_scales(hdr[1], hdr[2], hdr[3], half)
+    var qh_off = w0_off - 8 - 8 * half
+    var bits = q5k_qh_bit_quads(w32.unsafe_load[width=1](bw + qh_off), half)
+    var w0 = w32.unsafe_load[width=1](bw + w0_off)
+    var w1 = w32.unsafe_load[width=1](bw + w0_off + 16)
+    var qa = q5k_unpack4_f32(w0 & 0x0F0F0F0F) + Float32(16.0) * bits[0]
+    var qb = q5k_unpack4_f32((w0 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[1]
+    var qc = q5k_unpack4_f32(w1 & 0x0F0F0F0F) + Float32(16.0) * bits[2]
+    var qd = q5k_unpack4_f32((w1 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[3]
+    for t in range(t_count):
+        var base = t * cols + xb
+        var xa = xs.unsafe_load[width=4](base)
+        var xbq = xs.unsafe_load[width=4](base + 32)
+        var xc = xs.unsafe_load[width=4](base + 128)
+        var xd = xs.unsafe_load[width=4](base + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var partial = d * (
+            scales[0][0] * (qa * xa).reduce_add()
+            + scales[0][1] * (qb * xbq).reduce_add()
+            + scales[1][0] * (qc * xc).reduce_add()
+            + scales[1][1] * (qd * xd).reduce_add()
+        ) - dmin * (
+            scales[0][2] * sa
+            + scales[0][3] * sb
+            + scales[1][2] * sc_
+            + scales[1][3] * sd
+        )
+        acc[unsafe_offset=t] = acc[unsafe_offset=t] + partial
+
+
+def verify_gemv_kernel_q5k(
+    w: Pointer[UInt8, MutAnyOrigin],
+    xs: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    t_count: Int32,
+    rows_total: Int32,
+):
+    # verify_gemv_kernel's skeleton at q5k_gemv_kernel's
+    # thread assignment: one workgroup per output row, groups
+    # stride the row's super-blocks, per-T partials butterfly
+    # inside each aligned 16 and finish through shared memory
+    # per T.
+    var lane = Int(thread_idx.x)
+    var group = lane // GROUP_THREADS
+    var t = lane % GROUP_THREADS
+    var half = t // 8
+    var w0_off = 12 + 8 * half + (t % 8)
+    var blocks_per_row = Int(cols) // Q5K_SB_ELEMS
+    var row = Int(block_idx.x)
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var acc = stack_allocation[VERIFY_T_CAP, Float32]()
+    for i in range(VERIFY_T_CAP):
+        acc[unsafe_offset=i] = Float32(0.0)
+    for blk in range(group, blocks_per_row, GROUPS):
+        var bw = (row * blocks_per_row + blk) * Q5K_SB_WORDS
+        verify_block_dot_q5k_t(
+            w32, bw, half, w0_off, xs, blk, Int(cols), Int(t_count), acc
+        )
+    var shared = stack_allocation[
+        VERIFY_T_CAP * GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    for tt in range(Int(t_count)):
+        var a = acc[unsafe_offset=tt]
+        a += shuffle_xor(a, UInt32(1))
+        a += shuffle_xor(a, UInt32(2))
+        a += shuffle_xor(a, UInt32(4))
+        a += shuffle_xor(a, UInt32(8))
+        if t == 0:
+            shared[unsafe_offset=tt * GROUPS + group] = a
+    barrier()
+    if lane == 0:
+        for tt in range(Int(t_count)):
+            var s = Float32(0.0)
+            for g in range(GROUPS):
+                s += shared[unsafe_offset=tt * GROUPS + g]
+            y[
+                unsafe_offset=verify_output_index(
+                    tt, row, Int(rows_total)
+                )
+            ] = s
+
+
+def verify_gemv_kernel_q6k(
+    w: Pointer[UInt8, MutAnyOrigin],
+    xs: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    t_count: Int32,
+    rows_total: Int32,
+):
+    # q6k_gemv_kernel's assignment and per-block expression,
+    # refactored over T: the thread's quant quads, super
+    # scale, and sub-block scales load once per super-block;
+    # only the activation quads are per T. Reduction mirrors
+    # the Q6_K kernel's (segmented butterfly in each 16,
+    # shared finish), per T.
+    var row = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var group = lane // Q6K_GROUP_THREADS
+    var t = lane % Q6K_GROUP_THREADS
+    var half = t // 8
+    var v_in = t % 8
+    var ql0_off = 64 * half + 4 * v_in
+    var qh_off = 128 + 32 * half + 4 * v_in
+    var yv = 32 * half + v_in
+    var s_off = 8 * half + v_in // 4
+    var blocks_per_row = Int(cols) // Q6K_SB_ELEMS
+    var base = row * blocks_per_row * Q6K_SB_BYTES
+    var w16 = w.unsafe_bitcast[UInt16]()
+    var acc = stack_allocation[VERIFY_T_CAP, Float32]()
+    for i in range(VERIFY_T_CAP):
+        acc[unsafe_offset=i] = Float32(0.0)
+    for blk in range(group, blocks_per_row, Q6K_GROUPS):
+        var xb = blk * Q6K_SB_ELEMS + yv * 4
+        var sb_off = base + blk * Q6K_SB_BYTES
+        var quads = q6k_stream_quads(
+            q6k_load_word(w16, sb_off + ql0_off),
+            q6k_load_word(w16, sb_off + ql0_off + 32),
+            q6k_load_word(w16, sb_off + qh_off),
+        )
+        var d = f16_to_f32_gpu(
+            UInt32(w16.unsafe_load[width=1]((sb_off + 208) // 2))
+        )
+        var sc_base = sb_off + 192 + s_off
+        var s0 = q6k_signed_scale(w, sc_base)
+        var s1 = q6k_signed_scale(w, sc_base + 2)
+        var s2 = q6k_signed_scale(w, sc_base + 4)
+        var s3 = q6k_signed_scale(w, sc_base + 6)
+        for tt in range(Int(t_count)):
+            var xbase = tt * Int(cols) + xb
+            var xa = xs.unsafe_load[width=4](xbase)
+            var xbq = xs.unsafe_load[width=4](xbase + 32)
+            var xc = xs.unsafe_load[width=4](xbase + 64)
+            var xd = xs.unsafe_load[width=4](xbase + 96)
+            var partial = d * (
+                s0 * (quads[0] * xa).reduce_add()
+                + s1 * (quads[1] * xbq).reduce_add()
+                + s2 * (quads[2] * xc).reduce_add()
+                + s3 * (quads[3] * xd).reduce_add()
+            )
+            acc[unsafe_offset=tt] = acc[unsafe_offset=tt] + partial
+    var shared = stack_allocation[
+        VERIFY_T_CAP * Q6K_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    for tt in range(Int(t_count)):
+        var a = acc[unsafe_offset=tt]
+        a += shuffle_xor(a, UInt32(1))
+        a += shuffle_xor(a, UInt32(2))
+        a += shuffle_xor(a, UInt32(4))
+        a += shuffle_xor(a, UInt32(8))
+        if t == 0:
+            shared[unsafe_offset=tt * Q6K_GROUPS + group] = a
+    barrier()
+    if lane == 0:
+        for tt in range(Int(t_count)):
+            var s = Float32(0.0)
+            for g in range(Q6K_GROUPS):
+                s += shared[unsafe_offset=tt * Q6K_GROUPS + g]
+            y[
+                unsafe_offset=verify_output_index(
+                    tt, row, Int(rows_total)
+                )
+            ] = s
+
+
+def _verify_dense_finish(
+    y: Pointer[Float32, MutAnyOrigin],
+    acc: Pointer[Float32, MutUntrackedOrigin],
+    t_count: Int,
+    rows_total: Int,
+):
+    """The dense kernels' finish, shared by the F32 and F16
+    forms: warp butterfly per T, one shared slot per
+    (T, warp), lane 0 sums the warps into the token-major
+    output. Reads the caller's thread/block indices."""
+    var lane = Int(thread_idx.x)
+    var warp = lane // 32
+    var shared = stack_allocation[
+        VERIFY_T_CAP * DENSE_WARPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    for tt in range(t_count):
+        var a = acc[unsafe_offset=tt]
+        a += shuffle_xor(a, UInt32(16))
+        a += shuffle_xor(a, UInt32(8))
+        a += shuffle_xor(a, UInt32(4))
+        a += shuffle_xor(a, UInt32(2))
+        a += shuffle_xor(a, UInt32(1))
+        if lane % 32 == 0:
+            shared[unsafe_offset=tt * DENSE_WARPS + warp] = a
+    barrier()
+    if lane == 0:
+        var row = Int(block_idx.x)
+        for tt in range(t_count):
+            var s = Float32(0.0)
+            for wp in range(DENSE_WARPS):
+                s += shared[unsafe_offset=tt * DENSE_WARPS + wp]
+            y[
+                unsafe_offset=verify_output_index(tt, row, rows_total)
+            ] = s
+
+
+def verify_gemv_kernel_f32(
+    w: Pointer[Float32, MutAnyOrigin],
+    xs: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    t_count: Int32,
+    rows_total: Int32,
+):
+    # Dense F32: one workgroup per output row, threads
+    # stride the row's columns, per-T accumulators, the
+    # shared dense finish. The weight row streams once;
+    # activations are per T (dense weights have no block
+    # structure to share beyond the row itself).
+    var row = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var acc = stack_allocation[VERIFY_T_CAP, Float32]()
+    for i in range(VERIFY_T_CAP):
+        acc[unsafe_offset=i] = Float32(0.0)
+    var c = lane
+    while c < Int(cols):
+        var wv = w[unsafe_offset=row * Int(cols) + c]
+        for tt in range(Int(t_count)):
+            acc[unsafe_offset=tt] = (
+                acc[unsafe_offset=tt]
+                + wv * xs[unsafe_offset=tt * Int(cols) + c]
+            )
+        c += DENSE_THREADS
+    _verify_dense_finish(y, acc, Int(t_count), Int(rows_total))
+
+
+def verify_gemv_kernel_f16(
+    w: Pointer[UInt8, MutAnyOrigin],
+    xs: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    t_count: Int32,
+    rows_total: Int32,
+):
+    # Dense F16 storage: the F32 kernel's shape with the
+    # weight element decoded from its f16 bits per read
+    # (f16_gemv_cpu's exact decode).
+    var row = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var w16 = w.unsafe_bitcast[UInt16]()
+    var acc = stack_allocation[VERIFY_T_CAP, Float32]()
+    for i in range(VERIFY_T_CAP):
+        acc[unsafe_offset=i] = Float32(0.0)
+    var c = lane
+    while c < Int(cols):
+        var wv = f16_to_f32_gpu(
+            UInt32(w16.unsafe_load[width=1](row * Int(cols) + c))
+        )
+        for tt in range(Int(t_count)):
+            acc[unsafe_offset=tt] = (
+                acc[unsafe_offset=tt]
+                + wv * xs[unsafe_offset=tt * Int(cols) + c]
+            )
+        c += DENSE_THREADS
+    _verify_dense_finish(y, acc, Int(t_count), Int(rows_total))
+
+
+def verify_gemv_cpu_typed(
+    type_id: Int,
+    w_bytes: List[UInt8],
+    w_values: List[Float32],
+    xs: List[Float32],
+    rows: Int,
+    cols: Int,
+    t_count: Int,
+    min_t: Int,
+    max_t: Int,
+) raises -> List[Float32]:
+    """The typed host twin: T rows through one slot of any
+    supported dtype, output [T][rows] token-major.
+
+    Delegates per row to the dtype's own CPU GEMV
+    (k1/q5k/q6k/f32/f16), so the twin is bit-identical to
+    the decode GEMV per row BY CONSTRUCTION for every dtype,
+    exactly the Q4_K twin's argument. Q4_K routes through
+    verify_gemv_cpu itself. An unlisted dtype refuses
+    spec_verify_dtype_unsupported by name."""
+    _ = verify_check_t(t_count, min_t, max_t)
+    if len(xs) != t_count * cols:
+        raise Error(
+            "spec_verify_bad_shape: verify inputs have "
+            + String(len(xs))
+            + " f32, expected T * cols = "
+            + String(t_count * cols)
+        )
+    if type_id == DT_Q4_K:
+        return verify_gemv_cpu(w_bytes, xs, rows, cols, t_count, min_t, max_t)
+    if (
+        type_id != DT_Q5_K
+        and type_id != DT_Q6_K
+        and type_id != DT_F32
+        and type_id != DT_F16
+    ):
+        raise Error(
+            "spec_verify_dtype_unsupported: ggml type id "
+            + String(type_id)
+            + " has no verify GEMV; the class covers Q4_K,"
+            + " Q5_K, Q6_K, F32, F16"
+        )
+    var out = List[Float32](capacity=t_count * rows)
+    out.resize(t_count * rows, Float32(0.0))
+    for t in range(t_count):
+        var x = List[Float32](capacity=cols)
+        for i in range(cols):
+            x.append(xs[t * cols + i])
+        var y: List[Float32]
+        if type_id == DT_Q5_K:
+            y = q5k_gemv_cpu(w_bytes, x, rows, cols)
+        elif type_id == DT_Q6_K:
+            y = q6k_gemv_cpu(w_bytes, x, rows, cols)
+        elif type_id == DT_F32:
+            y = f32_gemv_cpu(w_values, x, rows, cols)
+        else:
+            y = f16_gemv_cpu(w_bytes, x, rows, cols)
+        for r in range(rows):
+            out[verify_output_index(t, r, rows)] = y[r]
+    _ = log_debug(
+        "verify_gemv.cpu.typed",
+        "ran type="
+        + String(type_id)
+        + " T="
+        + String(t_count)
+        + " rows="
+        + String(rows)
+        + " cols="
+        + String(cols),
+    )
+    return out^
+
+
+def verify_gemv_device_u8(
+    mut rt: GpuRuntime,
+    view: DeviceSlotU8,
+    xs_buf: DeviceBuffer[DType.float32],
+    t_count: Int,
+    min_t: Int,
+    max_t: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """Launch the verify GEMV for one byte-stored slot
+    (Q4_K / Q5_K / Q6_K / F16) over a resident [T][cols]
+    activation buffer; returns the resident [T][rows]
+    output (the caller releases it with rt.release_f32 at
+    t_count * rows). T is validated by name before any
+    launch; an unlisted dtype refuses
+    spec_verify_dtype_unsupported."""
+    _ = verify_check_t(t_count, min_t, max_t)
+    if (
+        view.type_id != DT_Q4_K
+        and view.type_id != DT_Q5_K
+        and view.type_id != DT_Q6_K
+        and view.type_id != DT_F16
+    ):
+        raise Error(
+            "spec_verify_dtype_unsupported: "
+            + view.name
+            + " has ggml type id "
+            + String(view.type_id)
+            + "; the byte verify path covers Q4_K, Q5_K,"
+            + " Q6_K, F16 (F32 slots take verify_gemv_device_f32)"
+        )
+    if view.type_id != DT_F16 and view.cols % SB_ELEMS != 0:
+        raise Error(
+            "spec_verify_bad_shape: "
+            + view.name
+            + " has cols "
+            + String(view.cols)
+            + ", not a multiple of the 256-element super-block"
+        )
+    var y_dev = rt.acquire_f32(t_count * view.rows)
+    if view.type_id == DT_Q4_K:
+        rt.ctx.enqueue_function[verify_gemv_kernel](
+            view.buffer,
+            xs_buf,
+            y_dev,
+            Int32(view.cols),
+            Int32(t_count),
+            Int32(view.rows),
+            grid_dim=view.rows,
+            block_dim=THREADS,
+        )
+    elif view.type_id == DT_Q5_K:
+        rt.ctx.enqueue_function[verify_gemv_kernel_q5k](
+            view.buffer,
+            xs_buf,
+            y_dev,
+            Int32(view.cols),
+            Int32(t_count),
+            Int32(view.rows),
+            grid_dim=view.rows,
+            block_dim=THREADS,
+        )
+    elif view.type_id == DT_Q6_K:
+        rt.ctx.enqueue_function[verify_gemv_kernel_q6k](
+            view.buffer,
+            xs_buf,
+            y_dev,
+            Int32(view.cols),
+            Int32(t_count),
+            Int32(view.rows),
+            grid_dim=view.rows,
+            block_dim=Q6K_THREADS,
+        )
+    else:  # DT_F16, validated above.
+        rt.ctx.enqueue_function[verify_gemv_kernel_f16](
+            view.buffer,
+            xs_buf,
+            y_dev,
+            Int32(view.cols),
+            Int32(t_count),
+            Int32(view.rows),
+            grid_dim=view.rows,
+            block_dim=DENSE_THREADS,
+        )
+    _ = log_debug(
+        "verify_gemv.device",
+        "launched "
+        + view.name
+        + " type="
+        + String(view.type_id)
+        + " T="
+        + String(t_count)
+        + " rows="
+        + String(view.rows),
+    )
+    return y_dev^
+
+
+def verify_gemv_device_f32(
+    mut rt: GpuRuntime,
+    view: DeviceSlotF32,
+    xs_buf: DeviceBuffer[DType.float32],
+    t_count: Int,
+    min_t: Int,
+    max_t: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """The F32 slot form of verify_gemv_device_u8."""
+    _ = verify_check_t(t_count, min_t, max_t)
+    var y_dev = rt.acquire_f32(t_count * view.rows)
+    rt.ctx.enqueue_function[verify_gemv_kernel_f32](
+        view.buffer,
+        xs_buf,
+        y_dev,
+        Int32(view.cols),
+        Int32(t_count),
+        Int32(view.rows),
+        grid_dim=view.rows,
+        block_dim=DENSE_THREADS,
+    )
+    _ = log_debug(
+        "verify_gemv.device",
+        "launched "
+        + view.name
+        + " type=F32 T="
+        + String(t_count)
+        + " rows="
+        + String(view.rows),
+    )
+    return y_dev^
 
 
 def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:

@@ -57,6 +57,9 @@ from config import (
     # Tuning wave C2: VDR GEMV flag.
     DEFAULT_GEMV_VDR,
     parse_gemv_vdr,
+    # Wave F2: WMMA prefill flag default and parser.
+    DEFAULT_PREFILL_WMMA,
+    parse_prefill_wmma,
 )
 
 
@@ -378,6 +381,35 @@ def test_parse_f1b_flags_accept_and_refuse() raises:
             String(e).find("MOJO_ENGINE_TEST_FLAG") != -1,
             "parse_flag refusal must carry the caller's env name",
         )
+
+
+def test_f2_flag_default_is_off() raises:
+    # The Wave F2 WMMA prefill experiment ships off (the
+    # repo rule: a flag earns its default only with card
+    # proof filed in this repo).
+    assert_equal(DEFAULT_PREFILL_WMMA, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill_wmma, False)
+
+
+def test_parse_f2_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_wmma(String("1")), True)
+    assert_equal(parse_prefill_wmma(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and MOJO_ENGINE_PREFILL_WMMA.
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_wmma(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_WMMA") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_WMMA",
+            )
 
 
 def main() raises:

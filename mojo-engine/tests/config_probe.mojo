@@ -35,6 +35,8 @@ def main():
         print("fuse_qkv_mixed_v", cfg.fuse_qkv_mixed_v)
         # Tuning wave C2 flag (off by default).
         print("gemv_vdr", cfg.gemv_vdr)
+        # Wave F2 experiment flag (off by default).
+        print("prefill_wmma", cfg.prefill_wmma)
     except e:
         print("REFUSAL", e)
         exit(2)

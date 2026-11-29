@@ -132,6 +132,13 @@ comptime DEFAULT_FUSE_QKV_MIXED_V = False
 # kernel variants (block 0007's recipe: more elements per
 # thread plus the grid-stall pad).
 comptime DEFAULT_GEMV_VDR = False
+# Wave F2 experiment flag (2026-11-29): the WMMA prefill
+# GEMM path (src/kernels/gemm_wmma.mojo). Appended AFTER
+# the F1-B flags, same law: off by default, the strict
+# "0"/"1" spellings only, and a default is earned only
+# with card proof filed in this repo. With the flag off,
+# prefill is launch-for-launch the pre-F2 tree.
+comptime DEFAULT_PREFILL_WMMA = False
 
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
@@ -632,6 +639,19 @@ def parse_gemv_vdr(raw: String) raises -> Bool:
     """MOJO_ENGINE_GEMV_VDR: run the decode GEMVs through
     the wider-load VDR kernel variants (Tuning wave C2)."""
     return parse_flag(raw, "MOJO_ENGINE_GEMV_VDR")
+# =====================================================================
+# BEGIN Wave F2 block: parser for the WMMA prefill flag above.
+# Same shared strict parser as the F1-B flags.
+# =====================================================================
+
+
+def parse_prefill_wmma(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_WMMA: run the batched prefill
+    projections through the WMMA GEMM kernels (Wave F2)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA")
+
+
+# ===== END Wave F2 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -692,6 +712,9 @@ struct EngineConfig(Copyable, Movable):
     # -- Tuning wave C2 flag (2026-11-29): appended after
     # the C1 flag, same positional-safety rule.
     var gemv_vdr: Bool
+    # -- Wave F2 experiment flag (2026-11-29): appended
+    # after the F1-B flags, same positional-safety rule.
+    var prefill_wmma: Bool
 
     def __init__(
         out self,
@@ -731,6 +754,7 @@ struct EngineConfig(Copyable, Movable):
         fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
+        prefill_wmma: Bool = DEFAULT_PREFILL_WMMA,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -768,6 +792,7 @@ struct EngineConfig(Copyable, Movable):
         self.fuse_gate_up = fuse_gate_up
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
+        self.prefill_wmma = prefill_wmma
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -950,6 +975,10 @@ struct EngineConfig(Copyable, Movable):
         var raw_vdr = getenv("MOJO_ENGINE_GEMV_VDR")
         if raw_vdr != "":
             gemv_vdr = parse_gemv_vdr(raw_vdr)
+        var prefill_wmma = DEFAULT_PREFILL_WMMA
+        var raw_prefill_wmma = getenv("MOJO_ENGINE_PREFILL_WMMA")
+        if raw_prefill_wmma != "":
+            prefill_wmma = parse_prefill_wmma(raw_prefill_wmma)
 
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
@@ -994,4 +1023,5 @@ struct EngineConfig(Copyable, Movable):
             fuse_gate_up,
             fuse_qkv_mixed_v,
             gemv_vdr,
+            prefill_wmma,
         )

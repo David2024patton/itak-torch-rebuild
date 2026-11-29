@@ -13,11 +13,22 @@
 # and slot_position tracks which absolute position each ring
 # slot currently holds. Global rows grow by append.
 #
-# NO checkpoint/rewind in Wave B: speculative decoding's
-# checkpoint API (Rust KvCache::checkpoint / rewind_to /
-# release) is a later wave and is deliberately NOT built here.
-# There is also no bulk restore in this wave; snapshot restores
-# replay append() in the Rust twin's semantics.
+# Checkpoint/rewind (Wave PL-SPEC, 2026-11-29): the E2
+# pattern from crates/itak-spec + cpu-compute. checkpoint(rows)
+# bounds a speculative verify block: global layers need no
+# snapshot (rewind truncates their append lists), windowed
+# layers snapshot exactly the ring slots the bounded block
+# can overwrite (one slot per position in [base, base+rows)).
+# rewind_to(cp, to) keeps the committed prefix [base, to):
+# global lists truncate to `to`, and a snapshotted slot is
+# restored only when its guarded position is >= `to` (a slot
+# whose guarded position was committed keeps the row the
+# verify block wrote). release(cp) drops the snapshot. One
+# live checkpoint at a time; nesting refuses by name. Every
+# event emits on the diag seam with its sizes. Named refusals:
+# kv_checkpoint_bad_bound / kv_checkpoint_busy /
+# kv_checkpoint_bound_exceeds_window / kv_checkpoint_not_live /
+# kv_rewind_out_of_range.
 #
 # Sizes are parameters everywhere (layer count and kinds from
 # the pattern, num_kv_heads, head_dim, context for accounting);
@@ -297,6 +308,57 @@ struct LayerCache(Copyable, Movable):
 # ---------------------------------------------------------------------------
 
 
+struct KvCheckpoint(Copyable, Movable):
+    """One live KV checkpoint (see the module header).
+
+    base is the appended count every layer shared when the
+    checkpoint was taken; rows is the bound (the verify block
+    appends at most this many positions). The snapshot lists
+    are parallel records, one per guarded windowed slot:
+    (layer, slot, guarded position, slot_position before the
+    block, key row before, value row before), the rows flat
+    in snap_keys / snap_values at row_len stride.
+    """
+
+    var base: Int
+    var rows: Int
+    var active: Bool
+    var snap_layer: List[Int]
+    var snap_slot: List[Int]
+    var snap_position: List[Int]
+    var snap_slot_position: List[Int]
+    var snap_keys: List[Float32]
+    var snap_values: List[Float32]
+
+    def __init__(
+        out self,
+        base: Int,
+        rows: Int,
+        var snap_layer: List[Int],
+        var snap_slot: List[Int],
+        var snap_position: List[Int],
+        var snap_slot_position: List[Int],
+        var snap_keys: List[Float32],
+        var snap_values: List[Float32],
+    ):
+        self.base = base
+        self.rows = rows
+        self.active = True
+        self.snap_layer = snap_layer^
+        self.snap_slot = snap_slot^
+        self.snap_position = snap_position^
+        self.snap_slot_position = snap_slot_position^
+        self.snap_keys = snap_keys^
+        self.snap_values = snap_values^
+
+    def snapshot_floats(self) -> Int:
+        """Floats held by the slot snapshots (keys + values)."""
+        return len(self.snap_keys) + len(self.snap_values)
+
+    def snapshot_bytes(self) -> Int:
+        return self.snapshot_floats() * 4
+
+
 struct KvCache(Copyable, Movable):
     """A KV cache for one sequence: one store per layer, each
     layer global or windowed, chosen at construction from the
@@ -306,6 +368,9 @@ struct KvCache(Copyable, Movable):
     var layers: List[LayerCache]
     var num_kv_heads: Int
     var head_dim: Int
+    # Wave PL-SPEC: one live checkpoint at a time (rounds
+    # never nest checkpoints, the Rust CheckpointBusy rule).
+    var checkpoint_active: Bool
 
     def __init__(
         out self, var layers: List[LayerCache], num_kv_heads: Int, head_dim: Int
@@ -313,6 +378,7 @@ struct KvCache(Copyable, Movable):
         self.layers = layers^
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
+        self.checkpoint_active = False
 
     @staticmethod
     def new(
@@ -593,3 +659,171 @@ struct KvCache(Copyable, Movable):
         for i in range(self.row_len()):
             out.append(self.layers[layer].values[start + i])
         return out^
+
+    # -- checkpoint / rewind / release (Wave PL-SPEC) -----------------
+
+    def checkpoint(mut self, rows: Int) raises -> KvCheckpoint:
+        """Snapshot the cache ahead of a speculative verify
+        block of at most `rows` positions (the E2 pattern; see
+        the module header). Every layer must sit at the same
+        appended count (the model's step loop guarantees it);
+        a disagreement refuses as kv_checkpoint_layer_drift.
+        Windowed layers snapshot the ring slots positions
+        [base, base+rows) will overwrite, so `rows` past a
+        layer's window refuses by name instead of silently
+        under-snapshotting."""
+        if rows <= 0:
+            raise Error(
+                "kv_checkpoint_bad_bound: checkpoint bound must be"
+                " positive, got "
+                + String(rows)
+            )
+        if self.checkpoint_active:
+            raise Error(
+                "kv_checkpoint_busy: a checkpoint is already live;"
+                " rounds never nest checkpoints"
+            )
+        var base = self.layers[0].appended
+        var row = self.row_len()
+        var snap_layer = List[Int]()
+        var snap_slot = List[Int]()
+        var snap_position = List[Int]()
+        var snap_slot_position = List[Int]()
+        var snap_keys = List[Float32]()
+        var snap_values = List[Float32]()
+        for layer in range(len(self.layers)):
+            if self.layers[layer].appended != base:
+                raise Error(
+                    "kv_checkpoint_layer_drift: layer "
+                    + String(layer)
+                    + " is at position "
+                    + String(self.layers[layer].appended)
+                    + ", layer 0 is at "
+                    + String(base)
+                    + "; one checkpoint cannot span drifted layers"
+                )
+            if self.layers[layer].kind.is_global:
+                continue
+            var window = self.layers[layer].kind.window
+            if rows > window:
+                raise Error(
+                    "kv_checkpoint_bound_exceeds_window: bound "
+                    + String(rows)
+                    + " exceeds layer "
+                    + String(layer)
+                    + "'s window "
+                    + String(window)
+                    + "; the block could overwrite a slot twice and"
+                    + " one snapshot per slot could not restore it"
+                )
+            for p in range(base, base + rows):
+                var slot = p % window
+                var start = slot * row
+                snap_layer.append(layer)
+                snap_slot.append(slot)
+                snap_position.append(p)
+                snap_slot_position.append(
+                    self.layers[layer].slot_position[slot]
+                )
+                for i in range(row):
+                    snap_keys.append(self.layers[layer].keys[start + i])
+                    snap_values.append(self.layers[layer].values[start + i])
+        var cp = KvCheckpoint(
+            base,
+            rows,
+            snap_layer^,
+            snap_slot^,
+            snap_position^,
+            snap_slot_position^,
+            snap_keys^,
+            snap_values^,
+        )
+        self.checkpoint_active = True
+        _ = log_debug(
+            "kv.checkpoint",
+            "checkpoint base="
+            + String(base)
+            + " rows="
+            + String(rows)
+            + " snapshot_slots="
+            + String(len(cp.snap_layer))
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )
+        return cp^
+
+    def rewind_to(mut self, cp: KvCheckpoint, to: Int) raises:
+        """Restore the cache to the committed position `to`,
+        in [cp.base, cp.base + cp.rows]: positions [base, to)
+        keep the rows the verify block wrote, everything past
+        `to` is undone (global lists truncate; guarded windowed
+        slots at positions >= `to` return to their snapshot).
+        The checkpoint stays live until release()."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "kv_checkpoint_not_live: rewind against a checkpoint"
+                " that is not live"
+            )
+        if to < cp.base or to > cp.base + cp.rows:
+            raise Error(
+                "kv_rewind_out_of_range: rewind target "
+                + String(to)
+                + " outside the checkpoint span ["
+                + String(cp.base)
+                + ", "
+                + String(cp.base + cp.rows)
+                + "]"
+            )
+        var row = self.row_len()
+        var from_pos = self.layers[0].appended
+        for layer in range(len(self.layers)):
+            if self.layers[layer].kind.is_global:
+                self.layers[layer].keys.resize(to * row, Float32(0.0))
+                self.layers[layer].values.resize(to * row, Float32(0.0))
+            self.layers[layer].appended = to
+        for s in range(len(cp.snap_layer)):
+            if cp.snap_position[s] < to:
+                # Committed: the slot keeps the verify row and
+                # already names this position.
+                continue
+            var layer = cp.snap_layer[s]
+            var slot = cp.snap_slot[s]
+            var start = slot * row
+            for i in range(row):
+                self.layers[layer].keys[start + i] = cp.snap_keys[
+                    s * row + i
+                ]
+                self.layers[layer].values[start + i] = cp.snap_values[
+                    s * row + i
+                ]
+            self.layers[layer].slot_position[slot] = cp.snap_slot_position[s]
+        _ = log_debug(
+            "kv.checkpoint",
+            "rewind from="
+            + String(from_pos)
+            + " to="
+            + String(to)
+            + " base="
+            + String(cp.base)
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )
+
+    def release_checkpoint(mut self, cp: KvCheckpoint) raises:
+        """Drop a live checkpoint without rewinding (the round
+        committed, or a rewind already restored the state)."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "kv_checkpoint_not_live: release against a checkpoint"
+                " that is not live"
+            )
+        self.checkpoint_active = False
+        _ = log_debug(
+            "kv.checkpoint",
+            "release base="
+            + String(cp.base)
+            + " rows="
+            + String(cp.rows)
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )

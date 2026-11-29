@@ -384,5 +384,108 @@ def test_glimmer_pattern_and_size_accounting() raises:
     )
 
 
+def test_checkpoint_rewind_keeps_committed_prefix() raises:
+    # PL-SPEC E2 pattern: one global + one windowed(4) layer.
+    # Six positions committed (the windowed ring has wrapped:
+    # slots hold positions 4,5,2,3). A verify block of 3 is
+    # checkpointed, appended, then rewound to base+1: the one
+    # committed position keeps its verify rows, the rest is
+    # undone, including the ring slot position 8 overwrote
+    # (which held position 4).
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(4))
+    var cache = KvCache.new(pattern^, 2, 4)
+    for pos in range(6):
+        _append_pos(cache, 0, 2, 4, pos)
+        _append_pos(cache, 1, 2, 4, pos)
+    var cp = cache.checkpoint(3)
+    assert_equal(cp.base, 6)
+    assert_equal(cp.snapshot_bytes(), 3 * 8 * 4 * 2)
+    for pos in range(6, 9):
+        _append_pos(cache, 0, 2, 4, pos)
+        _append_pos(cache, 1, 2, 4, pos)
+    cache.rewind_to(cp, 7)
+    assert_equal(cache.next_position(0), 7)
+    assert_equal(cache.next_position(1), 7)
+    # Committed position 6 reads its verify rows on both layers.
+    _assert_head(cache, 0, 6, 0, 4)
+    _assert_head(cache, 1, 6, 1, 4)
+    # Position 4's ring slot was restored by the rewind.
+    _assert_head(cache, 1, 4, 0, 4)
+    _assert_head(cache, 1, 5, 1, 4)
+    # Position 7 is gone again on both layers.
+    for layer in range(2):
+        try:
+            _ = cache.key_row(layer, 7)
+            assert_true(False, "rewound position must refuse")
+        except e:
+            assert_true(
+                _refusal_name(String(e), "kv_position_not_written"),
+                "rewound position refuses as not written",
+            )
+    cache.release_checkpoint(cp)
+    # After release a fresh checkpoint can be taken.
+    var cp2 = cache.checkpoint(1)
+    cache.release_checkpoint(cp2)
+
+
+def test_checkpoint_refusals_are_named() raises:
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_windowed(4))
+    var cache = KvCache.new(pattern^, 2, 4)
+    _append_pos(cache, 0, 2, 4, 0)
+    # Bound past the window refuses.
+    try:
+        _ = cache.checkpoint(5)
+        assert_true(False, "bound past window must refuse")
+    except e:
+        assert_true(
+            _refusal_name(
+                String(e), "kv_checkpoint_bound_exceeds_window"
+            ),
+            "bound refusal names itself",
+        )
+    # Zero bound refuses.
+    try:
+        _ = cache.checkpoint(0)
+        assert_true(False, "zero bound must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_checkpoint_bad_bound"),
+            "zero bound refusal names itself",
+        )
+    var cp = cache.checkpoint(2)
+    # A nested checkpoint refuses while one is live.
+    try:
+        _ = cache.checkpoint(1)
+        assert_true(False, "nested checkpoint must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_checkpoint_busy"),
+            "nested refusal names itself",
+        )
+    # A rewind outside the span refuses.
+    try:
+        cache.rewind_to(cp, 4)
+        assert_true(False, "rewind outside span must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_rewind_out_of_range"),
+            "rewind refusal names itself",
+        )
+    cache.rewind_to(cp, 1)
+    cache.release_checkpoint(cp)
+    # A second release refuses: the checkpoint is spent.
+    try:
+        cache.release_checkpoint(cp)
+        assert_true(False, "double release must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_checkpoint_not_live"),
+            "double release refusal names itself",
+        )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

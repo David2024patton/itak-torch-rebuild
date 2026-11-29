@@ -259,7 +259,9 @@ struct GenOutcome(Copyable, Movable):
         self.kv_mib = kv_mib
 
 
-def _generate_timed[M: ForwardModel](
+def _generate_timed[
+    M: ForwardModel
+](
     mut model: M,
     prompt_ids: List[Int],
     max_tokens: Int,
@@ -303,7 +305,9 @@ def _generate_timed[M: ForwardModel](
     )
 
 
-def _generate_timed_device[M: ResidentForwardModel](
+def _generate_timed_device[
+    M: ResidentForwardModel
+](
     mut model: M,
     prompt_ids: List[Int],
     max_tokens: Int,
@@ -370,6 +374,7 @@ def _run_generation(
             cfg.prefill_gemm_min_batch,
             cfg.gemm_tiled_min_batch,
             cfg.prefill_batch_min_tokens,
+            cfg.gemv_wave32,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv.total_bytes // MIB_BYTES
@@ -424,9 +429,11 @@ def _do_chat(
         st.note("serve.trace", ids_text)
         st.note(
             "serve.trace",
-            "trace limits: top-5 logits and per-layer checksums"
-            " are not emitted by this build; they land with the"
-            " kernel wave (goal Piece 4B)",
+            (
+                "trace limits: top-5 logits and per-layer checksums"
+                " are not emitted by this build; they land with the"
+                " kernel wave (goal Piece 4B)"
+            ),
         )
     var t_start = perf_counter_ns()
     var outcome = _run_generation(st, prompt_ids, req.max_tokens)
@@ -439,7 +446,9 @@ def _do_chat(
         )
     st.seq += 1
     st.stats.note_chat(
-        len(prompt_ids), len(outcome.ids), outcome.prefill_ms + outcome.decode_ms
+        len(prompt_ids),
+        len(outcome.ids),
+        outcome.prefill_ms + outcome.decode_ms,
     )
     st.stats.last_total_ms = total_ms
     var finish = "stop" if len(outcome.ids) < req.max_tokens else "length"
@@ -470,9 +479,7 @@ def _do_chat(
     var has_pct = False
     var bw_note = String("")
     if not has_bw:
-        bw_note = String(
-            "no decode steps measured; nothing to stream against"
-        )
+        bw_note = String("no decode steps measured; nothing to stream against")
     elif st.gpu:
         bw_pct = bw / st.config.gpu_peak_bandwidth_gbps * 100.0
         has_pct = True
@@ -618,7 +625,9 @@ def _model_detail_json(st: ServeState, want_id: String) raises -> String:
             var sheet = fact_sheet(candidates[i])
             return fact_sheet_json(sheet, candidates[i] == st.config.model_path)
     raise Error(
-        "serve_model_not_found: no model with id '" + want_id + "' in the registry"
+        "serve_model_not_found: no model with id '"
+        + want_id
+        + "' in the registry"
     )
 
 
@@ -645,7 +654,9 @@ def _mcp_dispatch(
         return _mcp_result_json(tool, st.ring.to_json())
     if tool == "history":
         var records = load_records(st.config.serve_history_dir)
-        return _mcp_result_json(tool, history_json(records, String(""), String("")))
+        return _mcp_result_json(
+            tool, history_json(records, String(""), String(""))
+        )
     if tool == "leaderboard":
         var records2 = load_records(st.config.serve_history_dir)
         return _mcp_result_json(tool, leaderboard_json(records2))
@@ -729,9 +740,7 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
         elif route == ROUTE_MODELS:
             body = _registry_json(st)
         elif route == ROUTE_MODEL_DETAIL:
-            var want = String(
-                req.path[byte = 11 : req.path.byte_length()]
-            )
+            var want = String(req.path[byte = 11 : req.path.byte_length()])
             body = _model_detail_json(st, want)
         elif route == ROUTE_STATS:
             body = st.stats.to_json()
@@ -820,10 +829,14 @@ def _with_serve_fields(body: String, st: ServeState) -> String:
     dashboard needs (attach warn threshold, context cap,
     backend target, sampler object form)."""
     var extra = String("")
-    extra += ',"backend_target":"' + json_escape(
-        st.config.serve_backend_target
-    ) + '"'
-    extra += ',"attach_warn_tokens":' + String(st.config.serve_attach_warn_tokens)
+    extra += (
+        ',"backend_target":"'
+        + json_escape(st.config.serve_backend_target)
+        + '"'
+    )
+    extra += ',"attach_warn_tokens":' + String(
+        st.config.serve_attach_warn_tokens
+    )
     extra += ',"max_context_bytes":' + String(st.config.serve_max_context_bytes)
     extra += ',"history_dir":"' + json_escape(st.config.serve_history_dir) + '"'
     # Splice before the closing brace of the health body.

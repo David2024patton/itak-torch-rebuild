@@ -97,14 +97,19 @@ from generate.generate import ForwardModel, ResidentForwardModel
 from gpu.context import GpuRuntime, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
 from gpu.weights import DeviceWeights
-from model.gpu_layer import gpu_layer_step_buf, gpu_layer_step_cfg, gpu_logits, gpu_logits_buf
+from model.gpu_layer import (
+    gpu_layer_step_buf,
+    gpu_layer_step_cfg,
+    gpu_logits,
+    gpu_logits_buf,
+)
 from model.gpu_layer_batch import gpu_layer_step_batch_cfg, batch_row_slice
 from model.model import GlimmerModel
 from ops.gpu_embedding import gpu_embed_token, gpu_embed_token_device
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 
 
-struct GpuGlimmerModel(ResidentForwardModel, Movable):
+struct GpuGlimmerModel(Movable, ResidentForwardModel):
     """The device-resident Glimmer forward.
 
     Holds the CPU model (config, captures, fallback, loader of
@@ -134,6 +139,12 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
     # construction site landing its arguments in the same
     # parameters (the Wave D positional-slip lesson).
     var prefill_batch_min_tokens: Int
+    # Wave F1-B kernel-variant knob (config seam): route the
+    # decode GEMVs through the wave32-striped variants.
+    # Appended after the Wave E field, before the
+    # struct-internal embed_ones, with its __init__ parameter
+    # appended last for the same positional-safety rule.
+    var gemv_wave32: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -152,6 +163,7 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
         prefill_gemm_min_batch: Int = DEFAULT_PREFILL_GEMM_MIN_BATCH,
         gemm_tiled_min_batch: Int = DEFAULT_GEMM_TILED_MIN_BATCH,
         prefill_batch_min_tokens: Int = DEFAULT_PREFILL_BATCH_MIN_TOKENS,
+        gemv_wave32: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -190,6 +202,7 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
         self.prefill_gemm_min_batch = prefill_gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
         self.prefill_batch_min_tokens = prefill_batch_min_tokens
+        self.gemv_wave32 = gemv_wave32
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -321,9 +334,7 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
             var ones = List[Float32](capacity=n)
             ones.resize(n, Float32(1.0))
             self.embed_ones.append(upload_f32(self.rt, ones))
-            _ = log_debug(
-                "model", "embed ones row built hidden=" + String(n)
-            )
+            _ = log_debug("model", "embed ones row built hidden=" + String(n))
         return self.embed_ones[0].copy()
 
     def step_device(
@@ -382,6 +393,7 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
                 self.attn_tile_positions,
                 self.attn_max_splits,
                 self.attn_split_span_positions,
+                self.gemv_wave32,
             )
         _ = log_debug(
             "model",
@@ -401,7 +413,9 @@ struct GpuGlimmerModel(ResidentForwardModel, Movable):
         decode step's only host crossing, and the one the
         host-side argmax genuinely needs. Consumes the
         hidden buffer (the head chain releases it)."""
-        var y_dev = gpu_logits_buf(self.rt, self.weights, self.cpu, hidden_dev^)
+        var y_dev = gpu_logits_buf(
+            self.rt, self.weights, self.cpu, hidden_dev^, self.gemv_wave32
+        )
         var raw_len = self.cpu.output.rows
         var out = download_f32(self.rt, y_dev, raw_len)
         self.rt.release_f32(y_dev^, raw_len)

@@ -1,0 +1,374 @@
+# sampler_walk.mojo - distribution construction and the
+# correction walk for speculative decoding (Wave PL-SPEC).
+#
+# Semantic reference (Rust, branch main):
+# crates/itak-spec/src/sampler.rs, mirrored function for
+# function in behavior (not line by line):
+#   - argmax ties break to the LOWEST token id.
+#   - distribution(): temperature <= 0 is the one-hot at the
+#     argmax; positive temperatures apply a numerically
+#     stable softmax over (z - max) / T computed in Float64;
+#     top_p in (0, 1) nucleus-truncates (probability
+#     descending, ties by lower id) and renormalizes; any
+#     other top_p disables truncation.
+#   - correct_greedy(): accept the longest proposal prefix
+#     equal to the target's own argmaxes; emit the target
+#     argmax at the first mismatch, or the bonus row's argmax
+#     on full acceptance. This is what makes temperature-0
+#     speculative output token-identical to plain greedy.
+#   - correct_sampled(): rejection sampling - accept t[i]
+#     iff r < min(1, p(t[i]) / q(t[i])); at the first
+#     rejection emit a draw from norm(max(0, p - q)); on
+#     full acceptance emit a bonus drawn from p[n].
+#   - The RNG is the session-owned seeded xorshift64* of
+#     crates/itak-spec/src/rng.rs (zero seed remapped to the
+#     golden-ratio constant), so a seed means the same draw
+#     stream here as in the Rust loop. Greedy rounds draw
+#     nothing.
+#
+# Rows arrive FLAT: a row is (flat list, start, length).
+# Every contract violation refuses BY NAME
+# (spec_sampler_contract + the entry point), never a panic
+# on indexing - the Rust panel-B4 rule.
+#
+# Diag: the walk emits its verdict (accepted count, first
+# rejection) on the diag seam per call from the session; this
+# module stays pure apart from its own refusal logging.
+
+from std.math import exp
+
+from diag import log_debug
+
+
+struct SpecRng(Copyable, Movable):
+    """Seeded xorshift64*, the itak-spec rng.rs twin."""
+
+    var state: UInt64
+
+    def __init__(out self, seed: UInt64):
+        if seed == 0:
+            self.state = UInt64(0x9E3779B97F4A7C15)
+        else:
+            self.state = seed
+
+    def next_u64(mut self) -> UInt64:
+        var x = self.state
+        x ^= x >> 12
+        x ^= x << 25
+        x ^= x >> 27
+        self.state = x
+        return x * UInt64(0x2545F4914F6CDD1D)
+
+    def next_f64(mut self) -> Float64:
+        """The next draw in [0, 1) with 53 bits of precision."""
+        return Float64(self.next_u64() >> 11) / Float64(1 << 53)
+
+
+def spec_argmax_row(
+    logits: List[Float32], start: Int, length: Int
+) raises -> Int:
+    """Argmax over one flat row, lowest id on ties."""
+    if length <= 0:
+        raise Error(
+            "spec_sampler_contract: argmax row is empty; a"
+            " distribution needs at least one token"
+        )
+    if start < 0 or start + length > len(logits):
+        raise Error(
+            "spec_sampler_contract: argmax row ["
+            + String(start)
+            + ", "
+            + String(start + length)
+            + ") outside the logits list of "
+            + String(len(logits))
+        )
+    var best = 0
+    var best_val = logits[start]
+    for i in range(1, length):
+        if logits[start + i] > best_val:
+            best_val = logits[start + i]
+            best = i
+    return best
+
+
+def _sort_indices_desc(
+    probs: List[Float64], var order: List[Int]
+) -> List[Int]:
+    """Merge sort of token indices by probability descending,
+    ties by lower id first (the Rust nucleus order)."""
+    if len(order) <= 1:
+        return order^
+    var mid = len(order) // 2
+    var left = List[Int]()
+    var right = List[Int]()
+    for i in range(mid):
+        left.append(order[i])
+    for i in range(mid, len(order)):
+        right.append(order[i])
+    var l = _sort_indices_desc(probs, left^)
+    var r = _sort_indices_desc(probs, right^)
+    var out = List[Int](capacity=len(order))
+    var i = 0
+    var j = 0
+    while i < len(l) and j < len(r):
+        var a = l[i]
+        var b = r[j]
+        if probs[a] > probs[b] or (probs[a] == probs[b] and a < b):
+            out.append(a)
+            i += 1
+        else:
+            out.append(b)
+            j += 1
+    while i < len(l):
+        out.append(l[i])
+        i += 1
+    while j < len(r):
+        out.append(r[j])
+        j += 1
+    return out^
+
+
+def spec_distribution(
+    logits: List[Float32],
+    start: Int,
+    length: Int,
+    temperature: Float32,
+    top_p: Float32,
+) raises -> List[Float32]:
+    """One probability row from one flat logit row (see the
+    module header for the exact construction)."""
+    if length <= 0:
+        raise Error(
+            "spec_sampler_contract: distribution logit row is"
+            " empty; a distribution needs at least one token"
+        )
+    if start < 0 or start + length > len(logits):
+        raise Error(
+            "spec_sampler_contract: distribution row outside"
+            " the logits list"
+        )
+    var out = List[Float32](capacity=length)
+    out.resize(length, Float32(0.0))
+    if temperature <= Float32(0.0):
+        out[spec_argmax_row(logits, start, length)] = Float32(1.0)
+        return out^
+    var t = Float64(temperature)
+    var maxv = Float64(logits[start])
+    for i in range(1, length):
+        if Float64(logits[start + i]) > maxv:
+            maxv = Float64(logits[start + i])
+    var probs = List[Float64](capacity=length)
+    probs.resize(length, Float64(0.0))
+    var sum = Float64(0.0)
+    for i in range(length):
+        var p = exp((Float64(logits[start + i]) - maxv) / t)
+        probs[i] = p
+        sum += p
+    if sum > 0.0:
+        for i in range(length):
+            probs[i] /= sum
+    if top_p > Float32(0.0) and top_p < Float32(1.0):
+        var order = List[Int](capacity=length)
+        for i in range(length):
+            order.append(i)
+        var sorted_order = _sort_indices_desc(probs, order^)
+        var cumulative = Float64(0.0)
+        var keep = List[Bool](capacity=length)
+        keep.resize(length, False)
+        for oi in range(len(sorted_order)):
+            var idx = sorted_order[oi]
+            keep[idx] = True
+            cumulative += probs[idx]
+            if cumulative >= Float64(top_p):
+                break
+        var kept_sum = Float64(0.0)
+        for i in range(length):
+            if keep[i]:
+                kept_sum += probs[i]
+            else:
+                probs[i] = Float64(0.0)
+        if kept_sum > 0.0:
+            for i in range(length):
+                probs[i] /= kept_sum
+    for i in range(length):
+        out[i] = Float32(probs[i])
+    return out^
+
+
+def spec_sample_from(probs: List[Float32], r: Float64) -> Int:
+    """Draw one token from a probability row using a uniform
+    draw in [0, 1); the draw scales by the row's actual mass
+    (the Rust sample_from contract)."""
+    var total = Float64(0.0)
+    for i in range(len(probs)):
+        total += Float64(probs[i])
+    if total <= 0.0:
+        var best = 0
+        var best_val = probs[0]
+        for i in range(1, len(probs)):
+            if probs[i] > best_val:
+                best_val = probs[i]
+                best = i
+        return best
+    var target = r * total
+    var cumulative = Float64(0.0)
+    for i in range(len(probs)):
+        cumulative += Float64(probs[i])
+        if target < cumulative:
+            return i
+    for i in range(len(probs) - 1, -1, -1):
+        if probs[i] > Float32(0.0):
+            return i
+    return 0
+
+
+def spec_sample_residual(
+    p: List[Float32], q: List[Float32], r: Float64
+) -> Int:
+    """Draw from norm(max(0, p - q)), the correction
+    distribution at a rejection; falls back to p itself when
+    the residual has no mass (a float-rounding guard, not a
+    rule change - the Rust contract)."""
+    var total = Float64(0.0)
+    var residual = List[Float64](capacity=len(p))
+    residual.resize(len(p), Float64(0.0))
+    for i in range(len(p)):
+        var d = Float64(p[i]) - Float64(q[i])
+        if d > 0.0:
+            residual[i] = d
+            total += d
+    if total <= 0.0:
+        return spec_sample_from(p, r)
+    var target = r * total
+    var cumulative = Float64(0.0)
+    for i in range(len(p)):
+        cumulative += residual[i]
+        if target < cumulative:
+            return i
+    return spec_sample_from(p, r)
+
+
+struct SpecWalkOutcome(Copyable, Movable):
+    """The correction walk's verdict for one round."""
+
+    var accepted: Int
+    """How many leading draft tokens were accepted."""
+    var token: Int
+    """The token emitted after the accepted prefix: the
+    replacement at the first rejection, or the bonus."""
+    var first_rejection: Int
+    """1-based index of the first rejected draft token, or
+    -1 on full acceptance."""
+
+    def __init__(out self, accepted: Int, token: Int, first_rejection: Int):
+        self.accepted = accepted
+        self.token = token
+        self.first_rejection = first_rejection
+
+
+def correct_greedy(
+    p_argmax: List[Int], proposal: List[Int]
+) raises -> SpecWalkOutcome:
+    """The greedy walk over target argmax rows p[0..=n] and
+    proposal tokens t[1..=n] (both 0-based lists here)."""
+    var n = len(proposal)
+    if len(p_argmax) < n + 1:
+        raise Error(
+            "spec_sampler_contract: correct_greedy walk over "
+            + String(n)
+            + " proposal tokens needs "
+            + String(n + 1)
+            + " target rows (one per token plus the bonus row), got "
+            + String(len(p_argmax))
+        )
+    var accepted = 0
+    while accepted < n and proposal[accepted] == p_argmax[accepted]:
+        accepted += 1
+    if accepted == n:
+        return SpecWalkOutcome(n, p_argmax[n], -1)
+    return SpecWalkOutcome(accepted, p_argmax[accepted], accepted + 1)
+
+
+def correct_sampled(
+    p_rows: List[Float32],
+    q_rows: List[Float32],
+    row_len: Int,
+    proposal: List[Int],
+    mut rng: SpecRng,
+) raises -> SpecWalkOutcome:
+    """The sampled walk (rejection sampling). p_rows holds
+    n+1 flat target distribution rows of row_len, q_rows the
+    n flat draft rows aligned with proposal. Draw accounting
+    matches the Rust walk: a full-acceptance walk consumes
+    n+1 draws, a walk rejected at j consumes j+1."""
+    var n = len(proposal)
+    var p_row_count = 0
+    if row_len > 0:
+        p_row_count = len(p_rows) // row_len
+    if row_len <= 0 or len(p_rows) < (n + 1) * row_len:
+        raise Error(
+            "spec_sampler_contract: correct_sampled walk over "
+            + String(n)
+            + " proposal tokens needs "
+            + String(n + 1)
+            + " target rows, got "
+            + String(p_row_count)
+        )
+    if len(q_rows) < n * row_len:
+        raise Error(
+            "spec_sampler_contract: correct_sampled walk over "
+            + String(n)
+            + " proposal tokens needs "
+            + String(n)
+            + " draft rows, got "
+            + String(len(q_rows) // row_len)
+        )
+    for k in range(n):
+        var token = proposal[k]
+        if token < 0 or token >= row_len:
+            raise Error(
+                "spec_sampler_contract: correct_sampled proposal"
+                " token "
+                + String(token)
+                + " at position "
+                + String(k)
+                + " is outside its rows of "
+                + String(row_len)
+                + " entries"
+            )
+    for k in range(n):
+        var token = proposal[k]
+        var p_t = Float64(p_rows[k * row_len + token])
+        var q_t = Float64(q_rows[k * row_len + token])
+        var ratio: Float64
+        if q_t > 0.0:
+            ratio = p_t / q_t
+        elif p_t > 0.0:
+            ratio = Float64(1.0e308)
+        else:
+            ratio = Float64(0.0)
+        var r = rng.next_f64()
+        var accept_below = ratio if ratio < 1.0 else Float64(1.0)
+        if r < accept_below:
+            continue
+        var p_row = List[Float32](capacity=row_len)
+        var q_row = List[Float32](capacity=row_len)
+        for i in range(row_len):
+            p_row.append(p_rows[k * row_len + i])
+            q_row.append(q_rows[k * row_len + i])
+        var replacement = spec_sample_residual(
+            p_row, q_row, rng.next_f64()
+        )
+        _ = log_debug(
+            "spec.walk",
+            "sampled rejection at "
+            + String(k + 1)
+            + " replacement "
+            + String(replacement),
+        )
+        return SpecWalkOutcome(k, replacement, k + 1)
+    var bonus_row = List[Float32](capacity=row_len)
+    for i in range(row_len):
+        bonus_row.append(p_rows[n * row_len + i])
+    var bonus = spec_sample_from(bonus_row, rng.next_f64())
+    return SpecWalkOutcome(n, bonus, -1)

@@ -1,0 +1,197 @@
+# test_spec_sampler.mojo - Wave PL-SPEC: the correction walk
+# and distribution construction, proven against hand math and
+# the Rust sampler's recorded cases (crates/itak-spec
+# sampler.rs tests, re-derived here independently).
+
+from std.testing import TestSuite, assert_true, assert_equal
+from std.math import exp
+
+from spec.sampler_walk import (
+    SpecRng,
+    correct_greedy,
+    correct_sampled,
+    spec_argmax_row,
+    spec_distribution,
+    spec_sample_from,
+    spec_sample_residual,
+)
+
+
+def _close(a: Float32, b: Float32, tol: Float32) -> Bool:
+    var d = a - b
+    if d < Float32(0.0):
+        d = -d
+    return d < tol
+
+
+def test_argmax_ties_break_low() raises:
+    var row = List[Float32]()
+    for v in [Float32(1.0), Float32(3.0), Float32(3.0), Float32(2.0)]:
+        row.append(v)
+    assert_equal(spec_argmax_row(row, 0, 4), 1)
+    # Flat-row offsets: the same row embedded at offset 2.
+    var flat = List[Float32]()
+    flat.append(Float32(9.0))
+    flat.append(Float32(9.0))
+    for i in range(len(row)):
+        flat.append(row[i])
+    assert_equal(spec_argmax_row(flat, 2, 4), 1)
+
+
+def test_distribution_zero_temperature_is_one_hot() raises:
+    var row = List[Float32]()
+    for v in [Float32(0.0), Float32(2.0), Float32(1.0)]:
+        row.append(v)
+    var d = spec_distribution(row, 0, 3, Float32(0.0), Float32(1.0))
+    assert_equal(len(d), 3)
+    assert_true(d[0] == Float32(0.0) and d[1] == Float32(1.0))
+    assert_true(d[2] == Float32(0.0))
+
+
+def test_distribution_softmax_matches_hand_math() raises:
+    # logits [0, ln 2] at T=1: [1/3, 2/3]. At T=2: [1, sqrt2]
+    # normalized.
+    var row = List[Float32]()
+    row.append(Float32(0.0))
+    row.append(Float32(0.6931471805599453))
+    var d = spec_distribution(row, 0, 2, Float32(1.0), Float32(1.0))
+    assert_true(_close(d[0], Float32(1.0 / 3.0), Float32(1.0e-6)))
+    assert_true(_close(d[1], Float32(2.0 / 3.0), Float32(1.0e-6)))
+    var d2 = spec_distribution(row, 0, 2, Float32(2.0), Float32(1.0))
+    var expect0 = Float32(1.0 / (1.0 + 1.4142135623730951))
+    assert_true(_close(d2[0], expect0, Float32(1.0e-6)))
+
+
+def test_distribution_nucleus_truncates() raises:
+    # Probs [0.5, 0.3, 0.2] via log-prob logits; top_p 0.6
+    # keeps {0, 1} (0.5 < 0.6, 0.8 >= 0.6) renormalized to
+    # [0.625, 0.375, 0].
+    var row = List[Float32]()
+    row.append(Float32(-0.6931471805599453))
+    row.append(Float32(-1.2039728043259361))
+    row.append(Float32(-1.6094379124341003))
+    var d = spec_distribution(row, 0, 3, Float32(1.0), Float32(0.6))
+    assert_true(_close(d[0], Float32(0.625), Float32(1.0e-5)))
+    assert_true(_close(d[1], Float32(0.375), Float32(1.0e-5)))
+    assert_true(d[2] == Float32(0.0))
+
+
+def test_greedy_walk_prefix_bonus_and_refusals() raises:
+    var p = List[Int]()
+    for v in [10, 20, 30, 40]:
+        p.append(v)
+    var prop = List[Int]()
+    for v in [10, 20, 99]:
+        prop.append(v)
+    var out = correct_greedy(p, prop)
+    assert_equal(out.accepted, 2)
+    assert_equal(out.token, 30)
+    assert_equal(out.first_rejection, 3)
+    var prop2 = List[Int]()
+    for v in [10, 20, 30]:
+        prop2.append(v)
+    var out2 = correct_greedy(p, prop2)
+    assert_equal(out2.accepted, 3)
+    assert_equal(out2.token, 40)
+    assert_equal(out2.first_rejection, -1)
+    # Missing bonus row refuses by name.
+    var short = List[Int]()
+    short.append(10)
+    short.append(20)
+    try:
+        _ = correct_greedy(short, prop2)
+        assert_true(False, "short rows must refuse")
+    except e:
+        assert_true(
+            String(e).find("spec_sampler_contract") != -1,
+            "refusal names spec_sampler_contract",
+        )
+
+
+def test_sampled_walk_accept_and_residual_reject() raises:
+    # p0 = [0.5, 0.5], q0 = [0.25, 0.75], proposal token 1:
+    # ratio 2/3. A seeded RNG is not scriptable to exact draws
+    # here, so drive the two arms through the primitives the
+    # walk composes: sample_from / sample_residual against the
+    # recorded Rust expectations, plus a full correct_sampled
+    # run whose verdict must be one of the two legal shapes.
+    var p = List[Float32]()
+    p.append(Float32(0.5))
+    p.append(Float32(0.5))
+    var q = List[Float32]()
+    q.append(Float32(0.25))
+    q.append(Float32(0.75))
+    # Residual [0.25, 0] normalized [1, 0]: any draw picks 0.
+    assert_equal(spec_sample_residual(p, q, Float64(0.99)), 0)
+    assert_equal(spec_sample_residual(p, q, Float64(0.0)), 1 - 1)
+    # sample_from cumulative order: [0.25, 0.25, 0.5].
+    var probs = List[Float32]()
+    probs.append(Float32(0.25))
+    probs.append(Float32(0.25))
+    probs.append(Float32(0.5))
+    assert_equal(spec_sample_from(probs, Float64(0.0)), 0)
+    assert_equal(spec_sample_from(probs, Float64(0.3)), 1)
+    assert_equal(spec_sample_from(probs, Float64(0.9)), 2)
+    # Full walk: p rows [p0, p1], q rows [q0], proposal [1].
+    var p_rows = List[Float32]()
+    for v in [
+        Float32(0.5),
+        Float32(0.5),
+        Float32(0.1),
+        Float32(0.9),
+    ]:
+        p_rows.append(v)
+    var q_rows = List[Float32]()
+    q_rows.append(Float32(0.25))
+    q_rows.append(Float32(0.75))
+    var proposal = List[Int]()
+    proposal.append(1)
+    var rng = SpecRng(UInt64(1234))
+    var out = correct_sampled(p_rows, q_rows, 2, proposal, rng)
+    assert_true(out.accepted == 0 or out.accepted == 1)
+    if out.accepted == 1:
+        assert_equal(out.first_rejection, -1)
+    else:
+        assert_equal(out.first_rejection, 1)
+        assert_equal(out.token, 0)
+
+
+def test_rng_seed_stream_is_reproducible() raises:
+    var a = SpecRng(UInt64(42))
+    var b = SpecRng(UInt64(42))
+    for _ in range(64):
+        assert_true(a.next_u64() == b.next_u64())
+    var c = SpecRng(UInt64(43))
+    var d = SpecRng(UInt64(42))
+    var differ = False
+    for _ in range(64):
+        if c.next_u64() != d.next_u64():
+            differ = True
+    assert_true(differ, "different seeds must differ")
+    # Zero seed remaps to the golden constant, not a stuck 0.
+    var z = SpecRng(UInt64(0))
+    assert_true(z.next_u64() != UInt64(0))
+
+
+def test_sampled_walk_refuses_short_rows_by_name() raises:
+    var p_rows = List[Float32]()
+    p_rows.append(Float32(0.5))
+    p_rows.append(Float32(0.5))
+    var q_rows = List[Float32]()
+    q_rows.append(Float32(0.25))
+    q_rows.append(Float32(0.75))
+    var proposal = List[Int]()
+    proposal.append(1)
+    var rng = SpecRng(UInt64(7))
+    try:
+        _ = correct_sampled(p_rows, q_rows, 2, proposal, rng)
+        assert_true(False, "missing bonus row must refuse")
+    except e:
+        assert_true(
+            String(e).find("spec_sampler_contract") != -1,
+            "refusal names spec_sampler_contract",
+        )
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

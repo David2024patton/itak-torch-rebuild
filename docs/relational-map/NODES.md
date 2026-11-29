@@ -100,7 +100,7 @@ of it as if present and it is not in the tree.
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |
-| PL-SPEC | Mojo speculative decoding wave | module | PLANNED |
+| PL-SPEC | Mojo speculative decoding wave | module | LIVE |
 | PL-CORE | itak-core (Go contracts) | module | PLANNED |
 | PL-TYPES | itak-types (Rust contracts) | module | PLANNED |
 | PL-SSM | itak-ssm | module | PLANNED |

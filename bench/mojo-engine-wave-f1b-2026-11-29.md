@@ -135,3 +135,163 @@ Remaining for this wave, in order: the card window
 (golden + per-variant timings for striping, both
 fusions, and their combination), then any default
 promotion decision, recorded in DECISIONS.md if taken.
+
+## Card window (2026-11-29, RX 7900 XTX): golden gate and per-variant timings
+
+This section is the card window named above, now run. It was executed
+LAST in the card line, after all four inference-lab reports ahead of it
+were filed (per-block teardown 5db6e3e, fork production gates de9471e,
+mainline features bench d6f4cd8, Bonsai ternary bench 9d06afb). Window:
+2026-11-29 14:57:49 to 15:14:03 UTC on ubuntu-server, phase lock held
+throughout, one card job at a time.
+
+Staging and harness: the server ran a `git archive` of this branch's head
+d04f4ae211621c5767dbe6a86761ceffb88f2381, verified before the drain by
+the staged-commit stamp and by sha256 of
+mojo-engine/src/model/gpu_layer.mojo
+(076ba41acd5b07eb370b0653296f69dc129666279c1f39d7ef0b7cff13befbc6),
+identical to the committed blob. All three binaries (teacher-forced
+proof, runner, timing proof) built clean in the staged tree before any
+tenant was touched. Timings come from a staging-only proof,
+server_proof_f1b_timing.mojo (never committed), built exactly like the
+runner: it constructs GpuGlimmerModel DIRECTLY with the config values
+EngineConfig loaded from the environment (GpuGlimmerModel.open takes no
+F1-B flags, so the serve/teacher path cannot express a variant; the
+proof prints the loaded flag values so each log proves its own
+configuration). Decode timing is the F1-A v3 method verbatim (warm
+throwaway generate, fresh model, prefill timed in-process, 2 warm steps,
+10 measured loop iterations with step, logits, and host argmax timed
+apart, medians quoted), plus the golden and poison checks (the true
+stream must match; the stream with token 8 flipped 1212 to 1213 must
+not). Prefill timing is the server_proof_prefill construction (1,022
+LCG tokens, seed 987654321) through the production prefill() seam, 3
+reps, each on a fresh model, median quoted. Phases are separate
+functions so each model is destroyed before the next is built (two
+resident models would exceed the card).
+
+Drain and restore followed the inference-lab runbook discipline:
+deploy-glimmer-llama-1 restart policy pinned to no before the drain and
+restored to unless-stopped after; cortex-cortex-1 and
+cortex-cortex-surrealdb-1 were never stopped; drained VRAM read
+33,247,232 B before the baseline ran. Host production Glimmer on port
+8080 was DOWN before this window (found down ahead of the teardown's
+first window and left down under the standing correction to the
+runbook); it was not started, and it was left down. The critics
+container was not running at entry and was left as found.
+
+### Baseline gate (all flags off): PASS
+
+- Teacher-forced proof: TEACHER_FORCED_GPU 8/8.
+- Runner: GOLDEN_FIRST8_MATCH 1 and TEXT_STRICT_OK 1, with the three
+  flag variables unset (the pre-F1-B tree exactly).
+- Timing proof: verdict OK; golden match 1; the flipped stream read 0
+  in both directions (the poison discipline holds on this tree).
+- The baseline reproduces F1-A: decode loop median 27,651 us
+  (36.16 tok/s) against F1-A's 27,569 us (36.27 tok/s), and the timed
+  token stream is the recorded stream [13796, 26, 1573, 373, 290, 2167,
+  26899, 1212, 6996, 310, 11698, 341]. Flags off is launch-for-launch
+  the F1-A tree, now proven on the card for this branch, not just in
+  code.
+
+### Per-variant golden gate
+
+PASS means the runner's strict golden (GOLDEN_FIRST8_MATCH 1 and
+TEXT_STRICT_OK 1) plus the timing proof's own golden and poison checks
+(verdict OK). REJECTED means no timings were taken for that
+configuration, per the gate rule.
+
+| Configuration | Golden | Notes |
+| --- | --- | --- |
+| wave32 only | PASS | runner strict PASS, timing verdict OK |
+| fuse QKV only | REJECTED | named refusal, below |
+| fuse Gate/Up only | PASS | runner strict PASS, timing verdict OK |
+| wave32 + QKV | REJECTED | same refusal |
+| wave32 + Gate/Up | PASS | runner strict PASS, timing verdict OK |
+| QKV + Gate/Up | REJECTED | same refusal |
+| all three | REJECTED | same refusal |
+
+Every QKV-containing configuration was refused by name before any
+compute, with the identical line in all four runner logs:
+
+    REFUSAL gpu_layer_fuse_qkv_unsupported: blk.6.attn_v.weight (type 12) must be Q6_K for the fused launch
+
+Type 12 is Q4_K. The production checkpoint's V tensors are not
+uniformly Q6_K (layer 6 is the first offender), so the fused QKV
+launch's precondition cannot hold on this file. This is the wave's own
+designed behavior (the item 7 validator: refuse by name, never fall
+back silently), and it is an applicability refusal, not a numerical
+mismatch: no tokens were produced and there is nothing to time. The
+fusion can only be measured on a checkpoint whose V is uniformly Q6_K,
+or after a kernel variant covers Q4_K V.
+
+### Decode timings (same card session, host seam, medians)
+
+| Configuration | step us | logits us | argmax us | loop us | tok/s | loop vs base |
+| --- | --- | --- | --- | --- | --- | --- |
+| base (all off) | 25,931 | 1,482 | 206 | 27,651 | 36.16 | n/a |
+| wave32 | 32,136 | 1,539 | 249 | 33,940 | 29.46 | 18.5% slower |
+| fuse Gate/Up | 24,975 | 1,475 | 210 | 26,634 | 37.55 | 3.8% faster |
+| wave32 + Gate/Up | 28,428 | 1,530 | 246 | 30,249 | 33.06 | 8.6% slower |
+
+The wave32 striping is golden-clean and measurably SLOWER on gfx1100 at
+these GEMV shapes: the step median rises 23.9 percent alone, and it
+drags the combination below baseline even with the Gate/Up fusion
+helping. The striping hypothesis from the wave plan is measured, and on
+this card it loses to the tuned one-wavefront-per-row default. The
+Gate/Up fusion is golden-clean and faster: step median down 3.7
+percent, loop median down 3.8 percent, and it composes with wave32
+without breaking golden (the combination's loss is wave32's, not the
+fusion's).
+
+### Prefill timings (1,022-token production shape, median of 3 fresh-model reps)
+
+| Configuration | median ms | tok/s |
+| --- | --- | --- |
+| base (all off) | 34,847 | 29.33 |
+| wave32 | 34,867 | 29.31 |
+| fuse Gate/Up | 34,871 | 29.31 |
+| wave32 + Gate/Up | 35,044 | 29.16 |
+
+The base reproduces Wave E's 29.3 tok/s at 1,022 tokens. No flag moves
+prefill (all within 0.6 percent): the batched prefill route does not
+consume the decode GEMV paths or the layer-path fusion, exactly as the
+wave design states. The in-process 7-token prefill samples (base 171
+ms, wave32 209 ms, Gate/Up 166 ms, wave32 + Gate/Up 187 ms) are single
+samples and are recorded as noise-class, not as results.
+
+### Witness and card state
+
+The sampler witness logged 1,839 samples at 0.5 s across the window:
+gpu_busy_percent took 76 distinct values with a maximum of 100 (not
+flat), and the sustained engine plateau was 23,412,7xx,xxx B
+(21.80 GiB), the same footprint F1-A recorded. Two momentary transients
+rose above the plateau as an old and a new model allocation overlapped
+inside a proof process during a phase swap (22.80 GiB at the baseline
+timing start; one sample at 23.93 GiB during the wave32 + Gate/Up leg).
+No fault and no out-of-memory occurred; every leg completed. The hwmon
+power sensor read empty throughout, as it always does on this host, and
+is recorded as unreadable, not estimated.
+
+### Verdicts and the promotion recommendation
+
+- MOJO_ENGINE_GEMV_WAVE32: golden-clean, 18.5 percent slower decode on
+  this card. Does NOT earn promotion. Keep it off; it stays in the tree
+  as a measured experiment seam behind its flag.
+- MOJO_ENGINE_FUSE_GATE_UP: golden-clean, 3.8 percent faster decode, no
+  prefill change, composes cleanly. The only flag that earns default-on
+  CANDIDACY. The margin rests on one session's medians, so a second
+  confirming session before any flip is the careful path. No default
+  was flipped by this window; flipping is David's call.
+- MOJO_ENGINE_FUSE_QKV: not measurable on the production checkpoint
+  (named refusal above). No promotion. Revisit only with a
+  uniformly-Q6_K-V checkpoint or a Q4_K-V kernel variant.
+
+Restore verification, read back after the window: cortex-embed on 8091
+returned 200, cortex-chat on 18098 returned 200, the container Glimmer
+on 8095 returned 200, final VRAM 25,706,950,656 B with all tenants
+resident, the phase lock free, and port 8080 left down as found.
+
+Not measured in this window: serve-path (serve_main) timings (the
+runner and timing-proof seam is the decode path of record, as in F1-A);
+QKV fusion numerics (refused before compute); any default flip (none
+made).

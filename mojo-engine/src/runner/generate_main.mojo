@@ -145,6 +145,8 @@ def _gpu_generate_phase(
     gemm_tiled_min_batch: Int,
     prefill_batch_min_tokens: Int,
     gemv_wave32: Bool,
+    fuse_gate_up: Bool,
+    fuse_qkv: Bool,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -166,6 +168,8 @@ def _gpu_generate_phase(
         gemm_tiled_min_batch,
         prefill_batch_min_tokens,
         gemv_wave32,
+        fuse_gate_up,
+        fuse_qkv,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -188,6 +192,8 @@ def _gpu_prefill_phase(
     gemm_tiled_min_batch: Int,
     prefill_batch_min_tokens: Int,
     gemv_wave32: Bool,
+    fuse_gate_up: Bool,
+    fuse_qkv: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -204,6 +210,8 @@ def _gpu_prefill_phase(
         gemm_tiled_min_batch,
         prefill_batch_min_tokens,
         gemv_wave32,
+        fuse_gate_up,
+        fuse_qkv,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -224,6 +232,8 @@ def _run_gpu(
     gemm_tiled_min_batch: Int,
     prefill_batch_min_tokens: Int,
     gemv_wave32: Bool,
+    fuse_gate_up: Bool,
+    fuse_qkv: Bool,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -243,6 +253,8 @@ def _run_gpu(
         gemm_tiled_min_batch,
         prefill_batch_min_tokens,
         gemv_wave32,
+        fuse_gate_up,
+        fuse_qkv,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -260,6 +272,8 @@ def _run_gpu(
         gemm_tiled_min_batch,
         prefill_batch_min_tokens,
         gemv_wave32,
+        fuse_gate_up,
+        fuse_qkv,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -307,6 +321,8 @@ def run() raises:
             config.gemm_tiled_min_batch,
             config.prefill_batch_min_tokens,
             config.gemv_wave32,
+            config.fuse_gate_up,
+            config.fuse_qkv,
         )
         return
 

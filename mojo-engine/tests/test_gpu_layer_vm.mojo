@@ -20,6 +20,8 @@ from std.math import exp
 from model.gpu_layer import (
     gpu_layer_check_proj,
     gpu_layer_check_norm,
+    gpu_layer_check_fuse_gate_up,
+    gpu_layer_check_fuse_qkv,
     rope_launch_shape,
     attn_gate_cpu,
     DT_Q4_K,
@@ -60,17 +62,167 @@ def test_check_proj_refuses_by_name() raises:
     except e:
         names.append(String(e))
     assert_true(
-        names[0].find("gpu_layer_bad_shape") != -1, "input length refusal misnamed"
+        names[0].find("gpu_layer_bad_shape") != -1,
+        "input length refusal misnamed",
     )
     assert_true(
-        names[1].find("gpu_layer_unsupported_dtype") != -1, "dtype refusal misnamed"
+        names[1].find("gpu_layer_unsupported_dtype") != -1,
+        "dtype refusal misnamed",
     )
     assert_true(
-        names[2].find("gpu_layer_bad_shape") != -1, "odd Q4 rows refusal misnamed"
+        names[2].find("gpu_layer_bad_shape") != -1,
+        "odd Q4 rows refusal misnamed",
     )
     assert_true(
-        names[3].find("gpu_layer_bad_shape") != -1, "cols multiple refusal misnamed"
+        names[3].find("gpu_layer_bad_shape") != -1,
+        "cols multiple refusal misnamed",
     )
+
+
+def test_check_fuse_gate_up() raises:
+    # The real Glimmer pair passes.
+    gpu_layer_check_fuse_gate_up(
+        "ffn_gate", DT_Q4_K, 19968, 6656, "ffn_up", DT_Q4_K, 19968, 6656, 6656
+    )
+    var names = List[String]()
+    # A Q6_K partner refuses by name (fusion is Q4_K only).
+    try:
+        gpu_layer_check_fuse_gate_up(
+            "ffn_gate",
+            DT_Q4_K,
+            19968,
+            6656,
+            "ffn_up",
+            DT_Q6_K,
+            19968,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # Shape mismatch between the pair refuses by name.
+    try:
+        gpu_layer_check_fuse_gate_up(
+            "ffn_gate",
+            DT_Q4_K,
+            19968,
+            6656,
+            "ffn_up",
+            DT_Q4_K,
+            19966,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # Wrong input width refuses by name.
+    try:
+        gpu_layer_check_fuse_gate_up(
+            "ffn_gate",
+            DT_Q4_K,
+            19968,
+            6656,
+            "ffn_up",
+            DT_Q4_K,
+            19968,
+            6656,
+            6655,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find("gpu_layer_fuse_gate_up_unsupported") != -1,
+            "fuse refusal misnamed at " + String(i),
+        )
+
+
+def test_check_fuse_qkv() raises:
+    # The real Glimmer triple passes.
+    gpu_layer_check_fuse_qkv(
+        "attn_q",
+        DT_Q4_K,
+        4096,
+        6656,
+        "attn_k",
+        DT_Q4_K,
+        1024,
+        6656,
+        "attn_v",
+        DT_Q6_K,
+        1024,
+        6656,
+        6656,
+    )
+    var names = List[String]()
+    # V in the wrong family refuses by name.
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            DT_Q4_K,
+            1024,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # Q rows off the 4-row tile refuse by name.
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4098,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            DT_Q6_K,
+            1024,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # A width mismatch refuses by name.
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6400,
+            "attn_v",
+            DT_Q6_K,
+            1024,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find("gpu_layer_fuse_qkv_unsupported") != -1,
+            "qkv fuse refusal misnamed at " + String(i),
+        )
 
 
 def test_check_norm() raises:
@@ -117,7 +269,13 @@ def test_rope_launch_shape_exact_coverage() raises:
 def test_attn_gate_cpu_matches_model_sigmoid() raises:
     var a = List[Float32]()
     var g = List[Float32]()
-    for v in [Float32(-30.0), Float32(-1.5), Float32(0.0), Float32(0.75), Float32(25.0)]:
+    for v in [
+        Float32(-30.0),
+        Float32(-1.5),
+        Float32(0.0),
+        Float32(0.75),
+        Float32(25.0),
+    ]:
         a.append(Float32(2.0))
         g.append(v)
     var got = attn_gate_cpu(a, g)

@@ -192,6 +192,16 @@ from kernels.f32_gemv import (
     F32_THREADS,
     ROWS_PER_WG as F_ROWS_PER_WG,
 )
+from kernels.gate_up_gemv import (
+    gate_up_gemv_kernel,
+    THREADS as GU_THREADS,
+    ROWS_PER_WG as GU_ROWS_PER_WG,
+)
+from kernels.qkv_gemv import (
+    qkv_gemv_kernel,
+    THREADS as QKV_THREADS,
+    QK_ROWS_PER_WG,
+)
 from ops.rms_norm import rms_norm_kernel, RMS_THREADS
 from ops.rope import rope_kernel
 from ops.swiglu import swiglu_kernel
@@ -288,6 +298,135 @@ def gpu_layer_check_proj(
             + String(rows)
             + " is not a multiple of the plain-float workgroup tile "
             + String(F_ROWS_PER_WG)
+        )
+
+
+def gpu_layer_check_fuse_gate_up(
+    gate_name: String,
+    gate_type: Int,
+    gate_rows: Int,
+    gate_cols: Int,
+    up_name: String,
+    up_type: Int,
+    up_rows: Int,
+    up_cols: Int,
+    x_len: Int,
+) raises:
+    """Validate the FFN gate/up pair for the fused launch
+    (Wave F1-B): both slots Q4_K, identical shapes, the
+    input as wide as the pair's cols, rows a multiple of
+    the fused kernel's pair tile. Every mismatch refuses by
+    name; the fusion never silently degrades to the
+    separate launches (the repo's no-silent-fallback rule:
+    an operator who asked for the fusion hears why it
+    cannot run)."""
+    if gate_type != DT_Q4_K or up_type != DT_Q4_K:
+        raise Error(
+            "gpu_layer_fuse_gate_up_unsupported: "
+            + gate_name
+            + " (type "
+            + String(gate_type)
+            + ") and "
+            + up_name
+            + " (type "
+            + String(up_type)
+            + ") must both be Q4_K for the fused launch"
+        )
+    if gate_rows != up_rows or gate_cols != up_cols:
+        raise Error(
+            "gpu_layer_fuse_gate_up_unsupported: "
+            + gate_name
+            + " is "
+            + String(gate_rows)
+            + "x"
+            + String(gate_cols)
+            + " but "
+            + up_name
+            + " is "
+            + String(up_rows)
+            + "x"
+            + String(up_cols)
+            + "; the fused launch needs identical shapes"
+        )
+    if x_len != gate_cols:
+        raise Error(
+            "gpu_layer_fuse_gate_up_unsupported: input has "
+            + String(x_len)
+            + " elements, the pair expects "
+            + String(gate_cols)
+        )
+    if gate_rows % GU_ROWS_PER_WG != 0:
+        raise Error(
+            "gpu_layer_fuse_gate_up_unsupported: "
+            + gate_name
+            + " rows "
+            + String(gate_rows)
+            + " is not a multiple of the fused pair tile "
+            + String(GU_ROWS_PER_WG)
+        )
+
+
+def gpu_layer_check_fuse_qkv(
+    q_name: String,
+    q_type: Int,
+    q_rows: Int,
+    q_cols: Int,
+    k_name: String,
+    k_type: Int,
+    k_rows: Int,
+    k_cols: Int,
+    v_name: String,
+    v_type: Int,
+    v_rows: Int,
+    v_cols: Int,
+    x_len: Int,
+) raises:
+    """Validate the attention Q/K/V triple for the fused
+    launch (Wave F1-B): Q and K Q4_K with rows a multiple
+    of the fused kernel's 4-row tile, V Q6_K, all three
+    sharing the input width. Every mismatch refuses by
+    name; the fusion never silently degrades to the
+    separate launches."""
+    if q_type != DT_Q4_K or k_type != DT_Q4_K:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: "
+            + q_name
+            + " (type "
+            + String(q_type)
+            + ") and "
+            + k_name
+            + " (type "
+            + String(k_type)
+            + ") must both be Q4_K for the fused launch"
+        )
+    if v_type != DT_Q6_K:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: "
+            + v_name
+            + " (type "
+            + String(v_type)
+            + ") must be Q6_K for the fused launch"
+        )
+    if q_cols != k_cols or q_cols != v_cols or x_len != q_cols:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: input widths differ (q "
+            + String(q_cols)
+            + ", k "
+            + String(k_cols)
+            + ", v "
+            + String(v_cols)
+            + ", input "
+            + String(x_len)
+            + "); the fused launch reads one shared row"
+        )
+    if q_rows % QK_ROWS_PER_WG != 0 or k_rows % QK_ROWS_PER_WG != 0:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: q/k rows "
+            + String(q_rows)
+            + " / "
+            + String(k_rows)
+            + " are not multiples of the fused tile "
+            + String(QK_ROWS_PER_WG)
         )
 
 
@@ -1006,6 +1145,224 @@ def _proj_layer_buf(
     return _gemv_u8_buf(rt, view, x_buf, x_len, wave32)
 
 
+struct _GateUpPair(Movable):
+    """The fused gate/up launch's two output buffers (the
+    caller's, under the step's release law)."""
+
+    var gate: DeviceBuffer[DType.float32]
+    var up: DeviceBuffer[DType.float32]
+
+    def __init__(
+        out self,
+        var gate: DeviceBuffer[DType.float32],
+        var up: DeviceBuffer[DType.float32],
+    ):
+        self.gate = gate^
+        self.up = up^
+
+
+def _proj_gate_up_buf(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    layer: Int,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+    wave32: Bool,
+) raises -> _GateUpPair:
+    """The FFN gate (suffix 10) and up (suffix 11)
+    projections of one layer in ONE fused launch (Wave
+    F1-B, MOJO_ENGINE_FUSE_GATE_UP): both slots are
+    cross-checked against the CPU model and validated as a
+    fusable pair by name before anything launches. The
+    fused kernel runs its tuned 16-thread shape; wave32
+    striping does not restripe the fused launch (the diag
+    line says so when both flags are on - the fusion is the
+    bigger structural win and the two compose only when
+    card data asks for a striped fused variant)."""
+    var gate_idx = layer * LAYER_SUFFIX_COUNT + 10
+    var up_idx = layer * LAYER_SUFFIX_COUNT + 11
+    if layer < 0 or up_idx >= len(cpu_model.layer_weights):
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " gate/up slots outside the CPU model's slots"
+        )
+    gpu_layer_check_fuse_gate_up(
+        cpu_model.layer_weights[gate_idx].name,
+        cpu_model.layer_weights[gate_idx].type_id,
+        cpu_model.layer_weights[gate_idx].rows,
+        cpu_model.layer_weights[gate_idx].cols,
+        cpu_model.layer_weights[up_idx].name,
+        cpu_model.layer_weights[up_idx].type_id,
+        cpu_model.layer_weights[up_idx].rows,
+        cpu_model.layer_weights[up_idx].cols,
+        x_len,
+    )
+    var gate_view = weights.slot_u8(layer, 10)
+    _check_view(
+        cpu_model.layer_weights[gate_idx].name,
+        gate_view.type_id,
+        gate_view.rows,
+        gate_view.cols,
+        cpu_model.layer_weights[gate_idx].type_id,
+        cpu_model.layer_weights[gate_idx].rows,
+        cpu_model.layer_weights[gate_idx].cols,
+    )
+    var up_view = weights.slot_u8(layer, 11)
+    _check_view(
+        cpu_model.layer_weights[up_idx].name,
+        up_view.type_id,
+        up_view.rows,
+        up_view.cols,
+        cpu_model.layer_weights[up_idx].type_id,
+        cpu_model.layer_weights[up_idx].rows,
+        cpu_model.layer_weights[up_idx].cols,
+    )
+    var y_gate = _alloc_f32(rt, gate_view.rows)
+    var y_up = _alloc_f32(rt, up_view.rows)
+    rt.ctx.enqueue_function[gate_up_gemv_kernel](
+        gate_view.buffer,
+        up_view.buffer,
+        x_buf,
+        y_gate,
+        y_up,
+        Int32(gate_view.cols),
+        grid_dim=gate_view.rows // GU_ROWS_PER_WG,
+        block_dim=GU_THREADS,
+    )
+    _ = log_debug(
+        "gpu.layer",
+        "gemv fused gate+up layer="
+        + String(layer)
+        + (
+            " (wave32 on: fused launch keeps its tuned shape)" if wave32 else ""
+        ),
+    )
+    return _GateUpPair(y_gate^, y_up^)
+
+
+struct _QkvTriple(Movable):
+    """The fused QKV launch's three output buffers (the
+    caller's, under the step's release law)."""
+
+    var q: DeviceBuffer[DType.float32]
+    var k: DeviceBuffer[DType.float32]
+    var v: DeviceBuffer[DType.float32]
+
+    def __init__(
+        out self,
+        var q: DeviceBuffer[DType.float32],
+        var k: DeviceBuffer[DType.float32],
+        var v: DeviceBuffer[DType.float32],
+    ):
+        self.q = q^
+        self.k = k^
+        self.v = v^
+
+
+def _proj_qkv_buf(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    layer: Int,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+    wave32: Bool,
+) raises -> _QkvTriple:
+    """The attention Q (suffix 1), K (suffix 2), and V
+    (suffix 3) projections of one layer in ONE fused
+    segmented launch (Wave F1-B, MOJO_ENGINE_FUSE_QKV):
+    all three slots are cross-checked against the CPU
+    model and validated as a fusable triple by name before
+    anything launches. The fused kernel runs its tuned
+    shapes; wave32 striping does not restripe the fused
+    launch (the diag line says so when both flags are on).
+    """
+    if layer < 0 or layer * LAYER_SUFFIX_COUNT + 3 >= len(
+        cpu_model.layer_weights
+    ):
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " qkv slots outside the CPU model's slots"
+        )
+    var base = layer * LAYER_SUFFIX_COUNT
+    gpu_layer_check_fuse_qkv(
+        cpu_model.layer_weights[base + 1].name,
+        cpu_model.layer_weights[base + 1].type_id,
+        cpu_model.layer_weights[base + 1].rows,
+        cpu_model.layer_weights[base + 1].cols,
+        cpu_model.layer_weights[base + 2].name,
+        cpu_model.layer_weights[base + 2].type_id,
+        cpu_model.layer_weights[base + 2].rows,
+        cpu_model.layer_weights[base + 2].cols,
+        cpu_model.layer_weights[base + 3].name,
+        cpu_model.layer_weights[base + 3].type_id,
+        cpu_model.layer_weights[base + 3].rows,
+        cpu_model.layer_weights[base + 3].cols,
+        x_len,
+    )
+    var q_view = weights.slot_u8(layer, 1)
+    _check_view(
+        cpu_model.layer_weights[base + 1].name,
+        q_view.type_id,
+        q_view.rows,
+        q_view.cols,
+        cpu_model.layer_weights[base + 1].type_id,
+        cpu_model.layer_weights[base + 1].rows,
+        cpu_model.layer_weights[base + 1].cols,
+    )
+    var k_view = weights.slot_u8(layer, 2)
+    _check_view(
+        cpu_model.layer_weights[base + 2].name,
+        k_view.type_id,
+        k_view.rows,
+        k_view.cols,
+        cpu_model.layer_weights[base + 2].type_id,
+        cpu_model.layer_weights[base + 2].rows,
+        cpu_model.layer_weights[base + 2].cols,
+    )
+    var v_view = weights.slot_u8(layer, 3)
+    _check_view(
+        cpu_model.layer_weights[base + 3].name,
+        v_view.type_id,
+        v_view.rows,
+        v_view.cols,
+        cpu_model.layer_weights[base + 3].type_id,
+        cpu_model.layer_weights[base + 3].rows,
+        cpu_model.layer_weights[base + 3].cols,
+    )
+    var y_q = _alloc_f32(rt, q_view.rows)
+    var y_k = _alloc_f32(rt, k_view.rows)
+    var y_v = _alloc_f32(rt, v_view.rows)
+    rt.ctx.enqueue_function[qkv_gemv_kernel](
+        q_view.buffer,
+        k_view.buffer,
+        v_view.buffer,
+        x_buf,
+        y_q,
+        y_k,
+        y_v,
+        Int32(q_view.cols),
+        Int32(q_view.rows // QK_ROWS_PER_WG),
+        Int32(k_view.rows // QK_ROWS_PER_WG),
+        grid_dim=q_view.rows // QK_ROWS_PER_WG
+        + k_view.rows // QK_ROWS_PER_WG
+        + v_view.rows,
+        block_dim=QKV_THREADS,
+    )
+    _ = log_debug(
+        "gpu.layer",
+        "gemv fused qkv layer="
+        + String(layer)
+        + (
+            " (wave32 on: fused launch keeps its tuned shapes)" if wave32 else ""
+        ),
+    )
+    return _QkvTriple(y_q^, y_k^, y_v^)
+
+
 def _proj_output_buf(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
@@ -1699,6 +2056,8 @@ def gpu_layer_step_buf(
     attn_max_splits: Int,
     attn_split_span: Int,
     wave32: Bool = False,
+    fuse_gate_up: Bool = False,
+    fuse_qkv: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -1717,7 +2076,15 @@ def gpu_layer_step_buf(
     the trailing wave32 knob (default off) routes every
     quantized GEMV of the layer through the wave32-striped
     kernel variants; the launch order and the arithmetic per
-    element are unchanged, only the reduction striping."""
+    element are unchanged, only the reduction striping. The
+    trailing fuse_gate_up knob (default off) replaces the
+    two FFN projection launches (suffixes 10 and 11) with
+    the one fused gate+up launch; SwiGLU and everything
+    downstream are untouched either way. The trailing
+    fuse_qkv knob (default off) replaces the three
+    attention projection launches (suffixes 1, 2, 3) with
+    the one fused segmented launch; the Q/K norms, rope,
+    and attention are untouched either way."""
     var cfg = cpu_model.cfg.copy()
     if layer < 0 or layer >= cfg.layers:
         raise Error(
@@ -1766,15 +2133,26 @@ def gpu_layer_step_buf(
         cfg.hidden,
         cfg.rms_eps,
     )
-    var q_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32
-    )
-    var k_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32
-    )
-    var v = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32
-    )
+    var q_proj: DeviceBuffer[DType.float32]
+    var k_proj: DeviceBuffer[DType.float32]
+    var v: DeviceBuffer[DType.float32]
+    if fuse_qkv:
+        var triple = _proj_qkv_buf(
+            rt, weights, cpu_model, layer, h, cfg.hidden, wave32
+        )
+        q_proj = triple.q
+        k_proj = triple.k
+        v = triple.v
+    else:
+        q_proj = _proj_layer_buf(
+            rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32
+        )
+        k_proj = _proj_layer_buf(
+            rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32
+        )
+        v = _proj_layer_buf(
+            rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32
+        )
     var q = _rms_norm_buf(
         rt,
         q_proj,
@@ -1860,12 +2238,21 @@ def gpu_layer_step_buf(
         cfg.hidden,
         cfg.rms_eps,
     )
-    var gate_ffn = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32
-    )
-    var up_ffn = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32
-    )
+    var gate_ffn: DeviceBuffer[DType.float32]
+    var up_ffn: DeviceBuffer[DType.float32]
+    if fuse_gate_up:
+        var pair = _proj_gate_up_buf(
+            rt, weights, cpu_model, layer, h2, cfg.hidden, wave32
+        )
+        gate_ffn = pair.gate
+        up_ffn = pair.up
+    else:
+        gate_ffn = _proj_layer_buf(
+            rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32
+        )
+        up_ffn = _proj_layer_buf(
+            rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32
+        )
     rt.release_f32(h2^, cfg.hidden)
     var act = _swiglu_buf(rt, gate_ffn, up_ffn, ffn_w)
     rt.release_f32(gate_ffn^, ffn_w)
@@ -1901,6 +2288,8 @@ def gpu_layer_step_cfg(
     attn_max_splits: Int,
     attn_split_span: Int,
     wave32: Bool = False,
+    fuse_gate_up: Bool = False,
+    fuse_qkv: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -1956,6 +2345,8 @@ def gpu_layer_step_cfg(
         attn_max_splits,
         attn_split_span,
         wave32,
+        fuse_gate_up,
+        fuse_qkv,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

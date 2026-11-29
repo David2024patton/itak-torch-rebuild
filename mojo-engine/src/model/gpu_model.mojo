@@ -145,6 +145,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # struct-internal embed_ones, with its __init__ parameter
     # appended last for the same positional-safety rule.
     var gemv_wave32: Bool
+    # Wave F1-B: the fused gate+up knob (default off; same
+    # plumbing and promotion law as the striping knob).
+    var fuse_gate_up: Bool
+    # Wave F1-B: the fused QKV knob (default off; same
+    # plumbing and promotion law).
+    var fuse_qkv: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -164,6 +170,8 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         gemm_tiled_min_batch: Int = DEFAULT_GEMM_TILED_MIN_BATCH,
         prefill_batch_min_tokens: Int = DEFAULT_PREFILL_BATCH_MIN_TOKENS,
         gemv_wave32: Bool = False,
+        fuse_gate_up: Bool = False,
+        fuse_qkv: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -203,6 +211,8 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
         self.prefill_batch_min_tokens = prefill_batch_min_tokens
         self.gemv_wave32 = gemv_wave32
+        self.fuse_gate_up = fuse_gate_up
+        self.fuse_qkv = fuse_qkv
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -394,6 +404,8 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.attn_max_splits,
                 self.attn_split_span_positions,
                 self.gemv_wave32,
+                self.fuse_gate_up,
+                self.fuse_qkv,
             )
         _ = log_debug(
             "model",

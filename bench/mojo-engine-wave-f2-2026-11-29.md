@@ -140,3 +140,78 @@ flag-on/flag-off prefill token-stream check, prefill
 timings at 512 and 1,022+ tokens, the golden gate), then
 any default promotion decision, recorded in DECISIONS.md
 if taken.
+
+## Card execution (2026-11-29, integrated tree at
+## 208685a): WMMA device proof, prefill identity, timings
+
+Ran 19:32-19:43 UTC under the standard window discipline
+(phase lock, restart policy pinned during drain, tenants
+restored and verified after; port 8080 left down as
+found). Witness max busy 100 percent:
+VERIFIED_GPU_EXECUTION. Raw record:
+~/gpu-windows-2026-11-29/ on ubuntu-server
+(window3_status.txt, out3/, witness3.log,
+restore-verify3.txt). This section closes the "Card
+execution: PENDING" state recorded above.
+
+### Baseline gate
+
+Teacher-forced 8/8, runner golden PASS, timing verdict
+OK - the third consecutive window in this program whose
+baseline gate passed on the integrated tree. Same-session
+baseline (flags off): decode loop median 27,705 us
+(36.09 tok/s); prefill 30.18 tok/s at 512, 29.41 tok/s at
+1,022.
+
+### Device proof (tests/server_proof_wmma): PASS
+
+Device kernels against the host mirrors at batches 16,
+17, and 32 for all three shapes: rel 3.0e-8 to 6.7e-8
+(the gate bar is 1e-4), cosine 1.0 to printed precision.
+Device against the f32 GEMM twins, printed for the
+record: Q4_K rel 3.8e-8 to 4.5e-8 (its mirror consumes
+the same rounded operands), Q6_K 1.6e-4 to 1.8e-4, Q5_K
+1.9e-4 to 2.6e-4 - all well inside the fp16-class bar
+this wave declared (rel <= 5e-3). The fragment store map
+and transposed B-tile convention, proven on host only as
+a bijection and a stated convention at landing, are now
+proven numerically on device. WMMA_PROOF PASS, exit 0.
+
+### Prefill identity and timings (MOJO_ENGINE_PREFILL_WMMA=1)
+
+Golden first: runner golden PASS, timing golden PASS
+(verdict OK). Decode unchanged, as designed (the batched
+route is prefill-only): loop median 27,714 us (36.08
+tok/s) vs the baseline's 27,705 us.
+
+Token-stream identity at the declared fp16 class: the
+final hidden row's argmax is identical to the flags-off
+run at both shapes, every rep (101305 at 512, 108158 at
+1,022 - the same values the flags-off runs produce in
+all three windows). The hidden-row Float64 sum differs
+by the f16-operand rounding the wave declared,
+deterministic across reps: -391.694 vs -390.306 at 512;
+150.464 vs 150.065 at 1,022.
+
+Prefill timings vs the same-session baseline: 512
+tokens, median 16,658 ms, 30.74 tok/s vs 30.18 (+1.9
+percent); 1,022 tokens, median 32,083 ms, 31.85 tok/s
+vs 29.41 (+8.3 percent). The gain grows with batch, as
+the tile math predicts, and is real but modest: this
+path is correct on device and somewhat faster, and it
+does not close the structural prefill gap to
+llama.cpp-class engines. Per harvested note (a) at
+landing, the named next step if the path is pursued is
+the wider tile (multiple output tiles per workgroup
+sharing the staged A tile), not a rewrite.
+
+Recommendation: MOJO_ENGINE_PREFILL_WMMA earns
+default-on candidacy for prefill-heavy serving on
+correctness plus a modest, batch-growing gain. No
+default was flipped by this window; flipping remains
+David's call.
+
+Restore verification: cortex-embed 8091 = 200,
+cortex-chat 18098 = 200, container Glimmer 8095 = 200,
+restart policy unless-stopped, phase lock free, final
+VRAM 25,706,999,808 B, port 8080 left down as found.

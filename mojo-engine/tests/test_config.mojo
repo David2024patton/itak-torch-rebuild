@@ -43,6 +43,14 @@ from config import (
     parse_rms_eps,
     parse_rope_base,
     parse_vocab,
+    # Wave F1-B: experiment flag defaults and parsers.
+    DEFAULT_FUSE_GATE_UP,
+    DEFAULT_FUSE_QKV,
+    DEFAULT_GEMV_WAVE32,
+    parse_flag,
+    parse_fuse_gate_up,
+    parse_fuse_qkv,
+    parse_gemv_wave32,
 )
 
 
@@ -226,12 +234,8 @@ def test_parse_glimmer_op_knobs_accept() raises:
         parse_rope_base("500000") == Float32(500000.0), "rope base parse"
     )
     assert_true(parse_logit_scale("0.5") == Float32(0.5), "scale parse")
-    assert_true(
-        parse_logit_softcap("20") == Float32(20.0), "softcap parse"
-    )
-    assert_true(
-        parse_logit_softcap("0") == Float32(0.0), "softcap 0 = no cap"
-    )
+    assert_true(parse_logit_softcap("20") == Float32(20.0), "softcap parse")
+    assert_true(parse_logit_softcap("0") == Float32(0.0), "softcap 0 = no cap")
     assert_equal(parse_head_dim("128"), 128)
     assert_equal(parse_hidden("6656"), 6656)
     assert_equal(parse_vocab("202048"), 202048)
@@ -288,6 +292,70 @@ def test_parse_glimmer_op_knobs_refuse_by_name() raises:
             )
             saw += 1
     assert_equal(saw, len(cases))
+
+
+def test_f1b_flag_defaults_are_off() raises:
+    # The Wave F1-B experiments ship off (the repo rule: a
+    # flag earns its default only with card proof filed).
+    assert_equal(DEFAULT_GEMV_WAVE32, False)
+    assert_equal(DEFAULT_FUSE_QKV, False)
+    assert_equal(DEFAULT_FUSE_GATE_UP, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.gemv_wave32, False)
+    assert_equal(cfg.fuse_qkv, False)
+    assert_equal(cfg.fuse_gate_up, False)
+
+
+def test_parse_f1b_flags_accept_and_refuse() raises:
+    assert_equal(parse_gemv_wave32(String("1")), True)
+    assert_equal(parse_gemv_wave32(String("0")), False)
+    assert_equal(parse_fuse_qkv(String("1")), True)
+    assert_equal(parse_fuse_qkv(String("0")), False)
+    assert_equal(parse_fuse_gate_up(String("1")), True)
+    assert_equal(parse_fuse_gate_up(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and the flag's own env var: a typo must never silently
+    # read as a flag state.
+    var cases = List[Tuple[Int, String, String]]()
+    cases.append((0, String("true"), String("MOJO_ENGINE_GEMV_WAVE32")))
+    cases.append((0, String("2"), String("MOJO_ENGINE_GEMV_WAVE32")))
+    cases.append((0, String(""), String("MOJO_ENGINE_GEMV_WAVE32")))
+    cases.append((1, String("yes"), String("MOJO_ENGINE_FUSE_QKV")))
+    cases.append((1, String("-1"), String("MOJO_ENGINE_FUSE_QKV")))
+    cases.append((2, String("on"), String("MOJO_ENGINE_FUSE_GATE_UP")))
+    var saw = 0
+    for i in range(len(cases)):
+        var which = cases[i][0]
+        var raw = cases[i][1]
+        var env_name = cases[i][2]
+        try:
+            if which == 0:
+                _ = parse_gemv_wave32(raw)
+            elif which == 1:
+                _ = parse_fuse_qkv(raw)
+            else:
+                _ = parse_fuse_gate_up(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find(env_name) != -1,
+                "refusal must name its env var " + env_name,
+            )
+            saw += 1
+    assert_equal(saw, len(cases))
+    # The shared parser itself refuses under the caller's name.
+    try:
+        _ = parse_flag(String("x"), String("MOJO_ENGINE_TEST_FLAG"))
+        assert_true(False, "parse_flag must refuse non-0/1")
+    except e:
+        assert_true(
+            String(e).find("MOJO_ENGINE_TEST_FLAG") != -1,
+            "parse_flag refusal must carry the caller's env name",
+        )
 
 
 def main() raises:

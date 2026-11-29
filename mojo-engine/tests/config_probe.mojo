@@ -27,6 +27,10 @@ def main():
         print("head_dim", cfg.head_dim)
         print("hidden", cfg.hidden)
         print("vocab", cfg.vocab)
+        # Wave F1-B experiment flags (off by default).
+        print("gemv_wave32", cfg.gemv_wave32)
+        print("fuse_qkv", cfg.fuse_qkv)
+        print("fuse_gate_up", cfg.fuse_gate_up)
     except e:
         print("REFUSAL", e)
         exit(2)

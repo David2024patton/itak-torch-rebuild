@@ -106,6 +106,16 @@ comptime DEFAULT_HIDDEN = 6656
 comptime DEFAULT_VOCAB = 202048
 # ===== END Wave E Lane E3 block (defaults) =====
 
+# Wave F1-B experiment flags (2026-11-29): the wave32-striped
+# GEMV variants and the QKV / Gate-Up fused projection
+# launches. Experiments behind flags, off by default (the
+# repo rule): each earns a default only with card proof filed
+# in this repo. The env spellings are exactly "0" and "1";
+# anything else is refused by name (see parse_flag below).
+comptime DEFAULT_GEMV_WAVE32 = False
+comptime DEFAULT_FUSE_QKV = False
+comptime DEFAULT_FUSE_GATE_UP = False
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -408,15 +418,13 @@ def parse_gpu_peak_bandwidth_gbps(raw: String) raises -> Float64:
             dots += 1
         else:
             raise Error(
-                "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS"
-                " '"
+                "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS '"
                 + raw
                 + "' is not a plain positive number"
             )
     if digits == 0 or dots > 1:
         raise Error(
-            "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS"
-            " '"
+            "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS '"
             + raw
             + "' is not a plain positive number"
         )
@@ -434,9 +442,7 @@ def parse_serve_dir(raw: String, env_name: String) raises -> String:
     non-empty path is accepted as text; existence is checked
     by the consumer at use time with its own named refusal."""
     if raw == "":
-        raise Error(
-            "mojo_engine_config: " + env_name + " must not be empty"
-        )
+        raise Error("mojo_engine_config: " + env_name + " must not be empty")
     return raw
 
 
@@ -559,6 +565,45 @@ def parse_vocab(raw: String) raises -> Int:
 # ===== END Wave E Lane E3 block (parsers) =====
 
 
+# =====================================================================
+# BEGIN Wave F1-B block: parsers for the experiment flags above.
+# One shared strict parser: the only legal spellings are "0"
+# and "1", so a typo can never silently read as a flag state.
+# =====================================================================
+
+
+def parse_flag(raw: String, env_name: String) raises -> Bool:
+    """Shared 0/1 parse for the Wave F1-B experiment flags."""
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
+    raise Error(
+        "mojo_engine_config: " + env_name + " must be 0 or 1, got '" + raw + "'"
+    )
+
+
+def parse_gemv_wave32(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GEMV_WAVE32: run the decode GEMVs through
+    the wave32-striped kernel variants (Wave F1-B)."""
+    return parse_flag(raw, "MOJO_ENGINE_GEMV_WAVE32")
+
+
+def parse_fuse_qkv(raw: String) raises -> Bool:
+    """MOJO_ENGINE_FUSE_QKV: one fused launch for the Q, K, V
+    projections of a decode layer (Wave F1-B)."""
+    return parse_flag(raw, "MOJO_ENGINE_FUSE_QKV")
+
+
+def parse_fuse_gate_up(raw: String) raises -> Bool:
+    """MOJO_ENGINE_FUSE_GATE_UP: one fused launch for the FFN
+    gate and up projections of a decode layer (Wave F1-B)."""
+    return parse_flag(raw, "MOJO_ENGINE_FUSE_GATE_UP")
+
+
+# ===== END Wave F1-B block (parsers) =====
+
+
 struct EngineConfig(Copyable, Movable):
     """One loaded configuration; build via EngineConfig.load()."""
 
@@ -602,6 +647,15 @@ struct EngineConfig(Copyable, Movable):
     # supply it; the chain still computes, over the empty
     # provenance, and the record shows it empty.
     var build_sha: String
+    # -- Wave F1-B experiment flags (2026-11-29): appended
+    # LAST, deliberately, the same positional-safety rule the
+    # prefill_batch_min_tokens field records: existing
+    # positional constructions keep landing in the same
+    # parameters. All three default off; see the defaults
+    # block by parse_flag for the earning-a-default rule.
+    var gemv_wave32: Bool
+    var fuse_qkv: Bool
+    var fuse_gate_up: Bool
 
     def __init__(
         out self,
@@ -636,6 +690,9 @@ struct EngineConfig(Copyable, Movable):
         serve_attach_warn_tokens: Int = DEFAULT_SERVE_ATTACH_WARN_TOKENS,
         gpu_peak_bandwidth_gbps: Float64 = DEFAULT_GPU_PEAK_BANDWIDTH_GBPS,
         build_sha: String = "",
+        gemv_wave32: Bool = DEFAULT_GEMV_WAVE32,
+        fuse_qkv: Bool = DEFAULT_FUSE_QKV,
+        fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -668,6 +725,9 @@ struct EngineConfig(Copyable, Movable):
         self.serve_attach_warn_tokens = serve_attach_warn_tokens
         self.gpu_peak_bandwidth_gbps = gpu_peak_bandwidth_gbps
         self.build_sha = build_sha
+        self.gemv_wave32 = gemv_wave32
+        self.fuse_qkv = fuse_qkv
+        self.fuse_gate_up = fuse_gate_up
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -826,6 +886,21 @@ struct EngineConfig(Copyable, Movable):
         # plain stamp, taken as given ("" when unset).
         var build_sha = getenv("MOJO_ENGINE_BUILD_SHA")
 
+        var gemv_wave32 = DEFAULT_GEMV_WAVE32
+        var raw_wave32 = getenv("MOJO_ENGINE_GEMV_WAVE32")
+        if raw_wave32 != "":
+            gemv_wave32 = parse_gemv_wave32(raw_wave32)
+
+        var fuse_qkv = DEFAULT_FUSE_QKV
+        var raw_fuse_qkv = getenv("MOJO_ENGINE_FUSE_QKV")
+        if raw_fuse_qkv != "":
+            fuse_qkv = parse_fuse_qkv(raw_fuse_qkv)
+
+        var fuse_gate_up = DEFAULT_FUSE_GATE_UP
+        var raw_fuse_gate_up = getenv("MOJO_ENGINE_FUSE_GATE_UP")
+        if raw_fuse_gate_up != "":
+            fuse_gate_up = parse_fuse_gate_up(raw_fuse_gate_up)
+
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
                 "mojo_engine_config: MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS"
@@ -864,4 +939,7 @@ struct EngineConfig(Copyable, Movable):
             serve_attach_warn_tokens,
             gpu_peak_bandwidth_gbps,
             build_sha,
+            gemv_wave32,
+            fuse_qkv,
+            fuse_gate_up,
         )

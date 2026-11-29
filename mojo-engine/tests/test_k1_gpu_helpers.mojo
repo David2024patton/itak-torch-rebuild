@@ -24,6 +24,9 @@ from std.testing import TestSuite, assert_true, assert_equal
 from kernels.k1_gemv import (
     f16_to_f32,
     f16_to_f32_gpu,
+    k1_gemv_cpu,
+    k1_w32_assignment,
+    k1_w32_scales,
     scale_min_k4_list,
     unpack4_f32,
     unpack_q_f32,
@@ -119,6 +122,110 @@ def test_unpack_order() raises:
     assert_equal(q[1][1], Float32(0xC))
     assert_equal(q[1][2], Float32(0xB))
     assert_equal(q[1][3], Float32(0xA))
+
+
+def test_w32_assignment_tiles_the_block() raises:
+    # The 32 striped threads must cover the super-block's
+    # 256 elements exactly once (8 per thread) and read 32
+    # distinct qs words.
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    var words = List[Int](capacity=36)
+    words.resize(36, 0)
+    for t in range(32):
+        var a = k1_w32_assignment(t)
+        assert_true(a[0] >= 4 and a[0] < 36, "word offset in qs range")
+        words[a[0]] += 1
+        assert_equal(a[2], a[1] + 1, "sub-blocks are consecutive")
+        assert_equal(a[4], a[3] + 32, "hi quad sits 32 past the lo quad")
+        for k in range(4):
+            seen[a[3] + k] += 1
+            seen[a[4] + k] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "every element covered exactly once")
+    for w in range(4, 36):
+        assert_equal(words[w], 1, "every qs word read exactly once")
+
+
+def test_w32_scales_match_byte_route() raises:
+    var state: UInt32 = 67890
+    for _trial in range(64):
+        var sb = List[UInt8](capacity=144)
+        sb.resize(144, UInt8(0))
+        for i in range(144):
+            state = lcg_next(state)
+            sb[i] = UInt8((state >> 16) & 0xFF)
+        var w1 = sb_word(sb, 0, 4)
+        var w2 = sb_word(sb, 0, 8)
+        var w3 = sb_word(sb, 0, 12)
+        for c in range(4):
+            var got = k1_w32_scales(w1, w2, w3, c)
+            var lo = scale_min_k4_list(2 * c, sb, 0)
+            var hi = scale_min_k4_list(2 * c + 1, sb, 0)
+            assert_equal(got[0], lo[0], "w32 scale of sub-block 2c")
+            assert_equal(got[1], hi[0], "w32 scale of sub-block 2c+1")
+            assert_equal(got[2], lo[1], "w32 min of sub-block 2c")
+            assert_equal(got[3], hi[1], "w32 min of sub-block 2c+1")
+
+
+def test_w32_thread_partials_match_cpu_twin() raises:
+    # Host mirror of the striped kernel over one synthetic
+    # row of one super-block: each thread's partial from the
+    # assignment + scales + unpack helpers, summed in thread
+    # order, must land on the CPU twin's row value inside the
+    # kernel family's own bar (rel <= 1e-4, the compare.py
+    # metric). The accumulation order differs from the twin's
+    # sequential order, so the check is the bar, not identity.
+    var state: UInt32 = 424242
+    var w = List[UInt8](capacity=144)
+    w.resize(144, UInt8(0))
+    for i in range(144):
+        state = lcg_next(state)
+        w[i] = UInt8((state >> 16) & 0xFF)
+    # Sane f16 super-scale / min (1.0 / 0.5): random bits
+    # could land in the inf/NaN class, which is a weights
+    # file impossibility, not a kernel case.
+    w[0] = UInt8(0x00)
+    w[1] = UInt8(0x3C)
+    w[2] = UInt8(0x00)
+    w[3] = UInt8(0x38)
+    var x = List[Float32](capacity=256)
+    x.resize(256, Float32(0.0))
+    for i in range(256):
+        state = lcg_next(state)
+        x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(128.0)
+    var cpu_row = k1_gemv_cpu(w, x, 1, 256)
+    var d = f16_to_f32(UInt16(w[0]) | (UInt16(w[1]) << 8))
+    var dmin = f16_to_f32(UInt16(w[2]) | (UInt16(w[3]) << 8))
+    var w1 = sb_word(w, 0, 4)
+    var w2 = sb_word(w, 0, 8)
+    var w3 = sb_word(w, 0, 12)
+    var total = Float32(0.0)
+    for t in range(32):
+        var a = k1_w32_assignment(t)
+        var q = unpack_q_f32(sb_word(w, 0, a[0] * 4))
+        var sc = k1_w32_scales(w1, w2, w3, t // 8)
+        var xa = SIMD[DType.float32, 4](
+            x[a[3]], x[a[3] + 1], x[a[3] + 2], x[a[3] + 3]
+        )
+        var xb = SIMD[DType.float32, 4](
+            x[a[4]], x[a[4] + 1], x[a[4] + 2], x[a[4] + 3]
+        )
+        total += d * (
+            sc[0] * (q[0] * xa).reduce_add() + sc[1] * (q[1] * xb).reduce_add()
+        ) - dmin * (sc[2] * xa.reduce_add() + sc[3] * xb.reduce_add())
+    var diff = total - cpu_row[0]
+    if diff < Float32(0.0):
+        diff = -diff
+    var scale = cpu_row[0]
+    if scale < Float32(0.0):
+        scale = -scale
+    if scale < Float32(1.0):
+        scale = Float32(1.0)
+    assert_true(
+        diff / scale <= Float32(1.0e-4),
+        "striped partials must meet the GEMV bar against the CPU twin",
+    )
 
 
 def main() raises:

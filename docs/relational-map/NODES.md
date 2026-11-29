@@ -74,6 +74,7 @@ of it as if present and it is not in the tree.
 | MJ-KERNELS | kernels | module | LIVE |
 | MJ-GPU | gpu runtime | module | LIVE |
 | MJ-MODEL | model forward | module | LIVE |
+| PL-F1B | Wave F1-B striping and fusions | module | LIVE |
 | MJ-GEN | generate and sampler | module | LIVE |
 | MJ-RUNNER | runner entry points | module | LIVE |
 | MJ-SERVE | serve API | module | LIVE |
@@ -94,7 +95,6 @@ of it as if present and it is not in the tree.
 
 | ID | Node | Kind | State |
 | :--- | :--- | :--- | :--- |
-| PL-F1B | Wave F1-B striping and fusions | module | PLANNED |
 | PL-F2 | Wave F2 WMMA prefill | module | PLANNED |
 | PL-SAMPLER | Full sampler family (Mojo) | module | PLANNED |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |

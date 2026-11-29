@@ -122,8 +122,8 @@ runs today.
 | W86 | MJ-SERVE | PL-VISION | refuses (PLANNED path: images answered vision_not_ready until it lands) | PL-VISION lands behind the MJ-SERVE refusal |
 | W87 | MJ-GEN | PL-SAMPLER | extends (PLANNED: the sampler family grows out of the greedy sampler) | PL-SAMPLER completes MJ-GEN |
 | W88 | MJ-MODEL | PL-QWEN | extends (PLANNED: the qwen35 architecture lands in the model module) | PL-QWEN runs inside MJ-MODEL |
-| W89 | MJ-KERNELS | PL-F1B | extends (PLANNED: striping lands in the GEMV kernels) | PL-F1B speeds up MJ-KERNELS |
-| W90 | MJ-MODEL | PL-F1B | extends (PLANNED: QKV and Gate/Up fusions land in the layer assembly) | PL-F1B speeds up MJ-MODEL |
+| W89 | MJ-KERNELS | PL-F1B | extends (landed 2026-11-29: wave32-striped variants in the GEMV kernels, flag off by default) | PL-F1B speeds up MJ-KERNELS |
+| W90 | MJ-MODEL | PL-F1B | extends (landed 2026-11-29: QKV and Gate/Up fusions in the layer assembly, flags off by default) | PL-F1B speeds up MJ-MODEL |
 | W91 | MJ-KERNELS | PL-F2 | extends (PLANNED: the WMMA prefill path lands in the kernels) | PL-F2 speeds up MJ-KERNELS |
 | W92 | MJ-SERVE | PL-STREAM | extends (PLANNED: streaming grows out of the v1 non-streaming API) | PL-STREAM completes MJ-SERVE |
 | W93 | MJ-GEN | PL-SPEC | extends (PLANNED: draft based decoding grows out of the generation loop) | PL-SPEC speeds up MJ-GEN |

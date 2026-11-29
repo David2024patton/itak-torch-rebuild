@@ -2,9 +2,10 @@
 
 This is the full inventory for the relational diagram of this repo.
 Built from the code at branch head b5522f2 (mojo-max-engine) on
-2026-11-18. Code beats paper: every LIVE node below was read in the
-tree at that head, and every PLANNED or ABSENT node names the doc or
-comment that promises it.
+2026-11-18; the Wave F1-B rows were refreshed against head 71722cc
+on 2026-11-29. Code beats paper: every LIVE node below was read in
+the tree at that head, and every PLANNED or ABSENT node names the
+doc or comment that promises it.
 
 Companion files in this folder:
 
@@ -86,9 +87,10 @@ compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
 | MJ-KV | kv cache (Mojo) | module | LIVE | CPU KV cache: per layer flat f32 K and V stores, the Glimmer layer pattern (sliding ring versus global), append and visible range reads. | mojo-engine/src/kv/cache.mojo |
 | MJ-ATTN | attention (Mojo) | module | LIVE | Grouped query attention: single position CPU twin and GPU kernel, prefill loop, tiled and split-KV GPU path with exact merge. | mojo-engine/src/attention/attention.mojo |
 | MJ-OPS | ops | module | LIVE | Row and elementwise ops, CPU and GPU: embedding gather, RMSNorm, RoPE, softmax, SwiGLU, residual add, final logit transform, device embedding. | mojo-engine/src/ops/ |
-| MJ-KERNELS | kernels | module | LIVE | GPU kernels, one module per kernel: shared dequant, F32 and F16 GEMV, batched prefill GEMM, K1 Q4_K GEMV, Q5_K GEMV, Q6_K GEMV, each with a CPU twin. | mojo-engine/src/kernels/ |
+| MJ-KERNELS | kernels | module | LIVE | GPU kernels, one module per kernel: shared dequant, F32 and F16 GEMV, batched prefill GEMM, K1 Q4_K GEMV, Q5_K GEMV, Q6_K GEMV, each with a CPU twin. Wave F1-B added the wave32-striped variants of the K1, Q6_K, and Q5_K GEMVs and the fused gate+up and QKV GEMV modules, all flag-gated and off by default. | mojo-engine/src/kernels/ |
 | MJ-GPU | gpu runtime | module | LIVE | MAX device plumbing: GpuRuntime and the memory budget ledger, device resident weights (one buffer per tensor slot), device KV cache, and the Wave F scratch pool that recycles step buffers. | mojo-engine/src/gpu/ |
-| MJ-MODEL | model forward | module | LIVE | The Glimmer transformer forward: CPU forward with ModelConfig from GGUF, and the GPU twin (GpuGlimmerModel, single position layer assembly, batched prefill layer assembly, step level activation residency from Wave F1-A). | mojo-engine/src/model/ |
+| MJ-MODEL | model forward | module | LIVE | The Glimmer transformer forward: CPU forward with ModelConfig from GGUF, and the GPU twin (GpuGlimmerModel, single position layer assembly, batched prefill layer assembly, step level activation residency from Wave F1-A). Wave F1-B plumbed the three kernel-variant flags (GEMV wave32 striping, gate+up fusion, QKV fusion) from EngineConfig through the model into the layer assembly. | mojo-engine/src/model/ |
+| PL-F1B | Wave F1-B striping and fusions | module | LIVE | GEMV wave32 striping across Q4_K, Q6_K, Q5_K, plus QKV and Gate/Up fusions in the Mojo kernels and layer assembly, landed 2026-11-29 behind MOJO_ENGINE_GEMV_WAVE32 / MOJO_ENGINE_FUSE_QKV / MOJO_ENGINE_FUSE_GATE_UP, all off by default. Card execution and the golden check are pending (the card had a bench queue ahead of this wave); defaults change only on measured card proof. | mojo-engine/src/kernels/, mojo-engine/src/model/gpu_layer.mojo, bench/mojo-engine-wave-f1b-2026-11-29.md |
 | MJ-GEN | generate and sampler | module | LIVE | The generation loop behind the ForwardModel trait (prefill, step, logits), the resident device loop from Wave F1-A, and the greedy sampler. Greedy only today; see PL-SAMPLER. | mojo-engine/src/generate/ |
 | MJ-RUNNER | runner entry points | module | LIVE | The two end to end entry points: the CLI generation runner over a real model file, and the serve accept loop (dispatch, generation wiring, MCP bridge dispatch, run ingest). | mojo-engine/src/runner/ |
 | MJ-SERVE | serve API | module | LIVE | The Mojo only in-process HTTP API: POSIX socket transport through libc, HTTP parse and route, a minimal JSON dialect, pure dispatch, and the static OpenAPI contract at /openapi.json. Routes include /health, /v1/models, /v1/chat/completions, /stats, /debug/log, /history, /leaderboard, and the /mcp bridge. Non-streaming in v1. | mojo-engine/src/serve/ (http, server, socket, json, openapi) |
@@ -109,7 +111,6 @@ compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
 
 | ID | Node | Kind | State | Owns | Source |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| PL-F1B | Wave F1-B striping and fusions | module | PLANNED | GEMV Wave32 striping across Q4_K, Q6_K, Q5_K, plus QKV and Gate/Up fusions in the Mojo kernels and layer assembly. | docs/research/2026-11-08-max-nightly-and-reading-digest.md |
 | PL-F2 | Wave F2 WMMA prefill | module | PLANNED | Tiled LDS plus WMMA prefill path for the Mojo engine. No WMMA claim stands until the disassembly gate counts the instructions. | docs/research/2026-11-08-max-nightly-and-reading-digest.md |
 | PL-SAMPLER | Full sampler family (Mojo) | module | PLANNED | Temperature, top-k, and top-p sampling on top of the greedy sampler. Until it lands, the serve API refuses non-greedy requests by name. | mojo-engine/DESIGN.md steps 5-6 |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED | The qwen35 family (hybrid DeltaNet plus full attention layers, MTP tensors skipped by name at load) running in the Mojo engine, for the staged vision file and Chris's build. Fact sheets already read the file; generation does not. | mojo-engine/src/serve/factsheet.mojo header, mojo-engine/DESIGN.md step 7 |

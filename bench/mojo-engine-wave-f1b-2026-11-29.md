@@ -295,3 +295,109 @@ Not measured in this window: serve-path (serve_main) timings (the
 runner and timing-proof seam is the decode path of record, as in F1-A);
 QKV fusion numerics (refused before compute); any default flip (none
 made).
+
+## Window 1 rerun: Gate/Up confirming session, the stopped
+## first attempt, and the diagnosis (2026-11-29, integrated
+## tree at 208685a)
+
+### The stopped first attempt (18:37-18:39 UTC)
+
+Staged from the integrated tree (hash-verified against
+208685a), all binaries built clean. Baseline teacher-forced
+proof PASS 8/8; baseline runner golden PASS
+(GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1). The baseline
+TIMING proof then failed by exception (exit 2) at the start
+of its timed phase, building the second model inside the
+same process: hipErrorOutOfMemory from the MAX runtime's
+device memory manager (single chunk 21.55 GiB, 5.59 GB in
+use, 15.96 GB free across 348 fragments, largest free block
+1.68 GB; a 14.62 MB driver allocation failed; the same log
+carries an HSA MemoryRegion BlockAllocator failure line and
+"Resource leak detected by SharedSignalPool, 2033 Signals
+leaked"). Every golden check that ran passed; no wrong
+token was produced. Under the gate definition the baseline
+gate failed, variant legs were skipped, restore was fully
+verified, and nothing was filed from that attempt.
+
+### Diagnosis (host audit, no card): the engine is clean
+
+The integrated tree (208685a) was diffed against the F1-B
+tree (d04f4ae21) over every device-path file:
+
+- gpu/context.mojo (DeviceContext ownership), gpu/scratch,
+  the weights upload path, and generate/generate.mojo are
+  byte-unchanged between the two trees.
+- gpu_layer.mojo / gpu_layer_batch.mojo changes are purely
+  additive branches behind default-off flags (VDR dispatch
+  order vdr -> wave32 -> tuned; the WMMA branch behind
+  `if wmma:`); with all flags off the enqueue sequence is
+  launch-for-launch the F1-B tree's.
+- gpu_model.mojo only threads three new Bool knobs.
+- Lane B's KV checkpoint/rewind (kv/cache.mojo) is host
+  Float32 list code for the CPU model's cache; it is never
+  called on the GPU generate path, and GpuGlimmerModel
+  carries no spec fields.
+- No config default that sizes an allocation changed.
+- The signal leak is pre-existing on the PASSING tree:
+  the F1-B window's runner logs carry the same
+  SharedSignalPool warning at 1516-1785 signals per
+  process on normal exits. The 2033 count was read at an
+  exception exit, where unwinding leaves pool signals
+  checked out; it is a symptom of the abort, not a cause
+  and not an integrated-tree regression.
+- The harness shape is exonerated as a difference: the
+  F1-B timing proof built the same sequence of models in
+  one process (warm, timed, one fresh build per prefill
+  rep; five builds) and completed on the old tree.
+
+Verdict: the failure was a MAX caching-allocator
+placement failure under fragmentation across sequential
+model lifecycles in one process (the chunk already held
+15.96 GB free in 348 fragments when a driver growth
+allocation was attempted and refused) - a runtime-level,
+order-sensitive event, not an engine defect. No engine
+code was changed. The remedy on record if it ever
+repeats deterministically is a harness split (per-phase
+processes), which changes comparability against the
+F1-B session and is therefore David's call, not taken.
+
+### The rerun (18:55-19:06 UTC): baseline passes
+
+Same staging (208685a, hash-verified), same driver, same
+proof. Baseline teacher-forced 8/8; runner golden PASS;
+timing proof verdict OK across all eight in-process
+builds. DETERMINISM: the stopped attempt does not
+reproduce; the baseline gate has since passed in all
+three windows of this program.
+
+Same-session baseline (flags off): decode loop median
+27,549 us (36.30 tok/s), step median 25,819 us. Prefill:
+512 tokens 30.44 tok/s (median 16,821 ms), 1,022 tokens
+29.36 tok/s.
+
+### Gate/Up confirming leg
+
+MOJO_ENGINE_FUSE_GATE_UP=1: runner golden PASS, timing
+golden PASS (verdict OK). Decode loop median 26,789 us
+(37.33 tok/s), step median 25,057 us: +2.8 percent on the
+loop median (+3.0 percent on step) against the
+same-session baseline. The F1-B session measured +3.8
+percent (37.55 vs 36.16 tok/s). Two independent sessions
+agree in direction and rough size.
+
+Recommendation, updated: MOJO_ENGINE_FUSE_GATE_UP is a
+CONFIRMED default-on candidate (two sessions, both
+golden-clean, +2.8 to +3.8 percent decode, no prefill
+change). No default was flipped by this window; flipping
+remains David's call.
+
+Restore verification after the rerun window: cortex-embed
+8091 = 200, cortex-chat 18098 = 200, container Glimmer
+8095 = 200, restart policy unless-stopped, phase lock
+free, final VRAM 25,706,979,328 B, port 8080 left down as
+found. Witness max busy 100 percent: VERIFIED_GPU_EXECUTION.
+Raw record: ~/gpu-windows-2026-11-29/ on ubuntu-server
+(window1_status.txt, out1/, witness1.log,
+restore-verify1.txt; the stopped attempt's logs were
+overwritten by the rerun in out1/ - its timing log is
+quoted in the diagnosis above from the first read).

@@ -51,6 +51,8 @@ from generate.generate import generate, generate_device
 from generate.sampler import golden_first_match
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
+from spec.dflash_speculator import DflashSpeculator
+from spec.session import SpecSession
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
 
@@ -231,6 +233,54 @@ def _gpu_prefill_phase(
     return Int((t_pf1 - t_pf0) // 1_000_000)
 
 
+def _run_spec(
+    config: EngineConfig,
+    path: String,
+    tok: Tokenizer,
+    prompt: List[Int],
+) raises:
+    """The Wave PL-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1): the
+    speculative session over the CPU target with the DFlash
+    draft. Same result prints as the plain paths; the spec
+    stream starts with the prefill's pending token exactly
+    where plain generate()'s first output token sits, and
+    the stop rule is the session's (a stop token is emitted
+    inclusively - see spec/session). Extra prints name the
+    route and the round stats. Prefill timing uses the same
+    second-fresh-model construction as the CPU path."""
+    print("SPEC_DFLASH", "1")
+    print("SPEC_DRAFT_PATH", config.spec_draft_path)
+    var t0 = perf_counter_ns()
+    var model = GlimmerModel.open(path)
+    var speculator = DflashSpeculator.open(config.spec_draft_path, model)
+    var layers = speculator.model.cfg.target_layers.copy()
+    var session = SpecSession[DflashSpeculator].from_engine_config(
+        model^, speculator^, layers, config
+    )
+    var t_load = perf_counter_ns()
+    print("LOAD_MS", String((t_load - t0) // 1_000_000))
+
+    var t_gen0 = perf_counter_ns()
+    session.begin(prompt)
+    var out = session.generate(MAX_TOKENS, [EOS_ID])
+    var t_gen1 = perf_counter_ns()
+    var generate_ms = (t_gen1 - t_gen0) // 1_000_000
+    _report_results(tok, out, generate_ms)
+    print("SPEC_ROUNDS", String(session.stats.rounds))
+    print("SPEC_PROPOSED", String(session.stats.proposed))
+    print("SPEC_ACCEPTED", String(session.stats.accepted))
+    print(
+        "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
+    )
+
+    var fresh = GlimmerModel.open(path)
+    var t_pf0 = perf_counter_ns()
+    _ = fresh.forward_rows(prompt.copy())
+    var t_pf1 = perf_counter_ns()
+    var prefill_ms = (t_pf1 - t_pf0) // 1_000_000
+    _report_prefill(prefill_ms, generate_ms)
+
+
 def _run_gpu(
     path: String,
     context_len: Int,
@@ -328,6 +378,16 @@ def run() raises:
 
     var use_gpu = _use_gpu()
     print("MODEL_PATH_KIND", "gpu" if use_gpu else "cpu")
+    if config.spec_dflash:
+        if use_gpu:
+            raise Error(
+                "spec_device_unavailable: PL-SPEC runs the CPU"
+                " speculative session in this wave;"
+                " MOJO_ENGINE_GPU with MOJO_ENGINE_SPEC_DFLASH"
+                " refuses instead of silently dropping a flag"
+            )
+        _run_spec(config, path, tok, prompt)
+        return
     if use_gpu:
         _run_gpu(
             path,

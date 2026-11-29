@@ -61,7 +61,7 @@
 from spec.sampler_walk import SpecRng
 
 
-trait DraftSource:
+trait DraftSource(Movable, Deinitable):
     """One drafting source for the speculative loop. See the
     module header for the contract each method keeps and how
     a second source (Medusa heads) plugs in."""

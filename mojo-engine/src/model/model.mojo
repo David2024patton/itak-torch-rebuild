@@ -365,6 +365,17 @@ struct GlimmerModel(Movable):
     var capture_in: List[Float32]
     var capture_out: List[Float32]
     var capture_embed: List[Float32]
+    # Wave PL-SPEC: multi-layer layer-INPUT capture for the
+    # speculative verify/prefill forwards. Empty (the default
+    # and the state outside forward_block_capturing) means
+    # step() records nothing and the path is unchanged; the
+    # block forward sets it for its own duration and clears
+    # it before returning. Captures land row-major
+    # [row][layer][hidden] in multi_captures and are
+    # transposed to [layer][row][hidden] by the block
+    # forward before they are handed out.
+    var multi_capture_layers: List[Int]
+    var multi_captures: List[Float32]
 
     def __init__(out self, var cfg: ModelConfig, var gf: GgufFile) raises:
         self.cfg = cfg^
@@ -395,6 +406,8 @@ struct GlimmerModel(Movable):
         self.capture_in = List[Float32]()
         self.capture_out = List[Float32]()
         self.capture_embed = List[Float32]()
+        self.multi_capture_layers = List[Int]()
+        self.multi_captures = List[Float32]()
         _ = log_debug(
             "model",
             "loaded layers="
@@ -532,6 +545,14 @@ struct GlimmerModel(Movable):
         for layer in range(cfg.layers):
             if self.capture_enabled and layer == self.capture_layer:
                 self.capture_in = x.copy()
+            if len(self.multi_capture_layers) > 0:
+                # PL-SPEC: x here is the layer's INPUT row
+                # (the residual stream entering the layer),
+                # exactly what DFlash conditioning consumes.
+                for ci in range(len(self.multi_capture_layers)):
+                    if self.multi_capture_layers[ci] == layer:
+                        for j in range(len(x)):
+                            self.multi_captures.append(x[j])
             x = self.layer_step(x, layer, position)
             if self.capture_enabled and layer == self.capture_layer:
                 self.capture_out = x.copy()
@@ -670,6 +691,80 @@ struct GlimmerModel(Movable):
         for i in range(len(tokens)):
             hidden = self.step(tokens[i], pos + i)
         return hidden^
+
+    def cache_position(self) raises -> Int:
+        """The committed cache position (positions forwarded
+        and not rewound), the speculative loop's base."""
+        return self.cache.next_position(0)
+
+    def forward_block_capturing(
+        mut self, tokens: List[Int], capture_layers: List[Int]
+    ) raises -> Tuple[List[Float32], List[Float32]]:
+        """The speculative verify/prefill forward (Wave
+        PL-SPEC): forward `tokens` as one block starting at
+        the cache's next position, returning (logits,
+        captures): logits flat [tokens][vocab], row i the
+        finished distribution for the token following the
+        prefix extended by tokens[..=i]; captures flat
+        [layers][tokens][hidden] holding each named layer's
+        INPUT row per position, in capture_layers order.
+
+        On this CPU path the block forward IS the step loop:
+        each position is appended before its attention runs,
+        so every position attends causally to the committed
+        prefix plus the block's earlier positions - the
+        verify semantics the correction walk requires. (The
+        NON-causal-inside-the-block rule belongs to the DRAFT
+        block, spec/dflash_model; a device verify forward
+        must reproduce this causal block result, which is
+        the card window's parity obligation.) An empty token
+        list refuses by name (model_empty_block); a capture
+        layer outside the stack refuses by name
+        (model_capture_layer_out_of_range)."""
+        if len(tokens) == 0:
+            raise Error("model_empty_block: forward_block_capturing got no tokens")
+        for ci in range(len(capture_layers)):
+            if capture_layers[ci] < 0 or capture_layers[ci] >= self.cfg.layers:
+                raise Error(
+                    "model_capture_layer_out_of_range: layer "
+                    + String(capture_layers[ci])
+                    + " outside the stack of "
+                    + String(self.cfg.layers)
+                )
+        var pos = self.cache.next_position(0)
+        self.multi_capture_layers = capture_layers.copy()
+        self.multi_captures = List[Float32]()
+        var logits = List[Float32]()
+        for i in range(len(tokens)):
+            var hidden = self.step(tokens[i], pos + i)
+            var row = self.logits(hidden)
+            for j in range(len(row)):
+                logits.append(row[j])
+        self.multi_capture_layers = List[Int]()
+        # Transpose captures from [row][layer][hidden] to
+        # [layer][row][hidden].
+        var rows = len(tokens)
+        var n_layers = len(capture_layers)
+        var hidden_w = self.cfg.hidden
+        var captures = List[Float32](
+            capacity=n_layers * rows * hidden_w
+        )
+        for layer in range(n_layers):
+            for r in range(rows):
+                var src = (r * n_layers + layer) * hidden_w
+                for j in range(hidden_w):
+                    captures.append(self.multi_captures[src + j])
+        self.multi_captures = List[Float32]()
+        _ = log_debug(
+            "model.verify",
+            "block tokens="
+            + String(rows)
+            + " base="
+            + String(pos)
+            + " capture_layers="
+            + String(n_layers),
+        )
+        return (logits^, captures^)
 
 
 struct GlimmerForwardAdapter(ForwardModel, Movable):

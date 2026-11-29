@@ -29,6 +29,19 @@
 # gpu_kv_shape_mismatch / gpu_kv_out_of_order_position /
 # gpu_kv_position_evicted / gpu_kv_position_not_written.
 #
+# WAVE GPU-SPEC: checkpoint / rewind for the speculative
+# verify round (the device twin of kv/cache.mojo's PL-SPEC
+# machinery): a pure plan function over host-side layer
+# state (device_kv_checkpoint_plan /
+# device_kv_checkpoint_restore_indices), a row-copy kernel,
+# and DeviceKvCache.checkpoint / rewind_to /
+# release_checkpoint carrying the snapshot rows in
+# checkpoint-owned device buffers. Refusals:
+# gpu_kv_checkpoint_bad_bound / gpu_kv_checkpoint_busy /
+# gpu_kv_checkpoint_layer_drift /
+# gpu_kv_checkpoint_bound_exceeds_window /
+# gpu_kv_checkpoint_not_live / gpu_kv_rewind_out_of_range.
+#
 # WAVE D (Lane D4): the Wave C wrap limit is RETIRED. B1's
 # windowed append wraps the ring and evicts the oldest
 # position; the device cache now does exactly the same
@@ -237,6 +250,170 @@ def kv_gather_needed(kind: LayerKind, first_visible: Int) -> Bool:
 
 
 # ---------------------------------------------------------------------------
+# Checkpoint / rewind plan (Wave GPU-SPEC): the pure host-side
+# accounting for DeviceKvCache.checkpoint / rewind_to, the
+# device twin of kv/cache.mojo's KvCheckpoint machinery (the
+# CPU speculative session's E2 pattern). The plan is computed
+# from host-side layer state only (kinds, appended counts,
+# ring slot_position lists), so the whole refusal surface and
+# the slot selection are VM-testable without a device; the
+# cache methods below only add the device row copies.
+#
+# Semantics mirror the CPU cache exactly: a checkpoint ahead
+# of a verify block of at most `rows` positions snapshots,
+# for every WINDOWED layer, the ring slots positions
+# [base, base+rows) will overwrite (global layers snapshot
+# nothing: rewind truncates their appended count, and rows
+# past it are invisible). `rows` past a windowed layer's
+# window refuses by name instead of under-snapshotting. One
+# live checkpoint at a time (the cache enforces it). Rewind
+# to `to` in [base, base+rows] keeps the verify rows for
+# positions [base, to) and restores the snapshot for guarded
+# positions >= to.
+#
+# Refusal names carry this module's gpu_kv_ prefix over the
+# CPU names: gpu_kv_checkpoint_bad_bound /
+# gpu_kv_checkpoint_layer_drift /
+# gpu_kv_checkpoint_bound_exceeds_window /
+# gpu_kv_rewind_out_of_range, plus gpu_kv_checkpoint_busy /
+# gpu_kv_checkpoint_not_live from the cache methods.
+# ---------------------------------------------------------------------------
+
+
+struct DeviceKvCheckpointPlan(Copyable, Movable):
+    """Which ring slots a checkpoint guards: parallel lists,
+    one entry per guarded slot (layer, slot, the position the
+    block will write there, the slot_position the slot held
+    before the block)."""
+
+    var base: Int
+    var rows: Int
+    var snap_layer: List[Int]
+    var snap_slot: List[Int]
+    var snap_position: List[Int]
+    var snap_slot_position: List[Int]
+
+    def __init__(
+        out self,
+        base: Int,
+        rows: Int,
+        var snap_layer: List[Int],
+        var snap_slot: List[Int],
+        var snap_position: List[Int],
+        var snap_slot_position: List[Int],
+    ):
+        self.base = base
+        self.rows = rows
+        self.snap_layer = snap_layer^
+        self.snap_slot = snap_slot^
+        self.snap_position = snap_position^
+        self.snap_slot_position = snap_slot_position^
+
+    def entries(self) -> Int:
+        return len(self.snap_layer)
+
+
+def device_kv_checkpoint_plan(
+    kinds: List[LayerKind],
+    appended: List[Int],
+    slot_positions: List[List[Int]],
+    rows: Int,
+) raises -> DeviceKvCheckpointPlan:
+    """Compute the checkpoint plan over host-side layer
+    state. `slot_positions` is parallel to `kinds` (a
+    windowed layer's ring map; global layers' entries are
+    ignored and may be empty). Refuses by name: a
+    non-positive bound (gpu_kv_checkpoint_bad_bound), layers
+    at different appended counts
+    (gpu_kv_checkpoint_layer_drift), a bound past a windowed
+    layer's window
+    (gpu_kv_checkpoint_bound_exceeds_window)."""
+    if rows <= 0:
+        raise Error(
+            "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+            " positive, got "
+            + String(rows)
+        )
+    if len(kinds) == 0 or len(appended) != len(kinds):
+        raise Error(
+            "gpu_kv_checkpoint_layer_drift: checkpoint over "
+            + String(len(kinds))
+            + " layer kinds and "
+            + String(len(appended))
+            + " appended counts cannot agree on a base"
+        )
+    var base = appended[0]
+    var snap_layer = List[Int]()
+    var snap_slot = List[Int]()
+    var snap_position = List[Int]()
+    var snap_slot_position = List[Int]()
+    for layer in range(len(kinds)):
+        if appended[layer] != base:
+            raise Error(
+                "gpu_kv_checkpoint_layer_drift: layer "
+                + String(layer)
+                + " is at position "
+                + String(appended[layer])
+                + ", layer 0 is at "
+                + String(base)
+                + "; one checkpoint cannot span drifted layers"
+            )
+        if kinds[layer].is_global:
+            continue
+        var window = kinds[layer].window
+        if rows > window:
+            raise Error(
+                "gpu_kv_checkpoint_bound_exceeds_window: bound "
+                + String(rows)
+                + " exceeds layer "
+                + String(layer)
+                + "'s window "
+                + String(window)
+                + "; the block could overwrite a slot twice and"
+                + " one snapshot per slot could not restore it"
+            )
+        for p in range(base, base + rows):
+            var slot = p % window
+            snap_layer.append(layer)
+            snap_slot.append(slot)
+            snap_position.append(p)
+            snap_slot_position.append(slot_positions[layer][slot])
+    return DeviceKvCheckpointPlan(
+        base,
+        rows,
+        snap_layer^,
+        snap_slot^,
+        snap_position^,
+        snap_slot_position^,
+    )
+
+
+def device_kv_checkpoint_restore_indices(
+    plan: DeviceKvCheckpointPlan, to: Int
+) raises -> List[Int]:
+    """The plan entries a rewind to `to` must restore: the
+    guarded positions at or after `to` (positions before it
+    keep the rows the verify block wrote). Refuses
+    gpu_kv_rewind_out_of_range for a target outside the
+    checkpoint span [base, base + rows]."""
+    if to < plan.base or to > plan.base + plan.rows:
+        raise Error(
+            "gpu_kv_rewind_out_of_range: rewind target "
+            + String(to)
+            + " outside the checkpoint span ["
+            + String(plan.base)
+            + ", "
+            + String(plan.base + plan.rows)
+            + "]"
+        )
+    var out = List[Int]()
+    for s in range(plan.entries()):
+        if plan.snap_position[s] >= to:
+            out.append(s)
+    return out^
+
+
+# ---------------------------------------------------------------------------
 # Scatter / gather kernels: one row between a staging buffer
 # and its slot in a resident buffer. One block, threads stride
 # the row; rows are at most kv_heads x head_dim = 256 floats
@@ -297,6 +474,26 @@ def kv_visible_gather_kernel(
         i += _KV_BLOCK
 
 
+def kv_row_copy_kernel(
+    dst: Pointer[Float32, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    dst_offset: Int32,
+    src_offset: Int32,
+):
+    """One row between two resident buffers at explicit
+    offsets (the checkpoint snapshot/restore copy; the
+    scatter/gather pair above each pin one side to offset 0,
+    which a snapshot buffer shared by many slots cannot).
+    Threads stride the row, same shape as the pair."""
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=Int(dst_offset) + i] = src[
+            unsafe_offset=Int(src_offset) + i
+        ]
+        i += _KV_BLOCK
+
+
 # ---------------------------------------------------------------------------
 # One layer's device storage plus its B1 host-side state
 # ---------------------------------------------------------------------------
@@ -340,6 +537,42 @@ struct DeviceKvLayer(Movable):
         return self.appended - self.stored()
 
 
+struct DeviceKvCheckpoint(Movable):
+    """One live device KV checkpoint (Wave GPU-SPEC): the
+    plan (host-side slot accounting) plus the snapshot rows
+    themselves, held in two flat device buffers at plan-entry
+    stride ([entries][row_len], keys and values apart). The
+    buffers exist even when the plan guards no slot (an
+    all-global pattern), at one row, so the struct's shape
+    never varies."""
+
+    var plan: DeviceKvCheckpointPlan
+    var active: Bool
+    var row_len: Int
+    var snap_keys: DeviceBuffer[DType.float32]
+    var snap_values: DeviceBuffer[DType.float32]
+
+    def __init__(
+        out self,
+        var plan: DeviceKvCheckpointPlan,
+        row_len: Int,
+        var snap_keys: DeviceBuffer[DType.float32],
+        var snap_values: DeviceBuffer[DType.float32],
+    ):
+        self.plan = plan^
+        self.active = True
+        self.row_len = row_len
+        self.snap_keys = snap_keys^
+        self.snap_values = snap_values^
+
+    def snapshot_floats(self) -> Int:
+        """Floats held by the slot snapshots (keys + values)."""
+        return 2 * self.plan.entries() * self.row_len
+
+    def snapshot_bytes(self) -> Int:
+        return self.snapshot_floats() * 4
+
+
 struct DeviceKvCache(Movable):
     """A device KV cache for one sequence: one K and one V
     device buffer per layer, B1 layout and (except the stated
@@ -351,6 +584,9 @@ struct DeviceKvCache(Movable):
     var context_len: Int
     var total_bytes: Int
     var reservation_released: Bool
+    # Wave GPU-SPEC: one live checkpoint at a time (spec
+    # rounds never nest checkpoints, the CPU cache's rule).
+    var checkpoint_active: Bool
 
     def __init__(
         out self,
@@ -366,6 +602,7 @@ struct DeviceKvCache(Movable):
         self.context_len = context_len
         self.total_bytes = total_bytes
         self.reservation_released = False
+        self.checkpoint_active = False
 
     @staticmethod
     def build(
@@ -782,3 +1019,170 @@ struct DeviceKvCache(Movable):
             )
         rt.ctx.synchronize()
         return download_f32(rt, stage, row)
+
+    # -- checkpoint / rewind / release (Wave GPU-SPEC) --------------
+    #
+    # The device twin of kv/cache.mojo's checkpoint machinery
+    # for the speculative verify round: checkpoint(rows)
+    # snapshots the ring slots the verify block will
+    # overwrite into checkpoint-owned device buffers;
+    # rewind_to(cp, to) restores the guarded slots at
+    # positions >= to and sets every layer's appended count
+    # to `to` (global layers need nothing more: rows past the
+    # count are invisible, exactly the CPU truncate's
+    # observable effect). One live checkpoint at a time.
+
+    def checkpoint(
+        mut self, mut rt: GpuRuntime, rows: Int
+    ) raises -> DeviceKvCheckpoint:
+        """Snapshot the cache ahead of a speculative verify
+        block of at most `rows` positions. Refusals:
+        gpu_kv_checkpoint_bad_bound (non-positive bound),
+        gpu_kv_checkpoint_busy (one already live), and the
+        plan's gpu_kv_checkpoint_layer_drift /
+        gpu_kv_checkpoint_bound_exceeds_window."""
+        if rows <= 0:
+            raise Error(
+                "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+                " positive, got "
+                + String(rows)
+            )
+        if self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_busy: a checkpoint is already live;"
+                " rounds never nest checkpoints"
+            )
+        var kinds = List[LayerKind]()
+        var appended = List[Int]()
+        var slot_positions = List[List[Int]]()
+        for i in range(len(self.layers)):
+            kinds.append(self.layers[i].kind.copy())
+            appended.append(self.layers[i].appended)
+            slot_positions.append(self.layers[i].slot_position.copy())
+        var plan = device_kv_checkpoint_plan(
+            kinds, appended, slot_positions, rows
+        )
+        var row = self.row_len()
+        var floats = plan.entries() * row
+        var snap_keys = create_zero_f32(rt, max(1, floats))
+        var snap_values = create_zero_f32(rt, max(1, floats))
+        for s in range(plan.entries()):
+            var layer = plan.snap_layer[s]
+            var src_off = plan.snap_slot[s] * row
+            var dst_off = s * row
+            rt.ctx.enqueue_function[kv_row_copy_kernel](
+                snap_keys,
+                self.layers[layer].k_buf,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_row_copy_kernel](
+                snap_values,
+                self.layers[layer].v_buf,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BLOCK,
+            )
+        rt.ctx.synchronize()
+        self.checkpoint_active = True
+        var cp = DeviceKvCheckpoint(plan^, row, snap_keys^, snap_values^)
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "checkpoint base="
+            + String(cp.plan.base)
+            + " rows="
+            + String(cp.plan.rows)
+            + " snapshot_slots="
+            + String(cp.plan.entries())
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )
+        return cp^
+
+    def rewind_to(
+        mut self, mut rt: GpuRuntime, cp: DeviceKvCheckpoint, to: Int
+    ) raises:
+        """Restore the cache to the committed position `to`,
+        in [cp.base, cp.base + cp.rows]: guarded slots at
+        positions >= `to` return to their snapshot (device
+        copy back + the host slot_position record), positions
+        before `to` keep the verify rows, and every layer's
+        appended count becomes `to`. The checkpoint stays
+        live until release_checkpoint. Refusals:
+        gpu_kv_checkpoint_not_live,
+        gpu_kv_rewind_out_of_range."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
+                " that is not live"
+            )
+        var restore = device_kv_checkpoint_restore_indices(cp.plan, to)
+        var row = self.row_len()
+        var from_pos = self.layers[0].appended
+        for i in range(len(restore)):
+            var s = restore[i]
+            var layer = cp.plan.snap_layer[s]
+            var dst_off = cp.plan.snap_slot[s] * row
+            var src_off = s * row
+            rt.ctx.enqueue_function[kv_row_copy_kernel](
+                self.layers[layer].k_buf,
+                cp.snap_keys,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_row_copy_kernel](
+                self.layers[layer].v_buf,
+                cp.snap_values,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BLOCK,
+            )
+            self.layers[layer].slot_position[cp.plan.snap_slot[s]] = (
+                cp.plan.snap_slot_position[s]
+            )
+        for layer in range(len(self.layers)):
+            self.layers[layer].appended = to
+        rt.ctx.synchronize()
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "rewind from="
+            + String(from_pos)
+            + " to="
+            + String(to)
+            + " base="
+            + String(cp.plan.base)
+            + " restored_slots="
+            + String(len(restore)),
+        )
+
+    def release_checkpoint(
+        mut self, cp: DeviceKvCheckpoint
+    ) raises:
+        """Drop a live checkpoint without rewinding (the
+        round committed, or a rewind already restored the
+        state). Refusal: gpu_kv_checkpoint_not_live."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_not_live: release against a checkpoint"
+                " that is not live"
+            )
+        self.checkpoint_active = False
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "release base="
+            + String(cp.plan.base)
+            + " rows="
+            + String(cp.plan.rows)
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )

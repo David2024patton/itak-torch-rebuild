@@ -1,0 +1,446 @@
+# gpu_verify.mojo - Wave GPU-SPEC: the target's block
+# verify forward ON DEVICE.
+#
+# The device twin of GlimmerModel.forward_block_capturing
+# (model/model.mojo): forward a block of T tokens (the
+# pending token plus the draft block) from the device KV
+# cache's next position, returning (logits, captures) in
+# the CPU forward's exact layouts - logits flat [T][vocab],
+# row i the finished distribution for the token following
+# the prefix extended by tokens[..=i]; captures flat
+# [layers][T][hidden] holding each named layer's INPUT row
+# per position, in capture_layers order. Per-position
+# semantics are the CPU step loop's: each position is
+# appended before its attention runs, so every position
+# attends causally to the committed prefix plus the block's
+# earlier positions (the batch attention's causal prefix
+# rule, proven by the Wave D batch proofs).
+#
+# HOW IT IS BUILT (the wave's wiring law): every PROJECTION
+# in the block - the layer stack's Q/K/V, gate, output,
+# FFN gate/up/down, and the head - goes through the small-T
+# verify GEMV class (kernels/verify_gemv.mojo, extended in
+# this wave to every slot dtype), never the prefill GEMM:
+# at T = 2..8 the prefill kernels are the wrong shape (the
+# Astral note Lane B harvested). Everything else - the
+# norms, RoPE, the KV append, the batched tiled attention,
+# the gate, SwiGLU, the residual adds - is the existing
+# batch layer machinery (model/gpu_layer_batch.mojo),
+# launch for launch what prefill_batch runs, because the
+# block IS a small batch with causal attention. The final
+# norm + scale/softcap finish is gpu_logits' chain with the
+# head swapped to the verify class.
+#
+# INHERITED LIMIT, named not hidden: the batch attention
+# consumes the layer's visible rows from position 0, so a
+# sliding layer whose block would start at or wrap past
+# its window refuses gpu_kv_window_wrapped, exactly the
+# batch path's Wave C limit; the verify step checks it up
+# front (before any KV append) with the batch step's own
+# refusal. The CPU session's rounds at deep positions are
+# unaffected (that path is the step loop). Widening the
+# batch attention past the wrap is kernel work for a later
+# wave; this module refuses by name instead of reading the
+# wrong rows.
+#
+# Refusals: the verify class's (spec_verify_t_out_of_range,
+# spec_verify_dtype_unsupported, spec_verify_bad_shape),
+# the batch machinery's own (gpu_layer_bad_shape,
+# gpu_layer_shape_mismatch, gpu_kv_window_wrapped,
+# gpu_kv_*), propagated untouched. Diag: spec.gpu_verify
+# events.
+
+from max.gpu.host import DeviceBuffer
+
+from attention.attention import attn_split_count, attn_validate_tile
+from diag import log_debug
+from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
+from gpu.device_kv import DeviceKvCache
+from gpu.weights import DeviceWeights
+from kernels.verify_gemv import (
+    verify_gemv_device_f32,
+    verify_gemv_device_u8,
+)
+from model.gpu_layer_batch import (
+    _attention_batch_tiled_buf,
+    _attn_gate_buf_batch,
+    _batch_ffn_width,
+    _check_view_batch,
+    _kv_append_batch_device,
+    _norm_buffer_batch,
+    _residual_add_buf_batch,
+    _rms_norm_buf_batch,
+    _rope_buf_batch,
+    _swiglu_buf_batch,
+    batch_attention_stored,
+)
+from model.model import (
+    DT_F32,
+    LAYER_SUFFIX_COUNT,
+    POST_NORM_EPS,
+    GlimmerModel,
+)
+from ops.final_logit import final_logit_kernel
+
+comptime _LOGIT_THREADS = 256
+
+
+def spec_capture_layer_index(capture_layers: List[Int], layer: Int) -> Int:
+    """The index of `layer` in the capture list, or -1: the
+    pure placement rule the device block forward uses to
+    route a layer's input rows into the captures layout
+    ([layers][T][hidden] in capture-list order)."""
+    for i in range(len(capture_layers)):
+        if capture_layers[i] == layer:
+            return i
+    return -1
+
+
+def _proj_verify(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    layer: Int,
+    suffix_index: Int,
+    xs_buf: DeviceBuffer[DType.float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """One per-layer projection over the resident block
+    through the verify GEMV class, cross-checked against
+    the CPU slot exactly as the batch path checks its GEMM
+    projections (_check_view_batch)."""
+    var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
+    if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " suffix "
+            + String(suffix_index)
+            + " outside the CPU model's slots"
+        )
+    var cpu_type = cpu_model.layer_weights[idx].type_id
+    var cpu_rows = cpu_model.layer_weights[idx].rows
+    var cpu_cols = cpu_model.layer_weights[idx].cols
+    var name = cpu_model.layer_weights[idx].name.copy()
+    if cpu_type == DT_F32:
+        var fview = weights.slot_f32(layer, suffix_index)
+        _check_view_batch(
+            name,
+            fview.type_id,
+            fview.rows,
+            fview.cols,
+            cpu_type,
+            cpu_rows,
+            cpu_cols,
+        )
+        return verify_gemv_device_f32(
+            rt, fview, xs_buf, batch, verify_min_t, verify_max_t
+        )
+    var view = weights.slot_u8(layer, suffix_index)
+    _check_view_batch(
+        name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
+    )
+    return verify_gemv_device_u8(
+        rt, view, xs_buf, batch, verify_min_t, verify_max_t
+    )
+
+
+def gpu_layer_step_verify(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    mut kv: DeviceKvCache,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    layer: Int,
+    start_position: Int,
+    attn_tile: Int,
+    attn_max_splits: Int,
+    attn_split_span: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Float32]:
+    """A verify block of `batch` rows through one layer on
+    device: gpu_layer_step_batch_cfg statement for
+    statement, with every projection routed through the
+    verify GEMV class instead of the prefill GEMM (and no
+    WMMA route). Positions are start_position ..
+    start_position + batch - 1; the block's K/V rows append
+    to the device KV cache as the layer runs."""
+    var cfg = cpu_model.cfg.copy()
+    if layer < 0 or layer >= cfg.layers:
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " outside 0.."
+            + String(cfg.layers)
+        )
+    if batch <= 0 or len(x) != batch * cfg.hidden:
+        raise Error(
+            "gpu_layer_bad_shape: verify layer input has "
+            + String(len(x))
+            + " elements, expected batch*hidden "
+            + String(batch * cfg.hidden)
+        )
+    if start_position < 0:
+        raise Error(
+            "gpu_layer_bad_shape: start position must be >= 0, got "
+            + String(start_position)
+        )
+    var kind = cfg.kinds[layer].copy()
+    var sliding = not kind.is_global
+    if sliding and start_position + batch - 1 >= kind.window:
+        raise Error(
+            "gpu_kv_window_wrapped: layer "
+            + String(layer)
+            + " verify block positions "
+            + String(start_position)
+            + ".."
+            + String(start_position + batch - 1)
+            + " would wrap its window "
+            + String(kind.window)
+            + "; the batch attention's Wave C limit, inherited"
+            + " by the device verify forward (see gpu_verify"
+            + " header)"
+        )
+    # The attention knobs gate BEFORE any KV append, exactly
+    # as the batch step gates them.
+    attn_validate_tile(attn_tile)
+    _ = attn_split_count(
+        batch_attention_stored(start_position, batch - 1),
+        attn_split_span,
+        attn_max_splits,
+    )
+    _ = log_debug(
+        "spec.gpu_verify",
+        "layer="
+        + String(layer)
+        + " start="
+        + String(start_position)
+        + " batch="
+        + String(batch),
+    )
+    var qkv_w = cfg.kv_heads * cfg.head_dim
+    var q_w = cfg.q_heads * cfg.head_dim
+    var ffn_w = _batch_ffn_width(cpu_model, layer)
+    var residual = upload_f32(rt, x)
+    var h = _rms_norm_buf_batch(
+        rt,
+        residual,
+        batch * cfg.hidden,
+        _norm_buffer_batch(weights, cpu_model, layer, 0, cfg.hidden),
+        cfg.hidden,
+        cfg.rms_eps,
+    )
+    var q = _proj_verify(
+        rt, weights, cpu_model, layer, 1, h, batch, verify_min_t, verify_max_t
+    )
+    var k = _proj_verify(
+        rt, weights, cpu_model, layer, 2, h, batch, verify_min_t, verify_max_t
+    )
+    var v = _proj_verify(
+        rt, weights, cpu_model, layer, 3, h, batch, verify_min_t, verify_max_t
+    )
+    q = _rms_norm_buf_batch(
+        rt,
+        q,
+        batch * q_w,
+        _norm_buffer_batch(weights, cpu_model, layer, 4, cfg.head_dim),
+        cfg.head_dim,
+        cfg.rms_eps,
+    )
+    k = _rms_norm_buf_batch(
+        rt,
+        k,
+        batch * qkv_w,
+        _norm_buffer_batch(weights, cpu_model, layer, 5, cfg.head_dim),
+        cfg.head_dim,
+        cfg.rms_eps,
+    )
+    var q_for_attn = q.copy()
+    if sliding:
+        k = _rope_buf_batch(
+            rt,
+            k,
+            batch * qkv_w,
+            batch,
+            cfg.kv_heads,
+            cfg.head_dim,
+            start_position,
+            cfg.rope_base_swa,
+        )
+        q_for_attn = _rope_buf_batch(
+            rt,
+            q,
+            batch * q_w,
+            batch,
+            cfg.q_heads,
+            cfg.head_dim,
+            start_position,
+            cfg.rope_base_swa,
+        )
+    _kv_append_batch_device(rt, kv, layer, k, v, batch, start_position)
+    var attn = _attention_batch_tiled_buf(
+        rt,
+        kv,
+        layer,
+        q_for_attn,
+        batch,
+        start_position,
+        cfg.q_heads,
+        cfg.kv_heads,
+        cfg.head_dim,
+        attn_tile,
+        attn_max_splits,
+        attn_split_span,
+    )
+    var gate = _proj_verify(
+        rt, weights, cpu_model, layer, 7, h, batch, verify_min_t, verify_max_t
+    )
+    var gated = _attn_gate_buf_batch(rt, attn, gate, batch * q_w)
+    var out = _proj_verify(
+        rt,
+        weights,
+        cpu_model,
+        layer,
+        6,
+        gated,
+        batch,
+        verify_min_t,
+        verify_max_t,
+    )
+    out = _rms_norm_buf_batch(
+        rt,
+        out,
+        batch * cfg.hidden,
+        _norm_buffer_batch(weights, cpu_model, layer, 8, cfg.hidden),
+        cfg.hidden,
+        POST_NORM_EPS,
+    )
+    var residual2 = _residual_add_buf_batch(
+        rt, residual, out, batch * cfg.hidden
+    )
+    var h2 = _rms_norm_buf_batch(
+        rt,
+        residual2,
+        batch * cfg.hidden,
+        _norm_buffer_batch(weights, cpu_model, layer, 9, cfg.hidden),
+        cfg.hidden,
+        cfg.rms_eps,
+    )
+    var gate_ffn = _proj_verify(
+        rt, weights, cpu_model, layer, 10, h2, batch, verify_min_t, verify_max_t
+    )
+    var up_ffn = _proj_verify(
+        rt, weights, cpu_model, layer, 11, h2, batch, verify_min_t, verify_max_t
+    )
+    var act = _swiglu_buf_batch(rt, gate_ffn, up_ffn, batch * ffn_w)
+    var ffn = _proj_verify(
+        rt,
+        weights,
+        cpu_model,
+        layer,
+        12,
+        act,
+        batch,
+        verify_min_t,
+        verify_max_t,
+    )
+    ffn = _rms_norm_buf_batch(
+        rt,
+        ffn,
+        batch * cfg.hidden,
+        _norm_buffer_batch(weights, cpu_model, layer, 13, cfg.hidden),
+        cfg.hidden,
+        POST_NORM_EPS,
+    )
+    var result = _residual_add_buf_batch(rt, residual2, ffn, batch * cfg.hidden)
+    return download_f32(rt, result, batch * cfg.hidden)
+
+
+def verify_logits_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Float32]:
+    """Finished logits for a whole verify block, flat
+    [batch][vocab]: gpu_logits' chain (final RMSNorm, head,
+    scale-then-softcap) with the head projection routed
+    through the verify GEMV class over all rows at once.
+    The norm and the finish launch over the flat batch
+    exactly as the single-row forms do per row."""
+    var cfg = cpu_model.cfg.copy()
+    if batch <= 0 or len(x) != batch * cfg.hidden:
+        raise Error(
+            "gpu_layer_bad_shape: verify logits input has "
+            + String(len(x))
+            + " elements, expected batch*hidden "
+            + String(batch * cfg.hidden)
+        )
+    var norm_view = weights.output_norm()
+    if norm_view.cols != cfg.hidden:
+        raise Error(
+            "gpu_layer_shape_mismatch: output_norm device width "
+            + String(norm_view.cols)
+            + " is not hidden "
+            + String(cfg.hidden)
+        )
+    var x_dev = upload_f32(rt, x)
+    var normed = _rms_norm_buf_batch(
+        rt, x_dev, batch * cfg.hidden, norm_view.buffer, cfg.hidden, cfg.rms_eps
+    )
+    var raw: DeviceBuffer[DType.float32]
+    if cpu_model.output.type_id == DT_F32:
+        var fview = weights.output_f32()
+        _check_view_batch(
+            fview.name,
+            fview.type_id,
+            fview.rows,
+            fview.cols,
+            cpu_model.output.type_id,
+            cpu_model.output.rows,
+            cpu_model.output.cols,
+        )
+        raw = verify_gemv_device_f32(
+            rt, fview, normed, batch, verify_min_t, verify_max_t
+        )
+    else:
+        var view = weights.output_u8()
+        _check_view_batch(
+            view.name,
+            view.type_id,
+            view.rows,
+            view.cols,
+            cpu_model.output.type_id,
+            cpu_model.output.rows,
+            cpu_model.output.cols,
+        )
+        raw = verify_gemv_device_u8(
+            rt, view, normed, batch, verify_min_t, verify_max_t
+        )
+    var raw_len = cpu_model.output.rows
+    var total = batch * raw_len
+    var y_dev = create_zero_f32(rt, total)
+    var grid = (total + _LOGIT_THREADS - 1) // _LOGIT_THREADS
+    rt.ctx.enqueue_function[final_logit_kernel](
+        raw,
+        y_dev,
+        Int32(total),
+        cfg.logit_scale,
+        cfg.logit_softcap,
+        grid_dim=grid,
+        block_dim=_LOGIT_THREADS,
+    )
+    rt.release_f32(raw^, total)
+    var out = download_f32(rt, y_dev, total)
+    _ = log_debug(
+        "spec.gpu_verify",
+        "logits batch=" + String(batch) + " vocab=" + String(raw_len),
+    )
+    return out^

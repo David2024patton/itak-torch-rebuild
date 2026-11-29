@@ -103,10 +103,16 @@ from model.gpu_layer import (
     gpu_logits,
     gpu_logits_buf,
 )
+from kernels.verify_gemv import verify_check_t
 from model.gpu_layer_batch import gpu_layer_step_batch_cfg, batch_row_slice
 from model.model import GlimmerModel
 from ops.gpu_embedding import gpu_embed_token, gpu_embed_token_device
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
+from spec.gpu_verify import (
+    gpu_layer_step_verify,
+    spec_capture_layer_index,
+    verify_logits_device,
+)
 
 
 struct GpuGlimmerModel(Movable, ResidentForwardModel):
@@ -646,3 +652,112 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         reachable by raising MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH
         above the prompt length."""
         return self.prefill(tokens)
+
+    def cache_position_device(self) raises -> Int:
+        """The committed device-cache position (positions
+        appended and not rewound), the GPU speculative
+        session's base: the device twin of GlimmerModel.
+        cache_position over the DeviceKvCache."""
+        return self.kv.next_position(0)
+
+    def forward_block_capturing_device(
+        mut self,
+        tokens: List[Int],
+        capture_layers: List[Int],
+        verify_min_t: Int,
+        verify_max_t: Int,
+    ) raises -> Tuple[List[Float32], List[Float32]]:
+        """The speculative verify/prefill forward ON DEVICE
+        (Wave GPU-SPEC): forward `tokens` as one block from
+        the device cache's next position, returning (logits,
+        captures) in GlimmerModel.forward_block_capturing's
+        exact layouts (see spec/gpu_verify.mojo for the
+        construction and its inherited batch-attention
+        window limit). The block width is gated by the
+        verify class's T validator (spec_verify_t_out_of_
+        range) before any device work; the embedding stage
+        is prefill_batch's (per-token rows + the plain batch
+        norm), the layer stack is the verify layer step, the
+        finish is the verify logits chain. Capture rows are
+        the layer INPUT rows, read off the host-side batch
+        exactly where the batch path holds them, so the
+        captures are the same values the CPU forward
+        captures, up to device arithmetic."""
+        var cfg = self.cpu.cfg.copy()
+        if len(tokens) == 0:
+            raise Error(
+                "model_empty_block: forward_block_capturing_device got"
+                " no tokens"
+            )
+        for ci in range(len(capture_layers)):
+            if capture_layers[ci] < 0 or capture_layers[ci] >= cfg.layers:
+                raise Error(
+                    "model_capture_layer_out_of_range: layer "
+                    + String(capture_layers[ci])
+                    + " outside the stack of "
+                    + String(cfg.layers)
+                )
+        _ = verify_check_t(len(tokens), verify_min_t, verify_max_t)
+        var batch = len(tokens)
+        var start = self.kv.next_position(0)
+        for i in range(batch):
+            if tokens[i] < 0 or tokens[i] >= cfg.vocab:
+                raise Error(
+                    "gpu_model_bad_token: token id "
+                    + String(tokens[i])
+                    + " outside vocab "
+                    + String(cfg.vocab)
+                )
+        var x = List[Float32](capacity=batch * cfg.hidden)
+        x.resize(batch * cfg.hidden, Float32(0.0))
+        for i in range(batch):
+            var row = gpu_embed_token(self.rt, self.weights, tokens[i])
+            for j in range(cfg.hidden):
+                x[i * cfg.hidden + j] = row[j]
+        x = self._plain_rms_norm_batch(x, batch, cfg.rms_eps)
+        var captures = List[Float32](
+            capacity=len(capture_layers) * batch * cfg.hidden
+        )
+        captures.resize(
+            len(capture_layers) * batch * cfg.hidden, Float32(0.0)
+        )
+        for layer in range(cfg.layers):
+            var ci = spec_capture_layer_index(capture_layers, layer)
+            if ci >= 0:
+                var dst = ci * batch * cfg.hidden
+                for i in range(batch * cfg.hidden):
+                    captures[dst + i] = x[i]
+            x = gpu_layer_step_verify(
+                self.rt,
+                self.weights,
+                self.kv,
+                self.cpu,
+                x,
+                batch,
+                layer,
+                start,
+                self.attn_tile_positions,
+                self.attn_max_splits,
+                self.attn_split_span_positions,
+                verify_min_t,
+                verify_max_t,
+            )
+        var logits = verify_logits_device(
+            self.rt,
+            self.weights,
+            self.cpu,
+            x,
+            batch,
+            verify_min_t,
+            verify_max_t,
+        )
+        _ = log_debug(
+            "model.verify.device",
+            "block tokens="
+            + String(batch)
+            + " base="
+            + String(start)
+            + " capture_layers="
+            + String(len(capture_layers)),
+        )
+        return (logits^, captures^)

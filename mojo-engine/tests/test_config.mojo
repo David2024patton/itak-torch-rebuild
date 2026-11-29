@@ -60,6 +60,21 @@ from config import (
     # Wave F2: WMMA prefill flag default and parser.
     DEFAULT_PREFILL_WMMA,
     parse_prefill_wmma,
+    # Wave PL-SPEC: speculative knobs, defaults and parsers.
+    DEFAULT_SPEC_BURST_MAX,
+    DEFAULT_SPEC_BURST_MIN,
+    DEFAULT_SPEC_DEPTH,
+    DEFAULT_SPEC_DFLASH,
+    DEFAULT_SPEC_DRAFT_PATH,
+    DEFAULT_SPEC_VERIFY_MAX_T,
+    DEFAULT_SPEC_VERIFY_MIN_T,
+    parse_spec_burst_max,
+    parse_spec_burst_min,
+    parse_spec_depth,
+    parse_spec_dflash,
+    parse_spec_draft_path,
+    parse_spec_verify_max_t,
+    parse_spec_verify_min_t,
 )
 
 
@@ -410,6 +425,83 @@ def test_parse_f2_flag_accept_and_refuse() raises:
                 String(e).find("MOJO_ENGINE_PREFILL_WMMA") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_WMMA",
             )
+
+
+def test_spec_knob_defaults_are_inert() raises:
+    # PL-SPEC ships off (same earning-a-default rule as F1-B):
+    # no flag, no draft path, and the recorded burst / verify
+    # ranges from the harvested design notes.
+    assert_equal(DEFAULT_SPEC_DFLASH, False)
+    assert_equal(DEFAULT_SPEC_DRAFT_PATH, String(""))
+    assert_equal(DEFAULT_SPEC_DEPTH, 4)
+    assert_equal(DEFAULT_SPEC_BURST_MIN, 2)
+    assert_equal(DEFAULT_SPEC_BURST_MAX, 6)
+    assert_equal(DEFAULT_SPEC_VERIFY_MIN_T, 2)
+    assert_equal(DEFAULT_SPEC_VERIFY_MAX_T, 8)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.spec_dflash, False)
+    assert_equal(cfg.spec_draft_path, String(""))
+    assert_equal(cfg.spec_depth, 4)
+    assert_equal(cfg.spec_burst_min, 2)
+    assert_equal(cfg.spec_burst_max, 6)
+    assert_equal(cfg.spec_verify_min_t, 2)
+    assert_equal(cfg.spec_verify_max_t, 8)
+
+
+def test_parse_spec_knobs_accept_and_refuse() raises:
+    assert_equal(parse_spec_dflash(String("1")), True)
+    assert_equal(parse_spec_dflash(String("0")), False)
+    assert_equal(parse_spec_depth(String("3")), 3)
+    assert_equal(parse_spec_burst_min(String("2")), 2)
+    assert_equal(parse_spec_burst_max(String("6")), 6)
+    assert_equal(parse_spec_verify_min_t(String("2")), 2)
+    assert_equal(parse_spec_verify_max_t(String("8")), 8)
+    assert_equal(
+        parse_spec_draft_path(String("/tmp/d.gguf")), String("/tmp/d.gguf")
+    )
+    # Bad spellings refuse, naming mojo_engine_config and the
+    # knob's own env var.
+    var cases = List[Tuple[Int, String, String]]()
+    cases.append((0, String("yes"), String("MOJO_ENGINE_SPEC_DFLASH")))
+    cases.append((1, String("0"), String("MOJO_ENGINE_SPEC_DEPTH")))
+    cases.append((1, String("-2"), String("MOJO_ENGINE_SPEC_DEPTH")))
+    cases.append((2, String("x"), String("MOJO_ENGINE_SPEC_BURST_MIN")))
+    cases.append((3, String(""), String("MOJO_ENGINE_SPEC_BURST_MAX")))
+    cases.append((4, String("1.5"), String("MOJO_ENGINE_SPEC_VERIFY_MIN_T")))
+    cases.append((5, String("abc"), String("MOJO_ENGINE_SPEC_VERIFY_MAX_T")))
+    cases.append((6, String(""), String("MOJO_ENGINE_SPEC_DRAFT_PATH")))
+    var saw = 0
+    for i in range(len(cases)):
+        var which = cases[i][0]
+        var raw = cases[i][1]
+        var env_name = cases[i][2]
+        try:
+            if which == 0:
+                _ = parse_spec_dflash(raw)
+            elif which == 1:
+                _ = parse_spec_depth(raw)
+            elif which == 2:
+                _ = parse_spec_burst_min(raw)
+            elif which == 3:
+                _ = parse_spec_burst_max(raw)
+            elif which == 4:
+                _ = parse_spec_verify_min_t(raw)
+            elif which == 5:
+                _ = parse_spec_verify_max_t(raw)
+            else:
+                _ = parse_spec_draft_path(raw)
+            assert_true(False, "bad spec knob must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find(env_name) != -1,
+                "refusal must name its env var " + env_name,
+            )
+            saw += 1
+    assert_equal(saw, len(cases))
 
 
 def main() raises:

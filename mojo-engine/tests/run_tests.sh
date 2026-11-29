@@ -50,6 +50,12 @@ echo "$out" | grep -q "fuse_gate_up False" || fail "probe default fuse gate/up f
 echo "$out" | grep -q "fuse_qkv_mixed_v False" || fail "probe default fuse qkv mixed-v flag"
 echo "$out" | grep -q "gemv_vdr False" || fail "probe default gemv vdr flag"
 echo "$out" | grep -q "prefill_wmma False" || fail "probe default prefill wmma flag"
+echo "$out" | grep -q "spec_dflash False" || fail "probe default spec flag"
+echo "$out" | grep -q "spec_depth 4" || fail "probe default spec depth"
+echo "$out" | grep -q "spec_burst_min 2" || fail "probe default spec burst min"
+echo "$out" | grep -q "spec_burst_max 6" || fail "probe default spec burst max"
+echo "$out" | grep -q "spec_verify_min_t 2" || fail "probe default spec verify min T"
+echo "$out" | grep -q "spec_verify_max_t 8" || fail "probe default spec verify max T"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -66,6 +72,30 @@ fi
 echo "$out"
 echo "$out" | grep -q "REFUSAL mojo_engine_config" \
     || fail "probe bad value refusal unnamed"
+
+echo "== config probe: spec flag override and bad spec values =="
+out=$(env MOJO_ENGINE_SPEC_DFLASH=1 MOJO_ENGINE_SPEC_DEPTH=3 \
+    MOJO_ENGINE_SPEC_DRAFT_PATH=/tmp/draft.gguf \
+    mojo run -I src tests/config_probe.mojo) || fail "probe spec override"
+echo "$out"
+echo "$out" | grep -q "spec_dflash True" || fail "probe spec override flag"
+echo "$out" | grep -q "spec_depth 3" || fail "probe spec override depth"
+echo "$out" | grep -q "spec_draft_path /tmp/draft.gguf" \
+    || fail "probe spec override draft path"
+if out=$(env MOJO_ENGINE_SPEC_DFLASH=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad spec flag exited 0"
+fi
+echo "$out" | grep -q "REFUSAL mojo_engine_config" \
+    || fail "probe bad spec flag refusal unnamed"
+echo "$out" | grep -q "MOJO_ENGINE_SPEC_DFLASH" \
+    || fail "probe bad spec flag refusal must name the env var"
+if out=$(env MOJO_ENGINE_SPEC_DEPTH=9 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe out-of-range spec depth exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SPEC_DEPTH" \
+    || fail "probe out-of-range depth refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

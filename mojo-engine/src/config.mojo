@@ -139,6 +139,30 @@ comptime DEFAULT_GEMV_VDR = False
 # with card proof filed in this repo. With the flag off,
 # prefill is launch-for-launch the pre-F2 tree.
 comptime DEFAULT_PREFILL_WMMA = False
+# Wave PL-SPEC knobs (2026-11-29): speculative decoding,
+# DFlash first. Everything off / inert by default: the flag
+# earns a default only with card proof filed in this repo
+# (the F1-B rule). The burst rule for adaptive draft length
+# (harvested design note (b) in the F1-B wave note, from the
+# Astral study): +1 draft token after a fully accepted round,
+# -1 after an early reject, clamped to
+# [DEFAULT_SPEC_BURST_MIN, DEFAULT_SPEC_BURST_MAX] = [2, 6];
+# DEFAULT_SPEC_DEPTH is where the length starts. The verify
+# block runs T tokens per weight read through the dedicated
+# small-T verify GEMV class (harvested note (a)); its legal
+# T range is [DEFAULT_SPEC_VERIFY_MIN_T,
+# DEFAULT_SPEC_VERIFY_MAX_T] = [2, 8], a config range, not a
+# compiled-in constant. spec_draft_path names the draft GGUF;
+# empty means no draft file configured, and requesting the
+# flag with no path refuses BY NAME at session build
+# (spec_draft_not_loaded), never a silent plain fallback.
+comptime DEFAULT_SPEC_DFLASH = False
+comptime DEFAULT_SPEC_DRAFT_PATH = ""
+comptime DEFAULT_SPEC_DEPTH = 4
+comptime DEFAULT_SPEC_BURST_MIN = 2
+comptime DEFAULT_SPEC_BURST_MAX = 6
+comptime DEFAULT_SPEC_VERIFY_MIN_T = 2
+comptime DEFAULT_SPEC_VERIFY_MAX_T = 8
 
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
@@ -652,6 +676,55 @@ def parse_prefill_wmma(raw: String) raises -> Bool:
 
 
 # ===== END Wave F2 block (parsers) =====
+# =====================================================================
+# BEGIN Wave PL-SPEC block: parsers for the speculative knobs
+# above. The flag shares the F1-B strict parser (only "0"/"1"
+# legal); the numeric knobs share _parse_positive; the path
+# shares the serve-dir rule (non-empty when set). Cross-knob
+# validation (burst range, depth inside it, verify range)
+# lives in load(), where all values are in hand.
+# =====================================================================
+
+
+def parse_spec_dflash(raw: String) raises -> Bool:
+    """MOJO_ENGINE_SPEC_DFLASH: run generation through the
+    speculative draft/verify loop (DFlash draft)."""
+    return parse_flag(raw, "MOJO_ENGINE_SPEC_DFLASH")
+
+
+def parse_spec_draft_path(raw: String) raises -> String:
+    """MOJO_ENGINE_SPEC_DRAFT_PATH: the draft GGUF path."""
+    return parse_serve_dir(raw, "MOJO_ENGINE_SPEC_DRAFT_PATH")
+
+
+def parse_spec_depth(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_DEPTH: the starting draft length."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_DEPTH")
+
+
+def parse_spec_burst_min(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_BURST_MIN: adaptive draft length floor."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_BURST_MIN")
+
+
+def parse_spec_burst_max(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_BURST_MAX: adaptive draft length cap."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_BURST_MAX")
+
+
+def parse_spec_verify_min_t(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_VERIFY_MIN_T: smallest legal verify
+    block width for the small-T verify GEMV class."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_VERIFY_MIN_T")
+
+
+def parse_spec_verify_max_t(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_VERIFY_MAX_T: largest legal verify
+    block width for the small-T verify GEMV class."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_VERIFY_MAX_T")
+
+
+# ===== END Wave PL-SPEC block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -715,6 +788,17 @@ struct EngineConfig(Copyable, Movable):
     # -- Wave F2 experiment flag (2026-11-29): appended
     # after the F1-B flags, same positional-safety rule.
     var prefill_wmma: Bool
+    # -- Wave PL-SPEC knobs (2026-11-29): appended AFTER the
+    # F1-B flags, deliberately, the same positional-safety
+    # rule. All inert by default; see the defaults block by
+    # parse_spec_dflash for the earning-a-default rule.
+    var spec_dflash: Bool
+    var spec_draft_path: String
+    var spec_depth: Int
+    var spec_burst_min: Int
+    var spec_burst_max: Int
+    var spec_verify_min_t: Int
+    var spec_verify_max_t: Int
 
     def __init__(
         out self,
@@ -755,6 +839,13 @@ struct EngineConfig(Copyable, Movable):
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
         prefill_wmma: Bool = DEFAULT_PREFILL_WMMA,
+        spec_dflash: Bool = DEFAULT_SPEC_DFLASH,
+        spec_draft_path: String = DEFAULT_SPEC_DRAFT_PATH,
+        spec_depth: Int = DEFAULT_SPEC_DEPTH,
+        spec_burst_min: Int = DEFAULT_SPEC_BURST_MIN,
+        spec_burst_max: Int = DEFAULT_SPEC_BURST_MAX,
+        spec_verify_min_t: Int = DEFAULT_SPEC_VERIFY_MIN_T,
+        spec_verify_max_t: Int = DEFAULT_SPEC_VERIFY_MAX_T,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -793,6 +884,13 @@ struct EngineConfig(Copyable, Movable):
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
         self.prefill_wmma = prefill_wmma
+        self.spec_dflash = spec_dflash
+        self.spec_draft_path = spec_draft_path
+        self.spec_depth = spec_depth
+        self.spec_burst_min = spec_burst_min
+        self.spec_burst_max = spec_burst_max
+        self.spec_verify_min_t = spec_verify_min_t
+        self.spec_verify_max_t = spec_verify_max_t
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -979,6 +1077,71 @@ struct EngineConfig(Copyable, Movable):
         var raw_prefill_wmma = getenv("MOJO_ENGINE_PREFILL_WMMA")
         if raw_prefill_wmma != "":
             prefill_wmma = parse_prefill_wmma(raw_prefill_wmma)
+        var spec_dflash = DEFAULT_SPEC_DFLASH
+        var raw_spec = getenv("MOJO_ENGINE_SPEC_DFLASH")
+        if raw_spec != "":
+            spec_dflash = parse_spec_dflash(raw_spec)
+
+        var spec_draft_path = DEFAULT_SPEC_DRAFT_PATH
+        var raw_draft_path = getenv("MOJO_ENGINE_SPEC_DRAFT_PATH")
+        if raw_draft_path != "":
+            spec_draft_path = parse_spec_draft_path(raw_draft_path)
+
+        var spec_depth = DEFAULT_SPEC_DEPTH
+        var raw_depth = getenv("MOJO_ENGINE_SPEC_DEPTH")
+        if raw_depth != "":
+            spec_depth = parse_spec_depth(raw_depth)
+
+        var spec_burst_min = DEFAULT_SPEC_BURST_MIN
+        var raw_burst_min = getenv("MOJO_ENGINE_SPEC_BURST_MIN")
+        if raw_burst_min != "":
+            spec_burst_min = parse_spec_burst_min(raw_burst_min)
+
+        var spec_burst_max = DEFAULT_SPEC_BURST_MAX
+        var raw_burst_max = getenv("MOJO_ENGINE_SPEC_BURST_MAX")
+        if raw_burst_max != "":
+            spec_burst_max = parse_spec_burst_max(raw_burst_max)
+
+        var spec_verify_min_t = DEFAULT_SPEC_VERIFY_MIN_T
+        var raw_vmin = getenv("MOJO_ENGINE_SPEC_VERIFY_MIN_T")
+        if raw_vmin != "":
+            spec_verify_min_t = parse_spec_verify_min_t(raw_vmin)
+
+        var spec_verify_max_t = DEFAULT_SPEC_VERIFY_MAX_T
+        var raw_vmax = getenv("MOJO_ENGINE_SPEC_VERIFY_MAX_T")
+        if raw_vmax != "":
+            spec_verify_max_t = parse_spec_verify_max_t(raw_vmax)
+
+        # Cross-knob validation for the speculative knobs:
+        # the burst range must be a range, the starting depth
+        # must sit inside it, and the verify T range must be
+        # a range. Each refusal names the knobs involved.
+        if spec_burst_min > spec_burst_max:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_BURST_MIN ("
+                + String(spec_burst_min)
+                + ") exceeds MOJO_ENGINE_SPEC_BURST_MAX ("
+                + String(spec_burst_max)
+                + ")"
+            )
+        if spec_depth < spec_burst_min or spec_depth > spec_burst_max:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_DEPTH ("
+                + String(spec_depth)
+                + ") is outside the burst range ["
+                + String(spec_burst_min)
+                + ", "
+                + String(spec_burst_max)
+                + "]"
+            )
+        if spec_verify_min_t > spec_verify_max_t:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_VERIFY_MIN_T ("
+                + String(spec_verify_min_t)
+                + ") exceeds MOJO_ENGINE_SPEC_VERIFY_MAX_T ("
+                + String(spec_verify_max_t)
+                + ")"
+            )
 
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
@@ -1024,4 +1187,11 @@ struct EngineConfig(Copyable, Movable):
             fuse_qkv_mixed_v,
             gemv_vdr,
             prefill_wmma,
+            spec_dflash,
+            spec_draft_path,
+            spec_depth,
+            spec_burst_min,
+            spec_burst_max,
+            spec_verify_min_t,
+            spec_verify_max_t,
         )

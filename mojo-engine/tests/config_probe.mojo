@@ -37,6 +37,14 @@ def main():
         print("gemv_vdr", cfg.gemv_vdr)
         # Wave F2 experiment flag (off by default).
         print("prefill_wmma", cfg.prefill_wmma)
+        # Wave PL-SPEC knobs (off / inert by default).
+        print("spec_dflash", cfg.spec_dflash)
+        print("spec_draft_path", cfg.spec_draft_path)
+        print("spec_depth", cfg.spec_depth)
+        print("spec_burst_min", cfg.spec_burst_min)
+        print("spec_burst_max", cfg.spec_burst_max)
+        print("spec_verify_min_t", cfg.spec_verify_min_t)
+        print("spec_verify_max_t", cfg.spec_verify_max_t)
     except e:
         print("REFUSAL", e)
         exit(2)

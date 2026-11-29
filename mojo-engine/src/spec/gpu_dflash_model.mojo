@@ -4,8 +4,9 @@
 # The device twin of DflashModel (spec/dflash_model.mojo),
 # built to the wave's wiring law: the draft's weights are
 # uploaded ONCE through the engine's own upload path
-# (gpu/weights.upload_slot / upload_values, the same calls
-# DeviceWeights.build makes), and the forward runs the
+# (gpu/context's upload_u8 / upload_f32, the same calls
+# DeviceWeights._add_slot makes, wrapped in launcher views
+# by the local _upload_slot_* helpers), and the forward runs the
 # target's proven kernel machinery - the tuned GEMV family
 # for every projection (per block row; the draft block is
 # 16 rows and the GEMV is the decode-shaped kernel),
@@ -57,14 +58,15 @@ from std.math import sqrt
 from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
-from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
-from gpu.device_kv import kv_row_copy_kernel
-from gpu.weights import (
-    DeviceSlotF32,
-    DeviceSlotU8,
-    upload_slot,
-    upload_values,
+from gpu.context import (
+    GpuRuntime,
+    create_zero_f32,
+    download_f32,
+    upload_f32,
+    upload_u8,
 )
+from gpu.device_kv import kv_row_copy_kernel
+from gpu.weights import DeviceSlotF32, DeviceSlotU8
 from kernels.f32_gemv import (
     f16_gemv_kernel,
     f32_gemv_kernel,
@@ -100,6 +102,32 @@ from spec.gpu_dflash_kernels import (
 
 comptime _ROW_THREADS = 256
 comptime _ROPE_THREADS = 256
+
+
+def _upload_slot_u8(
+    mut rt: GpuRuntime, slot: TensorSlot
+) raises -> DeviceSlotU8:
+    """One byte-stored slot onto the device: DeviceWeights.
+    _add_slot's upload (upload_u8 over the loader's cached
+    bytes) wrapped in the launcher's view."""
+    var buf = upload_u8(rt, slot.bytes)
+    return DeviceSlotU8(buf^, slot.name, slot.type_id, slot.rows, slot.cols)
+
+
+def _upload_slot_f32(
+    mut rt: GpuRuntime, slot: TensorSlot
+) raises -> DeviceSlotF32:
+    """One F32 slot onto the device: upload_f32 over the
+    slot's values, wrapped in the launcher's view."""
+    var buf = upload_f32(rt, slot.values)
+    return DeviceSlotF32(buf^, slot.name, slot.type_id, slot.rows, slot.cols)
+
+
+def _upload_values(
+    mut rt: GpuRuntime, values: List[Float32]
+) raises -> DeviceBuffer[DType.float32]:
+    """A norm's values onto the device (upload_f32)."""
+    return upload_f32(rt, values)
 
 
 def _norm_ordinal(suffix_index: Int) -> Int:
@@ -309,9 +337,9 @@ struct DeviceDflashWeights(Movable):
         var fc_u8 = List[DeviceSlotU8]()
         var fc_f32 = List[DeviceSlotF32]()
         if cpu.fc.type_id == DT_F32:
-            fc_f32.append(upload_slot(rt, cpu.fc.copy()))
+            fc_f32.append(_upload_slot_f32(rt, cpu.fc.copy()))
         else:
-            fc_u8.append(upload_slot(rt, cpu.fc.copy()))
+            fc_u8.append(_upload_slot_u8(rt, cpu.fc.copy()))
         # The resolved embedding and output slots (the CPU
         # loader already settled borrowed-vs-own) upload as
         # the draft's own: the device draft model is
@@ -321,15 +349,15 @@ struct DeviceDflashWeights(Movable):
         var embd_u8 = List[DeviceSlotU8]()
         var embd_f32 = List[DeviceSlotF32]()
         if cpu.embd.type_id == DT_F32:
-            embd_f32.append(upload_slot(rt, cpu.embd.copy()))
+            embd_f32.append(_upload_slot_f32(rt, cpu.embd.copy()))
         else:
-            embd_u8.append(upload_slot(rt, cpu.embd.copy()))
+            embd_u8.append(_upload_slot_u8(rt, cpu.embd.copy()))
         var out_u8 = List[DeviceSlotU8]()
         var out_f32 = List[DeviceSlotF32]()
         if cpu.output.type_id == DT_F32:
-            out_f32.append(upload_slot(rt, cpu.output.copy()))
+            out_f32.append(_upload_slot_f32(rt, cpu.output.copy()))
         else:
-            out_u8.append(upload_slot(rt, cpu.output.copy()))
+            out_u8.append(_upload_slot_u8(rt, cpu.output.copy()))
         var layer_u8 = List[DeviceSlotU8]()
         var layer_f32 = List[DeviceSlotF32]()
         var layer_u8_count = List[Int]()
@@ -349,12 +377,12 @@ struct DeviceDflashWeights(Movable):
                             + " draft forward reads norm slots as"
                             + " value buffers"
                         )
-                    norm_bufs.append(upload_values(rt, slot.values))
+                    norm_bufs.append(_upload_values(rt, slot.values))
                     continue
                 if slot.type_id == DT_F32:
-                    layer_f32.append(upload_slot(rt, slot^))
+                    layer_f32.append(_upload_slot_f32(rt, slot^))
                 else:
-                    layer_u8.append(upload_slot(rt, slot^))
+                    layer_u8.append(_upload_slot_u8(rt, slot^))
             layer_u8_count.append(len(layer_u8) - u8_before)
             layer_f32_count.append(len(layer_f32) - f32_before)
         var post_attn_bufs = List[DeviceBuffer[DType.float32]]()
@@ -362,13 +390,13 @@ struct DeviceDflashWeights(Movable):
         for layer in range(cpu.cfg.block_count):
             if cpu.has_post_attn[layer]:
                 post_attn_bufs.append(
-                    upload_values(rt, cpu.post_attn_norms[layer])
+                    _upload_values(rt, cpu.post_attn_norms[layer])
                 )
             else:
                 post_attn_bufs.append(create_zero_f32(rt, 1))
             if cpu.has_post_ffw[layer]:
                 post_ffw_bufs.append(
-                    upload_values(rt, cpu.post_ffw_norms[layer])
+                    _upload_values(rt, cpu.post_ffw_norms[layer])
                 )
             else:
                 post_ffw_bufs.append(create_zero_f32(rt, 1))
@@ -388,8 +416,8 @@ struct DeviceDflashWeights(Movable):
             post_ffw_bufs^,
             cpu.has_post_attn.copy(),
             cpu.has_post_ffw.copy(),
-            upload_values(rt, cpu.enc_output_norm),
-            upload_values(rt, cpu.output_norm),
+            _upload_values(rt, cpu.enc_output_norm),
+            _upload_values(rt, cpu.output_norm),
         )
 
     def __init__(
@@ -790,7 +818,6 @@ struct DeviceDflashModel(Movable):
         pos_buf.enqueue_copy_from(pos_list.unsafe_ptr())
         var committed = self.cache.len()
         var total = committed + rows
-        var layout_host = List[Int](capacity=DFLASH_LAYOUT_LEN)
         var q_w = cfg.q_width()
         var k_w = cfg.k_width()
         var v_w = cfg.v_width()
@@ -841,7 +868,7 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(k_pairs + _ROPE_THREADS - 1) // _ROPE_THREADS,
                 block_dim=_ROPE_THREADS,
             )
-            layout_host = dflash_cache_layout(cfg, layer)
+            var layout_host = dflash_cache_layout(cfg, layer)
             var layout_buf = rt.ctx.enqueue_create_buffer[DType.int32](
                 DFLASH_LAYOUT_LEN
             )

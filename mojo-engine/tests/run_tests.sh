@@ -25,6 +25,12 @@ bash tests/wave_c_timing_extract_test.sh >/dev/null 2>&1 \
 # no WMMA claim can stand on scalar math under a WMMA name.
 bash tests/wmma_disasm_gate.sh || fail "wmma disassembly gate"
 
+# Wave GPU-SPEC compile gate: every new device kernel of
+# the speculative port compiles for gfx1100 (sidecar per
+# kernel) and the full runner chain builds, so no device
+# claim stands on code that never compiled.
+bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
+
 # Mojo 1.2 has no `mojo test` subcommand; the toolchain's own
 # runner is std.testing.TestSuite, discovered and run by each
 # test file's main() under `mojo run`.

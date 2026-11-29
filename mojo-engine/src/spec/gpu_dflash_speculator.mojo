@@ -143,7 +143,13 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
                 + ", target hidden is "
                 + String(target.cfg.hidden)
             )
-        var total_bytes = dflash_device_total_bytes(cpu_model, cache_capacity)
+        # The requested capacity is a request: the draft's
+        # own context length caps it (the device cache's
+        # build enforces the same bound by name).
+        var capacity = cache_capacity
+        if capacity > cpu_model.cfg.context_length:
+            capacity = cpu_model.cfg.context_length
+        var total_bytes = dflash_device_total_bytes(cpu_model, capacity)
         if total_bytes + GPU_SCRATCH_ENVELOPE_BYTES > budget_cap_bytes:
             raise Error(
                 "spec_dflash_device_budget: the draft needs "
@@ -154,18 +160,16 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
                 + String(budget_cap_bytes)
             )
         var rt = GpuRuntime.create(budget_cap_bytes)
-        var cache_bytes = dflash_device_cache_bytes(
-            cpu_model.cfg, cache_capacity
-        )
+        var cache_bytes = dflash_device_cache_bytes(cpu_model.cfg, capacity)
         rt.reserve_weights(total_bytes - cache_bytes)
         rt.reserve_kv(cache_bytes)
-        var model = DeviceDflashModel.build(rt, cpu_model^, cache_capacity)
+        var model = DeviceDflashModel.build(rt, cpu_model^, capacity)
         _ = log_debug(
             "spec.gpu_dflash",
             "device speculator built: bytes="
             + String(total_bytes)
             + " capacity="
-            + String(cache_capacity),
+            + String(capacity),
         )
         return DeviceDflashSpeculator(rt^, model^)
 

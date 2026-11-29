@@ -52,6 +52,8 @@ from generate.sampler import golden_first_match
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
 from spec.dflash_speculator import DflashSpeculator
+from spec.gpu_dflash_speculator import DeviceDflashSpeculator
+from spec.gpu_session import GpuSpecSession, gpu_spec_route
 from spec.session import SpecSession
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
@@ -281,6 +283,80 @@ def _run_spec(
     _report_prefill(prefill_ms, generate_ms)
 
 
+def _run_gpu_spec(
+    config: EngineConfig,
+    path: String,
+    tok: Tokenizer,
+    prompt: List[Int],
+) raises:
+    """The Wave GPU-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1 with
+    MOJO_ENGINE_GPU set): the speculative session over the
+    DEVICE target with the DFlash draft on device -
+    GpuSpecSession over DeviceDflashSpeculator. Same result
+    prints as _run_spec plus SPEC_DEVICE; the spec stream
+    and stop rule are the session's, exactly as the CPU
+    path. The draft runtime's budget cap is what remains of
+    the configured GPU budget after the target's own
+    reservations, so the two contexts together never
+    promise more than the operator configured; the draft
+    build refuses spec_dflash_device_budget by name when
+    its ledger does not fit in the remainder.
+
+    Prefill timing differs from _run_spec by necessity: two
+    resident device target models do not fit the card, so
+    PREFILL_MS here is the session's own begin() (the
+    chunked capturing prefill plus draft priming) measured
+    in place, not a second fresh model. It is the real
+    priming cost of this path."""
+    print("SPEC_DFLASH", "1")
+    print("SPEC_DEVICE", "1")
+    print("SPEC_DRAFT_PATH", config.spec_draft_path)
+    var t0 = perf_counter_ns()
+    var model = GpuGlimmerModel(
+        GlimmerModel.open(path)^,
+        config.context_len,
+        config.gpu_budget_bytes,
+        config.attn_tile_positions,
+        config.attn_max_splits,
+        config.attn_split_span_positions,
+        config.prefill_gemm_min_batch,
+        config.gemm_tiled_min_batch,
+        config.prefill_batch_min_tokens,
+        config.gemv_wave32,
+        config.fuse_gate_up,
+        config.fuse_qkv,
+        config.fuse_qkv_mixed_v,
+        config.gemv_vdr,
+        config.prefill_wmma,
+    )
+    var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
+    var speculator = DeviceDflashSpeculator.open_device(
+        config.spec_draft_path, model.cpu, config.context_len, draft_cap
+    )
+    var layers = speculator.config().target_layers.copy()
+    var session = GpuSpecSession[DeviceDflashSpeculator].from_engine_config(
+        model^, speculator^, layers, config
+    )
+    var t_load = perf_counter_ns()
+    print("LOAD_MS", String((t_load - t0) // 1_000_000))
+
+    var t_gen0 = perf_counter_ns()
+    session.begin(prompt)
+    var t_begin = perf_counter_ns()
+    var out = session.generate(MAX_TOKENS, [EOS_ID])
+    var t_gen1 = perf_counter_ns()
+    var generate_ms = (t_gen1 - t_gen0) // 1_000_000
+    var begin_ms = (t_begin - t_gen0) // 1_000_000
+    _report_results(tok, out, generate_ms)
+    print("SPEC_ROUNDS", String(session.stats.rounds))
+    print("SPEC_PROPOSED", String(session.stats.proposed))
+    print("SPEC_ACCEPTED", String(session.stats.accepted))
+    print(
+        "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
+    )
+    _report_prefill(begin_ms, generate_ms)
+
+
 def _run_gpu(
     path: String,
     context_len: Int,
@@ -379,14 +455,11 @@ def run() raises:
     var use_gpu = _use_gpu()
     print("MODEL_PATH_KIND", "gpu" if use_gpu else "cpu")
     if config.spec_dflash:
-        if use_gpu:
-            raise Error(
-                "spec_device_unavailable: PL-SPEC runs the CPU"
-                " speculative session in this wave;"
-                " MOJO_ENGINE_GPU with MOJO_ENGINE_SPEC_DFLASH"
-                " refuses instead of silently dropping a flag"
-            )
-        _run_spec(config, path, tok, prompt)
+        var route = gpu_spec_route(config.spec_dflash, use_gpu)
+        if route == "gpu_spec":
+            _run_gpu_spec(config, path, tok, prompt)
+        else:
+            _run_spec(config, path, tok, prompt)
         return
     if use_gpu:
         _run_gpu(

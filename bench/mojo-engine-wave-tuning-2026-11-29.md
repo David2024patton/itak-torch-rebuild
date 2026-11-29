@@ -277,3 +277,86 @@ Relational map refreshed in the final landing
 DESIGN.md header staleness (engine 1.6 / Waves A-E) is
 named in the F1-B note and left as found, per the
 brief.
+
+## Card window 2: census, QKV mixed-V, GEMV VDR
+## (2026-11-29, integrated tree at 208685a)
+
+Ran 19:06-19:32 UTC under the standard window discipline
+(phase lock, restart policy pinned during drain, tenants
+restored and verified after; port 8080 left down as
+found). Witness max busy 100 percent:
+VERIFIED_GPU_EXECUTION. Raw record:
+~/gpu-windows-2026-11-29/ on ubuntu-server
+(window2_status.txt, out2/, witness2.log,
+restore-verify2.txt).
+
+### The real-file attn_v census
+
+tests/qkv_v_census.mojo against the production checkpoint
+(/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-
+17GB-Q4_K_M.gguf), exit 0:
+
+    CENSUS attn_v tensors 52 Q6_K 26 Q4_K 26 other 0
+
+Exactly half the layers carry Q6_K V and half Q4_K V, no
+other type. blk.6.attn_v is Q4_K (type 12), the tensor the
+F1-B window's named refusal cited; the last seven layers
+(blk.45-51) are all Q6_K. The full per-layer table is in
+out2/census.log. The mixed-V variant's covered set
+{Q4_K, Q6_K} spans the whole file: the census limitation
+named at C1's landing is closed.
+
+### Baseline gate
+
+Teacher-forced 8/8, runner golden PASS, timing verdict
+OK. Same-session baseline (flags off): decode loop
+median 27,668 us (36.14 tok/s), step median 25,988 us.
+Prefill 30.11 tok/s at 512 and 27.15 tok/s at 1,022 (the
+1,022 baseline reading is this session's low outlier;
+windows 1 and 3 read 29.36 and 29.41 for the same leg,
+and every variant leg here read 29.37-29.42).
+
+### Legs (each golden-gated before timings)
+
+- qkvmixed (MOJO_ENGINE_FUSE_QKV=1 +
+  MOJO_ENGINE_FUSE_QKV_MIXED_V=1): PASS. The F1-B named
+  refusal is gone on the production file; the fused QKV
+  launch now runs end to end on the real checkpoint.
+  Decode loop median 27,294 us (36.64 tok/s, +1.4
+  percent vs same-session baseline), step median 25,591
+  us (-1.5 percent).
+- vdr (MOJO_ENGINE_GEMV_VDR=1): PASS. Loop median
+  26,845 us (37.25 tok/s, +3.0 percent), step median
+  25,124 us (-3.3 percent).
+- qkvmixed_vdr (both): PASS. Loop median 26,469 us
+  (37.78 tok/s, +4.5 percent), step median 24,746 us
+  (-4.8 percent): the best decode measured in this
+  windows program.
+- vdr_gateup (VDR + FUSE_GATE_UP): PASS. Loop median
+  26,989 us (37.05 tok/s, +2.5 percent): inside noise of
+  vdr alone, so Gate/Up's gain does not stack additively
+  on VDR in this session (Gate/Up alone confirmed at
+  +2.8 percent in window 1).
+
+Prefill: no leg moves it materially (29.37-30.54 tok/s
+across legs and shapes), as expected: the batched route
+does not consume the decode GEMV paths.
+
+### Recommendations
+
+- MOJO_ENGINE_GEMV_VDR earns default-on candidacy:
+  golden-clean, +3.0 percent alone, and half of the best
+  combination.
+- MOJO_ENGINE_FUSE_QKV_MIXED_V earns candidacy as the
+  enabler that makes the QKV fusion runnable at all on
+  the production file (+1.4 percent alone, +4.5 percent
+  combined with VDR). It only takes effect with
+  MOJO_ENGINE_FUSE_QKV also on; the pair is the unit of
+  any flip decision.
+- No default was flipped by this window; flipping
+  remains David's call.
+
+Restore verification: cortex-embed 8091 = 200,
+cortex-chat 18098 = 200, container Glimmer 8095 = 200,
+restart policy unless-stopped, phase lock free, final
+VRAM 25,706,848,256 B, port 8080 left down as found.

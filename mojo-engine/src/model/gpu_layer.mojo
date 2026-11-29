@@ -199,6 +199,8 @@ from kernels.gate_up_gemv import (
 )
 from kernels.qkv_gemv import (
     qkv_gemv_kernel,
+    qkv_gemv_kernel_vq4k,
+    qkv_v_wgs,
     THREADS as QKV_THREADS,
     QK_ROWS_PER_WG,
 )
@@ -380,13 +382,20 @@ def gpu_layer_check_fuse_qkv(
     v_rows: Int,
     v_cols: Int,
     x_len: Int,
+    mixed_v: Bool = False,
 ) raises:
     """Validate the attention Q/K/V triple for the fused
     launch (Wave F1-B): Q and K Q4_K with rows a multiple
     of the fused kernel's 4-row tile, V Q6_K, all three
     sharing the input width. Every mismatch refuses by
     name; the fusion never silently degrades to the
-    separate launches."""
+    separate launches. Tuning wave C1: with mixed_v (the
+    MOJO_ENGINE_FUSE_QKV_MIXED_V flag), a Q4_K V is also
+    fusable - its rows must be a multiple of the same
+    4-row tile - because the mixed-V kernel variant runs
+    its segment through the Q4_K block-dot route. Any
+    other V type still refuses by name: only types with an
+    implemented V path are accepted."""
     if q_type != DT_Q4_K or k_type != DT_Q4_K:
         raise Error(
             "gpu_layer_fuse_qkv_unsupported: "
@@ -399,13 +408,28 @@ def gpu_layer_check_fuse_qkv(
             + String(k_type)
             + ") must both be Q4_K for the fused launch"
         )
-    if v_type != DT_Q6_K:
+    if v_type != DT_Q6_K and not (mixed_v and v_type == DT_Q4_K):
         raise Error(
             "gpu_layer_fuse_qkv_unsupported: "
             + v_name
             + " (type "
             + String(v_type)
             + ") must be Q6_K for the fused launch"
+            + (
+                " (Q4_K V needs MOJO_ENGINE_FUSE_QKV_MIXED_V=1)"
+                if v_type == DT_Q4_K
+                else " (no implemented V path for this type)"
+            )
+        )
+    if v_type == DT_Q4_K and v_rows % QK_ROWS_PER_WG != 0:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: "
+            + v_name
+            + " rows "
+            + String(v_rows)
+            + " are not a multiple of the fused tile "
+            + String(QK_ROWS_PER_WG)
+            + " the Q4_K V segment needs"
         )
     if q_cols != k_cols or q_cols != v_cols or x_len != q_cols:
         raise Error(
@@ -1269,6 +1293,7 @@ def _proj_qkv_buf(
     x_buf: DeviceBuffer[DType.float32],
     x_len: Int,
     wave32: Bool,
+    mixed_v: Bool = False,
 ) raises -> _QkvTriple:
     """The attention Q (suffix 1), K (suffix 2), and V
     (suffix 3) projections of one layer in ONE fused
@@ -1302,6 +1327,7 @@ def _proj_qkv_buf(
         cpu_model.layer_weights[base + 3].rows,
         cpu_model.layer_weights[base + 3].cols,
         x_len,
+        mixed_v,
     )
     var q_view = weights.slot_u8(layer, 1)
     _check_view(
@@ -1336,26 +1362,50 @@ def _proj_qkv_buf(
     var y_q = _alloc_f32(rt, q_view.rows)
     var y_k = _alloc_f32(rt, k_view.rows)
     var y_v = _alloc_f32(rt, v_view.rows)
-    rt.ctx.enqueue_function[qkv_gemv_kernel](
-        q_view.buffer,
-        k_view.buffer,
-        v_view.buffer,
-        x_buf,
-        y_q,
-        y_k,
-        y_v,
-        Int32(q_view.cols),
-        Int32(q_view.rows // QK_ROWS_PER_WG),
-        Int32(k_view.rows // QK_ROWS_PER_WG),
-        grid_dim=q_view.rows // QK_ROWS_PER_WG
-        + k_view.rows // QK_ROWS_PER_WG
-        + v_view.rows,
-        block_dim=QKV_THREADS,
-    )
+    # The V segment dispatches per tensor type (Tuning
+    # wave C1): Q6_K keeps the F1-B kernel and its one-row
+    # workgroups; Q4_K (accepted only under mixed_v) takes
+    # the block-dot variant at qkv_v_wgs workgroups.
+    var v_wgs = qkv_v_wgs(v_view.rows, v_view.type_id)
+    if v_view.type_id == DT_Q4_K:
+        rt.ctx.enqueue_function[qkv_gemv_kernel_vq4k](
+            q_view.buffer,
+            k_view.buffer,
+            v_view.buffer,
+            x_buf,
+            y_q,
+            y_k,
+            y_v,
+            Int32(q_view.cols),
+            Int32(q_view.rows // QK_ROWS_PER_WG),
+            Int32(k_view.rows // QK_ROWS_PER_WG),
+            grid_dim=q_view.rows // QK_ROWS_PER_WG
+            + k_view.rows // QK_ROWS_PER_WG
+            + v_wgs,
+            block_dim=QKV_THREADS,
+        )
+    else:
+        rt.ctx.enqueue_function[qkv_gemv_kernel](
+            q_view.buffer,
+            k_view.buffer,
+            v_view.buffer,
+            x_buf,
+            y_q,
+            y_k,
+            y_v,
+            Int32(q_view.cols),
+            Int32(q_view.rows // QK_ROWS_PER_WG),
+            Int32(k_view.rows // QK_ROWS_PER_WG),
+            grid_dim=q_view.rows // QK_ROWS_PER_WG
+            + k_view.rows // QK_ROWS_PER_WG
+            + v_wgs,
+            block_dim=QKV_THREADS,
+        )
     _ = log_debug(
         "gpu.layer",
         "gemv fused qkv layer="
         + String(layer)
+        + (" v=q4k-mixed" if v_view.type_id == DT_Q4_K else " v=q6k")
         + (
             " (wave32 on: fused launch keeps its tuned shapes)" if wave32 else ""
         ),
@@ -2058,6 +2108,7 @@ def gpu_layer_step_buf(
     wave32: Bool = False,
     fuse_gate_up: Bool = False,
     fuse_qkv: Bool = False,
+    fuse_qkv_mixed_v: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -2138,7 +2189,8 @@ def gpu_layer_step_buf(
     var v: DeviceBuffer[DType.float32]
     if fuse_qkv:
         var triple = _proj_qkv_buf(
-            rt, weights, cpu_model, layer, h, cfg.hidden, wave32
+            rt, weights, cpu_model, layer, h, cfg.hidden, wave32,
+            fuse_qkv_mixed_v,
         )
         q_proj = triple.q
         k_proj = triple.k
@@ -2290,6 +2342,7 @@ def gpu_layer_step_cfg(
     wave32: Bool = False,
     fuse_gate_up: Bool = False,
     fuse_qkv: Bool = False,
+    fuse_qkv_mixed_v: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -2347,6 +2400,7 @@ def gpu_layer_step_cfg(
         wave32,
         fuse_gate_up,
         fuse_qkv,
+        fuse_qkv_mixed_v,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

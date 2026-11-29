@@ -31,6 +31,8 @@ def main():
         print("gemv_wave32", cfg.gemv_wave32)
         print("fuse_qkv", cfg.fuse_qkv)
         print("fuse_gate_up", cfg.fuse_gate_up)
+        # Tuning wave C1 flag (off by default).
+        print("fuse_qkv_mixed_v", cfg.fuse_qkv_mixed_v)
     except e:
         print("REFUSAL", e)
         exit(2)

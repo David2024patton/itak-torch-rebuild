@@ -151,6 +151,9 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # Wave F1-B: the fused QKV knob (default off; same
     # plumbing and promotion law).
     var fuse_qkv: Bool
+    # Tuning wave C1: the mixed-V fused QKV knob (default
+    # off; same plumbing and promotion law).
+    var fuse_qkv_mixed_v: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -172,6 +175,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         gemv_wave32: Bool = False,
         fuse_gate_up: Bool = False,
         fuse_qkv: Bool = False,
+        fuse_qkv_mixed_v: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -213,6 +217,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.gemv_wave32 = gemv_wave32
         self.fuse_gate_up = fuse_gate_up
         self.fuse_qkv = fuse_qkv
+        self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -406,6 +411,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.gemv_wave32,
                 self.fuse_gate_up,
                 self.fuse_qkv,
+                self.fuse_qkv_mixed_v,
             )
         _ = log_debug(
             "model",

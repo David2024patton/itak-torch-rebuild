@@ -51,6 +51,9 @@ from config import (
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_gemv_wave32,
+    # Tuning wave C1: mixed-V fused QKV flag.
+    DEFAULT_FUSE_QKV_MIXED_V,
+    parse_fuse_qkv_mixed_v,
 )
 
 
@@ -304,6 +307,8 @@ def test_f1b_flag_defaults_are_off() raises:
     assert_equal(cfg.gemv_wave32, False)
     assert_equal(cfg.fuse_qkv, False)
     assert_equal(cfg.fuse_gate_up, False)
+    assert_equal(cfg.fuse_qkv_mixed_v, False)
+    assert_equal(DEFAULT_FUSE_QKV_MIXED_V, False)
 
 
 def test_parse_f1b_flags_accept_and_refuse() raises:
@@ -313,6 +318,8 @@ def test_parse_f1b_flags_accept_and_refuse() raises:
     assert_equal(parse_fuse_qkv(String("0")), False)
     assert_equal(parse_fuse_gate_up(String("1")), True)
     assert_equal(parse_fuse_gate_up(String("0")), False)
+    assert_equal(parse_fuse_qkv_mixed_v(String("1")), True)
+    assert_equal(parse_fuse_qkv_mixed_v(String("0")), False)
     # Every other spelling refuses, naming mojo_engine_config
     # and the flag's own env var: a typo must never silently
     # read as a flag state.
@@ -323,6 +330,9 @@ def test_parse_f1b_flags_accept_and_refuse() raises:
     cases.append((1, String("yes"), String("MOJO_ENGINE_FUSE_QKV")))
     cases.append((1, String("-1"), String("MOJO_ENGINE_FUSE_QKV")))
     cases.append((2, String("on"), String("MOJO_ENGINE_FUSE_GATE_UP")))
+    cases.append(
+        (3, String("on"), String("MOJO_ENGINE_FUSE_QKV_MIXED_V"))
+    )
     var saw = 0
     for i in range(len(cases)):
         var which = cases[i][0]
@@ -333,8 +343,10 @@ def test_parse_f1b_flags_accept_and_refuse() raises:
                 _ = parse_gemv_wave32(raw)
             elif which == 1:
                 _ = parse_fuse_qkv(raw)
-            else:
+            elif which == 2:
                 _ = parse_fuse_gate_up(raw)
+            else:
+                _ = parse_fuse_qkv_mixed_v(raw)
             assert_true(False, "bad flag must refuse: " + raw)
         except e:
             assert_true(

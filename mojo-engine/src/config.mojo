@@ -116,6 +116,16 @@ comptime DEFAULT_GEMV_WAVE32 = False
 comptime DEFAULT_FUSE_QKV = False
 comptime DEFAULT_FUSE_GATE_UP = False
 
+# Tuning wave flag (2026-11-29, C1), appended after the
+# F1-B flags under the same law (own env var, shared
+# strict parser, off by default, earns a default only
+# with card proof): FUSE_QKV_MIXED_V lets the fused QKV
+# launch serve a checkpoint whose V tensors are not
+# uniformly Q6_K, by dispatching the V segment per tensor
+# type (Q6_K via the tuned pattern, Q4_K via the Q4_K
+# block-dot route the Q/K segments already use).
+comptime DEFAULT_FUSE_QKV_MIXED_V = False
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -604,6 +614,13 @@ def parse_fuse_gate_up(raw: String) raises -> Bool:
 # ===== END Wave F1-B block (parsers) =====
 
 
+def parse_fuse_qkv_mixed_v(raw: String) raises -> Bool:
+    """MOJO_ENGINE_FUSE_QKV_MIXED_V: the fused QKV launch
+    dispatches its V segment per tensor type, so Q4_K V
+    tensors are fusable too (Tuning wave C1)."""
+    return parse_flag(raw, "MOJO_ENGINE_FUSE_QKV_MIXED_V")
+
+
 struct EngineConfig(Copyable, Movable):
     """One loaded configuration; build via EngineConfig.load()."""
 
@@ -656,6 +673,9 @@ struct EngineConfig(Copyable, Movable):
     var gemv_wave32: Bool
     var fuse_qkv: Bool
     var fuse_gate_up: Bool
+    # -- Tuning wave C1 flag (2026-11-29): appended after
+    # the F1-B flags, same positional-safety rule.
+    var fuse_qkv_mixed_v: Bool
 
     def __init__(
         out self,
@@ -693,6 +713,7 @@ struct EngineConfig(Copyable, Movable):
         gemv_wave32: Bool = DEFAULT_GEMV_WAVE32,
         fuse_qkv: Bool = DEFAULT_FUSE_QKV,
         fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
+        fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -728,6 +749,7 @@ struct EngineConfig(Copyable, Movable):
         self.gemv_wave32 = gemv_wave32
         self.fuse_qkv = fuse_qkv
         self.fuse_gate_up = fuse_gate_up
+        self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -901,6 +923,11 @@ struct EngineConfig(Copyable, Movable):
         if raw_fuse_gate_up != "":
             fuse_gate_up = parse_fuse_gate_up(raw_fuse_gate_up)
 
+        var fuse_qkv_mixed_v = DEFAULT_FUSE_QKV_MIXED_V
+        var raw_mixed_v = getenv("MOJO_ENGINE_FUSE_QKV_MIXED_V")
+        if raw_mixed_v != "":
+            fuse_qkv_mixed_v = parse_fuse_qkv_mixed_v(raw_mixed_v)
+
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
                 "mojo_engine_config: MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS"
@@ -942,4 +969,5 @@ struct EngineConfig(Copyable, Movable):
             gemv_wave32,
             fuse_qkv,
             fuse_gate_up,
+            fuse_qkv_mixed_v,
         )

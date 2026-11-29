@@ -81,6 +81,39 @@ def qkv_segment(bid: Int, q_wgs: Int, k_wgs: Int) -> Tuple[Int, Int]:
     return (2, bid - q_wgs - k_wgs)
 
 
+# Tuning wave C1 (2026-11-29): the mixed-V variant. The
+# F1-B card window refused every fused-QKV configuration
+# on the real Glimmer file by name: blk.6.attn_v.weight is
+# Q4_K (ggml type 12), not Q6_K, and the file's V tensors
+# are not uniform (the Wave A census lists attn_v among
+# the Q6_K tensors, so both types occur). The variant
+# below dispatches the V segment per tensor type: Q6_K V
+# keeps the kernel above verbatim; Q4_K V runs through
+# qkv_gemv_kernel_vq4k, whose V segment is the Q4_K
+# block-dot route the Q/K segments already use. The layer
+# validator (gpu_layer_check_fuse_qkv) refuses by name
+# only types with no implemented path, and only when the
+# operator enabled MOJO_ENGINE_FUSE_QKV_MIXED_V.
+
+comptime GGML_Q4_K = 12
+comptime GGML_Q6_K = 14
+
+
+def qkv_v_wgs(v_rows: Int, v_type: Int) -> Int:
+    """Workgroups the V segment needs for `v_rows` rows of
+    a V tensor of ggml type `v_type`: one per row for the
+    Q6_K pattern (one row per workgroup), one per
+    QK_ROWS_PER_WG rows for the Q4_K block-dot route, and
+    -1 for a type with no implemented V path (the layer
+    validator refuses those by name before any launch).
+    Pure host arithmetic, pinned by the helper tests."""
+    if v_type == GGML_Q6_K:
+        return v_rows
+    if v_type == GGML_Q4_K:
+        return v_rows // QK_ROWS_PER_WG
+    return -1
+
+
 def qkv_gemv_kernel(
     w_q: Pointer[UInt8, MutAnyOrigin],
     w_k: Pointer[UInt8, MutAnyOrigin],
@@ -197,6 +230,82 @@ def qkv_gemv_kernel(
                 y[unsafe_offset=seg[1] * QK_ROWS_PER_WG + r] = s
 
 
+def qkv_gemv_kernel_vq4k(
+    w_q: Pointer[UInt8, MutAnyOrigin],
+    w_k: Pointer[UInt8, MutAnyOrigin],
+    w_v: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y_q: Pointer[Float32, MutAnyOrigin],
+    y_k: Pointer[Float32, MutAnyOrigin],
+    y_v: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    q_wgs: Int32,
+    k_wgs: Int32,
+):
+    # The mixed-V fused launch for a Q4_K V tensor (Tuning
+    # wave C1): the grid is segmented exactly like
+    # qkv_gemv_kernel (qkv_segment decides), but ALL three
+    # segments run the Q4_K block-dot pattern - the V
+    # segment is the Q/K segment's body with the V pointers,
+    # four rows per workgroup, so its workgroup count is
+    # v_rows // QK_ROWS_PER_WG (qkv_v_wgs). Launched only
+    # when the layer validator accepted a Q4_K V under
+    # MOJO_ENGINE_FUSE_QKV_MIXED_V; a Q6_K V never reaches
+    # this kernel (it keeps the tuned pattern above).
+    var bid = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var group = lane // GROUP_THREADS
+    var t = lane % GROUP_THREADS
+    var seg = qkv_segment(bid, Int(q_wgs), Int(k_wgs))
+    var shared = stack_allocation[
+        GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w = w_q
+    var y = y_q
+    if seg[0] == 1:
+        w = w_k
+        y = y_k
+    elif seg[0] == 2:
+        w = w_v
+        y = y_v
+    var row_in_tile = group // QK_ROWS_PER_WG
+    var subgroup = group % QK_ROWS_PER_WG
+    var row = seg[1] * QK_ROWS_PER_WG + row_in_tile
+    var half = t // 8
+    var w0_off = 4 + 8 * half + (t % 8)
+    var yv = 16 * half + (t % 8)
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var acc = Float32(0.0)
+    for blk in range(subgroup, blocks_per_row, QK_ROWS_PER_WG):
+        var xb = blk * SB_ELEMS + yv * 4
+        var xa = x.unsafe_load[width=4](xb)
+        var xbq = x.unsafe_load[width=4](xb + 32)
+        var xc = x.unsafe_load[width=4](xb + 128)
+        var xd = x.unsafe_load[width=4](xb + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var bw = (row * blocks_per_row + blk) * SB_WORDS
+        acc += gate_up_block_dot(
+            w32, bw, half, w0_off, xa, xbq, xc, xd, sa, sb, sc_, sd
+        )
+    acc += shuffle_xor(acc, UInt32(1))
+    acc += shuffle_xor(acc, UInt32(2))
+    acc += shuffle_xor(acc, UInt32(4))
+    acc += shuffle_xor(acc, UInt32(8))
+    if t == 0:
+        shared[unsafe_offset=group] = acc
+    barrier()
+    if lane == 0:
+        for r in range(QK_ROWS_PER_WG):
+            var s = Float32(0.0)
+            for g in range(QK_ROWS_PER_WG):
+                s += shared[unsafe_offset=QK_ROWS_PER_WG * r + g]
+            y[unsafe_offset=seg[1] * QK_ROWS_PER_WG + r] = s
+
+
 def qkv_gemv_cpu(
     w_q: List[UInt8],
     w_k: List[UInt8],
@@ -228,6 +337,39 @@ def qkv_gemv_cpu(
     return (q^, k^, v^)
 
 
+def qkv_gemv_cpu_vq4k(
+    w_q: List[UInt8],
+    w_k: List[UInt8],
+    w_v: List[UInt8],
+    x: List[Float32],
+    q_rows: Int,
+    k_rows: Int,
+    v_rows: Int,
+    cols: Int,
+) raises -> Tuple[List[Float32], List[Float32], List[Float32]]:
+    """The mixed-V fused triple on the host for a Q4_K V
+    tensor (Tuning wave C1): exactly the three CPU GEMVs
+    the separate launches use for this type mix (K1 for Q,
+    K, and V), so the twin's outputs are bit-identical to
+    the separate projections by construction, the F1-B
+    fusion standard."""
+    var q = k1_gemv_cpu(w_q, x, q_rows, cols)
+    var k = k1_gemv_cpu(w_k, x, k_rows, cols)
+    var v = k1_gemv_cpu(w_v, x, v_rows, cols)
+    _ = log_debug(
+        "qkv_gemv.cpu_vq4k",
+        "ran q "
+        + String(q_rows)
+        + " k "
+        + String(k_rows)
+        + " v(q4k) "
+        + String(v_rows)
+        + " rows x "
+        + String(cols),
+    )
+    return (q^, k^, v^)
+
+
 def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
     with open(path, "r") as f:
         var data = f.read_bytes(expected + 1)
@@ -250,6 +392,13 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
         if args[i] == flag:
             return args[i + 1]
     return default
+
+
+def arg_present(args: List[String], flag: String) -> Bool:
+    for i in range(len(args)):
+        if args[i] == flag:
+            return True
+    return False
 
 
 def bytes_of(rows_list: List[Float32]) -> List[UInt8]:
@@ -293,13 +442,25 @@ def main() raises:
             + " / "
             + String(k_rows),
         )
+    var v_q4k = arg_present(args, "--v-q4k")
+    if v_q4k and v_rows % QK_ROWS_PER_WG != 0:
+        refuse(
+            "bad shape",
+            "v rows must be a multiple of the 4-row tile for a Q4_K V,"
+            " got "
+            + String(v_rows),
+        )
     var blocks = cols // SB_ELEMS
     var q_bytes = q_rows * blocks * Q4_SB_BYTES
     var k_bytes = k_rows * blocks * Q4_SB_BYTES
-    var v_bytes = v_rows * blocks * Q6_SB_BYTES
+    var v_bytes = v_rows * blocks * (Q4_SB_BYTES if v_q4k else Q6_SB_BYTES)
     var q_host = read_file_exact(fixture_dir + "/weights_q_q4k.bin", q_bytes)
     var k_host = read_file_exact(fixture_dir + "/weights_k_q4k.bin", k_bytes)
-    var v_host = read_file_exact(fixture_dir + "/weights_v_q6k.bin", v_bytes)
+    var v_host = read_file_exact(
+        fixture_dir
+        + ("/weights_v_q4k.bin" if v_q4k else "/weights_v_q6k.bin"),
+        v_bytes,
+    )
     var x_host = read_file_exact(fixture_dir + "/input_f32.bin", cols * 4)
     _ = log_debug(
         "qkv_gemv.load",
@@ -320,7 +481,9 @@ def main() raises:
     var ov_dev = ctx.enqueue_create_buffer[DType.float32](v_rows)
     var q_wgs = q_rows // QK_ROWS_PER_WG
     var k_wgs = k_rows // QK_ROWS_PER_WG
-    var grid = q_wgs + k_wgs + v_rows
+    var grid = q_wgs + k_wgs + qkv_v_wgs(
+        v_rows, GGML_Q4_K if v_q4k else GGML_Q6_K
+    )
 
     var q_src = ctx.enqueue_create_host_buffer[DType.uint8](q_bytes)
     var k_src = ctx.enqueue_create_host_buffer[DType.uint8](k_bytes)
@@ -340,7 +503,8 @@ def main() raises:
         x_src[i] = p[unsafe_offset=i]
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
 
-    ctx.enqueue_function[qkv_gemv_kernel](
+    if v_q4k:
+        ctx.enqueue_function[qkv_gemv_kernel_vq4k](
         wq_dev,
         wk_dev,
         wv_dev,
@@ -351,9 +515,24 @@ def main() raises:
         Int32(cols),
         Int32(q_wgs),
         Int32(k_wgs),
-        grid_dim=grid,
-        block_dim=THREADS,
-    )
+            grid_dim=grid,
+            block_dim=THREADS,
+        )
+    else:
+        ctx.enqueue_function[qkv_gemv_kernel](
+        wq_dev,
+        wk_dev,
+        wv_dev,
+        x_dev,
+        oq_dev,
+        ok_dev,
+        ov_dev,
+        Int32(cols),
+        Int32(q_wgs),
+        Int32(k_wgs),
+            grid_dim=grid,
+            block_dim=THREADS,
+        )
     ctx.synchronize()
     _ = log_debug("qkv_gemv.run", "correctness launch done")
 
@@ -386,7 +565,8 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            ctx.enqueue_function[qkv_gemv_kernel](
+            if v_q4k:
+                ctx.enqueue_function[qkv_gemv_kernel_vq4k](
                 wq_dev,
                 wk_dev,
                 wv_dev,
@@ -397,13 +577,29 @@ def main() raises:
                 Int32(cols),
                 Int32(q_wgs),
                 Int32(k_wgs),
-                grid_dim=grid,
-                block_dim=THREADS,
-            )
+                    grid_dim=grid,
+                    block_dim=THREADS,
+                )
+            else:
+                ctx.enqueue_function[qkv_gemv_kernel](
+                wq_dev,
+                wk_dev,
+                wv_dev,
+                x_dev,
+                oq_dev,
+                ok_dev,
+                ov_dev,
+                Int32(cols),
+                Int32(q_wgs),
+                Int32(k_wgs),
+                    grid_dim=grid,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            ctx.enqueue_function[qkv_gemv_kernel](
+            if v_q4k:
+                ctx.enqueue_function[qkv_gemv_kernel_vq4k](
                 wq_dev,
                 wk_dev,
                 wv_dev,
@@ -414,9 +610,24 @@ def main() raises:
                 Int32(cols),
                 Int32(q_wgs),
                 Int32(k_wgs),
-                grid_dim=grid,
-                block_dim=THREADS,
-            )
+                    grid_dim=grid,
+                    block_dim=THREADS,
+                )
+            else:
+                ctx.enqueue_function[qkv_gemv_kernel](
+                wq_dev,
+                wk_dev,
+                wv_dev,
+                x_dev,
+                oq_dev,
+                ok_dev,
+                ov_dev,
+                Int32(cols),
+                Int32(q_wgs),
+                Int32(k_wgs),
+                    grid_dim=grid,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var elapsed = Float64(perf_counter_ns() - t0) / 1.0e9
         var streamed = Float64(q_bytes + k_bytes + v_bytes) * Float64(iters)

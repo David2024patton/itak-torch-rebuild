@@ -377,6 +377,7 @@ def _run_generation(
             cfg.gemv_wave32,
             cfg.fuse_gate_up,
             cfg.fuse_qkv,
+            cfg.fuse_qkv_mixed_v,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv.total_bytes // MIB_BYTES

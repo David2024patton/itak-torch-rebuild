@@ -30,7 +30,14 @@ from kernels.k1_gemv import (
     unpack_q_f32,
 )
 from kernels.q6k_gemv import q6k_gemv_cpu
-from kernels.qkv_gemv import qkv_gemv_cpu, qkv_segment
+from kernels.qkv_gemv import (
+    GGML_Q4_K,
+    GGML_Q6_K,
+    qkv_gemv_cpu,
+    qkv_gemv_cpu_vq4k,
+    qkv_segment,
+    qkv_v_wgs,
+)
 
 
 def lcg_next(state: UInt32) -> UInt32:
@@ -182,6 +189,53 @@ def check_mirror(w: List[UInt8], x: List[Float32], label: String) raises:
         diff / scale <= Float32(1.0e-4),
         "q/k segment mirror must meet the GEMV bar (" + label + ")",
     )
+
+
+def test_v_wgs_dispatch() raises:
+    # Tuning wave C1: the V segment's workgroup count is a
+    # per-type dispatch, pinned exactly.
+    assert_equal(qkv_v_wgs(1024, GGML_Q6_K), 1024, "q6k v: one wg per row")
+    assert_equal(qkv_v_wgs(1024, GGML_Q4_K), 256, "q4k v: one wg per 4 rows")
+    assert_equal(qkv_v_wgs(8, GGML_Q4_K), 2, "q4k v small")
+    assert_equal(qkv_v_wgs(1024, 13), -1, "q5k v: no implemented path")
+    assert_equal(qkv_v_wgs(1024, 0), -1, "f32 v: no implemented path")
+    # The mixed grid's segment boundaries: q 16 rows (4
+    # wgs), k 8 rows (2 wgs), v 8 Q4_K rows (2 wgs); bids
+    # 0..7 map Q/K/V with V locals counting WORKGROUPS.
+    for bid in range(8):
+        var want_seg = 0 if bid < 4 else (1 if bid < 6 else 2)
+        var want_loc = bid if bid < 4 else (bid - 4 if bid < 6 else bid - 6)
+        var seg = qkv_segment(bid, 4, 2)
+        assert_equal(seg[0], want_seg, "mixed segment id")
+        assert_equal(seg[1], want_loc, "mixed segment local")
+
+
+def test_cpu_twin_vq4k_matches_separate_gemvs() raises:
+    # The mixed-V twin is bit-identical to the three
+    # separate projections for a Q4_K V, by construction
+    # (it IS the three K1 CPU GEMVs); asserted element for
+    # element so the construction can never drift.
+    var w_q = synth_q4k(111, 4)
+    var w_k = synth_q4k(222, 4)
+    var w_v = synth_q4k(333, 4)
+    var x = synth_input(444)
+    var triple = qkv_gemv_cpu_vq4k(w_q, w_k, w_v, x, 4, 4, 4, 256)
+    var q = k1_gemv_cpu(w_q, x, 4, 256)
+    var k = k1_gemv_cpu(w_k, x, 4, 256)
+    var v = k1_gemv_cpu(w_v, x, 4, 256)
+    for i in range(4):
+        assert_equal(triple[0][i], q[i], "mixed q row equals separate")
+        assert_equal(triple[1][i], k[i], "mixed k row equals separate")
+        assert_equal(triple[2][i], v[i], "mixed v row equals separate")
+
+
+def test_v_segment_mirror_matches_cpu_twin() raises:
+    # The Q4_K V segment assembles the same block dot with
+    # the same 4-groups-per-row stride as Q/K; mirrored
+    # over a synthetic V tensor against the K1 CPU twin.
+    var w_v = synth_q4k(909, 1)
+    var x = synth_input(919)
+    check_mirror(w_v, x, "v-q4k")
 
 
 def test_qk_segment_mirror_matches_cpu_twin() raises:

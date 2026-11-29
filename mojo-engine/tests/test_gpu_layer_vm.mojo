@@ -225,6 +225,101 @@ def test_check_fuse_qkv() raises:
         )
 
 
+def test_check_fuse_qkv_mixed_v() raises:
+    # Tuning wave C1: the census mix the real file proves
+    # (Q6_K V per the Wave A census, Q4_K V at blk.6 per
+    # the F1-B card refusal) - both types must validate
+    # under the mixed-V flag, layer by layer.
+    for layer in range(52):
+        var v_type = DT_Q4_K if layer % 2 == 0 else DT_Q6_K
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            v_type,
+            1024,
+            6656,
+            6656,
+            True,
+        )
+    var names = List[String]()
+    # Q4_K V without the mixed flag still refuses by name
+    # (the F1-B behavior is unchanged with the flag off).
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            DT_Q4_K,
+            1024,
+            6656,
+            6656,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # A V type with no implemented path (Q5_K, id 13)
+    # refuses by name even with the mixed flag on.
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            13,
+            1024,
+            6656,
+            6656,
+            True,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    # Q4_K V rows off the 4-row tile refuse by name.
+    try:
+        gpu_layer_check_fuse_qkv(
+            "attn_q",
+            DT_Q4_K,
+            4096,
+            6656,
+            "attn_k",
+            DT_Q4_K,
+            1024,
+            6656,
+            "attn_v",
+            DT_Q4_K,
+            1026,
+            6656,
+            6656,
+            True,
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find("gpu_layer_fuse_qkv_unsupported") != -1,
+            "mixed-v refusal misnamed at " + String(i),
+        )
+
+
 def test_check_norm() raises:
     gpu_layer_check_norm(6656, 6656, 6656)
     gpu_layer_check_norm(4096, 128, 128)

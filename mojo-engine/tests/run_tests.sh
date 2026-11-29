@@ -19,6 +19,12 @@ fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 bash tests/wave_c_timing_extract_test.sh >/dev/null 2>&1 \
     || fail "wave_c verdict extraction self-test"
 
+# Wave F2 Trap 2 gate: the WMMA disassembly gate. Compiles
+# the WMMA launch probe for gfx1100 and counts v_wmma_*
+# opcodes in the kernel sidecars; zero fails the suite, so
+# no WMMA claim can stand on scalar math under a WMMA name.
+bash tests/wmma_disasm_gate.sh || fail "wmma disassembly gate"
+
 # Mojo 1.2 has no `mojo test` subcommand; the toolchain's own
 # runner is std.testing.TestSuite, discovered and run by each
 # test file's main() under `mojo run`.

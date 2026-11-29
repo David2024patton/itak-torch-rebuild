@@ -157,6 +157,10 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # Tuning wave C2: the VDR GEMV knob (default off; same
     # plumbing and promotion law).
     var gemv_vdr: Bool
+    # Wave F2: the WMMA prefill knob (default off; same
+    # plumbing and promotion law). Routes the batched
+    # prefill projections through kernels/gemm_wmma.mojo.
+    var prefill_wmma: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -180,6 +184,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         fuse_qkv: Bool = False,
         fuse_qkv_mixed_v: Bool = False,
         gemv_vdr: Bool = False,
+        prefill_wmma: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -223,6 +228,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.fuse_qkv = fuse_qkv
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
+        self.prefill_wmma = prefill_wmma
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -593,6 +599,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.attn_tile_positions,
                 self.attn_max_splits,
                 self.attn_split_span_positions,
+                self.prefill_wmma,
             )
         _ = log_debug(
             "model",

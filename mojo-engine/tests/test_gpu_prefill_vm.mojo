@@ -16,6 +16,7 @@ from std.testing import TestSuite, assert_true, assert_equal
 from model.gpu_layer import DT_Q4_K, DT_Q6_K, DT_Q5_K, DT_F32, DT_F16
 from model.gpu_layer_batch import (
     gpu_layer_check_proj_batch,
+    gpu_layer_check_prefill_wmma,
     batch_row_slice,
     batch_row_place,
 )
@@ -68,6 +69,38 @@ def test_check_proj_batch_refuses_by_name() raises:
         names[3].find("gpu_layer_bad_shape") != -1,
         "zero batch refusal misnamed",
     )
+
+
+def test_check_prefill_wmma_coverage() raises:
+    # Covered: the three quantized shapes at super-block
+    # cols, any positive rows/batch (partial WMMA tiles
+    # are zero-filled by the kernels).
+    gpu_layer_check_prefill_wmma("attn_q", DT_Q4_K, 4096, 6656, 1022)
+    gpu_layer_check_prefill_wmma("ffn_down", DT_Q6_K, 6656, 19968, 16)
+    gpu_layer_check_prefill_wmma("output", DT_Q5_K, 202048, 6656, 17)
+    gpu_layer_check_prefill_wmma("odd_rows", DT_Q4_K, 4095, 6656, 6)
+    # Refused by name: F32 slots, off-step cols, zero batch.
+    var names = List[String]()
+    try:
+        gpu_layer_check_prefill_wmma("x", DT_F32, 4096, 6656, 6)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma("x", DT_Q4_K, 4096, 6657, 6)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma("x", DT_Q6_K, 4096, 6656, 0)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find("gpu_layer_prefill_wmma_unsupported") != -1,
+            "wmma refusal misnamed at case " + String(i),
+        )
 
 
 def test_batch_row_slice_place_roundtrip() raises:

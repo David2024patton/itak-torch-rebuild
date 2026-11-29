@@ -111,6 +111,13 @@ from kernels.gemm import (
     gemm_k1_tiled_grid,
     BATCH_TILE,
 )
+from kernels.gemm_wmma import (
+    q4k_gemm_wmma_kernel,
+    q6k_gemm_wmma_kernel,
+    q5k_gemm_wmma_kernel,
+    wmma_grid,
+    WMMA_THREADS,
+)
 from kernels.k1_gemv import THREADS as K1_THREADS, ROWS_PER_WG as K1_RPW
 from kernels.q6k_gemv import THREADS as Q6_THREADS
 from kernels.f32_gemv import THREADS as F_THREADS
@@ -192,6 +199,46 @@ def gpu_layer_check_proj_batch(
             + String(rows)
             + " is not a multiple of the K1 workgroup tile "
             + String(K1_RPW)
+        )
+
+
+def gpu_layer_check_prefill_wmma(
+    name: String, type_id: Int, rows: Int, cols: Int, batch: Int
+) raises:
+    """Validate one projection against the Wave F2 WMMA
+    prefill path's coverage, BY NAME: the WMMA kernels
+    cover the quantized byte shapes (Q4_K / Q6_K / Q5_K)
+    whose cols walk whole 256-element super-blocks (the
+    in-kernel dequant's step, already the batch family's
+    rule). Anything else refuses as
+    gpu_layer_prefill_wmma_unsupported; the WMMA path
+    never silently falls back to the scalar GEMM."""
+    if batch <= 0 or rows <= 0 or cols <= 0:
+        raise Error(
+            "gpu_layer_prefill_wmma_unsupported: "
+            + name
+            + " has non-positive batch/shape "
+            + String(batch)
+            + "/"
+            + String(rows)
+            + "x"
+            + String(cols)
+        )
+    if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
+        raise Error(
+            "gpu_layer_prefill_wmma_unsupported: "
+            + name
+            + " has ggml type id "
+            + String(type_id)
+            + "; the WMMA prefill path covers Q4_K/Q6_K/Q5_K only"
+        )
+    if cols % 256 != 0:
+        raise Error(
+            "gpu_layer_prefill_wmma_unsupported: "
+            + name
+            + " cols "
+            + String(cols)
+            + " is not a multiple of the 256-element super-block step"
         )
 
 
@@ -555,15 +602,65 @@ def _gemm_u8_buf_batch(
     x_buf: DeviceBuffer[DType.float32],
     batch: Int,
     tiled_min_batch: Int,
+    wmma: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One GEMM launch for a byte-stored slot over the whole
     resident batch; tiled structure at or above
     tiled_min_batch. Launch geometry as the Wave D
-    _gemm_u8_batch site."""
+    _gemm_u8_batch site. With wmma=True (Wave F2, config
+    MOJO_ENGINE_PREFILL_WMMA) the launch is the WMMA kernel
+    for the slot's shape instead, validated by name first;
+    the default False is launch-for-launch the pre-F2 tree.
+    """
     gpu_layer_check_proj_batch(
         view.name, view.type_id, view.rows, view.cols, batch, batch * view.cols
     )
     var y_dev = create_zero_f32(rt, batch * view.rows)
+    if wmma:
+        gpu_layer_check_prefill_wmma(
+            view.name, view.type_id, view.rows, view.cols, batch
+        )
+        if view.type_id == DT_Q4_K:
+            rt.ctx.enqueue_function[q4k_gemm_wmma_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(batch),
+                Int32(view.rows),
+                grid_dim=wmma_grid(view.rows, batch),
+                block_dim=WMMA_THREADS,
+            )
+        elif view.type_id == DT_Q6_K:
+            rt.ctx.enqueue_function[q6k_gemm_wmma_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(batch),
+                Int32(view.rows),
+                grid_dim=wmma_grid(view.rows, batch),
+                block_dim=WMMA_THREADS,
+            )
+        else:
+            rt.ctx.enqueue_function[q5k_gemm_wmma_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(batch),
+                Int32(view.rows),
+                grid_dim=wmma_grid(view.rows, batch),
+                block_dim=WMMA_THREADS,
+            )
+        _ = log_debug(
+            "gpu.layer",
+            "gemm resident wmma "
+            + view.name
+            + " batch="
+            + String(batch),
+        )
+        return y_dev^
     var tiled = batch >= tiled_min_batch
     if view.type_id == DT_Q4_K:
         if tiled:
@@ -771,10 +868,13 @@ def _proj_layer_buf_batch(
     x_buf: DeviceBuffer[DType.float32],
     batch: Int,
     tiled_min_batch: Int,
+    wmma: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One per-layer projection over the whole resident
     batch against the resident weight buffer, cross-checked
-    like _proj_layer_batch."""
+    like _proj_layer_batch. wmma (Wave F2) routes byte
+    slots to the WMMA GEMM; an F32 slot under wmma refuses
+    by name (gpu_layer_prefill_wmma_unsupported)."""
     var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
     if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
         raise Error(
@@ -799,12 +899,16 @@ def _proj_layer_buf_batch(
             cpu_rows,
             cpu_cols,
         )
+        if wmma:
+            gpu_layer_check_prefill_wmma(
+                name, fview.type_id, fview.rows, fview.cols, batch
+            )
         return _gemm_f32_buf_batch(rt, fview, x_buf, batch, tiled_min_batch)
     var view = weights.slot_u8(layer, suffix_index)
     _check_view_batch(
         name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
     )
-    return _gemm_u8_buf_batch(rt, view, x_buf, batch, tiled_min_batch)
+    return _gemm_u8_buf_batch(rt, view, x_buf, batch, tiled_min_batch, wmma)
 
 
 def _rope_buf_batch(
@@ -1176,6 +1280,7 @@ def gpu_layer_step_batch_cfg(
     attn_tile: Int,
     attn_max_splits: Int,
     attn_split_span: Int,
+    prefill_wmma: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -1250,13 +1355,13 @@ def gpu_layer_step_batch_cfg(
         cfg.rms_eps,
     )
     var q = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 1, h, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 1, h, batch, tiled_min_batch, prefill_wmma
     )
     var k = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 2, h, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 2, h, batch, tiled_min_batch, prefill_wmma
     )
     var v = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 3, h, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 3, h, batch, tiled_min_batch, prefill_wmma
     )
     q = _rms_norm_buf_batch(
         rt,
@@ -1312,11 +1417,11 @@ def gpu_layer_step_batch_cfg(
         attn_split_span,
     )
     var gate = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma
     )
     var gated = _attn_gate_buf_batch(rt, attn, gate, batch * q_w)
     var out = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 6, gated, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 6, gated, batch, tiled_min_batch, prefill_wmma
     )
     out = _rms_norm_buf_batch(
         rt,
@@ -1338,14 +1443,14 @@ def gpu_layer_step_batch_cfg(
         cfg.rms_eps,
     )
     var gate_ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 10, h2, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 10, h2, batch, tiled_min_batch, prefill_wmma
     )
     var up_ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 11, h2, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 11, h2, batch, tiled_min_batch, prefill_wmma
     )
     var act = _swiglu_buf_batch(rt, gate_ffn, up_ffn, batch * ffn_w)
     var ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 12, act, batch, tiled_min_batch
+        rt, weights, cpu_model, layer, 12, act, batch, tiled_min_batch, prefill_wmma
     )
     ffn = _rms_norm_buf_batch(
         rt,

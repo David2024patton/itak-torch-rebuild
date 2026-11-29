@@ -37,10 +37,17 @@
 # number of words, so unlike Q6_K every load is a direct
 # aligned u32 load, exactly as in K1.
 #
+# Wave F1-B (2026-11-29): q5k_gemv_kernel_w32 below restripes
+# the same math over a full wave32 (one qs word, 8 elements,
+# per thread; butterfly across the aligned 32) behind
+# MOJO_ENGINE_GEMV_WAVE32. The tuned kernel above stays the
+# default; the standalone entry takes --w32 to time the
+# variant on the fixture.
+#
 # Every bad input shape gets a named REFUSAL line and exit 2.
 # Standalone usage mirrors k1_gemv:
 #   q5k_gemv <fixture_dir> [--rows N] [--cols N] [--iters N]
-#            [--warmup N] [--out PATH]
+#            [--warmup N] [--out PATH] [--w32]
 # Defaults: rows 202048, cols 6656 (output.weight), fixture
 # files weights_q5k.bin / input_f32.bin in the fixture dir.
 
@@ -318,6 +325,209 @@ def q5k_gemv_kernel(
         y[unsafe_offset=row0 + 3] = s3
 
 
+comptime W32_THREADS = 128
+comptime W32_GROUP_THREADS = 32
+comptime W32_GROUPS = W32_THREADS // W32_GROUP_THREADS
+
+
+def q5k_w32_assignment(t: Int) -> Tuple[Int, Int, Int, Int]:
+    """The wave32 striping assignment (Wave F1-B): thread t
+    of a 32-thread group owns ONE qs word of the super-block
+    and the 8 elements it encodes. Returns (word_off,
+    qh_off, chunk, elem_lo): word_off is the word's offset
+    within the block in u32 units (12 + t: the 4 header words
+    and 8 qh words precede the 32 qs words), qh_off is the
+    thread's qh word offset (4 + t % 8, the same word the
+    16-thread shape reads), chunk c = t // 8 selects the
+    block quarter the word serves, and elem_lo is the first
+    element of the word's low-nibble quad (64c + 4*(t % 8);
+    the high-nibble quad sits 32 elements later, in
+    sub-block 2c + 1). The 32 assignments tile the block's
+    256 elements exactly once (the VM helper test proves
+    the tiling)."""
+    var c = t // 8
+    var o = t % 8
+    return (12 + t, 4 + o, c, 64 * c + 4 * o)
+
+
+def q5k_w32_scale_pair(
+    w1: UInt32, w2: UInt32, w3: UInt32, c: Int
+) -> SIMD[DType.float32, 4]:
+    """The (scale, scale, min, min) quad of sub-blocks 2c and
+    2c + 1, selected from q5k_packed_scales' two quads:
+    chunks 0/1 are the low pairs of halves 0/1, chunks 2/3
+    the high pairs. Equal to dequant.scale_min_k4 on those
+    indices (the VM helper test proves it)."""
+    var half = c if c < 2 else c - 2
+    var scales = q5k_packed_scales(w1, w2, w3, half)
+    if c < 2:
+        return scales[0]
+    return scales[1]
+
+
+def q5k_w32_bit_pair(
+    qhw: UInt32, c: Int
+) -> Tuple[SIMD[DType.float32, 4], SIMD[DType.float32, 4]]:
+    """The fifth-bit quads of sub-blocks 2c and 2c + 1,
+    selected from q5k_qh_bit_quads' four quads by the same
+    low/high-pair rule as q5k_w32_scale_pair."""
+    var half = c if c < 2 else c - 2
+    var bits = q5k_qh_bit_quads(qhw, half)
+    if c < 2:
+        return (bits[0], bits[1])
+    return (bits[2], bits[3])
+
+
+def q5k_block_dot_w32(
+    w32: Pointer[UInt32, MutAnyOrigin],
+    bw: Int,
+    c: Int,
+    qh_off: Int,
+    w0_off: Int,
+    xa: SIMD[DType.float32, 4],
+    xbq: SIMD[DType.float32, 4],
+    sa: Float32,
+    sb: Float32,
+) -> Float32:
+    # One row's contribution from one super-block under the
+    # striped assignment: q5k_block_dot narrowed to the two
+    # sub-blocks a striped thread serves (its word's low and
+    # high nibble quads), in the same d*sc*dot - dmin*m*sum
+    # form.
+    var hdr = w32.unsafe_load[width=4](bw)
+    var d = f16_to_f32_gpu(hdr[0] & 0xFFFF)
+    var dmin = f16_to_f32_gpu(hdr[0] >> 16)
+    var scales = q5k_w32_scale_pair(hdr[1], hdr[2], hdr[3], c)
+    var bits = q5k_w32_bit_pair(w32.unsafe_load[width=1](bw + qh_off), c)
+    var w0 = w32.unsafe_load[width=1](bw + w0_off)
+    var qa = unpack4_f32(w0 & 0x0F0F0F0F) + Float32(16.0) * bits[0]
+    var qb = unpack4_f32((w0 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[1]
+    return d * (
+        scales[0] * (qa * xa).reduce_add() + scales[1] * (qb * xbq).reduce_add()
+    ) - dmin * (scales[2] * sa + scales[3] * sb)
+
+
+def q5k_gemv_kernel_w32(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+):
+    # The wave32-striped shape (Wave F1-B): the same 4-row
+    # tile and the same per-element math as q5k_gemv_kernel,
+    # but the reduction unit is one full wave32: W32_GROUPS
+    # groups of 32 threads, one group per super-block in
+    # flight, each thread owning one qs word (8 elements).
+    # Butterfly xor 1/2/4/8/16 inside the aligned 32, then
+    # the shared finish across groups. Behind
+    # MOJO_ENGINE_GEMV_WAVE32; the tuned kernel above stays
+    # the default until card proof promotes this one.
+    var lane = Int(thread_idx.x)
+    var group = lane // W32_GROUP_THREADS
+    var t = lane % W32_GROUP_THREADS
+    var assign = q5k_w32_assignment(t)
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var row0 = Int(block_idx.x) * ROWS_PER_WG
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        ROWS_PER_WG * W32_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    var acc2 = Float32(0.0)
+    var acc3 = Float32(0.0)
+    for blk in range(group, blocks_per_row, W32_GROUPS):
+        var xb = blk * SB_ELEMS + assign[3]
+        var xa = x.unsafe_load[width=4](xb)
+        var xbq = x.unsafe_load[width=4](xb + 32)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        acc0 += q5k_block_dot_w32(
+            w32,
+            (row0 * blocks_per_row + blk) * SB_WORDS,
+            assign[2],
+            assign[1],
+            assign[0],
+            xa,
+            xbq,
+            sa,
+            sb,
+        )
+        acc1 += q5k_block_dot_w32(
+            w32,
+            ((row0 + 1) * blocks_per_row + blk) * SB_WORDS,
+            assign[2],
+            assign[1],
+            assign[0],
+            xa,
+            xbq,
+            sa,
+            sb,
+        )
+        acc2 += q5k_block_dot_w32(
+            w32,
+            ((row0 + 2) * blocks_per_row + blk) * SB_WORDS,
+            assign[2],
+            assign[1],
+            assign[0],
+            xa,
+            xbq,
+            sa,
+            sb,
+        )
+        acc3 += q5k_block_dot_w32(
+            w32,
+            ((row0 + 3) * blocks_per_row + blk) * SB_WORDS,
+            assign[2],
+            assign[1],
+            assign[0],
+            xa,
+            xbq,
+            sa,
+            sb,
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc0 += shuffle_xor(acc0, UInt32(8))
+    acc0 += shuffle_xor(acc0, UInt32(16))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(8))
+    acc1 += shuffle_xor(acc1, UInt32(16))
+    acc2 += shuffle_xor(acc2, UInt32(1))
+    acc2 += shuffle_xor(acc2, UInt32(2))
+    acc2 += shuffle_xor(acc2, UInt32(4))
+    acc2 += shuffle_xor(acc2, UInt32(8))
+    acc2 += shuffle_xor(acc2, UInt32(16))
+    acc3 += shuffle_xor(acc3, UInt32(1))
+    acc3 += shuffle_xor(acc3, UInt32(2))
+    acc3 += shuffle_xor(acc3, UInt32(4))
+    acc3 += shuffle_xor(acc3, UInt32(8))
+    acc3 += shuffle_xor(acc3, UInt32(16))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=W32_GROUPS + group] = acc1
+        shared[unsafe_offset=2 * W32_GROUPS + group] = acc2
+        shared[unsafe_offset=3 * W32_GROUPS + group] = acc3
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        var s2 = Float32(0.0)
+        var s3 = Float32(0.0)
+        for g in range(W32_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=W32_GROUPS + g]
+            s2 += shared[unsafe_offset=2 * W32_GROUPS + g]
+            s3 += shared[unsafe_offset=3 * W32_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+        y[unsafe_offset=row0 + 2] = s2
+        y[unsafe_offset=row0 + 3] = s3
+
+
 def q5k_gemv_cpu(
     w: List[UInt8], x: List[Float32], rows: Int, cols: Int
 ) raises -> List[Float32]:
@@ -384,6 +594,13 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
     return default
 
 
+def arg_present(args: List[String], flag: String) -> Bool:
+    for i in range(len(args)):
+        if args[i] == flag:
+            return True
+    return False
+
+
 def main() raises:
     var args = List[String]()
     for a in argv():
@@ -402,6 +619,7 @@ def main() raises:
     var iters = Int(arg_value(args, "--iters", "0"))
     var warmup = Int(arg_value(args, "--warmup", "3"))
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
+    var w32 = arg_present(args, "--w32")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",
@@ -445,14 +663,24 @@ def main() raises:
     ctx.enqueue_copy(src_buf=x_src, dst_buf=x_dev)
     _ = log_debug("q5k_gemv.device", "fixture uploaded")
 
-    ctx.enqueue_function[q5k_gemv_kernel](
-        w_dev,
-        x_dev,
-        o_dev,
-        Int32(cols),
-        grid_dim=rows // ROWS_PER_WG,
-        block_dim=THREADS,
-    )
+    if w32:
+        ctx.enqueue_function[q5k_gemv_kernel_w32](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            grid_dim=rows // ROWS_PER_WG,
+            block_dim=W32_THREADS,
+        )
+    else:
+        ctx.enqueue_function[q5k_gemv_kernel](
+            w_dev,
+            x_dev,
+            o_dev,
+            Int32(cols),
+            grid_dim=rows // ROWS_PER_WG,
+            block_dim=THREADS,
+        )
     ctx.synchronize()
     _ = log_debug("q5k_gemv.run", "correctness launch done")
 
@@ -470,25 +698,45 @@ def main() raises:
 
     if iters > 0:
         for _ in range(warmup):
-            ctx.enqueue_function[q5k_gemv_kernel](
-                w_dev,
-                x_dev,
-                o_dev,
-                Int32(cols),
-                grid_dim=rows // ROWS_PER_WG,
-                block_dim=THREADS,
-            )
+            if w32:
+                ctx.enqueue_function[q5k_gemv_kernel_w32](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows // ROWS_PER_WG,
+                    block_dim=W32_THREADS,
+                )
+            else:
+                ctx.enqueue_function[q5k_gemv_kernel](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows // ROWS_PER_WG,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var t0 = perf_counter_ns()
         for _ in range(iters):
-            ctx.enqueue_function[q5k_gemv_kernel](
-                w_dev,
-                x_dev,
-                o_dev,
-                Int32(cols),
-                grid_dim=rows // ROWS_PER_WG,
-                block_dim=THREADS,
-            )
+            if w32:
+                ctx.enqueue_function[q5k_gemv_kernel_w32](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows // ROWS_PER_WG,
+                    block_dim=W32_THREADS,
+                )
+            else:
+                ctx.enqueue_function[q5k_gemv_kernel](
+                    w_dev,
+                    x_dev,
+                    o_dev,
+                    Int32(cols),
+                    grid_dim=rows // ROWS_PER_WG,
+                    block_dim=THREADS,
+                )
         ctx.synchronize()
         var elapsed = Float64(perf_counter_ns() - t0) / 1.0e9
         var streamed = Float64(weights_bytes) * Float64(iters)

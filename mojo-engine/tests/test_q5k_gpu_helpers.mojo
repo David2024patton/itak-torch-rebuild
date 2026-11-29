@@ -23,7 +23,16 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels import dequant
-from kernels.q5k_gemv import f16_to_f32_gpu, q5k_packed_scales, q5k_qh_bit_quads
+from kernels.q5k_gemv import (
+    f16_to_f32_gpu,
+    q5k_gemv_cpu,
+    q5k_packed_scales,
+    q5k_qh_bit_quads,
+    q5k_w32_assignment,
+    q5k_w32_bit_pair,
+    q5k_w32_scale_pair,
+    unpack4_f32,
+)
 
 
 def lcg_next(state: UInt32) -> UInt32:
@@ -120,6 +129,117 @@ def test_qh_bit_quads_match_element_route() raises:
                         expected,
                         "qh bit quad disagrees with the element route",
                     )
+
+
+def test_w32_assignment_tiles_the_block() raises:
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    var words = List[Int](capacity=44)
+    words.resize(44, 0)
+    for t in range(32):
+        var a = q5k_w32_assignment(t)
+        words[a[0]] += 1
+        for k in range(4):
+            seen[a[3] + k] += 1
+            seen[a[3] + 32 + k] += 1
+    for i in range(256):
+        assert_equal(seen[i], 1, "every element covered exactly once")
+    for w in range(12, 44):
+        assert_equal(words[w], 1, "every qs word read exactly once")
+
+
+def test_w32_pairs_match_full_helpers() raises:
+    # The striped scale/bit pair selections must equal the
+    # corresponding entries of the full packed helpers (and,
+    # through them, the byte route the packed test proves).
+    var state: UInt32 = 987654
+    for _trial in range(64):
+        var sb = List[UInt8](capacity=176)
+        sb.resize(176, UInt8(0))
+        for i in range(176):
+            state = lcg_next(state)
+            sb[i] = UInt8((state >> 16) & 0xFF)
+        var w1 = sb_word(sb, 0, 4)
+        var w2 = sb_word(sb, 0, 8)
+        var w3 = sb_word(sb, 0, 12)
+        for c in range(4):
+            var half = c if c < 2 else c - 2
+            var full = q5k_packed_scales(w1, w2, w3, half)
+            var pair = q5k_w32_scale_pair(w1, w2, w3, c)
+            var expect = full[0] if c < 2 else full[1]
+            for j in range(4):
+                assert_equal(pair[j], expect[j], "w32 scale pair entry")
+            var lo = dequant.scale_min_k4_list(2 * c, sb, 0)
+            var hi = dequant.scale_min_k4_list(2 * c + 1, sb, 0)
+            assert_equal(pair[0], lo[0], "w32 scale of sub-block 2c")
+            assert_equal(pair[1], hi[0], "w32 scale of sub-block 2c+1")
+            assert_equal(pair[2], lo[1], "w32 min of sub-block 2c")
+            assert_equal(pair[3], hi[1], "w32 min of sub-block 2c+1")
+            var full_bits = q5k_qh_bit_quads(sb_word(sb, 0, 16), half)
+            var bit_pair = q5k_w32_bit_pair(sb_word(sb, 0, 16), c)
+            var e0 = full_bits[0] if c < 2 else full_bits[2]
+            var e1 = full_bits[1] if c < 2 else full_bits[3]
+            for j in range(4):
+                assert_equal(bit_pair[0][j], e0[j], "w32 bit quad lo")
+                assert_equal(bit_pair[1][j], e1[j], "w32 bit quad hi")
+
+
+def test_w32_thread_partials_match_cpu_twin() raises:
+    # Host mirror of the striped kernel over one synthetic
+    # row of one super-block, the test_k1_gpu_helpers pattern:
+    # per-thread partials from the assignment + pair helpers,
+    # summed in thread order, inside the family bar
+    # (rel <= 1e-4) against q5k_gemv_cpu.
+    var state: UInt32 = 13579
+    var w = List[UInt8](capacity=176)
+    w.resize(176, UInt8(0))
+    for i in range(176):
+        state = lcg_next(state)
+        w[i] = UInt8((state >> 16) & 0xFF)
+    w[0] = UInt8(0x00)
+    w[1] = UInt8(0x3C)
+    w[2] = UInt8(0x00)
+    w[3] = UInt8(0x38)
+    var x = List[Float32](capacity=256)
+    x.resize(256, Float32(0.0))
+    for i in range(256):
+        state = lcg_next(state)
+        x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(128.0)
+    var cpu_row = q5k_gemv_cpu(w, x, 1, 256)
+    var d = dequant.f16_to_f32(UInt16(w[0]) | (UInt16(w[1]) << 8))
+    var dmin = dequant.f16_to_f32(UInt16(w[2]) | (UInt16(w[3]) << 8))
+    var total = Float32(0.0)
+    for t in range(32):
+        var a = q5k_w32_assignment(t)
+        var scales = q5k_w32_scale_pair(
+            sb_word(w, 0, 4), sb_word(w, 0, 8), sb_word(w, 0, 12), a[2]
+        )
+        var bits = q5k_w32_bit_pair(sb_word(w, 0, a[1] * 4), a[2])
+        var w0 = sb_word(w, 0, a[0] * 4)
+        var qa = unpack4_f32(w0 & 0x0F0F0F0F) + Float32(16.0) * bits[0]
+        var qb = unpack4_f32((w0 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[1]
+        var xa = SIMD[DType.float32, 4](
+            x[a[3]], x[a[3] + 1], x[a[3] + 2], x[a[3] + 3]
+        )
+        var xb = SIMD[DType.float32, 4](
+            x[a[3] + 32], x[a[3] + 33], x[a[3] + 34], x[a[3] + 35]
+        )
+        total += d * (
+            scales[0] * (qa * xa).reduce_add()
+            + scales[1] * (qb * xb).reduce_add()
+        ) - dmin * (scales[2] * xa.reduce_add() + scales[3] * xb.reduce_add())
+    var diff = total - cpu_row[0]
+    if diff < Float32(0.0):
+        diff = -diff
+    var scale = cpu_row[0]
+    if scale < Float32(0.0):
+        scale = -scale
+    if scale < Float32(1.0):
+        scale = Float32(1.0)
+    assert_true(
+        diff / scale <= Float32(1.0e-4),
+        "striped partials must meet the GEMV bar against the CPU twin",
+    )
 
 
 def main() raises:

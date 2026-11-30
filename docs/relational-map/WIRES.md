@@ -138,8 +138,11 @@ runs today.
 | W102 | MJ-RUNNER | PL-H2 | calls (generate phases and the GPU+spec arm price before building when MOJO_ENGINE_LOAD_PLAN is on, off by default; the spec arm also prices the draft and builds at the yielded figures) | PL-H2 gates MJ-RUNNER device builds |
 | W103 | MJ-SERVE | PL-H2 | calls (the per-request GPU rebuild prices through the same plan form when the flag is on; an over-budget request refuses by name at the plan) | PL-H2 gates MJ-SERVE rebuilds |
 | W104 | MJ-CONFIG | PL-H2 | configures (MOJO_ENGINE_LOAD_PLAN, MOJO_ENGINE_PREFIX_POOL_BYTES, and the two yield-floor knobs, all with inert defaults) | PL-H2 reads its limits from MJ-CONFIG |
+| W105 | MJ-KV | PL-PREFIX | extends (landed 2026-11-29, wave H5: the prefix pool, slot affinity scoring, and the verbatim tool_call_id cache grow out of the KV cache's row seam, behind MOJO_ENGINE_PREFIX_CACHE, off by default; host side only, device residency a named follow-up) | PL-PREFIX reuses MJ-KV prefixes across requests |
+| W106 | MJ-SERVE | PL-PREFIX | extends (PLANNED wiring: the serve layer builds the pool, places requests by slot affinity, and records / substitutes tool-call bytes; the H5 modules are landed and proven, the serve adoption is the follow-up) | PL-PREFIX speeds up MJ-SERVE multi-turn traffic |
 
 ## Totals
 
-104 wires: 83 live wires between LIVE nodes, 17 planned wires,
+106 wires: 83 live wires between LIVE nodes, 19 planned wires,
+4 absent wires.
 4 absent wires.

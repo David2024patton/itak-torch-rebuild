@@ -35,7 +35,7 @@ bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
 # runner is std.testing.TestSuite, discovered and run by each
 # test file's main() under `mojo run`.
 echo "== TestSuite files (clean env, seam off) =="
-for t in tests/test_diag.mojo tests/test_config.mojo tests/test_k1_cpu.mojo tests/test_loader.mojo tests/test_loader_full.mojo tests/test_loader_corpus.mojo tests/test_loader_fuzz.mojo tests/test_q6k_cpu.mojo tests/test_q5k_cpu.mojo tests/test_f32_cpu.mojo tests/test_ops_rms_norm.mojo tests/test_ops_rope.mojo tests/test_ops_swiglu_residual.mojo tests/test_ops_softmax_logit.mojo tests/test_ops_embedding.mojo tests/test_k1_gpu_helpers.mojo tests/test_q6k_gpu_helpers.mojo tests/test_q5k_gpu_helpers.mojo tests/test_f32_gpu_helpers.mojo tests/test_gate_up_gpu_helpers.mojo tests/test_qkv_gpu_helpers.mojo tests/test_tokenizer.mojo tests/test_tokenizer_gguf.mojo tests/test_kv_cache.mojo tests/test_attention_cpu.mojo tests/test_attention_split_cpu.mojo tests/test_generate.mojo tests/test_model_layer.mojo tests/test_gpu_plumbing.mojo tests/test_gpu_layer_vm.mojo tests/test_gpu_embedding_vm.mojo tests/test_gemm_cpu.mojo tests/test_gemm_wmma_cpu.mojo tests/test_gpu_prefill_vm.mojo tests/test_wave_e_batch_vm.mojo tests/test_attention_direct_cpu.mojo tests/test_serve.mojo tests/test_poison_gates.mojo tests/test_spec_sampler.mojo tests/test_verify_gemv_cpu.mojo tests/test_spec_dflash_config.mojo tests/test_spec_dflash_model.mojo tests/test_spec_session.mojo tests/test_device_kv_checkpoint.mojo tests/test_verify_gemv_typed.mojo tests/test_gpu_verify_vm.mojo tests/test_gpu_dflash_vm.mojo tests/test_gpu_spec_session_vm.mojo tests/test_dequant_rows.mojo tests/test_load_plan.mojo tests/test_prefix_cache.mojo tests/test_prefix_affinity.mojo tests/test_prefix_tool_calls.mojo tests/test_dflash_block_proj.mojo tests/test_gpu_argmax_vm.mojo tests/test_spec_lookup.mojo tests/test_spec_lookup_session.mojo; do
+for t in tests/test_diag.mojo tests/test_config.mojo tests/test_k1_cpu.mojo tests/test_loader.mojo tests/test_loader_full.mojo tests/test_loader_corpus.mojo tests/test_loader_fuzz.mojo tests/test_q6k_cpu.mojo tests/test_q5k_cpu.mojo tests/test_f32_cpu.mojo tests/test_ops_rms_norm.mojo tests/test_ops_rope.mojo tests/test_ops_swiglu_residual.mojo tests/test_ops_softmax_logit.mojo tests/test_ops_embedding.mojo tests/test_k1_gpu_helpers.mojo tests/test_q6k_gpu_helpers.mojo tests/test_q5k_gpu_helpers.mojo tests/test_f32_gpu_helpers.mojo tests/test_gate_up_gpu_helpers.mojo tests/test_qkv_gpu_helpers.mojo tests/test_tokenizer.mojo tests/test_tokenizer_gguf.mojo tests/test_kv_cache.mojo tests/test_attention_cpu.mojo tests/test_attention_split_cpu.mojo tests/test_generate.mojo tests/test_model_layer.mojo tests/test_gpu_plumbing.mojo tests/test_gpu_layer_vm.mojo tests/test_gpu_embedding_vm.mojo tests/test_gemm_cpu.mojo tests/test_gemm_wmma_cpu.mojo tests/test_gpu_prefill_vm.mojo tests/test_wave_e_batch_vm.mojo tests/test_attention_direct_cpu.mojo tests/test_serve.mojo tests/test_poison_gates.mojo tests/test_spec_sampler.mojo tests/test_verify_gemv_cpu.mojo tests/test_spec_dflash_config.mojo tests/test_spec_dflash_model.mojo tests/test_spec_session.mojo tests/test_device_kv_checkpoint.mojo tests/test_verify_gemv_typed.mojo tests/test_gpu_verify_vm.mojo tests/test_gpu_dflash_vm.mojo tests/test_gpu_spec_session_vm.mojo tests/test_dequant_rows.mojo tests/test_load_plan.mojo tests/test_prefix_cache.mojo tests/test_prefix_affinity.mojo tests/test_prefix_tool_calls.mojo tests/test_dflash_block_proj.mojo tests/test_gpu_argmax_vm.mojo tests/test_spec_lookup.mojo tests/test_spec_lookup_session.mojo tests/test_gemm_wmma_wide_cpu.mojo; do
     env -u MOJO_ENGINE_DEBUG -u MOJO_ENGINE_MODEL_PATH \
         -u MOJO_ENGINE_CONTEXT_LEN \
         mojo run -I src "$t" || fail "TestSuite $t (seam off)"
@@ -76,6 +76,7 @@ echo "$out" | grep -q "spec_lookup_min_match 2" || fail "probe default spec look
 echo "$out" | grep -q "spec_lookup_max_proposals 16" || fail "probe default spec lookup max proposals"
 echo "$out" | grep -q "spec_lookup_window 65536" || fail "probe default spec lookup window"
 echo "$out" | grep -q "spec_lookup_history 1048576" || fail "probe default spec lookup history"
+echo "$out" | grep -q "prefill_wmma_wide False" || fail "probe default prefill wmma wide flag"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -181,7 +182,27 @@ if out=$(env MOJO_ENGINE_SPEC_LOOKUP=1 MOJO_ENGINE_SPEC_DFLASH=1 \
     fail "probe both draft sources exited 0"
 fi
 echo "$out" | grep -q "MOJO_ENGINE_SPEC_DFLASH" \
-    || fail "probe both-sources refusal must name both sources"
+
+echo "== config probe: W1 wide-tile flag override and refusals =="
+out=$(env MOJO_ENGINE_PREFILL_WMMA=1 MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe w1 override"
+echo "$out"
+echo "$out" | grep -q "prefill_wmma True" || fail "probe w1 override wmma flag"
+echo "$out" | grep -q "prefill_wmma_wide True" || fail "probe w1 override wide flag"
+if out=$(env MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe wide-without-wmma exited 0"
+fi
+echo "$out" | grep -q "REFUSAL mojo_engine_config" \
+    || fail "probe wide-without-wmma refusal unnamed"
+echo "$out" | grep -q "MOJO_ENGINE_PREFILL_WMMA_WIDE" \
+    || fail "probe wide-without-wmma refusal must name the wide env var"
+if out=$(env MOJO_ENGINE_PREFILL_WMMA=1 MOJO_ENGINE_PREFILL_WMMA_WIDE=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad wide flag exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_PREFILL_WMMA_WIDE" \
+    || fail "probe bad wide flag refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

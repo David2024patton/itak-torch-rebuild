@@ -1551,6 +1551,7 @@ struct EngineConfig(Copyable, Movable):
                 "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"
                 " MOJO_ENGINE_SPEC_DFLASH each select a draft"
                 " source; set only one"
+            )
         # Wave W1 cross-knob validation: the wide tiles are
         # a variant of the WMMA path, not a path of their
         # own; wide without WMMA refuses by name rather
@@ -1561,7 +1562,6 @@ struct EngineConfig(Copyable, Movable):
                 " requires MOJO_ENGINE_PREFILL_WMMA (the wide tiles"
                 " are a variant of the WMMA prefill path)"
             )
-
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
                 "mojo_engine_config: MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS"

@@ -49,10 +49,18 @@ from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from diag import debug_value_enabled, log_debug
 from generate.generate import generate, generate_device
 from generate.sampler import golden_first_match
+from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
+from gpu.load_plan import emit_plan, plan_for_gpu_model, plan_load
+from gpu.weights import weights_total_bytes
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
+from spec.dflash_model import DflashModel
 from spec.dflash_speculator import DflashSpeculator
-from spec.gpu_dflash_speculator import DeviceDflashSpeculator
+from spec.gpu_dflash_cache import dflash_device_cache_bytes
+from spec.gpu_dflash_speculator import (
+    DeviceDflashSpeculator,
+    dflash_device_total_bytes,
+)
 from spec.gpu_session import GpuSpecSession, gpu_spec_route
 from spec.session import SpecSession
 from tokenizer.gguf_vocab import load_tokenizer_data
@@ -154,6 +162,9 @@ def _gpu_generate_phase(
     fuse_qkv_mixed_v: Bool,
     gemv_vdr: Bool,
     prefill_wmma: Bool,
+    load_plan_on: Bool,
+    prefix_pool_bytes: Int,
+    load_plan_min_context_len: Int,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -162,11 +173,31 @@ def _gpu_generate_phase(
     two resident models are about 41 GB against a 24 GB card,
     so the GPU path phases the two constructions - the
     prefill model is built only after this one is gone. The
-    printed lines and their order are unchanged."""
+    printed lines and their order are unchanged. Wave H2:
+    with the load plan on, the CPU model is priced before
+    the device build and the build uses the plan's effective
+    context (the requested one whenever the plan fits
+    without yielding)."""
     var t0 = perf_counter_ns()
+    var cpu_model = GlimmerModel.open(path)
+    var effective_context = context_len
+    if load_plan_on:
+        var plan = plan_for_gpu_model(
+            cpu_model,
+            context_len,
+            load_plan_min_context_len,
+            prefix_pool_bytes,
+            0,
+            0,
+            0,
+            0,
+            budget_bytes,
+        )
+        _ = emit_plan(plan)
+        effective_context = plan.context_len
     var model = GpuGlimmerModel(
-        GlimmerModel.open(path)^,
-        context_len,
+        cpu_model^,
+        effective_context,
         budget_bytes,
         attn_tile,
         attn_max_splits,
@@ -207,14 +238,35 @@ def _gpu_prefill_phase(
     fuse_qkv_mixed_v: Bool,
     gemv_vdr: Bool,
     prefill_wmma: Bool,
+    load_plan_on: Bool,
+    prefix_pool_bytes: Int,
+    load_plan_min_context_len: Int,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
     destroy it on return. The Wave B prefill construction,
-    phased for device memory."""
+    phased for device memory. Wave H2: priced before the
+    build when the load plan is on, exactly as the generate
+    phase."""
+    var cpu_model = GlimmerModel.open(path)
+    var effective_context = context_len
+    if load_plan_on:
+        var plan = plan_for_gpu_model(
+            cpu_model,
+            context_len,
+            load_plan_min_context_len,
+            prefix_pool_bytes,
+            0,
+            0,
+            0,
+            0,
+            budget_bytes,
+        )
+        _ = emit_plan(plan)
+        effective_context = plan.context_len
     var fresh = GpuGlimmerModel(
-        GlimmerModel.open(path)^,
-        context_len,
+        cpu_model^,
+        effective_context,
         budget_bytes,
         attn_tile,
         attn_max_splits,
@@ -312,9 +364,50 @@ def _run_gpu_spec(
     print("SPEC_DEVICE", "1")
     print("SPEC_DRAFT_PATH", config.spec_draft_path)
     var t0 = perf_counter_ns()
+    # Wave H2: with the load plan on, BOTH loads are priced
+    # before either device build: the draft is opened on the
+    # host against the target's CPU model, priced from the
+    # speculator's own byte figures (its fixed bytes carry
+    # its runtime's scratch envelope, as open_device's check
+    # charges it), and the plan's yielded context and draft
+    # capacity are what get built. open_device still
+    # re-prices and re-checks against the remainder cap
+    # below; the plan is the earlier, fuller accounting
+    # (it also charges the prefix pool reservation).
+    var cpu_model = GlimmerModel.open(path)
+    var context_len = config.context_len
+    var draft_capacity = config.context_len
+    if config.load_plan:
+        var draft_cpu = DflashModel.open(
+            config.spec_draft_path,
+            cpu_model.embd.copy(),
+            cpu_model.output.copy(),
+        )
+        var requested_capacity = config.context_len
+        if requested_capacity > draft_cpu.cfg.context_length:
+            requested_capacity = draft_cpu.cfg.context_length
+        var plan = plan_load(
+            weights_total_bytes(cpu_model),
+            cpu_model.cfg.kinds.copy(),
+            cpu_model.cfg.kv_heads,
+            cpu_model.cfg.head_dim,
+            config.context_len,
+            config.load_plan_min_context_len,
+            config.prefix_pool_bytes,
+            dflash_device_total_bytes(draft_cpu, 0)
+            + GPU_SCRATCH_ENVELOPE_BYTES,
+            dflash_device_cache_bytes(draft_cpu.cfg, 1),
+            requested_capacity,
+            config.load_plan_min_draft_cache_positions,
+            GPU_SCRATCH_ENVELOPE_BYTES,
+            config.gpu_budget_bytes,
+        )
+        _ = emit_plan(plan)
+        context_len = plan.context_len
+        draft_capacity = plan.draft_cache_capacity
     var model = GpuGlimmerModel(
-        GlimmerModel.open(path)^,
-        config.context_len,
+        cpu_model^,
+        context_len,
         config.gpu_budget_bytes,
         config.attn_tile_positions,
         config.attn_max_splits,
@@ -331,7 +424,7 @@ def _run_gpu_spec(
     )
     var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
-        config.spec_draft_path, model.cpu, config.context_len, draft_cap
+        config.spec_draft_path, model.cpu, draft_capacity, draft_cap
     )
     var layers = speculator.config().target_layers.copy()
     var session = GpuSpecSession[DeviceDflashSpeculator].from_engine_config(
@@ -375,6 +468,9 @@ def _run_gpu(
     fuse_qkv_mixed_v: Bool,
     gemv_vdr: Bool,
     prefill_wmma: Bool,
+    load_plan_on: Bool,
+    prefix_pool_bytes: Int,
+    load_plan_min_context_len: Int,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -399,6 +495,9 @@ def _run_gpu(
         fuse_qkv_mixed_v,
         gemv_vdr,
         prefill_wmma,
+        load_plan_on,
+        prefix_pool_bytes,
+        load_plan_min_context_len,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -421,6 +520,9 @@ def _run_gpu(
         fuse_qkv_mixed_v,
         gemv_vdr,
         prefill_wmma,
+        load_plan_on,
+        prefix_pool_bytes,
+        load_plan_min_context_len,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -480,6 +582,9 @@ def run() raises:
             config.fuse_qkv_mixed_v,
             config.gemv_vdr,
             config.prefill_wmma,
+            config.load_plan,
+            config.prefix_pool_bytes,
+            config.load_plan_min_context_len,
         )
         return
 

@@ -91,8 +91,11 @@
 # Diag seam: phase `load_plan`.
 
 from diag import log_debug
+from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
 from gpu.device_kv import kv_total_bytes
+from gpu.weights import weights_total_bytes
 from kv.cache import LayerKind
+from model.model import GlimmerModel
 
 
 def _checked_add(a: Int, b: Int, what: String) raises -> Int:
@@ -381,7 +384,7 @@ def plan_load(
     # so the largest fitting context
     # is found by binary search over the pricing function
     # itself, never by a linear estimate.
-    var context = requested_context_len
+    var context: Int
     var kv_at_floor = kv_total_bytes(pattern, kv_heads, head_dim, min_context_len)
     var total_at_floor = _plan_total(
         weights_bytes, kv_at_floor, prefix, draft, scratch_bytes
@@ -508,6 +511,43 @@ def _join_yields(yields: List[String]) -> String:
             out += ","
         out += yields[i]
     return out
+
+
+def plan_for_gpu_model(
+    model: GlimmerModel,
+    context_len: Int,
+    min_context_len: Int,
+    prefix_pool_bytes: Int,
+    draft_fixed_bytes: Int,
+    draft_cache_bytes_per_position: Int,
+    draft_cache_capacity: Int,
+    min_draft_cache_positions: Int,
+    budget_bytes: Int,
+) raises -> LoadPlan:
+    """plan_load with the target side priced from a loaded
+    CPU model: weights from weights_total_bytes (the exact
+    figure DeviceWeights.build reserves), KV from the
+    model's own layer pattern and geometry, scratch at the
+    runtime's envelope figure. The draft figures are the
+    caller's (zeros when no draft is configured). This is
+    the form the runners use at load: open the CPU model
+    (host only), price, emit, then build the device model
+    at the plan's effective context."""
+    return plan_load(
+        weights_total_bytes(model),
+        model.cfg.kinds.copy(),
+        model.cfg.kv_heads,
+        model.cfg.head_dim,
+        context_len,
+        min_context_len,
+        prefix_pool_bytes,
+        draft_fixed_bytes,
+        draft_cache_bytes_per_position,
+        draft_cache_capacity,
+        min_draft_cache_positions,
+        GPU_SCRATCH_ENVELOPE_BYTES,
+        budget_bytes,
+    )
 
 
 def emit_plan(plan: LoadPlan) -> String:

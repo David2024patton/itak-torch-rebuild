@@ -74,6 +74,7 @@ from config import ENGINE_VERSION, EngineConfig, parse_ipv4
 from diag import debug_value_enabled, log_debug
 from generate.generate import ForwardModel, ResidentForwardModel
 from generate.sampler import greedy_argmax
+from gpu.load_plan import emit_plan, plan_for_gpu_model
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
 from serve.dashboard import dashboard_html
@@ -364,9 +365,32 @@ def _run_generation(
         # exactly as the proven runner builds it (open_attn
         # would pin the GEMM batch knobs at their defaults and
         # silently drop the MOJO_ENGINE_PREFILL_* overrides).
+        # Wave H2: with the load plan on, the fresh build is
+        # priced before allocation and built at the plan's
+        # effective context (the requested one whenever the
+        # plan fits without yielding). Serve rebuilds per
+        # request, so the plan is also the per-request ledger
+        # check: an over-budget request refuses by name here
+        # instead of failing inside an allocation.
+        var cpu_model = GlimmerModel.open(cfg.model_path)
+        var context_len = cfg.context_len
+        if cfg.load_plan:
+            var plan = plan_for_gpu_model(
+                cpu_model,
+                cfg.context_len,
+                cfg.load_plan_min_context_len,
+                cfg.prefix_pool_bytes,
+                0,
+                0,
+                0,
+                0,
+                cfg.gpu_budget_bytes,
+            )
+            _ = emit_plan(plan)
+            context_len = plan.context_len
         var model = GpuGlimmerModel(
-            GlimmerModel.open(cfg.model_path)^,
-            cfg.context_len,
+            cpu_model^,
+            context_len,
             cfg.gpu_budget_bytes,
             cfg.attn_tile_positions,
             cfg.attn_max_splits,

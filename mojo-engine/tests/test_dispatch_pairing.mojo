@@ -1,0 +1,251 @@
+# test_dispatch_pairing.mojo - Wave H3: the dispatch
+# table's correctness-pairing test mode.
+#
+# Every seeded entry makes a correctness claim (its
+# identity flag and tolerance text). This suite walks the
+# seeded table and checks each entry against the reference
+# path under EXACTLY the claim it makes:
+#
+#   - WMMA entries (identity=False, fp16-class): the WMMA
+#     CPU mirrors run against the f32 GEMM twins on
+#     synthetic fixtures at the wave's declared bar
+#     (rel <= 5e-3), plus a KL-divergence check between
+#     the softmaxed outputs (KL <= 1e-2 per row) - the
+#     distribution-level check, not just a max-error one.
+#   - verify_gemv entries (identity=True): the Q4_K host
+#     twin must be BYTE-IDENTICAL to running the reference
+#     decode GEMV per row; the Q5_K/Q6_K rows carry the
+#     same claim, proven for their typed twins in
+#     tests/test_verify_gemv_typed.mojo, and are asserted
+#     here as claims on the table.
+#   - VDR and fusion entries (identity=False, no host
+#     twin): pairing on host is impossible by construction
+#     (their twins are device kernels); the suite asserts
+#     the table says so honestly - identity False, a
+#     tolerance naming the golden-gated card proof, and a
+#     filed citation - instead of claiming a host check
+#     that does not exist.
+#   - Loser entries: asserted non-selectable, always.
+#
+# Fixtures are SYNTHETIC (deterministic LCG bytes, tamed
+# headers, the Wave A/F2 fixture discipline).
+
+from std.math import exp, log
+from std.testing import TestSuite, assert_true, assert_equal
+
+from dispatch.table import (
+    VARIANT_FUSE_GATE_UP,
+    VARIANT_FUSE_QKV,
+    VARIANT_FUSE_QKV_MIXED_V,
+    VARIANT_VDR,
+    VARIANT_VERIFY_GEMV,
+    VARIANT_WAVE32,
+    VARIANT_WMMA,
+    seeded_table,
+)
+from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
+from kernels.gemm_wmma import (
+    q4k_gemm_wmma_cpu,
+    q5k_gemm_wmma_cpu,
+    q6k_gemm_wmma_cpu,
+)
+from kernels.k1_gemv import k1_gemv_cpu
+from kernels.verify_gemv import verify_gemv_cpu
+
+
+def _lcg(state: UInt32) -> UInt32:
+    return state * 1664525 + 1013904223
+
+
+def _fixture(
+    rows: Int, cols: Int, row_bytes_per_sb: Int, seed: UInt32, kind: Int
+) -> List[UInt8]:
+    var sb_count = cols // 256
+    var row_bytes = sb_count * row_bytes_per_sb
+    var w = List[UInt8](capacity=rows * row_bytes)
+    w.resize(rows * row_bytes, UInt8(0))
+    var state = seed
+    for i in range(len(w)):
+        state = _lcg(state)
+        w[i] = UInt8((state >> 16) & 0xFF)
+    for row in range(rows):
+        for sb in range(sb_count):
+            var off = row * row_bytes + sb * row_bytes_per_sb
+            if kind == 14:  # Q6_K: d at the block tail
+                w[off + 208] = 0x00
+                w[off + 209] = 0x1C
+            else:  # Q4_K / Q5_K header discipline
+                w[off] = 0x00
+                w[off + 1] = 0x1C
+                w[off + 2] = 0x00
+                w[off + 3] = 0x18
+    return w^
+
+
+def _make_x(batch: Int, cols: Int, seed: UInt32) -> List[Float32]:
+    var x = List[Float32](capacity=batch * cols)
+    x.resize(batch * cols, Float32(0.0))
+    var state = seed
+    for i in range(len(x)):
+        state = _lcg(state)
+        x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(64.0)
+    return x^
+
+
+def _rel_err(got: List[Float32], want: List[Float32]) -> Float64:
+    var worst = Float64(0.0)
+    var scale = Float64(1.0)
+    for i in range(len(want)):
+        var r = Float64(want[i])
+        if r < 0:
+            r = -r
+        if r > scale:
+            scale = r
+        var d = Float64(got[i]) - Float64(want[i])
+        if d < 0:
+            d = -d
+        if d > worst:
+            worst = d
+    return worst / scale
+
+
+def _kl_rows(
+    got: List[Float32], want: List[Float32], batch: Int, rows: Int
+) -> Float64:
+    """Mean per-row KL(softmax(want) || softmax(got))."""
+    var total = Float64(0.0)
+    for b in range(batch):
+        var base = b * rows
+        var max_w = Float64(want[base])
+        var max_g = Float64(got[base])
+        for i in range(1, rows):
+            if Float64(want[base + i]) > max_w:
+                max_w = Float64(want[base + i])
+            if Float64(got[base + i]) > max_g:
+                max_g = Float64(got[base + i])
+        var sum_w = Float64(0.0)
+        var sum_g = Float64(0.0)
+        for i in range(rows):
+            sum_w += exp(Float64(want[base + i]) - max_w)
+            sum_g += exp(Float64(got[base + i]) - max_g)
+        var kl = Float64(0.0)
+        for i in range(rows):
+            var p = exp(Float64(want[base + i]) - max_w) / sum_w
+            var q = exp(Float64(got[base + i]) - max_g) / sum_g
+            if p > 0.0 and q > 0.0:
+                kl += p * log(p / q)
+        total += kl
+    return total / Float64(batch)
+
+
+def _pair_wmma(tensor_type: String) raises:
+    comptime ROWS = 32
+    comptime COLS = 512
+    comptime BATCH = 17
+    var x = _make_x(BATCH, COLS, UInt32(9100))
+    var got: List[Float32]
+    var want: List[Float32]
+    if tensor_type == "Q4_K":
+        var w = _fixture(ROWS, COLS, 144, UInt32(42), 12)
+        got = q4k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q4k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    elif tensor_type == "Q6_K":
+        var w = _fixture(ROWS, COLS, 210, UInt32(43), 14)
+        got = q6k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q6k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    else:
+        var w = _fixture(ROWS, COLS, 176, UInt32(44), 13)
+        got = q5k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q5k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    var rel = _rel_err(got, want)
+    assert_true(
+        rel <= 5.0e-3,
+        "wmma pairing outside the fp16 bar for " + tensor_type,
+    )
+    var kl = _kl_rows(got, want, BATCH, ROWS)
+    assert_true(
+        kl <= 1.0e-2, "wmma pairing KL too large for " + tensor_type
+    )
+
+
+def test_pairing_walks_every_seeded_entry() raises:
+    var table = seeded_table()
+    var wmma_checked = List[String]()
+    var card_only = 0
+    var losers = 0
+    var identity_claims = 0
+    for i in range(len(table.entries)):
+        var e = table.entries[i].copy()
+        assert_true(
+            e.citation.startswith("bench/"),
+            "every seeded entry cites a filed bench note",
+        )
+        if not e.selectable:
+            losers += 1
+            assert_equal(e.variant, VARIANT_WAVE32)
+            continue
+        if e.variant == VARIANT_WMMA:
+            assert_true(not e.identity)
+            var seen = False
+            for j in range(len(wmma_checked)):
+                if wmma_checked[j] == e.key.tensor_type:
+                    seen = True
+            if not seen:
+                _pair_wmma(e.key.tensor_type)
+                wmma_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_VERIFY_GEMV:
+            identity_claims += 1
+            assert_true(
+                e.identity, "verify entries claim byte identity"
+            )
+        elif (
+            e.variant == VARIANT_VDR
+            or e.variant == VARIANT_FUSE_GATE_UP
+            or e.variant == VARIANT_FUSE_QKV
+            or e.variant == VARIANT_FUSE_QKV_MIXED_V
+        ):
+            card_only += 1
+            assert_true(not e.identity)
+            assert_true(
+                "golden" in e.tolerance,
+                "card-only entries name their golden card proof",
+            )
+        else:
+            assert_true(False, "unknown seeded variant: " + e.variant)
+    assert_equal(len(wmma_checked), 3)
+    assert_equal(identity_claims, 3)
+    assert_true(card_only > 0)
+    assert_equal(losers, 3)
+
+
+def test_verify_entry_byte_identical_to_reference() raises:
+    # The Q4_K verify entry's identity claim, proven here
+    # directly: the verify twin's output equals per-row
+    # reference GEMV output exactly, element for element.
+    var rows = 8
+    var cols = 512
+    var t_count = 4
+    var w = _fixture(rows, cols, 144, UInt32(987654321), 12)
+    # Retame the Q4_K headers to the verify fixture's
+    # d/dmin (0.01 / 0.002) so the dots stay modest.
+    var row_bytes = (cols // 256) * 144
+    for row in range(rows):
+        for sb in range(cols // 256):
+            var off = row * row_bytes + sb * 144
+            w[off] = UInt8(0x12)
+            w[off + 1] = UInt8(0x23)
+            w[off + 2] = UInt8(0xB8)
+            w[off + 3] = UInt8(0x14)
+    var xs = _make_x(t_count, cols, UInt32(12345))
+    var got = verify_gemv_cpu(w, xs, rows, cols, t_count, 2, 8)
+    for t in range(t_count):
+        var xrow = List[Float32](capacity=cols)
+        for c in range(cols):
+            xrow.append(xs[t * cols + c])
+        var want = k1_gemv_cpu(w, xrow, rows, cols)
+        for r in range(rows):
+            assert_equal(got[t * rows + r], want[r])
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

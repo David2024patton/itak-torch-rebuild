@@ -141,10 +141,10 @@ runs today.
 | W105 | MJ-KV | PL-PREFIX | extends (landed 2026-11-29, wave H5: the prefix pool, slot affinity scoring, and the verbatim tool_call_id cache grow out of the KV cache's row seam, behind MOJO_ENGINE_PREFIX_CACHE, off by default; host side only, device residency a named follow-up) | PL-PREFIX reuses MJ-KV prefixes across requests |
 | W106 | MJ-SERVE | PL-PREFIX | extends (PLANNED wiring: the serve layer builds the pool, places requests by slot affinity, and records / substitutes tool-call bytes; the H5 modules are landed and proven, the serve adoption is the follow-up) | PL-PREFIX speeds up MJ-SERVE multi-turn traffic |
 | W107 | MJ-KERNELS | PL-W1 | extends | PL-W1 widens the WMMA prefill tiles of PL-F2 inside MJ-KERNELS |
+| W108 | MJ-RUNNER | PL-H3 | resolves through (landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH, off by default: both runners pass their kernel-variant flags through dispatched_flags before model construction; off returns the config flags untouched with zero resolutions) | PL-H3 tunes MJ-RUNNER |
 
 ## Totals
 
-108 wires: 85 live wires between LIVE nodes, 19 planned wires,
+108 wires: 91 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.
-| W108 | MJ-RUNNER | PL-H3 | resolves through (landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH, off by default: both runners pass their kernel-variant flags through dispatched_flags before model construction; off returns the config flags untouched with zero resolutions) | PL-H3 tunes MJ-RUNNER |
 4 absent wires.

@@ -127,5 +127,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-73 nodes: 53 LIVE (29 on the live Mojo and support lines, 24 on
-the paused Rust and Go lines), 16 PLANNED, 4 ABSENT.
+77 nodes: 61 LIVE (37 on the live Mojo and support lines, 24 on
+the paused Rust and Go lines), 12 PLANNED, 4 ABSENT.

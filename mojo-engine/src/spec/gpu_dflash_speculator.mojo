@@ -38,12 +38,7 @@ from spec.dflash_model import DflashModel
 from spec.draft_source import DraftSource
 from spec.gpu_dflash_cache import dflash_device_cache_bytes
 from spec.gpu_dflash_model import DeviceDflashModel
-from spec.sampler_walk import (
-    SpecRng,
-    spec_argmax_row,
-    spec_distribution,
-    spec_sample_from,
-)
+from spec.sampler_walk import SpecRng, spec_distribution, spec_sample_from
 
 
 def _slot_bytes(slot: TensorSlot) -> Int:
@@ -194,6 +189,18 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
             self.rt, block, self.model.cache.len()
         )
 
+    def _forward_argmax(mut self, pending: Int) raises -> List[Int]:
+        """The greedy propose's forward: per-row argmax
+        computed on device (Wave P2). Row k + 1 of the
+        result is the draft token for block position
+        k + 1 - the same row semantics the logits path
+        argmaxed on host, with no [rows][vocab] download.
+        """
+        var block = self.model.cpu.noise_block(pending)
+        return self.model.forward_block_argmax_device(
+            self.rt, block, self.model.cache.len()
+        )
+
     def propose_block(
         mut self, pending: Int, n: Int
     ) raises -> List[Int]:
@@ -202,11 +209,10 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
             want = self.max_depth()
         if want < 0:
             want = 0
-        var logits = self._forward_logits(pending)
-        var vocab = self.model.cpu.cfg.vocab_size
+        var argmaxes = self._forward_argmax(pending)
         var tokens = List[Int](capacity=want)
         for k in range(want):
-            tokens.append(spec_argmax_row(logits, (k + 1) * vocab, vocab))
+            tokens.append(argmaxes[k + 1])
         _ = log_debug(
             "spec.gpu_dflash.propose",
             "pending="

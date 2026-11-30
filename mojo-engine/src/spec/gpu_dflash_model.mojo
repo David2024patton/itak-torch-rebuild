@@ -91,6 +91,7 @@ from spec.dflash_block_proj import (
 )
 from spec.dflash_config import DflashConfig
 from spec.dflash_model import DFLASH_SUFFIX_COUNT, DflashModel
+from spec.gpu_argmax import row_argmax_device
 from spec.gpu_dflash_cache import DeviceDflashCache, dflash_cache_layout
 from spec.gpu_dflash_kernels import (
     DFLASH_LAYOUT_LEN,
@@ -813,19 +814,22 @@ struct DeviceDflashModel(Movable):
         )
         return out_dev^
 
-    def forward_block_device(
+    def _forward_block_logits_buf(
         mut self,
         mut rt: GpuRuntime,
         tokens: List[Int],
         start_position: Int,
-    ) raises -> List[Float32]:
-        """DflashModel.forward_block on device: embed the
-        block through the draft's resolved embedding slot,
-        run the layer stack, finish with the draft output
-        norm + the resolved head (no scale/softcap).
-        Returns logits [rows][vocab]. The block's rows are
-        NOT inserted into the cache (the CPU model's
-        rule)."""
+    ) raises -> DeviceBuffer[DType.float32]:
+        """DflashModel.forward_block on device, resident
+        form: embed the block through the draft's resolved
+        embedding slot, run the layer stack, finish with
+        the draft output norm + the resolved head (no
+        scale/softcap), and return the logits STILL ON
+        DEVICE as [rows][vocab]. Callers choose the finish:
+        forward_block_device downloads the full logits;
+        forward_block_argmax_device reduces them on device
+        (Wave P2). The block's rows are NOT inserted into
+        the cache (the CPU model's rule)."""
         var cfg = self.cpu.cfg.copy()
         if len(tokens) == 0:
             raise Error("spec_dflash_empty_input: forward_block with no tokens")
@@ -860,7 +864,6 @@ struct DeviceDflashModel(Movable):
         var total = committed + rows
         var q_w = cfg.q_width()
         var k_w = cfg.k_width()
-        var v_w = cfg.v_width()
         for layer in range(cfg.block_count):
             var h = _norm_block(
                 rt, x, self.weights.norm_buffer(layer, 0), rows, hidden, cfg.rms_eps
@@ -1044,7 +1047,6 @@ struct DeviceDflashModel(Movable):
             logits = _block_proj_u8(
                 rt, view, self.cpu.output, normed, rows, self.wmma
             )
-        var out_list = download_f32(rt, logits, rows * self.cpu.output.rows)
         _ = log_debug(
             "spec.gpu_dflash.model",
             "forward rows="
@@ -1054,4 +1056,33 @@ struct DeviceDflashModel(Movable):
             + " committed="
             + String(committed),
         )
-        return out_list^
+        return logits^
+
+    def forward_block_device(
+        mut self,
+        mut rt: GpuRuntime,
+        tokens: List[Int],
+        start_position: Int,
+    ) raises -> List[Float32]:
+        """The GPU-SPEC finish: the resident forward plus
+        the full [rows][vocab] logits download. The
+        sampled path needs the whole distribution; the
+        greedy path uses forward_block_argmax_device."""
+        var logits = self._forward_block_logits_buf(rt, tokens, start_position)
+        return download_f32(rt, logits, len(tokens) * self.cpu.output.rows)
+
+    def forward_block_argmax_device(
+        mut self,
+        mut rt: GpuRuntime,
+        tokens: List[Int],
+        start_position: Int,
+    ) raises -> List[Int]:
+        """Wave P2 finish: the resident forward plus the
+        on-device per-row argmax (spec/gpu_argmax.mojo).
+        Downloads one Int32 per row instead of the whole
+        [rows][vocab] logits block - the greedy propose
+        consumes only the argmax, and the device argmax
+        equals spec_argmax_row exactly (the combine is a
+        total order with the scan's tie and NaN rules)."""
+        var logits = self._forward_block_logits_buf(rt, tokens, start_position)
+        return row_argmax_device(rt, logits, len(tokens), self.cpu.output.rows)

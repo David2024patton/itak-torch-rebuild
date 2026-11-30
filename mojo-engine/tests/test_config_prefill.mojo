@@ -1,0 +1,117 @@
+# test_config_prefill.mojo - the config prefill module's
+# defaults and named refusals, split out of
+# test_config.mojo in the config split (2026-11-30);
+# the test bodies moved verbatim, with field access
+# nested the way the split nests it (cfg.spec_depth is
+# now cfg.spec.depth and so on).
+#
+# The runner executes this suite in a clean environment
+# (no MOJO_ENGINE_* vars set), so load() must return the
+# recorded defaults. Env override and bad-value behavior
+# at process level are covered by tests/config_probe.mojo
+# driven from tests/run_tests.sh; the parse-level
+# refusals are covered here directly through the same
+# code path load() uses.
+
+from std.testing import TestSuite, assert_true, assert_equal
+
+from config import (
+    DEFAULT_PREFILL_WMMA,
+    DEFAULT_PREFILL_WMMA_WIDE,
+    EngineConfig,
+    parse_gemm_tiled_min_batch,
+    parse_prefill_gemm_min_batch,
+    parse_prefill_wmma,
+    parse_prefill_wmma_wide,
+)
+
+
+def test_parse_gemm_knobs_accept_and_refuse() raises:
+    assert_equal(parse_prefill_gemm_min_batch("2"), 2)
+    assert_equal(parse_prefill_gemm_min_batch("4096"), 4096)
+    assert_equal(parse_gemm_tiled_min_batch("8"), 8)
+    for raw in ["abc", "0", "-3", "1.5"]:
+        var refused = False
+        try:
+            _ = parse_prefill_gemm_min_batch(raw)
+        except e:
+            refused = String(e).find("mojo_engine_config") != -1
+        assert_true(refused, "min batch must refuse by name: " + raw)
+        refused = False
+        try:
+            _ = parse_gemm_tiled_min_batch(raw)
+        except e:
+            refused = String(e).find("mojo_engine_config") != -1
+        assert_true(refused, "tiled min batch must refuse by name: " + raw)
+
+
+# Wave E Lane E3: the Glimmer op defaults folded in from
+# src/ops/ (GLIMMER_RMS_EPS, GLIMMER_ROPE_BASE,
+# GLIMMER_LOGIT_SCALE / GLIMMER_LOGIT_SOFTCAP, GLIMMER_HEAD_DIM,
+# GLIMMER_HIDDEN, GLIMMER_VOCAB) keep their exact recorded
+# values as EngineConfig defaults, stated here as literals so
+# a drift in either the constant or the value fails by name.
+
+def test_f2_flag_default_is_off() raises:
+    # The Wave F2 WMMA prefill experiment ships off (the
+    # repo rule: a flag earns its default only with card
+    # proof filed in this repo).
+    assert_equal(DEFAULT_PREFILL_WMMA, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.wmma, False)
+
+def test_parse_f2_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_wmma(String("1")), True)
+    assert_equal(parse_prefill_wmma(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and MOJO_ENGINE_PREFILL_WMMA.
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_wmma(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_WMMA") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_WMMA",
+            )
+
+def test_w1_flag_default_is_off() raises:
+    # The Wave W1 wide-tile WMMA variant ships off (same
+    # earning-a-default rule as F2: card proof first).
+    # The dispatch-default wave did NOT flip this flag:
+    # wide reaches prefill through the dispatch table's
+    # rows, and this config default stays off. In a clean
+    # environment the flag is also recorded as not set,
+    # which is what lets dispatch tell an explicit 0 from
+    # the unset default.
+    assert_equal(DEFAULT_PREFILL_WMMA_WIDE, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.wmma_wide, False)
+    assert_equal(cfg.prefill.wmma_wide_set, False)
+
+def test_parse_w1_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_wmma_wide(String("1")), True)
+    assert_equal(parse_prefill_wmma_wide(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and MOJO_ENGINE_PREFILL_WMMA_WIDE.
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_wmma_wide(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_WMMA_WIDE") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_WMMA_WIDE",
+            )
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

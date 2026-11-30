@@ -1,2 +1,15 @@
 # config tests. One test file per line; assembled by tests/test_list.sh.
-test_config.mojo
+# One file per config module since the config split (2026-11-30):
+# test_config.mojo became the per-module files below.
+test_config_core.mojo
+test_config_model.mojo
+test_config_attention.mojo
+test_config_kernels.mojo
+test_config_prefill.mojo
+test_config_spec.mojo
+test_config_lookup.mojo
+test_config_load_plan.mojo
+test_config_prefix.mojo
+test_config_sampler.mojo
+test_config_dispatch.mojo
+test_config_serve.mojo

@@ -48,14 +48,19 @@
 from std.math import exp
 
 from diag import log_debug
-from gguf.loader import GgufFile, parse_gguf, f32_from_bits
+from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
 from kv.cache import KvCache, LayerKind, glimmer_layer_pattern
 from attention.attention import attention_cpu_rotated_cache, ROPE_NONE
 from kernels.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv import q6k_gemv_cpu
 from kernels.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
-from kernels.dequant import q6k_element_list, q5k_element_list, read_f16_list
+from kernels.dequant import (
+    q6k_element_list,
+    q5k_element_list,
+    read_f16_list,
+    dequantize_tensor,
+)
 from ops.rms_norm import rms_norm_cpu, rms_norm_plain_cpu
 from ops.rope import rope_cpu
 from ops.swiglu import swiglu_cpu
@@ -71,6 +76,35 @@ comptime DT_F16 = 1
 comptime DT_Q4_K = 12
 comptime DT_Q5_K = 13
 comptime DT_Q6_K = 14
+
+
+def _decodes_at_load(type_id: Int) -> Bool:
+    """True for the DECODE arm of the coverage table (Wave H4):
+    types with a whole-tensor dequantizer in kernels/dequant
+    (dequantize_tensor) but no native kernel here. A slot of
+    one of these types is decoded to F32 values once at load
+    and executed through the F32 path; its stored bytes are
+    kept for residency accounting. Types in neither this set
+    nor the native set (the grid IQ types, Q8_K, IQ4_XS,
+    MXFP4) load as bytes only and refuse BY NAME at compute
+    (model_unsupported_dtype, naming the type)."""
+    return (
+        type_id == 30  # BF16
+        or type_id == 8  # Q8_0
+        or type_id == 10  # Q2_K
+        or type_id == 11  # Q3_K
+        or type_id == 2  # Q4_0
+        or type_id == 3  # Q4_1
+        or type_id == 6  # Q5_0
+        or type_id == 7  # Q5_1
+        or type_id == 9  # Q8_1
+        or type_id == 20  # IQ4_NL
+        or type_id == 24  # I8
+        or type_id == 25  # I16
+        or type_id == 26  # I32
+        or type_id == 27  # I64
+        or type_id == 28  # F64
+    )
 
 comptime LAYER_SUFFIX_COUNT = 14
 
@@ -445,6 +479,10 @@ struct GlimmerModel(Movable):
         var values = List[Float32]()
         if info.type_id == DT_F32:
             values = _bytes_to_f32(bytes.copy())
+        elif _decodes_at_load(info.type_id):
+            values = dequantize_tensor(
+                info.type_id, info.type_name(), bytes.copy(), info.elements
+            )
         return TensorSlot(name, info.type_id, rows, cols, bytes^, values^)
 
     def slot(self, layer: Int, suffix_index: Int) -> TensorSlot:
@@ -473,11 +511,19 @@ struct GlimmerModel(Movable):
             return f32_gemv_cpu(slot.values, x, slot.rows, slot.cols)
         if slot.type_id == DT_F16:
             return f16_gemv_cpu(slot.bytes, x, slot.rows, slot.cols)
+        if len(slot.values) == slot.rows * slot.cols and len(slot.values) > 0:
+            # DECODE arm (Wave H4): the slot was dequantized to
+            # F32 values at load, so the F32 GEMV serves it.
+            return f32_gemv_cpu(slot.values, x, slot.rows, slot.cols)
         raise Error(
             "model_unsupported_dtype: "
             + slot.name
-            + " has ggml type id "
+            + " is "
+            + ggml_type_name(slot.type_id)
+            + " (ggml type id "
             + String(slot.type_id)
+            + "), which this engine neither executes natively"
+            + " nor decodes at load"
         )
 
     def embed_token(self, token: Int) raises -> List[Float32]:
@@ -493,6 +539,12 @@ struct GlimmerModel(Movable):
         var out = List[Float32](capacity=h)
         out.resize(h, Float32(0.0))
         if self.embd.type_id == DT_F32:
+            for j in range(h):
+                out[j] = self.embd.values[token * h + j]
+            return out^
+        if len(self.embd.values) == self.cfg.vocab * h:
+            # DECODE arm (Wave H4): the embedding was
+            # dequantized to F32 values at load.
             for j in range(h):
                 out[j] = self.embd.values[token * h + j]
             return out^
@@ -529,8 +581,12 @@ struct GlimmerModel(Movable):
                     out[b * 256 + w] = q5k_element_list(self.embd.bytes, sb5, w)
             return out^
         raise Error(
-            "model_unsupported_dtype: token_embd.weight has ggml type id "
+            "model_unsupported_dtype: token_embd.weight is "
+            + ggml_type_name(self.embd.type_id)
+            + " (ggml type id "
             + String(self.embd.type_id)
+            + "), which this engine neither executes natively"
+            + " nor decodes at load"
         )
 
     def step(mut self, token_id: Int, position: Int) raises -> List[Float32]:

@@ -75,6 +75,13 @@ from config import (
     parse_spec_draft_path,
     parse_spec_verify_max_t,
     parse_spec_verify_min_t,
+    # Wave H3: tuned-dispatch knobs, defaults and parsers.
+    DEFAULT_DISPATCH_ARCH,
+    DEFAULT_DISPATCH_TABLE,
+    DEFAULT_TUNED_DISPATCH,
+    parse_dispatch_arch,
+    parse_dispatch_table,
+    parse_tuned_dispatch,
     # Wave L1: lookup knobs, defaults and parsers.
     DEFAULT_SPEC_LOOKUP,
     DEFAULT_SPEC_LOOKUP_HISTORY,

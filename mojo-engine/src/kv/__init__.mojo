@@ -1,4 +1,10 @@
 # kv package: the KV cache for the Mojo/MAX engine.
-# One module: cache (LayerKind, the Glimmer pattern, per-layer
-# flat f32 key/value stores, append and visible-range reads).
-# Wave B lane B1, 2026-11-07. No checkpoint/rewind this wave.
+# cache (LayerKind, the Glimmer pattern, per-layer flat f32
+# key/value stores, append and visible-range reads, checkpoint
+# and rewind). Wave B lane B1, 2026-11-07.
+# prefix (Wave H5, 2026-11-29): content-hashed prefix blocks
+# over the cache with per-request salt isolation, copy-on-write
+# sharing, and config-capped LRU eviction. affinity (Wave H5):
+# slot affinity scoring over token histories. tool_calls
+# (Wave H5): the verbatim tool_call_id cache that keeps prefix
+# hits alive across client JSON re-serialization.

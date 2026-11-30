@@ -1,0 +1,689 @@
+# prefix.mojo - content-hashed prefix blocks over the KV cache
+# (Wave H5, 2026-11-29).
+#
+# The pool: a request's token prefix is cut into blocks of
+# PREFIX_BLOCK_TOKENS tokens (config). Each block's identity is
+# a chained FNV-1a 64-bit hash over (parent block hash, salt
+# key, the block's token ids), the RAD / vLLM shape: because the
+# parent hash is an input, a block key names one exact prefix
+# path, never just a bag of tokens. Blocks hold the per-layer
+# K/V rows for their positions, copied OUT of a session's
+# KvCache through its read seam (key_row / value_row) at store
+# time and copied back IN through its append seam at
+# materialize time. Pool blocks are immutable once stored.
+#
+# Isolation (the cache_salt pattern, Magnitude PR #309 as
+# recorded in the every-engine teardown): the request's salt /
+# partition key is hashed into every block identity, so two
+# requests with different salts can never produce the same key
+# for the same tokens. The salt-free path (salt == "") is the
+# single-tenant default partition. A lookup whose salted chain
+# misses but whose salt-free content chain matches a block held
+# under a DIFFERENT salt is an isolation refusal: counted,
+# emitted on the diag seam as prefix_isolation_refused, and
+# served as a miss, never as a share.
+#
+# Copy-on-write: pool blocks never change after store, and a
+# session's KvCache is private, so divergence needs no repair
+# pass: a session that materializes shared blocks and then
+# writes different tokens writes them into its own cache only.
+# The copy in copy-on-write is the materialize copy-out,
+# counted per shared block in the stats (cow_copies). A store
+# whose early blocks already exist in the pool shares them
+# (no duplicate is written); its first differing block starts
+# a fresh chain segment under its own hashes.
+#
+# Eviction: the pool is capped at PREFIX_MAX_BLOCKS blocks
+# (config). A store that needs room evicts the least recently
+# touched block whose refcount is only the pool's own hold
+# (refcount == 1); blocks pinned by a live match are never
+# evicted. If every block is pinned, the store refuses BY NAME
+# (prefix_pool_full) instead of evicting live state or growing
+# past the cap. Eviction is global across salts (the Magnitude
+# shape: reuse is partitioned, eviction is not).
+#
+# Host side only, deliberately: the pool stores host rows and
+# materializes into a host KvCache. The device cache
+# (src/gpu/device_kv.mojo) allocates one fixed buffer set per
+# sequence with no block table, and its attention path consumes
+# contiguous visible rows (materialized by its gather kernel),
+# so device-resident shared blocks are a separate build: a
+# block-table indirection or a gather-from-pool step at session
+# start. That boundary is named here, not papered over: nothing
+# in this module touches a device buffer.
+#
+# Every event emits on the diag seam (phase kv.prefix): store,
+# hit, miss, share, materialize, eviction, isolation refusal.
+# The counters on PrefixStats are the pull-out path: a test or
+# an operator can read exactly what the pool did.
+#
+# Named refusals: prefix_zero_dimension / prefix_shape_mismatch
+# / prefix_layer_drift / prefix_target_not_empty /
+# prefix_pool_full / prefix_hash_collision /
+# prefix_match_not_live.
+
+from std.collections import Dict
+
+from diag import log_debug
+from kv.cache import KvCache
+
+
+# ---------------------------------------------------------------------------
+# Chained FNV-1a 64-bit hashing (the block identity)
+# ---------------------------------------------------------------------------
+
+comptime FNV1A64_OFFSET = UInt64(14695981039346656037)
+comptime FNV1A64_PRIME = UInt64(1099511628211)
+# The parent hash input for a sequence's first block: a named
+# constant, so block 0's identity is as well defined as any
+# other block's.
+comptime PREFIX_ROOT_PARENT = UInt64(0)
+
+
+def _fnv_byte(state: UInt64, byte: UInt8) -> UInt64:
+    return (state ^ UInt64(byte)) * FNV1A64_PRIME
+
+
+def _fnv_u64(state: UInt64, value: UInt64) -> UInt64:
+    """Mix one 64-bit word into the hash, little-endian bytes."""
+    var h = state
+    for i in range(8):
+        h = _fnv_byte(h, UInt8((value >> UInt64(8 * i)) & UInt64(0xFF)))
+    return h
+
+
+def _fnv_token(state: UInt64, token: Int) -> UInt64:
+    """Mix one token id into the hash (ids are non-negative;
+    the word mixed is the id's 64-bit pattern)."""
+    return _fnv_u64(state, UInt64(token))
+
+
+def prefix_salt_key(salt: String) -> UInt64:
+    """The hash input for a salt / partition key.
+
+    The empty salt (the single-tenant default partition) keys
+    to the bare offset basis: FNV over zero bytes. Any other
+    salt keys to the FNV of its own bytes, so distinct salts
+    occupy distinct key spaces.
+    """
+    var h = FNV1A64_OFFSET
+    var bytes = salt.as_bytes()
+    for i in range(len(bytes)):
+        h = _fnv_byte(h, bytes[i])
+    return h
+
+
+def prefix_block_hash(
+    parent: UInt64, salt: String, tokens: List[Int], start: Int, count: Int
+) -> UInt64:
+    """The salted identity of the block covering
+    tokens[start:start+count] behind parent hash `parent`:
+    FNV-1a over (parent, salt key, token ids in order)."""
+    var h = FNV1A64_OFFSET
+    h = _fnv_u64(h, parent)
+    h = _fnv_u64(h, prefix_salt_key(salt))
+    for i in range(count):
+        h = _fnv_token(h, tokens[start + i])
+    return h
+
+
+def prefix_content_hash(
+    parent: UInt64, tokens: List[Int], start: Int, count: Int
+) -> UInt64:
+    """The salt-free content identity of the same block:
+    FNV-1a over (content parent, token ids in order). Used
+    only to DETECT a cross-salt collision of content (the
+    isolation refusal); never to serve a share."""
+    var h = FNV1A64_OFFSET
+    h = _fnv_u64(h, parent)
+    for i in range(count):
+        h = _fnv_token(h, tokens[start + i])
+    return h
+
+
+# ---------------------------------------------------------------------------
+# Records
+# ---------------------------------------------------------------------------
+
+
+struct PrefixBlock(Copyable, Movable):
+    """One pooled block: identity, tokens, and the per-layer
+    K/V rows for its positions, flat as
+    [layer][position in block][row] in keys / values.
+
+    refcount counts the pool's own hold (1 from store) plus
+    one per live match pin. last_touch is the pool clock at
+    the last store / match / materialize that named this
+    block; eviction takes the smallest last_touch among
+    blocks held only by the pool.
+    """
+
+    var hash: UInt64
+    var content_hash: UInt64
+    var salt: String
+    var tokens: List[Int]
+    var keys: List[Float32]
+    var values: List[Float32]
+    var refcount: Int
+    var last_touch: Int
+
+    def __init__(
+        out self,
+        hash: UInt64,
+        content_hash: UInt64,
+        salt: String,
+        var tokens: List[Int],
+        var keys: List[Float32],
+        var values: List[Float32],
+        last_touch: Int,
+    ):
+        self.hash = hash
+        self.content_hash = content_hash
+        self.salt = salt
+        self.tokens = tokens^
+        self.keys = keys^
+        self.values = values^
+        self.refcount = 1
+        self.last_touch = last_touch
+
+
+struct PrefixMatch(Copyable, Movable):
+    """A live match: the pinned prefix a lookup found.
+
+    matched_tokens is always a whole number of blocks.
+    hashes are the matched blocks' salted identities, in
+    order; release() consumes the match (live goes False)
+    and unpins exactly those blocks. A zero match is born
+    not-live: there is nothing to release.
+    """
+
+    var matched_tokens: Int
+    var hashes: List[UInt64]
+    var live: Bool
+
+    def __init__(
+        out self, matched_tokens: Int, var hashes: List[UInt64], live: Bool
+    ):
+        self.matched_tokens = matched_tokens
+        self.hashes = hashes^
+        self.live = live
+
+
+struct PrefixStats(Copyable, Movable):
+    """The pool's counters: the pull-out record of everything
+    the pool did, asserted on directly by the tests."""
+
+    var lookups: Int
+    var hits: Int
+    var misses: Int
+    var blocks_stored: Int
+    var blocks_shared: Int
+    var blocks_evicted: Int
+    var isolation_refusals: Int
+    var cow_copies: Int
+    var positions_copied: Int
+
+    def __init__(out self):
+        self.lookups = 0
+        self.hits = 0
+        self.misses = 0
+        self.blocks_stored = 0
+        self.blocks_shared = 0
+        self.blocks_evicted = 0
+        self.isolation_refusals = 0
+        self.cow_copies = 0
+        self.positions_copied = 0
+
+
+# ---------------------------------------------------------------------------
+# The pool
+# ---------------------------------------------------------------------------
+
+
+struct PrefixPool(Copyable, Movable):
+    """A pool of prefix blocks for one KV geometry
+    (num_layers x row_len), built over the host KvCache.
+
+    Construct with the geometry of the caches it will serve;
+    store / materialize refuse BY NAME when a cache's geometry
+    disagrees (prefix_shape_mismatch).
+    """
+
+    var num_layers: Int
+    var row_len: Int
+    var block_tokens: Int
+    var max_blocks: Int
+    var blocks: List[PrefixBlock]
+    # Salted hash -> index into blocks, -1 tombstone after an
+    # eviction (the entry is rewritten if the hash is stored
+    # again). The content side is found by scan on a salted
+    # miss: pool sizes are config-capped and the scan runs
+    # only on the miss path, where exactness (never serving
+    # a cross-salt share, always naming it) matters more
+    # than the constant.
+    var index: Dict[UInt64, Int]
+    var clock: Int
+    var stats: PrefixStats
+
+    def __init__(
+        out self,
+        num_layers: Int,
+        row_len: Int,
+        block_tokens: Int,
+        max_blocks: Int,
+        var blocks: List[PrefixBlock],
+        var index: Dict[UInt64, Int],
+    ):
+        self.num_layers = num_layers
+        self.row_len = row_len
+        self.block_tokens = block_tokens
+        self.max_blocks = max_blocks
+        self.blocks = blocks^
+        self.index = index^
+        self.clock = 0
+        self.stats = PrefixStats()
+
+    @staticmethod
+    def new(
+        num_layers: Int, row_len: Int, block_tokens: Int, max_blocks: Int
+    ) raises -> PrefixPool:
+        """Build an empty pool. Every dimension must be
+        positive; a zero anywhere refuses as
+        prefix_zero_dimension."""
+        if num_layers <= 0:
+            raise Error(
+                "prefix_zero_dimension: num_layers must be positive, got "
+                + String(num_layers)
+            )
+        if row_len <= 0:
+            raise Error(
+                "prefix_zero_dimension: row_len must be positive, got "
+                + String(row_len)
+            )
+        if block_tokens <= 0:
+            raise Error(
+                "prefix_zero_dimension: block_tokens must be positive, got "
+                + String(block_tokens)
+            )
+        if max_blocks <= 0:
+            raise Error(
+                "prefix_zero_dimension: max_blocks must be positive, got "
+                + String(max_blocks)
+            )
+        var pool = PrefixPool(
+            num_layers,
+            row_len,
+            block_tokens,
+            max_blocks,
+            List[PrefixBlock](),
+            Dict[UInt64, Int](),
+        )
+        _ = log_debug(
+            "kv.prefix",
+            "prefix pool built layers="
+            + String(num_layers)
+            + " row_len="
+            + String(row_len)
+            + " block_tokens="
+            + String(block_tokens)
+            + " max_blocks="
+            + String(max_blocks),
+        )
+        return pool^
+
+    # -- inventory ----------------------------------------------------
+
+    def block_count(self) -> Int:
+        return len(self.blocks)
+
+    def get_stats(self) -> PrefixStats:
+        return self.stats.copy()
+
+    def _tick(mut self) -> Int:
+        self.clock += 1
+        return self.clock
+
+    def _find(self, hash: UInt64) -> Int:
+        """Index of the block with this salted hash, or -1."""
+        return self.index.get(hash, -1)
+
+    def _check_geometry(self, cache: KvCache) raises:
+        if cache.layer_count() != self.num_layers:
+            raise Error(
+                "prefix_shape_mismatch: cache has "
+                + String(cache.layer_count())
+                + " layers, pool serves "
+                + String(self.num_layers)
+            )
+        if cache.row_len() != self.row_len:
+            raise Error(
+                "prefix_shape_mismatch: cache row_len is "
+                + String(cache.row_len())
+                + ", pool serves "
+                + String(self.row_len)
+            )
+
+    def _verify_block_tokens(
+        self, idx: Int, tokens: List[Int], start: Int, salt: String
+    ) raises:
+        """The paranoid guard behind every hash hit: the
+        stored block must hold exactly these tokens under
+        exactly this salt. A disagreement means the 64-bit
+        hash collided; refuse BY NAME instead of serving
+        another request's rows."""
+        var block = self.blocks[idx].copy()
+        if block.salt != salt:
+            raise Error(
+                "prefix_hash_collision: block salt disagrees with"
+                " the lookup salt under one hash; refusing to serve"
+            )
+        for i in range(self.block_tokens):
+            if block.tokens[i] != tokens[start + i]:
+                raise Error(
+                    "prefix_hash_collision: block tokens disagree"
+                    " with the lookup tokens under one hash;"
+                    " refusing to serve"
+                )
+
+    # -- match / release ----------------------------------------------
+
+    def match(
+        mut self, tokens: List[Int], salt: String
+    ) raises -> PrefixMatch:
+        """Pin the longest pooled prefix of `tokens` under
+        `salt`, whole blocks only.
+
+        Walks the salted chain from block 0; the walk stops
+        at the first block the pool does not hold under this
+        salt. If that block's content IS held under a
+        different salt, the stop is an isolation refusal:
+        counted, emitted, and still a miss for the caller.
+        A match of at least one block is a hit and pins every
+        matched block until release().
+        """
+        self.stats.lookups += 1
+        var hashes = List[UInt64]()
+        var parent = PREFIX_ROOT_PARENT
+        var content_parent = PREFIX_ROOT_PARENT
+        var matched = 0
+        var full_blocks = len(tokens) // self.block_tokens
+        for b in range(full_blocks):
+            var start = b * self.block_tokens
+            var hash = prefix_block_hash(
+                parent, salt, tokens, start, self.block_tokens
+            )
+            var idx = self._find(hash)
+            if idx < 0:
+                var content = prefix_content_hash(
+                    content_parent, tokens, start, self.block_tokens
+                )
+                for j in range(len(self.blocks)):
+                    if (
+                        self.blocks[j].content_hash == content
+                        and self.blocks[j].salt != salt
+                    ):
+                        self.stats.isolation_refusals += 1
+                        _ = log_debug(
+                            "kv.prefix",
+                            "prefix_isolation_refused block="
+                            + String(b)
+                            + " held_salt_len="
+                            + String(self.blocks[j].salt.byte_length())
+                            + " lookup_salt_len="
+                            + String(salt.byte_length()),
+                        )
+                        break
+                break
+            self._verify_block_tokens(idx, tokens, start, salt)
+            self.blocks[idx].refcount += 1
+            self.blocks[idx].last_touch = self._tick()
+            hashes.append(hash)
+            parent = hash
+            content_parent = prefix_content_hash(
+                content_parent, tokens, start, self.block_tokens
+            )
+            matched += self.block_tokens
+        if matched > 0:
+            self.stats.hits += 1
+            _ = log_debug(
+                "kv.prefix",
+                "prefix hit tokens="
+                + String(matched)
+                + " blocks="
+                + String(len(hashes))
+                + " salt_len="
+                + String(salt.byte_length()),
+            )
+        else:
+            self.stats.misses += 1
+            _ = log_debug(
+                "kv.prefix",
+                "prefix miss tokens=0 salt_len=" + String(salt.byte_length()),
+            )
+        return PrefixMatch(matched, hashes^, matched > 0)
+
+    def release(mut self, mut found: PrefixMatch) raises:
+        """Unpin a live match's blocks. Releasing a match
+        that is not live (a zero match, or one already
+        released) refuses as prefix_match_not_live."""
+        if not found.live:
+            raise Error(
+                "prefix_match_not_live: release against a match"
+                " that is not live"
+            )
+        for i in range(len(found.hashes)):
+            var idx = self._find(found.hashes[i])
+            if idx >= 0 and self.blocks[idx].refcount > 1:
+                self.blocks[idx].refcount -= 1
+        found.live = False
+        _ = log_debug(
+            "kv.prefix",
+            "prefix release tokens=" + String(found.matched_tokens),
+        )
+
+    # -- store ----------------------------------------------------------
+
+    def _evict_one(mut self) -> Bool:
+        """Evict the least recently touched block the pool
+        alone holds (refcount == 1). Returns False when every
+        block is pinned by a live match."""
+        var victim = -1
+        var victim_touch = 0
+        for i in range(len(self.blocks)):
+            if self.blocks[i].refcount > 1:
+                continue
+            if victim < 0 or self.blocks[i].last_touch < victim_touch:
+                victim = i
+                victim_touch = self.blocks[i].last_touch
+        if victim < 0:
+            return False
+        var evicted_hash = self.blocks[victim].hash
+        var last = self.blocks.pop()
+        if victim < len(self.blocks):
+            self.blocks[victim] = last^
+            self.index[self.blocks[victim].hash] = victim
+        self.index[evicted_hash] = -1
+        self.stats.blocks_evicted += 1
+        _ = log_debug(
+            "kv.prefix",
+            "prefix evict blocks=" + String(len(self.blocks)),
+        )
+        return True
+
+    def store(
+        mut self, cache: KvCache, tokens: List[Int], salt: String
+    ) raises -> Int:
+        """Pool every full block of the prefix `cache` holds,
+        reading rows through the cache's read seam.
+
+        The cache's appended count must be the same on every
+        layer (prefix_layer_drift) and `tokens` must name
+        exactly the appended positions (prefix_shape_mismatch):
+        the tokens ARE the identity, so a token list that
+        disagrees with the cached rows would poison the pool.
+        Blocks already pooled under this salt are shared, not
+        duplicated. Rows are read per position, so a windowed
+        layer whose ring has already evicted an early position
+        refuses through the cache's own kv_position_evicted:
+        capture-at-store covers the visible prefix, and
+        capture-at-append is the serving integration's job
+        (named in the wave note). Returns the number of NEW
+        blocks stored.
+        """
+        self._check_geometry(cache)
+        var appended = cache.next_position(0)
+        for layer in range(self.num_layers):
+            if cache.next_position(layer) != appended:
+                raise Error(
+                    "prefix_layer_drift: layer "
+                    + String(layer)
+                    + " is at position "
+                    + String(cache.next_position(layer))
+                    + ", layer 0 is at "
+                    + String(appended)
+                    + "; one prefix cannot span drifted layers"
+                )
+        if len(tokens) != appended:
+            raise Error(
+                "prefix_shape_mismatch: token list has "
+                + String(len(tokens))
+                + " tokens, cache holds "
+                + String(appended)
+                + " appended positions"
+            )
+        var added = 0
+        var parent = PREFIX_ROOT_PARENT
+        var content_parent = PREFIX_ROOT_PARENT
+        var full_blocks = appended // self.block_tokens
+        for b in range(full_blocks):
+            var start = b * self.block_tokens
+            var hash = prefix_block_hash(
+                parent, salt, tokens, start, self.block_tokens
+            )
+            var content = prefix_content_hash(
+                content_parent, tokens, start, self.block_tokens
+            )
+            var existing = self._find(hash)
+            if existing >= 0:
+                self._verify_block_tokens(existing, tokens, start, salt)
+                self.blocks[existing].last_touch = self._tick()
+                self.stats.blocks_shared += 1
+                _ = log_debug(
+                    "kv.prefix",
+                    "prefix share block=" + String(b),
+                )
+            else:
+                while len(self.blocks) >= self.max_blocks:
+                    if not self._evict_one():
+                        raise Error(
+                            "prefix_pool_full: pool holds "
+                            + String(len(self.blocks))
+                            + " blocks (cap "
+                            + String(self.max_blocks)
+                            + ") and every block is pinned by a"
+                            " live match; refusing to evict live"
+                            " state or grow past the cap"
+                        )
+                var block_token_list = List[Int](capacity=self.block_tokens)
+                for i in range(self.block_tokens):
+                    block_token_list.append(tokens[start + i])
+                var keys = List[Float32](
+                    capacity=self.num_layers * self.block_tokens * self.row_len
+                )
+                var values = List[Float32](
+                    capacity=self.num_layers * self.block_tokens * self.row_len
+                )
+                for layer in range(self.num_layers):
+                    for p in range(self.block_tokens):
+                        var k_row = cache.key_row(layer, start + p)
+                        var v_row = cache.value_row(layer, start + p)
+                        for i in range(self.row_len):
+                            keys.append(k_row[i])
+                            values.append(v_row[i])
+                var block = PrefixBlock(
+                    hash,
+                    content,
+                    salt,
+                    block_token_list^,
+                    keys^,
+                    values^,
+                    self._tick(),
+                )
+                self.index[hash] = len(self.blocks)
+                self.blocks.append(block^)
+                self.stats.blocks_stored += 1
+                added += 1
+                _ = log_debug(
+                    "kv.prefix",
+                    "prefix store block="
+                    + String(b)
+                    + " pool_blocks="
+                    + String(len(self.blocks)),
+                )
+            parent = hash
+            content_parent = content
+        return added
+
+    # -- materialize ----------------------------------------------------
+
+    def materialize(
+        mut self, mut cache: KvCache, tokens: List[Int], salt: String
+    ) raises -> Int:
+        """Copy the longest pooled prefix of `tokens` under
+        `salt` into a FRESH cache (every layer at position
+        0; anything else refuses as prefix_target_not_empty),
+        through the cache's append seam, and return the
+        number of positions filled.
+
+        The filled rows are byte-identical to the rows the
+        storing cache held: the pool stores f32 rows verbatim
+        and append writes them verbatim. A miss fills nothing
+        and leaves the cache untouched, so the prefix path
+        with an empty pool is an exact no-op. Blocks pinned
+        by this call's match are released before returning;
+        blocks that were already shared (refcount above the
+        pool hold) count as copy-on-write copies in the
+        stats.
+        """
+        self._check_geometry(cache)
+        for layer in range(self.num_layers):
+            if cache.next_position(layer) != 0:
+                raise Error(
+                    "prefix_target_not_empty: layer "
+                    + String(layer)
+                    + " already holds "
+                    + String(cache.next_position(layer))
+                    + " positions; a prefix materializes into a"
+                    " fresh cache only"
+                )
+        var found = self.match(tokens, salt)
+        if found.matched_tokens == 0:
+            return 0
+        for b in range(len(found.hashes)):
+            var idx = self._find(found.hashes[b])
+            # The match pinned these blocks, so they cannot
+            # have been evicted mid-call; idx is live.
+            if self.blocks[idx].refcount > 2:
+                self.stats.cow_copies += 1
+            var base = b * self.block_tokens
+            for p in range(self.block_tokens):
+                var pos = base + p
+                for layer in range(self.num_layers):
+                    var off = (layer * self.block_tokens + p) * self.row_len
+                    var k_row = List[Float32](capacity=self.row_len)
+                    var v_row = List[Float32](capacity=self.row_len)
+                    for i in range(self.row_len):
+                        k_row.append(self.blocks[idx].keys[off + i])
+                        v_row.append(self.blocks[idx].values[off + i])
+                    cache.append(layer, k_row, v_row, pos)
+                self.stats.positions_copied += 1
+        _ = log_debug(
+            "kv.prefix",
+            "prefix materialize tokens="
+            + String(found.matched_tokens)
+            + " blocks="
+            + String(len(found.hashes)),
+        )
+        var filled = found.matched_tokens
+        self.release(found)
+        return filled

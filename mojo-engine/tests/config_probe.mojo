@@ -58,6 +58,13 @@ def main():
         print("prefix_block_tokens", cfg.prefix_block_tokens)
         print("prefix_max_blocks", cfg.prefix_max_blocks)
         print("prefix_tool_cache_max", cfg.prefix_tool_cache_max)
+        # Wave L1 knobs (off / inert by default).
+        print("spec_lookup", cfg.spec_lookup)
+        print("spec_lookup_max_match", cfg.spec_lookup_max_match)
+        print("spec_lookup_min_match", cfg.spec_lookup_min_match)
+        print("spec_lookup_max_proposals", cfg.spec_lookup_max_proposals)
+        print("spec_lookup_window", cfg.spec_lookup_window)
+        print("spec_lookup_history", cfg.spec_lookup_history)
     except e:
         print("REFUSAL", e)
         exit(2)

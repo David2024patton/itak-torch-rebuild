@@ -163,6 +163,24 @@ comptime DEFAULT_SPEC_BURST_MIN = 2
 comptime DEFAULT_SPEC_BURST_MAX = 6
 comptime DEFAULT_SPEC_VERIFY_MIN_T = 2
 comptime DEFAULT_SPEC_VERIFY_MAX_T = 8
+# Wave L1 knobs (2026-11-29): the history lookup draft
+# source, the second DraftSource behind the PL-SPEC seam.
+# MOJO_ENGINE_SPEC_LOOKUP selects it (mutually exclusive
+# with SPEC_DFLASH: load() refuses both by name). The five
+# numeric knobs are the proven Rust NgramConfig defaults
+# (crates/itak-spec): the longest suffix tried first, the
+# shortest suffix allowed to propose, the most tokens one
+# proposal can carry, how far back an occurrence's start
+# may sit (65536; 0 = the whole history), and how much
+# committed history is retained (1048576; 0 = everything).
+# All inert by default under the same earning-a-default
+# rule as every experiment flag above.
+comptime DEFAULT_SPEC_LOOKUP = False
+comptime DEFAULT_SPEC_LOOKUP_MAX_MATCH = 8
+comptime DEFAULT_SPEC_LOOKUP_MIN_MATCH = 2
+comptime DEFAULT_SPEC_LOOKUP_MAX_PROPOSALS = 16
+comptime DEFAULT_SPEC_LOOKUP_WINDOW = 65536
+comptime DEFAULT_SPEC_LOOKUP_HISTORY = 1048576
 
 # Wave H2 knobs (2026-11-29): the priced load plan
 # (src/gpu/load_plan.mojo). LOAD_PLAN is the experiment
@@ -338,6 +356,32 @@ def _parse_positive(raw: String, env_name: String) raises -> Int:
             "mojo_engine_config: "
             + env_name
             + " must be positive, got "
+            + String(parsed)
+        )
+    return parsed
+
+
+def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
+    """Shared non-negative-whole-number parse for the knobs
+    where 0 is a meaningful value rather than an error (the
+    Wave L1 lookup window and history bounds: 0 = unbounded);
+    refuses by name like the other config values."""
+    var parsed: Int
+    try:
+        parsed = Int(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " is not a whole number: '"
+            + raw
+            + "'"
+        )
+    if parsed < 0:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " must be at least 0, got "
             + String(parsed)
         )
     return parsed
@@ -847,6 +891,54 @@ def parse_prefix_tool_cache_max(raw: String) raises -> Int:
 
 
 # ===== END Wave H5 block (parsers) =====
+# BEGIN Wave L1 block: parsers for the lookup knobs above.
+# The flag shares the strict parser; the match and proposal
+# knobs share _parse_positive; the window and history
+# bounds share _parse_nonnegative (0 = unbounded there).
+# Cross-knob validation (min match inside max match, one
+# source at a time) lives in load().
+# =====================================================================
+
+
+def parse_spec_lookup(raw: String) raises -> Bool:
+    """MOJO_ENGINE_SPEC_LOOKUP: run generation through the
+    speculative draft/verify loop with the history lookup
+    draft source."""
+    return parse_flag(raw, "MOJO_ENGINE_SPEC_LOOKUP")
+
+
+def parse_spec_lookup_max_match(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH: the longest
+    suffix the lookup tries first."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH")
+
+
+def parse_spec_lookup_min_match(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH: the shortest
+    suffix allowed to propose."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH")
+
+
+def parse_spec_lookup_max_proposals(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_LOOKUP_MAX_PROPOSALS: the most
+    tokens one lookup proposal can carry."""
+    return _parse_positive(raw, "MOJO_ENGINE_SPEC_LOOKUP_MAX_PROPOSALS")
+
+
+def parse_spec_lookup_window(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_LOOKUP_WINDOW: how far back an
+    occurrence's start may sit, in tokens; 0 searches the
+    whole history."""
+    return _parse_nonnegative(raw, "MOJO_ENGINE_SPEC_LOOKUP_WINDOW")
+
+
+def parse_spec_lookup_history(raw: String) raises -> Int:
+    """MOJO_ENGINE_SPEC_LOOKUP_HISTORY: committed history
+    retained, in tokens; 0 retains everything."""
+    return _parse_nonnegative(raw, "MOJO_ENGINE_SPEC_LOOKUP_HISTORY")
+
+
+# ===== END Wave L1 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -937,6 +1029,16 @@ struct EngineConfig(Copyable, Movable):
     var prefix_block_tokens: Int
     var prefix_max_blocks: Int
     var prefix_tool_cache_max: Int
+    # -- Wave L1 knobs (2026-11-29): appended AFTER the
+    # PL-SPEC knobs, the same positional-safety rule. All
+    # inert by default; see the defaults block by
+    # parse_spec_lookup for the recorded values.
+    var spec_lookup: Bool
+    var spec_lookup_max_match: Int
+    var spec_lookup_min_match: Int
+    var spec_lookup_max_proposals: Int
+    var spec_lookup_window: Int
+    var spec_lookup_history: Int
 
     def __init__(
         out self,
@@ -992,6 +1094,12 @@ struct EngineConfig(Copyable, Movable):
         prefix_block_tokens: Int = DEFAULT_PREFIX_BLOCK_TOKENS,
         prefix_max_blocks: Int = DEFAULT_PREFIX_MAX_BLOCKS,
         prefix_tool_cache_max: Int = DEFAULT_PREFIX_TOOL_CACHE_MAX,
+        spec_lookup: Bool = DEFAULT_SPEC_LOOKUP,
+        spec_lookup_max_match: Int = DEFAULT_SPEC_LOOKUP_MAX_MATCH,
+        spec_lookup_min_match: Int = DEFAULT_SPEC_LOOKUP_MIN_MATCH,
+        spec_lookup_max_proposals: Int = DEFAULT_SPEC_LOOKUP_MAX_PROPOSALS,
+        spec_lookup_window: Int = DEFAULT_SPEC_LOOKUP_WINDOW,
+        spec_lookup_history: Int = DEFAULT_SPEC_LOOKUP_HISTORY,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -1047,6 +1155,12 @@ struct EngineConfig(Copyable, Movable):
         self.prefix_block_tokens = prefix_block_tokens
         self.prefix_max_blocks = prefix_max_blocks
         self.prefix_tool_cache_max = prefix_tool_cache_max
+        self.spec_lookup = spec_lookup
+        self.spec_lookup_max_match = spec_lookup_max_match
+        self.spec_lookup_min_match = spec_lookup_min_match
+        self.spec_lookup_max_proposals = spec_lookup_max_proposals
+        self.spec_lookup_window = spec_lookup_window
+        self.spec_lookup_history = spec_lookup_history
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1320,6 +1434,37 @@ struct EngineConfig(Copyable, Movable):
         var raw_tool_max = getenv("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")
         if raw_tool_max != "":
             prefix_tool_cache_max = parse_prefix_tool_cache_max(raw_tool_max)
+        var spec_lookup = DEFAULT_SPEC_LOOKUP
+        var raw_lookup = getenv("MOJO_ENGINE_SPEC_LOOKUP")
+        if raw_lookup != "":
+            spec_lookup = parse_spec_lookup(raw_lookup)
+
+        var spec_lookup_max_match = DEFAULT_SPEC_LOOKUP_MAX_MATCH
+        var raw_lk_max = getenv("MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH")
+        if raw_lk_max != "":
+            spec_lookup_max_match = parse_spec_lookup_max_match(raw_lk_max)
+
+        var spec_lookup_min_match = DEFAULT_SPEC_LOOKUP_MIN_MATCH
+        var raw_lk_min = getenv("MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH")
+        if raw_lk_min != "":
+            spec_lookup_min_match = parse_spec_lookup_min_match(raw_lk_min)
+
+        var spec_lookup_max_proposals = DEFAULT_SPEC_LOOKUP_MAX_PROPOSALS
+        var raw_lk_prop = getenv("MOJO_ENGINE_SPEC_LOOKUP_MAX_PROPOSALS")
+        if raw_lk_prop != "":
+            spec_lookup_max_proposals = parse_spec_lookup_max_proposals(
+                raw_lk_prop
+            )
+
+        var spec_lookup_window = DEFAULT_SPEC_LOOKUP_WINDOW
+        var raw_lk_win = getenv("MOJO_ENGINE_SPEC_LOOKUP_WINDOW")
+        if raw_lk_win != "":
+            spec_lookup_window = parse_spec_lookup_window(raw_lk_win)
+
+        var spec_lookup_history = DEFAULT_SPEC_LOOKUP_HISTORY
+        var raw_lk_hist = getenv("MOJO_ENGINE_SPEC_LOOKUP_HISTORY")
+        if raw_lk_hist != "":
+            spec_lookup_history = parse_spec_lookup_history(raw_lk_hist)
 
         # Cross-knob validation for the speculative knobs:
         # the burst range must be a range, the starting depth
@@ -1350,6 +1495,25 @@ struct EngineConfig(Copyable, Movable):
                 + ") exceeds MOJO_ENGINE_SPEC_VERIFY_MAX_T ("
                 + String(spec_verify_max_t)
                 + ")"
+            )
+        # Wave L1 cross-knob validation: the lookup's match
+        # range must be a range, and the two draft sources
+        # are mutually exclusive (the Rust SpecMode is one
+        # enum for exactly this reason); both set refuses by
+        # name rather than silently picking one.
+        if spec_lookup_min_match > spec_lookup_max_match:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH ("
+                + String(spec_lookup_min_match)
+                + ") exceeds MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH ("
+                + String(spec_lookup_max_match)
+                + ")"
+            )
+        if spec_lookup and spec_dflash:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"
+                " MOJO_ENGINE_SPEC_DFLASH each select a draft"
+                " source; set only one"
             )
 
         if serve_default_max_tokens > serve_max_tokens:
@@ -1411,4 +1575,10 @@ struct EngineConfig(Copyable, Movable):
             prefix_block_tokens,
             prefix_max_blocks,
             prefix_tool_cache_max,
+            spec_lookup,
+            spec_lookup_max_match,
+            spec_lookup_min_match,
+            spec_lookup_max_proposals,
+            spec_lookup_window,
+            spec_lookup_history,
         )

@@ -70,6 +70,12 @@ echo "$out" | grep -q "prefix_cache False" || fail "probe default prefix cache f
 echo "$out" | grep -q "prefix_block_tokens 16" || fail "probe default prefix block tokens"
 echo "$out" | grep -q "prefix_max_blocks 4096" || fail "probe default prefix max blocks"
 echo "$out" | grep -q "prefix_tool_cache_max 512" || fail "probe default prefix tool cache max"
+echo "$out" | grep -q "spec_lookup False" || fail "probe default spec lookup flag"
+echo "$out" | grep -q "spec_lookup_max_match 8" || fail "probe default spec lookup max match"
+echo "$out" | grep -q "spec_lookup_min_match 2" || fail "probe default spec lookup min match"
+echo "$out" | grep -q "spec_lookup_max_proposals 16" || fail "probe default spec lookup max proposals"
+echo "$out" | grep -q "spec_lookup_window 65536" || fail "probe default spec lookup window"
+echo "$out" | grep -q "spec_lookup_history 1048576" || fail "probe default spec lookup history"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -149,7 +155,33 @@ if out=$(env MOJO_ENGINE_PREFIX_MAX_BLOCKS=0 \
     fail "probe bad H5 max blocks exited 0"
 fi
 echo "$out" | grep -q "MOJO_ENGINE_PREFIX_MAX_BLOCKS" \
-    || fail "probe bad H5 max blocks refusal must name the env var"
+
+echo "== config probe: lookup flag override and bad lookup values =="
+out=$(env MOJO_ENGINE_SPEC_LOOKUP=1 MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH=5 \
+    MOJO_ENGINE_SPEC_LOOKUP_WINDOW=0 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe lookup override"
+echo "$out"
+echo "$out" | grep -q "spec_lookup True" || fail "probe lookup override flag"
+echo "$out" | grep -q "spec_lookup_max_match 5" || fail "probe lookup override max match"
+echo "$out" | grep -q "spec_lookup_window 0" || fail "probe lookup override window"
+if out=$(env MOJO_ENGINE_SPEC_LOOKUP=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad lookup flag exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SPEC_LOOKUP" \
+    || fail "probe bad lookup flag refusal must name the env var"
+if out=$(env MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH=9 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe min-over-max lookup match exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH" \
+    || fail "probe min-over-max refusal must name the min knob"
+if out=$(env MOJO_ENGINE_SPEC_LOOKUP=1 MOJO_ENGINE_SPEC_DFLASH=1 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe both draft sources exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SPEC_DFLASH" \
+    || fail "probe both-sources refusal must name both sources"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

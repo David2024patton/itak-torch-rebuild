@@ -214,3 +214,52 @@ witness2.log, restore-verify.txt,
 restore-verify2.txt). Bisect staging, proof source,
 and drivers: ~/workspace/lanes/
 prefill-bisect-2026-11-30/ (local).
+
+## Regression leg: first recorded run (2026-11-30)
+
+The follow-up owed above is now a standing leg, and
+its first run is recorded here. Construction: the
+bisect's own fingerprint proof
+(server_proof_bisect_fingerprint.mojo, staged into
+the tree for the window), one model build per
+process, on the integrated tree at 73b9f97 (the
+VERIFY-WRAP landing; the wrap lane touched no
+prefill code). Batch route = the proof's default
+routing; step reference = the same proof with
+MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH=1000000. Run
+inside the VERIFY-WRAP card window (full runbook
+discipline; restore verified: 8091 / 18098 / 8095 =
+200, 8080 down as found, policy unless-stopped,
+final VRAM 25,707,057,152 B, phase lock FREE;
+witness GPU busy reached 100%, so
+VERIFIED_GPU_EXECUTION). Baseline gate for the
+window: teacher-forced 8/8 and runner golden PASS
+before any leg was trusted.
+
+Results, read from the leg logs:
+
+| shape | route | argmax | hidden_sum |
+| --- | --- | --- | --- |
+| 512 | batch | 301 | +369.1299783010036 |
+| 512 | step | 301 | +369.1259663347155 |
+| 1022 | batch | 302 | +99.85199800506234 |
+| 1022 | step | 302 | +99.85270554199815 |
+
+Argmax equal at both shapes. hidden_sum differences:
+0.004012 at 512 and 0.000708 at 1022 - inside the
+recorded rounding class (bars set at 0.0041 / 0.0008
+from this note's own step-arm readings). Verdict:
+PASS. Both arms reproduce this note's boundary
+readings bit-for-bit (the batch arm the NEW
+fingerprint, the step arm the H5/P1 step reference),
+so the leg pins the batch route to the step
+reference exactly where the pre-P1 defect lived.
+
+Standing status: this leg joins the card-proof set
+for future trees. Any future span, positions, or
+prefill-routing change runs it at both shapes before
+its window's other legs are trusted; a failure is a
+stop, not a footnote. Raw records: server
+~/gpu-wrap-window-2026-11-30/ (out/fp512_batch.log,
+fp512_rows.log, fp1022_batch.log, fp1022_rows.log,
+window_status.txt, witness.log, restore-verify.txt).

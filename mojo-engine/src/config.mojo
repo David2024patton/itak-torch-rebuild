@@ -237,6 +237,21 @@ comptime DEFAULT_PREFIX_TOOL_CACHE_MAX = 512
 # prefill is launch-for-launch the pre-W1 tree.
 comptime DEFAULT_PREFILL_WMMA_WIDE = False
 
+# Wave S1 sampler knobs (2026-11-29): the full sampler
+# family (src/sampler/, node PL-SAMPLER). The defaults are
+# the greedy point (temperature 0, top_k 0 = filter off,
+# top_p 1.0 = no truncation, seed 0), so a launch that sets
+# none of these generates exactly the pre-S1 greedy stream.
+# Temperature is a plain float knob, not a flag: 0 is
+# greedy, any positive value samples. Bad values refuse by
+# name at load (the parse_sample_* parsers below), and the
+# sampler module refuses the same values again at
+# construction (sampler_bad_*), so no path clamps silently.
+comptime DEFAULT_SAMPLE_TEMPERATURE = Float32(0.0)
+comptime DEFAULT_SAMPLE_TOP_K = 0
+comptime DEFAULT_SAMPLE_TOP_P = Float32(1.0)
+comptime DEFAULT_SAMPLE_SEED = UInt64(0)
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -841,6 +856,17 @@ def parse_load_plan(raw: String) raises -> Bool:
 def parse_prefix_pool_bytes(raw: String) raises -> Int:
     """MOJO_ENGINE_PREFIX_POOL_BYTES: the prefix pool
     reservation charged in the load plan."""
+# BEGIN Wave S1 block: parsers for the sampler knobs above.
+# Same discipline: split out of load() so the refusal names
+# are directly testable, every bad value refused as
+# mojo_engine_config naming its env var.
+# =====================================================================
+
+
+def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
+    """Shared nonnegative-whole-number parse for the sampler
+    knobs (zero is legal there: top_k 0 disables the filter,
+    seed 0 is the default the spec RNG remaps)."""
     var parsed: Int
     try:
         parsed = Int(raw)
@@ -848,6 +874,9 @@ def parse_prefix_pool_bytes(raw: String) raises -> Int:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES is not a"
             " whole number: '"
+            "mojo_engine_config: "
+            + env_name
+            + " is not a whole number: '"
             + raw
             + "'"
         )
@@ -855,6 +884,9 @@ def parse_prefix_pool_bytes(raw: String) raises -> Int:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES must not"
             " be negative, got "
+            "mojo_engine_config: "
+            + env_name
+            + " must be >= 0, got "
             + String(parsed)
         )
     return parsed
@@ -967,6 +999,47 @@ def parse_prefill_wmma_wide(raw: String) raises -> Bool:
 
 
 # ===== END Wave W1 block (parsers) =====
+def parse_sample_temperature(raw: String) raises -> Float32:
+    """MOJO_ENGINE_SAMPLE_TEMPERATURE: 0 is greedy, any
+    positive value samples; negative refuses (the sampler
+    module's sampler_bad_temperature is the same rule one
+    layer down)."""
+    var v = _parse_float(raw, "MOJO_ENGINE_SAMPLE_TEMPERATURE")
+    if v < Float32(0.0):
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_SAMPLE_TEMPERATURE must"
+            " be >= 0 (0 is greedy), got "
+            + String(v)
+        )
+    return v
+
+
+def parse_sample_top_k(raw: String) raises -> Int:
+    """MOJO_ENGINE_SAMPLE_TOP_K: 0 disables the top-k filter."""
+    return _parse_nonnegative(raw, "MOJO_ENGINE_SAMPLE_TOP_K")
+
+
+def parse_sample_top_p(raw: String) raises -> Float32:
+    """MOJO_ENGINE_SAMPLE_TOP_P: the nucleus mass in (0, 1];
+    1.0 disables truncation."""
+    var v = _parse_float(raw, "MOJO_ENGINE_SAMPLE_TOP_P")
+    if v <= Float32(0.0) or v > Float32(1.0):
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_SAMPLE_TOP_P must be"
+            " in (0, 1], got "
+            + String(v)
+        )
+    return v
+
+
+def parse_sample_seed(raw: String) raises -> UInt64:
+    """MOJO_ENGINE_SAMPLE_SEED: the sampler RNG seed (the
+    spec xorshift64* seed; 0 remaps to the golden-ratio
+    constant inside SpecRng, as in the spec session)."""
+    return UInt64(_parse_nonnegative(raw, "MOJO_ENGINE_SAMPLE_SEED"))
+
+
+# ===== END Wave S1 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -1070,6 +1143,14 @@ struct EngineConfig(Copyable, Movable):
     # -- Wave W1 experiment flag (2026-11-29): appended
     # after the PL-SPEC knobs, same positional-safety rule.
     var prefill_wmma_wide: Bool
+    # -- Wave S1 sampler knobs (2026-11-29): appended LAST,
+    # the same positional-safety rule. Defaults are the
+    # greedy point; see the defaults block by
+    # DEFAULT_SAMPLE_TEMPERATURE.
+    var sample_temperature: Float32
+    var sample_top_k: Int
+    var sample_top_p: Float32
+    var sample_seed: UInt64
 
     def __init__(
         out self,
@@ -1132,6 +1213,10 @@ struct EngineConfig(Copyable, Movable):
         spec_lookup_window: Int = DEFAULT_SPEC_LOOKUP_WINDOW,
         spec_lookup_history: Int = DEFAULT_SPEC_LOOKUP_HISTORY,
         prefill_wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
+        sample_temperature: Float32 = DEFAULT_SAMPLE_TEMPERATURE,
+        sample_top_k: Int = DEFAULT_SAMPLE_TOP_K,
+        sample_top_p: Float32 = DEFAULT_SAMPLE_TOP_P,
+        sample_seed: UInt64 = DEFAULT_SAMPLE_SEED,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -1194,6 +1279,10 @@ struct EngineConfig(Copyable, Movable):
         self.spec_lookup_window = spec_lookup_window
         self.spec_lookup_history = spec_lookup_history
         self.prefill_wmma_wide = prefill_wmma_wide
+        self.sample_temperature = sample_temperature
+        self.sample_top_k = sample_top_k
+        self.sample_top_p = sample_top_p
+        self.sample_seed = sample_seed
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1502,6 +1591,25 @@ struct EngineConfig(Copyable, Movable):
         var raw_prefill_wmma_wide = getenv("MOJO_ENGINE_PREFILL_WMMA_WIDE")
         if raw_prefill_wmma_wide != "":
             prefill_wmma_wide = parse_prefill_wmma_wide(raw_prefill_wmma_wide)
+        var sample_temperature = DEFAULT_SAMPLE_TEMPERATURE
+        var raw_sample_t = getenv("MOJO_ENGINE_SAMPLE_TEMPERATURE")
+        if raw_sample_t != "":
+            sample_temperature = parse_sample_temperature(raw_sample_t)
+
+        var sample_top_k = DEFAULT_SAMPLE_TOP_K
+        var raw_sample_k = getenv("MOJO_ENGINE_SAMPLE_TOP_K")
+        if raw_sample_k != "":
+            sample_top_k = parse_sample_top_k(raw_sample_k)
+
+        var sample_top_p = DEFAULT_SAMPLE_TOP_P
+        var raw_sample_p = getenv("MOJO_ENGINE_SAMPLE_TOP_P")
+        if raw_sample_p != "":
+            sample_top_p = parse_sample_top_p(raw_sample_p)
+
+        var sample_seed = DEFAULT_SAMPLE_SEED
+        var raw_sample_seed = getenv("MOJO_ENGINE_SAMPLE_SEED")
+        if raw_sample_seed != "":
+            sample_seed = parse_sample_seed(raw_sample_seed)
 
         # Cross-knob validation for the speculative knobs:
         # the burst range must be a range, the starting depth
@@ -1628,4 +1736,8 @@ struct EngineConfig(Copyable, Movable):
             spec_lookup_window,
             spec_lookup_history,
             prefill_wmma_wide,
+            sample_temperature,
+            sample_top_k,
+            sample_top_p,
+            sample_seed,
         )

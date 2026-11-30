@@ -10,6 +10,13 @@
 
 from std.testing import TestSuite, assert_equal, assert_true
 
+from config import (
+    EngineConfig,
+    parse_sample_seed,
+    parse_sample_temperature,
+    parse_sample_top_k,
+    parse_sample_top_p,
+)
 from generate.sampler import greedy_argmax
 from sampler.sampler import (
     Sampler,
@@ -324,6 +331,77 @@ def test_empty_row_refuses_by_name() raises:
     except e:
         refused = String(e).find("sampler_empty_logits") != -1
     assert_true(refused, "empty pick refuses by name")
+
+
+def test_engine_config_sampler_defaults() raises:
+    # The EngineConfig fields default to the greedy point, so
+    # a launch that sets no sampler env var is the pre-S1
+    # engine (process-level proof is the config probe block
+    # in tests/run_tests.sh).
+    var cfg = EngineConfig("m.gguf", 1024, 1)
+    assert_equal(cfg.sample_temperature, Float32(0.0), "cfg temperature")
+    assert_equal(cfg.sample_top_k, 0, "cfg top_k")
+    assert_equal(cfg.sample_top_p, Float32(1.0), "cfg top_p")
+    assert_equal(cfg.sample_seed, UInt64(0), "cfg seed")
+
+
+def test_config_parsers_accept_and_refuse() raises:
+    assert_true(
+        _close(parse_sample_temperature("0.7"), Float32(0.7), Float32(1e-6)),
+        "temperature parses",
+    )
+    assert_equal(parse_sample_temperature("0"), Float32(0.0), "temp 0")
+    assert_equal(parse_sample_top_k("40"), 40, "top_k parses")
+    assert_equal(parse_sample_top_k("0"), 0, "top_k 0 is legal (off)")
+    assert_true(
+        _close(parse_sample_top_p("0.9"), Float32(0.9), Float32(1e-6)),
+        "top_p parses",
+    )
+    assert_equal(parse_sample_top_p("1"), Float32(1.0), "top_p 1 is legal")
+    assert_equal(parse_sample_seed("42"), UInt64(42), "seed parses")
+    assert_equal(parse_sample_seed("0"), UInt64(0), "seed 0 is legal")
+
+    var refused = False
+    try:
+        _ = parse_sample_temperature("-1")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_TEMPERATURE") != -1
+    assert_true(refused, "negative temperature refuses naming the env var")
+
+    refused = False
+    try:
+        _ = parse_sample_temperature("nan")
+    except e:
+        refused = String(e).find("mojo_engine_config") != -1
+    assert_true(refused, "NaN temperature refuses as mojo_engine_config")
+
+    refused = False
+    try:
+        _ = parse_sample_top_k("-3")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_TOP_K") != -1
+    assert_true(refused, "negative top_k refuses naming the env var")
+
+    refused = False
+    try:
+        _ = parse_sample_top_p("0")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_TOP_P") != -1
+    assert_true(refused, "top_p 0 refuses naming the env var")
+
+    refused = False
+    try:
+        _ = parse_sample_top_p("1.5")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_TOP_P") != -1
+    assert_true(refused, "top_p past 1 refuses naming the env var")
+
+    refused = False
+    try:
+        _ = parse_sample_seed("-1")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_SEED") != -1
+    assert_true(refused, "negative seed refuses naming the env var")
 
 
 def main() raises:

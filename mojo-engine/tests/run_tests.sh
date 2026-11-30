@@ -77,6 +77,10 @@ echo "$out" | grep -q "spec_lookup_max_proposals 16" || fail "probe default spec
 echo "$out" | grep -q "spec_lookup_window 65536" || fail "probe default spec lookup window"
 echo "$out" | grep -q "spec_lookup_history 1048576" || fail "probe default spec lookup history"
 echo "$out" | grep -q "prefill_wmma_wide False" || fail "probe default prefill wmma wide flag"
+echo "$out" | grep -q "sample_temperature 0.0" || fail "probe default sample temperature"
+echo "$out" | grep -q "sample_top_k 0" || fail "probe default sample top_k"
+echo "$out" | grep -q "sample_top_p 1.0" || fail "probe default sample top_p"
+echo "$out" | grep -q "sample_seed 0" || fail "probe default sample seed"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -202,7 +206,36 @@ if out=$(env MOJO_ENGINE_PREFILL_WMMA=1 MOJO_ENGINE_PREFILL_WMMA_WIDE=yes \
     fail "probe bad wide flag exited 0"
 fi
 echo "$out" | grep -q "MOJO_ENGINE_PREFILL_WMMA_WIDE" \
-    || fail "probe bad wide flag refusal must name the env var"
+
+echo "== config probe: sampler knob override and bad sampler values =="
+out=$(env MOJO_ENGINE_SAMPLE_TEMPERATURE=0.7 MOJO_ENGINE_SAMPLE_TOP_K=40 \
+    MOJO_ENGINE_SAMPLE_TOP_P=0.9 MOJO_ENGINE_SAMPLE_SEED=42 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe sampler override"
+echo "$out"
+echo "$out" | grep -q "sample_temperature 0.7" || fail "probe sampler override temperature"
+echo "$out" | grep -q "sample_top_k 40" || fail "probe sampler override top_k"
+echo "$out" | grep -q "sample_top_p 0.9" || fail "probe sampler override top_p"
+echo "$out" | grep -q "sample_seed 42" || fail "probe sampler override seed"
+if out=$(env MOJO_ENGINE_SAMPLE_TOP_P=1.5 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe out-of-range top_p exited 0"
+fi
+echo "$out" | grep -q "REFUSAL mojo_engine_config" \
+    || fail "probe bad top_p refusal unnamed"
+echo "$out" | grep -q "MOJO_ENGINE_SAMPLE_TOP_P" \
+    || fail "probe bad top_p refusal must name the env var"
+if out=$(env MOJO_ENGINE_SAMPLE_TEMPERATURE=-1 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe negative temperature exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SAMPLE_TEMPERATURE" \
+    || fail "probe negative temperature refusal must name the env var"
+if out=$(env MOJO_ENGINE_SAMPLE_TOP_K=-3 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe negative top_k exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_SAMPLE_TOP_K" \
+    || fail "probe negative top_k refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

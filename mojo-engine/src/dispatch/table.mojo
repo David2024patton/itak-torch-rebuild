@@ -1,0 +1,798 @@
+# table.mojo - Wave H3: tuned dispatch with a named-miss
+# alarm.
+#
+# The field's speed lives in dispatch tables keyed by
+# (weight type, shape class, architecture) - AITER's tuned
+# CSVs are the purest form - and the field's silent failure
+# lives there too: AITER PR #3911 documents a tuned-key
+# miss silently costing about 8 percent, because a missing
+# key never errors, it just runs slow (evidence: the
+# every-engine teardown report, section "Kernels and
+# tuning tables"). This module is the engine's table, built
+# against that failure mode:
+#
+#   - A key is (site, tensor_type, shape_class, arch,
+#     batch_class). Batch class is a first-class dimension
+#     because the RAD source study found a hand-written
+#     table doing exactly that (integer dot-product path
+#     below batch 12, WMMA at 12 and up), and this engine's
+#     own shapes split the same way: decode is batch 1, the
+#     speculative verify band is 2..8, the batched prefill
+#     route starts at 16.
+#   - A MISS IS LOUD. Resolution returns a decision that
+#     carries the alarm line, and resolve_and_log emits it
+#     through the diag seam (phase "dispatch"): the key,
+#     the fallback taken, and why. Nothing falls back
+#     silently.
+#   - A measured LOSER is recorded, never selected. The
+#     wave32 striping measured 18.5 percent slower decode
+#     on this card (bench/mojo-engine-wave-f1b-2026-11-29
+#     .md); its entries sit in the seeded table marked
+#     selectable=False, so a lookup that reaches one
+#     resolves as a named loser alarm with the reference
+#     fallback, and a table edit cannot promote it without
+#     also flipping the selectable mark in the open.
+#   - The table is DATA. The seeded table is a list built
+#     by seeded_table(); an operator table arrives as text
+#     through config (MOJO_ENGINE_DISPATCH_TABLE) and is
+#     parsed by parse_dispatch_table with named refusals.
+#     Editing the data changes dispatch with no recompile;
+#     the tests prove it.
+#
+# Seeding law: an entry exists ONLY where a bench note
+# filed in this repo measured the variant on the real card
+# (RX 7900 XTX, gfx1100). Every entry carries its citation
+# (the note's file name) and its measured result in plain
+# text. Variants with no filed measurement do not get
+# entries; their keys miss loudly instead.
+#
+# Identity law: entry.identity is True only where the
+# variant's arithmetic is the reference path's own (the
+# reference variant itself, and the verify GEMV twin, which
+# delegates per row to the decode GEMV twin and is proven
+# bit-identical on host). Everything else carries the
+# tolerance class its wave declared (fp16-class for WMMA,
+# golden-gated card proof for the fusions and VDR), and the
+# pairing test mode (tests/test_dispatch_pairing.mojo)
+# checks each entry against the reference path under
+# exactly that claim.
+
+from diag import log_debug
+
+# Variant names (the strings the seeded table and operator
+# tables use; the flag-application seam below maps them
+# onto the engine's existing kernel-variant knobs).
+comptime VARIANT_REFERENCE = "reference"
+comptime VARIANT_VDR = "vdr"
+comptime VARIANT_WAVE32 = "wave32"
+comptime VARIANT_FUSE_GATE_UP = "fuse_gate_up"
+comptime VARIANT_FUSE_QKV = "fuse_qkv"
+comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
+comptime VARIANT_WMMA = "wmma"
+comptime VARIANT_VERIFY_GEMV = "verify_gemv"
+
+# Call sites (the layer-kind dimension of the key).
+comptime SITE_DECODE_GEMV = "decode.gemv"
+comptime SITE_DECODE_FFN_PAIR = "decode.ffn_pair"
+comptime SITE_DECODE_QKV = "decode.qkv"
+comptime SITE_PREFILL_GEMM = "prefill.gemm"
+comptime SITE_SPEC_VERIFY = "spec.verify"
+
+# Shape classes.
+comptime SHAPE_ROW = "row"
+comptime SHAPE_ANY = "any"
+comptime SHAPE_PREFILL_512 = "tokens_512"
+comptime SHAPE_PREFILL_1022 = "tokens_1022plus"
+
+# The one arch the seeded measurements exist for. Other
+# archs miss loudly by design: no measurement, no entry.
+comptime ARCH_GFX1100 = "gfx1100"
+
+# Fallback variant on any miss or loser: the plain
+# reference path, which is always correct.
+comptime DISPATCH_FALLBACK = VARIANT_REFERENCE
+
+
+def batch_class_of(batch: Int) raises -> String:
+    """The batch-width class of a launch width.
+
+    Boundaries from evidence, not taste: 1 is decode; 2..11
+    holds the speculative verify band (2..8 by config) and
+    stays under the batch-12 kernel-family switch the RAD
+    study documented; 12 and up is the batched class this
+    engine's prefill route lives in (16 and up by the
+    Wave E crossover knob). A non-positive width is a
+    caller bug and refuses by name.
+    """
+    if batch <= 0:
+        raise Error(
+            "dispatch_bad_batch: batch width must be positive, got "
+            + String(batch)
+        )
+    if batch == 1:
+        return "b1"
+    if batch < 12:
+        return "b2_11"
+    return "b12p"
+
+
+def type_name_of(type_id: Int) -> String:
+    """The GGUF tensor type name for a type id, matching
+    the names the loader and the census use. Unknown ids
+    name themselves numerically so a dispatch key built
+    from one still reads plainly in an alarm line."""
+    if type_id == 0:
+        return "F32"
+    if type_id == 1:
+        return "F16"
+    if type_id == 12:
+        return "Q4_K"
+    if type_id == 13:
+        return "Q5_K"
+    if type_id == 14:
+        return "Q6_K"
+    return "type_" + String(type_id)
+
+
+struct DispatchKey(Copyable, Movable):
+    """One dispatch key: (site, tensor type, shape class,
+    arch, batch class). All fields are text on purpose: the
+    table is data, an operator table is text, and an alarm
+    line must read exactly like the key that missed."""
+
+    var site: String
+    var tensor_type: String
+    var shape_class: String
+    var arch: String
+    var batch_class: String
+
+    def __init__(
+        out self,
+        site: String,
+        tensor_type: String,
+        shape_class: String,
+        arch: String,
+        batch_class: String,
+    ):
+        self.site = site
+        self.tensor_type = tensor_type
+        self.shape_class = shape_class
+        self.arch = arch
+        self.batch_class = batch_class
+
+    def describe(self) -> String:
+        """The key as one line, the form alarm lines use."""
+        return (
+            "site="
+            + self.site
+            + " type="
+            + self.tensor_type
+            + " shape="
+            + self.shape_class
+            + " arch="
+            + self.arch
+            + " batch="
+            + self.batch_class
+        )
+
+    def matches(self, other: DispatchKey) -> Bool:
+        return (
+            self.site == other.site
+            and self.tensor_type == other.tensor_type
+            and self.shape_class == other.shape_class
+            and self.arch == other.arch
+            and self.batch_class == other.batch_class
+        )
+
+
+struct DispatchEntry(Copyable, Movable):
+    """One table row: a key, the variant it selects, and
+    the evidence for the row.
+
+    selectable=False marks a measured loser: the row is in
+    the table so the knowledge is data, and resolution
+    treats it as a named loser alarm, never a selection.
+    identity states the correctness claim the pairing test
+    mode checks: True = byte-identical to the reference
+    path; False = the wave's declared tolerance class,
+    named in tolerance.
+    """
+
+    var key: DispatchKey
+    var variant: String
+    var selectable: Bool
+    var identity: Bool
+    var tolerance: String
+    var citation: String
+    var measured: String
+
+    def __init__(
+        out self,
+        key: DispatchKey,
+        variant: String,
+        selectable: Bool,
+        identity: Bool,
+        tolerance: String,
+        citation: String,
+        measured: String,
+    ):
+        self.key = key.copy()
+        self.variant = variant
+        self.selectable = selectable
+        self.identity = identity
+        self.tolerance = tolerance
+        self.citation = citation
+        self.measured = measured
+
+
+struct DispatchDecision(Copyable, Movable):
+    """The outcome of one resolution.
+
+    hit=True: variant names the selected kernel variant.
+    hit=False: variant is the fallback actually taken and
+    alarm carries the loud line (also emitted through the
+    diag seam by resolve_and_log). loser=True distinguishes
+    a measured-loser key from an unknown key; both fall
+    back, but they are different operational facts and the
+    alarm says which.
+    """
+
+    var hit: Bool
+    var loser: Bool
+    var variant: String
+    var alarm: String
+    var citation: String
+
+    def __init__(
+        out self,
+        hit: Bool,
+        loser: Bool,
+        variant: String,
+        alarm: String,
+        citation: String,
+    ):
+        self.hit = hit
+        self.loser = loser
+        self.variant = variant
+        self.alarm = alarm
+        self.citation = citation
+
+
+struct DispatchTable(Copyable, Movable):
+    """An ordered list of entries; first match wins, so an
+    operator table can shadow a seeded row by placing its
+    row first (the parser preserves text order)."""
+
+    var entries: List[DispatchEntry]
+
+    def __init__(out self, var entries: List[DispatchEntry]):
+        self.entries = entries^
+
+    def resolve(self, key: DispatchKey) -> DispatchDecision:
+        """Resolve one key. Pure: the alarm is returned, not
+        printed; resolve_and_log is the emitting form.
+
+        Two passes: a selectable row for the key wins over
+        a loser row for the same key (the seeded table
+        carries both for decode GEMV: VDR selectable, wave32
+        loser). A key with only loser rows resolves as the
+        loser alarm; a key with no rows resolves as a miss.
+        """
+        var loser_entry = -1
+        for i in range(len(self.entries)):
+            var e = self.entries[i].copy()
+            if e.key.matches(key):
+                if e.selectable:
+                    return DispatchDecision(
+                        True, False, e.variant, "", e.citation
+                    )
+                if loser_entry < 0:
+                    loser_entry = i
+        if loser_entry >= 0:
+            var e = self.entries[loser_entry].copy()
+            return DispatchDecision(
+                False,
+                True,
+                DISPATCH_FALLBACK,
+                "dispatch_loser: "
+                + key.describe()
+                + " variant="
+                + e.variant
+                + " is a measured loser ("
+                + e.measured
+                + ", "
+                + e.citation
+                + "); fallback="
+                + DISPATCH_FALLBACK,
+                e.citation,
+            )
+        return DispatchDecision(
+            False,
+            False,
+            DISPATCH_FALLBACK,
+            "dispatch_miss: no tuned entry for "
+            + key.describe()
+            + "; fallback="
+            + DISPATCH_FALLBACK,
+            "",
+        )
+
+    def variant_decision(
+        self, key: DispatchKey, variant: String
+    ) -> DispatchDecision:
+        """Resolve one key for ONE named variant: the
+        answer to "what does the table say about running
+        variant X here?" A selectable row for exactly that
+        variant is a hit; a loser row for it is the loser
+        alarm; no row for it is a miss. The flag seam uses
+        this for wave32, whose question is variant-shaped,
+        not key-shaped."""
+        for i in range(len(self.entries)):
+            var e = self.entries[i].copy()
+            if e.key.matches(key) and e.variant == variant:
+                if e.selectable:
+                    return DispatchDecision(
+                        True, False, e.variant, "", e.citation
+                    )
+                return DispatchDecision(
+                    False,
+                    True,
+                    DISPATCH_FALLBACK,
+                    "dispatch_loser: "
+                    + key.describe()
+                    + " variant="
+                    + e.variant
+                    + " is a measured loser ("
+                    + e.measured
+                    + ", "
+                    + e.citation
+                    + "); fallback="
+                    + DISPATCH_FALLBACK,
+                    e.citation,
+                )
+        return DispatchDecision(
+            False,
+            False,
+            DISPATCH_FALLBACK,
+            "dispatch_miss: no tuned entry for "
+            + key.describe()
+            + " variant="
+            + variant
+            + "; fallback="
+            + DISPATCH_FALLBACK,
+            "",
+        )
+
+    def resolve_and_log(self, key: DispatchKey) -> DispatchDecision:
+        """Resolve and emit through the diag seam: a hit
+        logs its selection and citation, a miss or loser
+        logs its alarm line. Either way the run record can
+        say which path a run actually took (the record RAD
+        never keeps, per its source study)."""
+        var d = self.resolve(key)
+        if d.hit:
+            _ = log_debug(
+                "dispatch",
+                "dispatch_hit: "
+                + key.describe()
+                + " variant="
+                + d.variant
+                + " ("
+                + d.citation
+                + ")",
+            )
+        else:
+            _ = log_debug("dispatch", d.alarm)
+        return d^
+
+
+def _entry(
+    site: String,
+    tensor_type: String,
+    shape_class: String,
+    batch_class: String,
+    variant: String,
+    selectable: Bool,
+    identity: Bool,
+    tolerance: String,
+    citation: String,
+    measured: String,
+) -> DispatchEntry:
+    return DispatchEntry(
+        DispatchKey(site, tensor_type, shape_class, ARCH_GFX1100, batch_class),
+        variant,
+        selectable,
+        identity,
+        tolerance,
+        citation,
+        measured,
+    )
+
+
+def seeded_table() -> DispatchTable:
+    """The seeded table: every row backed by a measurement
+    filed in this repo on the RX 7900 XTX (gfx1100). The
+    citation on each row is the bench note that measured
+    it; the wave note for this lane
+    (bench/mojo-engine-wave-h3-dispatch-2026-11-29.md)
+    restates the numbers with their sessions.
+    """
+    var entries = List[DispatchEntry]()
+    # Decode GEMV, batch 1: the VDR wider-load variants won
+    # on all three K-quant GEMV types (the tuning wave ran
+    # the flag across the layer's Q4_K/Q5_K/Q6_K GEMVs).
+    for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_DECODE_GEMV,
+                t,
+                SHAPE_ROW,
+                "b1",
+                VARIANT_VDR,
+                True,
+                False,
+                "golden-gated card proof; host pairing via the"
+                " verify twin's bit-identity to the reference GEMV",
+                "bench/mojo-engine-wave-tuning-2026-11-29.md",
+                "VDR decode 37.25 tok/s vs 36.14 same-session"
+                " baseline (+3.0 percent), golden PASS",
+            )
+        )
+    # Decode GEMV wave32 rows: measured losers, recorded
+    # so the knowledge is data and the variant can never
+    # be selected by this table.
+    for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_DECODE_GEMV,
+                t,
+                SHAPE_ROW,
+                "b1",
+                VARIANT_WAVE32,
+                False,
+                False,
+                "golden-clean on card but slower; never selected",
+                "bench/mojo-engine-wave-f1b-2026-11-29.md",
+                "wave32 decode 29.46 tok/s vs 36.16 baseline"
+                " (18.5 percent slower), golden PASS",
+            )
+        )
+    # The fused gate+up FFN pair: two sessions agree.
+    entries.append(
+        _entry(
+            SITE_DECODE_FFN_PAIR,
+            SHAPE_ANY,
+            SHAPE_ANY,
+            "b1",
+            VARIANT_FUSE_GATE_UP,
+            True,
+            False,
+            "golden-gated card proof, two sessions",
+            "bench/mojo-engine-wave-f1b-2026-11-29.md",
+            "Gate/Up decode 37.55 tok/s (+3.8 percent, session 1)"
+            " and 37.33 (+2.8 percent, session 2), golden PASS",
+        )
+    )
+    # The fused QKV launch on uniformly Q6_K V checkpoints.
+    entries.append(
+        _entry(
+            SITE_DECODE_QKV,
+            "Q6_K",
+            SHAPE_ROW,
+            "b1",
+            VARIANT_FUSE_QKV,
+            True,
+            False,
+            "golden-gated card proof",
+            "bench/mojo-engine-wave-f1b-2026-11-29.md",
+            "fused QKV is the F1-B fusion leg; on the"
+            " production file its V-type refusal is what the"
+            " mixed-V row below answers",
+        )
+    )
+    # The mixed-V fused QKV pair on the production file's
+    # actual V census (26 Q6_K / 26 Q4_K across 52 layers).
+    for t in ["Q4_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_DECODE_QKV,
+                t,
+                SHAPE_ROW,
+                "b1",
+                VARIANT_FUSE_QKV_MIXED_V,
+                True,
+                False,
+                "golden-gated card proof",
+                "bench/mojo-engine-wave-tuning-2026-11-29.md",
+                "mixed-V fused QKV decode 36.64 tok/s (+1.4"
+                " percent), golden PASS; with VDR 37.78"
+                " (+4.5 percent), the best decode measured",
+            )
+        )
+    # Prefill GEMM through the WMMA kernels, per measured
+    # shape: the gain is shape-dependent, so the shape
+    # class carries the token count class that was timed.
+    for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_WMMA,
+                True,
+                False,
+                "fp16-class rel <= 5e-3 vs the f32 GEMM twins;"
+                " argmax identical to flags-off on card",
+                "bench/mojo-engine-wave-f2-2026-11-29.md",
+                "WMMA prefill 30.74 tok/s vs 30.18 baseline"
+                " at 512 tokens (+1.9 percent), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_WMMA,
+                True,
+                False,
+                "fp16-class rel <= 5e-3 vs the f32 GEMM twins;"
+                " argmax identical to flags-off on card",
+                "bench/mojo-engine-wave-f2-2026-11-29.md",
+                "WMMA prefill 31.85 tok/s vs 29.41 baseline"
+                " at 1,022 tokens (+8.3 percent), golden PASS",
+            )
+        )
+    # The speculative verify band: the small-T verify GEMV
+    # class serves T in 2..8 (config band), batch class
+    # b2_11. Its host twin delegates per row to the decode
+    # GEMV twin, so this row claims byte identity.
+    for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_SPEC_VERIFY,
+                t,
+                SHAPE_ROW,
+                "b2_11",
+                VARIANT_VERIFY_GEMV,
+                True,
+                True,
+                "byte-identical to the reference GEMV per row"
+                " (host twin proof)",
+                "bench/mojo-engine-wave-spec-2026-11-29.md",
+                "verify GEMV class built for T=2..8; host twin"
+                " bit-identical to per-row decode GEMV",
+            )
+        )
+    return DispatchTable(entries^)
+
+
+def empty_table() -> DispatchTable:
+    """No entries: every key misses (loudly) and falls
+    back. This is the table in force whenever the feature
+    is off or an operator supplies an empty spec."""
+    return DispatchTable(List[DispatchEntry]())
+
+
+struct EffectiveFlags(Copyable, Movable):
+    """The kernel-variant knobs after dispatch has spoken:
+    the same six bools the runners already thread into the
+    model, plus every decision that produced them (so the
+    caller can log or record the full story)."""
+
+    var gemv_wave32: Bool
+    var fuse_gate_up: Bool
+    var fuse_qkv: Bool
+    var fuse_qkv_mixed_v: Bool
+    var gemv_vdr: Bool
+    var prefill_wmma: Bool
+    var decisions: List[DispatchDecision]
+
+    def __init__(
+        out self,
+        gemv_wave32: Bool,
+        fuse_gate_up: Bool,
+        fuse_qkv: Bool,
+        fuse_qkv_mixed_v: Bool,
+        gemv_vdr: Bool,
+        prefill_wmma: Bool,
+        var decisions: List[DispatchDecision],
+    ):
+        self.gemv_wave32 = gemv_wave32
+        self.fuse_gate_up = fuse_gate_up
+        self.fuse_qkv = fuse_qkv
+        self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
+        self.gemv_vdr = gemv_vdr
+        self.prefill_wmma = prefill_wmma
+        self.decisions = decisions^
+
+
+def apply_dispatch(
+    table: DispatchTable,
+    arch: String,
+    gemv_wave32: Bool,
+    fuse_gate_up: Bool,
+    fuse_qkv: Bool,
+    fuse_qkv_mixed_v: Bool,
+    gemv_vdr: Bool,
+    prefill_wmma: Bool,
+) -> EffectiveFlags:
+    """Apply the table to the operator's flag set.
+
+    Called by the runners ONLY when tuned dispatch is on
+    (config MOJO_ENGINE_TUNED_DISPATCH); with the feature
+    off this function is never called and the flags reach
+    the model untouched, launch-for-launch as before.
+
+    Rules, all driven by the seeded evidence:
+    - Decode GEMV: the table is asked once per K-quant
+      type the GEMV family serves. VDR turns on only when
+      every asked type resolves to it; any miss leaves the
+      operator's own gemv_vdr value in place and the miss
+      alarm stands in the decisions.
+    - wave32: if the operator turned it on, the table is
+      asked; its measured-loser rows force it back off
+      with the loser alarm in the decisions. The table can
+      never turn wave32 on.
+    - Fusions: a hit on the gate/up pair key turns
+      fuse_gate_up on; QKV resolves per V type: uniformly
+      Q6_K keys select the plain fusion, a Q4_K key
+      selects the mixed-V pair (fuse_qkv AND
+      fuse_qkv_mixed_v, the pair the tuning wave proved).
+    - Prefill: the 1,022-token shape class is the shape
+      the WMMA gain was proven at; a hit there turns
+      prefill_wmma on.
+    A miss never clears an operator-set flag and never
+    sets one: dispatch advises from evidence, the operator
+    flags remain the floor.
+    """
+    var decisions = List[DispatchDecision]()
+    var out_wave32 = gemv_wave32
+    var out_gate_up = fuse_gate_up
+    var out_qkv = fuse_qkv
+    var out_mixed_v = fuse_qkv_mixed_v
+    var out_vdr = gemv_vdr
+    var out_wmma = prefill_wmma
+
+    var vdr_all = True
+    for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        var d = table.resolve_and_log(
+            DispatchKey(SITE_DECODE_GEMV, t, SHAPE_ROW, arch, "b1")
+        )
+        if not d.hit or d.variant != VARIANT_VDR:
+            vdr_all = False
+        decisions.append(d^)
+    if vdr_all:
+        out_vdr = True
+
+    if gemv_wave32:
+        # The wave32 question is variant-shaped: what does
+        # the table say about wave32 itself at this key?
+        # A loser verdict forces the flag back off and the
+        # decision carries the alarm. A hit (only possible
+        # from an operator table that deliberately marks
+        # wave32 selectable) leaves the operator's value.
+        var d = table.variant_decision(
+            DispatchKey(
+                SITE_DECODE_GEMV, "Q4_K", SHAPE_ROW, arch, "b1"
+            ),
+            VARIANT_WAVE32,
+        )
+        if d.loser:
+            out_wave32 = False
+            _ = log_debug("dispatch", d.alarm)
+        decisions.append(d^)
+
+    var dgu = table.resolve_and_log(
+        DispatchKey(
+            SITE_DECODE_FFN_PAIR, SHAPE_ANY, SHAPE_ANY, arch, "b1"
+        )
+    )
+    if dgu.hit and dgu.variant == VARIANT_FUSE_GATE_UP:
+        out_gate_up = True
+    decisions.append(dgu^)
+
+    for t in ["Q6_K", "Q4_K"]:
+        var d = table.resolve_and_log(
+            DispatchKey(SITE_DECODE_QKV, t, SHAPE_ROW, arch, "b1")
+        )
+        if d.hit and d.variant == VARIANT_FUSE_QKV:
+            out_qkv = True
+        if d.hit and d.variant == VARIANT_FUSE_QKV_MIXED_V:
+            out_qkv = True
+            out_mixed_v = True
+        decisions.append(d^)
+
+    var dw = table.resolve_and_log(
+        DispatchKey(
+            SITE_PREFILL_GEMM, "Q4_K", SHAPE_PREFILL_1022, arch, "b12p"
+        )
+    )
+    if dw.hit and dw.variant == VARIANT_WMMA:
+        out_wmma = True
+    decisions.append(dw^)
+
+    return EffectiveFlags(
+        out_wave32,
+        out_gate_up,
+        out_qkv,
+        out_mixed_v,
+        out_vdr,
+        out_wmma,
+        decisions^,
+    )
+
+
+def _split_fields(line: String) raises -> List[String]:
+    """Split one spec line on '|'. Fields may not contain
+    the separator; that is the spec format's one rule."""
+    var fields = List[String]()
+    var start = 0
+    var bytes = line.as_bytes()
+    for i in range(len(bytes) + 1):
+        if i == len(bytes) or bytes[i] == 124:  # '|'
+            fields.append(String(line[byte=start:i]))
+            start = i + 1
+    return fields^
+
+
+def parse_dispatch_table(spec: String) raises -> DispatchTable:
+    """Parse an operator dispatch table from text.
+
+    Format: one entry per line, fields separated by '|':
+    site|type|shape|arch|batch|variant|selectable|identity
+    Blank lines and lines starting with '#' are skipped.
+    selectable and identity are exactly "0" or "1". Parsed
+    rows carry citation "operator table" and an empty
+    measured string: an operator row is an instruction,
+    not evidence, and the table never dresses it as a
+    measurement. Any malformed line refuses BY NAME
+    (dispatch_table_bad_entry) naming the line.
+    """
+    var entries = List[DispatchEntry]()
+    var lines = spec.split("\n")
+    for li in range(len(lines)):
+        var line = String(lines[li])
+        if line == "" or line.startswith("#"):
+            continue
+        var f = _split_fields(line)
+        if len(f) != 8:
+            raise Error(
+                "dispatch_table_bad_entry: line "
+                + String(li + 1)
+                + " has "
+                + String(len(f))
+                + " fields, want 8: '"
+                + line
+                + "'"
+            )
+        if f[6] != "0" and f[6] != "1":
+            raise Error(
+                "dispatch_table_bad_entry: line "
+                + String(li + 1)
+                + " selectable must be 0 or 1, got '"
+                + f[6]
+                + "'"
+            )
+        if f[7] != "0" and f[7] != "1":
+            raise Error(
+                "dispatch_table_bad_entry: line "
+                + String(li + 1)
+                + " identity must be 0 or 1, got '"
+                + f[7]
+                + "'"
+            )
+        entries.append(
+            DispatchEntry(
+                DispatchKey(f[0], f[1], f[2], f[3], f[4]),
+                f[5],
+                f[6] == "1",
+                f[7] == "1",
+                "operator-declared; no filed measurement",
+                "operator table",
+                "",
+            )
+        )
+    return DispatchTable(entries^)

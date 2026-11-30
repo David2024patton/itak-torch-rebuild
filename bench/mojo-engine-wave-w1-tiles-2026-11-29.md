@@ -187,3 +187,66 @@ decision, recorded in DECISIONS.md if taken. A 64-row
 tile (8 wavefronts, 4,096 B LDS) is the named next
 widening if the 32-row tile wins on the card; it is
 NOT built here.
+
+## Card window: W1 tile A/B (2026-11-30)
+
+VERIFIED_GPU_EXECUTION on the RX 7900 XTX (gfx1100),
+integrated tree at 3e796ab, staged by git archive with
+the archive sha256 verified before building; runbook
+discipline as in the other 2026-11-30 windows (restore
+verified: 8091 / 18098 / 8095 all 200, 8080 left down,
+VRAM 25,707,089,920 B, lock free). Raw logs:
+~/gpu-windows-2026-11-30/out4/ on the server. Timings
+are the per-phase-process timing proof (see the
+2026-11-30 card windows note), median of 3 reps per
+shape, all three arms in this one session.
+
+Baseline gate: teacher-forced 8/8, runner golden PASS
+(the runner's prefill phase then hit the known MAX
+allocator fragmentation refusal after printing its
+golden verdict; recorded in the card windows note).
+
+1. Device proof (tests/server_proof_wmma_wide.mojo):
+   WMMA_WIDE_PROOF PASS. Gate M (wide vs its CPU
+   mirrors) rel at or below 7.6e-08 at batches 32, 33,
+   64 for Q4_K, Q5_K, Q6_K (bar 1e-4); gate F (wide vs
+   the f32 twin) rel at or below 3.1e-4, cosine at or
+   above 0.99999998 (fp16 class, bar 5e-3).
+2. Three-arm prefill A/B, same session:
+   - flags off: 512 tokens 16,943 ms (30.22 tok/s);
+     1,022 tokens 34,736 ms (29.42 tok/s); decode
+     loop median 27,623 us.
+   - F2 (MOJO_ENGINE_PREFILL_WMMA=1): 512 in
+     16,657 ms (30.74 tok/s, +1.7 percent vs off);
+     1,022 in 32,103 ms (31.84 tok/s, +8.2 percent);
+     loop 27,673 us. Reproduces the filed F2 window
+     numbers (30.74 / 31.85) almost exactly.
+   - WIDE (both flags): 512 in 7,669 ms
+     (66.76 tok/s, 2.17x the F2 arm); 1,022 in
+     16,124 ms (63.38 tok/s, 1.99x the F2 arm); loop
+     27,736 us (decode unchanged, as designed).
+   Identity at the declared fp16 class: the final-row
+   argmax is identical across all three arms at both
+   shapes (301 at 512, 302 at 1,022); hidden_sum for
+   the F2 and wide arms is identical to the last bit
+   at both shapes and differs from the flags-off arm
+   by 7.9e-5 relative at 512 and 6.5e-5 at 1,022,
+   the f16 operand rounding the class declares.
+3. Small-batch spot check: a 16-token prefill under
+   BOTH flags refuses by name:
+   gpu_layer_prefill_wmma_unsupported (batch 16 below
+   the wide tile's 32 rows, naming the F2-only remedy);
+   under MOJO_ENGINE_PREFILL_WMMA alone it runs
+   (16 tokens in 1,410 ms, argmax 50147).
+4. Golden gate under the wide flags: runner
+   GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1.
+
+Verdict: the 32-row wide tile roughly DOUBLES prefill
+throughput over the F2 tile at both measured shapes
+on the production file, at the declared fp16 identity
+class, with decode untouched and the small-batch
+boundary refusing by name. It is the strongest
+default-on candidate the prefill path has produced;
+no default was flipped by this window. The 64-row
+tile named above is now a live question for a future
+wave, still not built.

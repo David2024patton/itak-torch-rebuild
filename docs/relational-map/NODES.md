@@ -96,6 +96,7 @@ of it as if present and it is not in the tree.
 | ID | Node | Kind | State |
 | :--- | :--- | :--- | :--- |
 | PL-F2 | Wave F2 WMMA prefill | module | LIVE |
+| PL-W1 | Wave W1 wide-tile WMMA prefill | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | PLANNED |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |

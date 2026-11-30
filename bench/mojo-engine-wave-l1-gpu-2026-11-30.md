@@ -264,3 +264,162 @@ production Glimmer Q4_K_M file).
   measured by window leg B; whether the 65,536-token
   window default wants lowering for latency stays a
   measurement question until that leg reads.
+
+## Card window results (2026-11-30, staged 602d130)
+
+The window scripted above ran the same day, staged as a
+git archive of mojo-max-engine at
+602d1308f6d1cbee5aef989d83b2c7b09dd068fb (archive
+sha256 e7771932b1435b43c92d0662256986f4b3a2978c50e6b
+52727e21dff523dfafc, verified before building) under
+the standing RUNBOOK discipline: phase lock held,
+deploy-glimmer-llama-1 restart policy pinned to no
+before drains and restored after, Cortex core
+containers never stopped, tenant baseline the
+containers (8091 / 18098 / 8095 = 200 at entry and at
+every restore), port 8080 down as found throughout,
+final VRAM back at the ~25.707 GB tenant baseline,
+witness max busy 99-100% during the legs. Three
+passes (A, A2, A3) were needed; the two refusals that
+forced them are filed in place below, not smoothed
+over. Raw records on the server at
+~/gpu-windows-2026-11-30b/ (windowA/A2/A3 status
+files, outA/outA2/outA3 logs, witness logs, restore
+verifications).
+
+Baseline, re-gated at every pass: teacher-forced
+TEACHER_FORCED_GPU 8/8 and the plain runner leg
+golden (GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1, the
+golden token stream) each time; plain GENERATE_MS
+815 (pass A), 786 (A2), 797 (A3).
+
+Leg 2 as scripted (pass A): REFUSED BY NAME before
+any token was produced. The session's first round on
+the golden prompt proposed nothing (diag:
+spec.lookup.propose match=0 proposed=0 committed=6,
+the honest expectation the script names for a
+non-repetitive prompt), and the verify of the lone
+pending token then hit the band:
+spec_verify_refused: spec_verify_t_out_of_range:
+verify T 1 is outside the configured range [2, 8].
+The script's env does not carry the knob; the GPU
+spec port's filed handling for this exact band gap
+is MOJO_ENGINE_SPEC_VERIFY_MIN_T=1 (its own card
+windows ran with it), so leg 2 was rerun with the
+knob in pass A2 and both runs are filed.
+
+Leg 2 with the knob (pass A2): PASS on every bar.
+Exit 0, SPEC_DEVICE 1, GOLDEN_FIRST8_MATCH 1,
+TEXT_STRICT_OK 1, TOKENS identical to the same-pass
+baseline. SPEC_ROUNDS 14, SPEC_PROPOSED 1,
+SPEC_ACCEPTED 1, SPEC_ACCEPTANCE_RATE 1.0; the
+runner's GENERATE_MS read 630 against the plain
+baseline's 786 in the same pass. The propose
+diagnostics show the shape behind those numbers:
+thirteen rounds at match=0 proposed=0, then one
+round at committed=19 with match=2 proposed=1,
+accepted. On non-repetitive text the lookup is
+silent and the session still completes losslessly;
+that silence is the design, recorded here as
+measured, not as a shortfall.
+
+Leg 3, proof leg A (pass A2, as scripted): PASS.
+GPU_LOOKUP_PROOF leg=A identical=1 proposed=12
+accepted=12 spec_ms=19390 plain_ms=13403. Three
+rounds, every one at match=8 (the configured
+max-match cap): proposed 4, 5, 3; all twelve
+accepted, and the spec stream token-identical to
+the phased plain generate. Both timing figures
+include one full model build each (the proof's own
+timing shape), so the +6.0 s difference is session
+overhead at sixteen tokens on top of two builds,
+not a decode-rate claim in either direction.
+
+Leg 3, proof leg B (the 2,100-token search-cost
+leg): REFUSED BY NAME, not discharged. The session
+died during the leg with gpu_kv_window_wrapped:
+layer 0 verify block positions 2048..2055 would
+wrap its window 2048 - the device verify forward
+inherits the batch attention's Wave C wrap limit,
+and a 2,100-token history crosses layer 0's
+2,048-token sliding window before generation
+finishes. This is a pre-existing engine boundary
+(the batch-invariance note names the same refusal
+class for the batch step), not a lookup-source
+failure: the source's search never ran at 2,100
+history on device. Leg B stays owed in the stronger
+form: it cannot run until the verify forward
+crosses a window wrap, or the leg is re-scoped to
+a history under the wrap.
+
+Supplementary search-cost measurement (pass A3,
+window-local substitute, labeled as such): a
+window-local proof of the identical construction
+(GpuSpecSession over LookupDraftSource, empty
+capture list, EngineConfig knobs) at 2,000 history
+tokens, the largest run of the same cycle prompt
+that stays inside the window for the whole
+generation. PASS as scripted: identical=1
+proposed=12 accepted=12, three rounds at match=8,
+spec_ms=55119 plain_ms=101149 (both include one
+build plus the 2,000-token ingestion). Reading:
+at 2,000 committed history tokens inside the
+default 65,536-token search window, the host
+search found the maximum-length match on every
+round and the spec leg's total came in BELOW the
+plain leg's total, so no search penalty is
+measurable at this scale; the totals are dominated
+by prompt-ingestion differences and the negative
+difference is not a search speedup claim. The
+question the note left open - whether the 65,536
+default wants lowering for latency - reads: no
+evidence for lowering it from this scale; the
+2,100-token reading itself remains blocked by the
+wrap refusal above.
+
+Leg 4, sampled determinism (pass A2, knob env per
+the leg-2 band finding): PASS. Two runs of the
+runner lookup leg at MOJO_ENGINE_SAMPLE_
+TEMPERATURE=0.8 MOJO_ENGINE_SAMPLE_SEED=424242
+produced identical 16-token streams (TOKENS
+[13796, 26, 1573, 373, 9783, 310, 290, 18860, 323,
+11698, 76001, 373, 262, 14442, 6996, 517], diverging
+from the greedy stream at position 4 as sampling
+should). The sampled walk's own counters for the
+first run: SPEC_ROUNDS 15, SPEC_PROPOSED 5,
+SPEC_ACCEPTED 0 - the rejection walk accepted none
+of the five one-hot proposals that run, and the
+stream is still seed-identical across runs, which
+is the bar this leg sets.
+
+The pair, completed (the standing rule applied to
+L1, closing the OWED verdict above):
+
+- CPU side: fixture token identity at depths 1-4,
+  cycle engagement, silent case at zero proposals,
+  sampled seed determinism; source-level acceptance
+  > 0.9 on a repeating stream; production-size
+  timing unproducible in an hour-class budget
+  (filed in the 2026-11-30 card windows note,
+  window 5 leg (c)).
+- GPU side (this window, real file): runner leg
+  token-identical and golden with the T-band knob
+  (as-scripted run refused by name on the band);
+  proof leg A token-identical, 12 of 12 proposed
+  accepted at the max-match cap; sampled-on-device
+  determinism PASS; search cost at 2,000 history
+  not measurable as a penalty. The 2,100-token leg
+  is refused by the verify forward's window-wrap
+  limit and remains open by name.
+
+Verdict: the lookup's GPU side is device-proven
+for correctness on the real Glimmer file. What
+remains open, by name: the scripted long-history
+leg at 2,100 tokens (blocked on gpu_kv_window_
+wrapped in the device verify forward, an engine
+boundary the DFlash device arm shares), and a
+clean production-scale decode-rate pair (both
+sides' production figures remain build-dominated
+or unproducible, as filed). The lookup flag stays
+off by default; no default flip was ordered or
+made.

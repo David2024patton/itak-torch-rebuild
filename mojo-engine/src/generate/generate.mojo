@@ -64,6 +64,17 @@
 # docstring). Models opt in by implementing the extension;
 # generate() itself is unchanged for every existing model.
 #
+# Wave S1 (PL-SAMPLER) adds the sampled twins beside the
+# greedy loops: generate_sampled() and
+# generate_device_sampled() run this module's exact loops
+# (same refusals, same position accounting, EOS excluded)
+# with the per-token pick taken by one seeded
+# sampler.Sampler per run. generate() and generate_device()
+# are untouched, and with a greedy SamplerConfig the sampled
+# twins' picks are greedy_argmax itself, so their streams
+# are bit-identical to the greedy loops' (proven in
+# tests/test_generate.mojo over the mock).
+#
 # Named refusals: generate_empty_prompt,
 # generate_bad_max_tokens. Shape discipline: greedy_argmax
 # refuses an empty logits row by name, and the model's own
@@ -84,6 +95,7 @@ from diag import log_debug
 from max.gpu.host import DeviceBuffer
 
 from generate.sampler import greedy_argmax
+from sampler.sampler import Sampler, SamplerConfig
 
 
 trait ForwardModel:
@@ -277,4 +289,121 @@ def generate[
         # position: generated id k is consumed at n + k, and
         # len(out) - 1 is k for the id just appended.
         hidden = model.step(next_id, n + len(out) - 1)
+    return out^
+
+
+def generate_sampled[
+    M: ForwardModel
+](
+    mut model: M,
+    prompt_ids: List[Int],
+    max_tokens: Int,
+    eos_id: Int,
+    sampler_cfg: SamplerConfig,
+) raises -> List[Int]:
+    """Sampled generation (Wave S1): generate()'s exact loop
+    with the pick taken by a seeded Sampler built once per
+    run from sampler_cfg, so a (config, prompt) pair fully
+    determines the stream. Same refusals, same position
+    accounting, EOS excluded and never fed back. With a
+    greedy config the stream is bit-identical to
+    generate()'s."""
+    if len(prompt_ids) == 0:
+        raise Error("generate_empty_prompt: prompt has no token ids")
+    if max_tokens <= 0:
+        raise Error(
+            "generate_bad_max_tokens: max_tokens must be positive, got "
+            + String(max_tokens)
+        )
+    var n = len(prompt_ids)
+    var sampler = Sampler(sampler_cfg)
+    var hidden = model.prefill(prompt_ids)
+    _ = log_debug(
+        "generate.prefill",
+        "prompt ids " + String(n) + " positions 0.." + String(n - 1),
+    )
+    var out = List[Int]()
+    while True:
+        var row = model.logits(hidden)
+        var next_id = sampler.pick(row)
+        if next_id == eos_id:
+            _ = log_debug(
+                "generate.decode",
+                "eos id "
+                + String(next_id)
+                + " picked at position "
+                + String(n + len(out))
+                + "; stop, eos excluded from output",
+            )
+            break
+        out.append(next_id)
+        _ = log_debug(
+            "generate.decode",
+            "token id "
+            + String(next_id)
+            + " position "
+            + String(n + len(out) - 1),
+        )
+        if len(out) >= max_tokens:
+            break
+        hidden = model.step(next_id, n + len(out) - 1)
+    return out^
+
+
+def generate_device_sampled[
+    M: ResidentForwardModel
+](
+    mut model: M,
+    prompt_ids: List[Int],
+    max_tokens: Int,
+    eos_id: Int,
+    sampler_cfg: SamplerConfig,
+) raises -> List[Int]:
+    """Sampled generation on the resident seam (Wave S1):
+    generate_device()'s exact loop with the pick taken by a
+    seeded Sampler. The pick still happens on the host:
+    logits_device already returns the logits row to the
+    host, and Sampler.pick consumes that row, so no new
+    device surface is needed; a device-resident sampler
+    kernel is a separate future lane, not claimed here."""
+    if len(prompt_ids) == 0:
+        raise Error("generate_empty_prompt: prompt has no token ids")
+    if max_tokens <= 0:
+        raise Error(
+            "generate_bad_max_tokens: max_tokens must be positive, got "
+            + String(max_tokens)
+        )
+    var n = len(prompt_ids)
+    var sampler = Sampler(sampler_cfg)
+    var hidden = model.prefill(prompt_ids)
+    _ = log_debug(
+        "generate.prefill",
+        "prompt ids " + String(n) + " positions 0.." + String(n - 1),
+    )
+    var out = List[Int]()
+    var hidden_dev = model.hidden_device(hidden)
+    while True:
+        var row = model.logits_device(hidden_dev^)
+        var next_id = sampler.pick(row)
+        if next_id == eos_id:
+            _ = log_debug(
+                "generate.decode",
+                "eos id "
+                + String(next_id)
+                + " picked at position "
+                + String(n + len(out))
+                + "; stop, eos excluded from output",
+            )
+            break
+        out.append(next_id)
+        _ = log_debug(
+            "generate.decode",
+            "token id "
+            + String(next_id)
+            + " position "
+            + String(n + len(out) - 1),
+        )
+        if len(out) >= max_tokens:
+            break
+        hidden_dev = model.step_device(next_id, n + len(out) - 1)
     return out^

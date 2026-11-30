@@ -8,9 +8,12 @@
 #   Rust argmax scans in id order and replaces the best only
 #   on a STRICTLY greater logit, which is exactly first-max.
 # This module is ONLY that greedy pick: no penalties, no
-# temperature, no nucleus. Those belong to a later sampler
-# lane; conflating them here would change the golden greedy
-# stream the Wave B contract pins.
+# temperature, no nucleus. The full sampler family
+# (temperature, top-k, top-p, seeded draws) lives in
+# src/sampler/ (Wave S1, node PL-SAMPLER) and reuses this
+# pick for its temperature-0 path; conflating them here
+# would change the golden greedy stream the Wave B contract
+# pins.
 #
 # Named refusal: greedy_argmax_empty_logits (an empty logits
 # row has no argmax; the Rust sampler's select() returns 0

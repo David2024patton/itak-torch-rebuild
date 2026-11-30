@@ -15,8 +15,9 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from generate.generate import ForwardModel, generate
+from generate.generate import ForwardModel, generate, generate_sampled
 from generate.sampler import greedy_argmax
+from sampler.sampler import Sampler, SamplerConfig
 
 comptime MOCK_HIDDEN = 4
 comptime MOCK_VOCAB = 8
@@ -29,6 +30,7 @@ struct MockModel(Copyable, ForwardModel, Movable):
     var force_pos: Int
     var force_id: Int
     var bad_hidden: Bool
+    var flat: Bool
 
     def __init__(out self):
         self.calls_tok = List[Int]()
@@ -36,6 +38,7 @@ struct MockModel(Copyable, ForwardModel, Movable):
         self.force_pos = -1
         self.force_id = -1
         self.bad_hidden = False
+        self.flat = False
 
     def step(mut self, token_id: Int, position: Int) raises -> List[Float32]:
         self.calls_tok.append(token_id)
@@ -59,6 +62,23 @@ struct MockModel(Copyable, ForwardModel, Movable):
                 + ", got "
                 + String(len(hidden))
             )
+        if self.flat:
+            # Wave S1: a constant, genuinely spread row so
+            # sampled picks exercise the whole vocabulary
+            # (EOS 7 included, mass e^0 / sum ~ 0.115).
+            var flat_row = List[Float32]()
+            for v in [
+                Float32(0.3),
+                Float32(0.1),
+                Float32(0.0),
+                Float32(-0.2),
+                Float32(0.2),
+                Float32(-0.1),
+                Float32(0.05),
+                Float32(0.0),
+            ]:
+                flat_row.append(v)
+            return flat_row^
         var token = Int(hidden[0])
         var position = Int(hidden[1])
         var winner = (token + 1 + (position % 2)) % 5
@@ -221,6 +241,99 @@ def test_generate_bad_max_tokens_refuses() raises:
     except e:
         refused = String(e).find("generate_bad_max_tokens") != -1
     assert_true(refused, "max_tokens 0 must refuse by name")
+    assert_equal(len(model.calls_tok), 0, "no step calls on refusal")
+
+
+def test_generate_sampled_greedy_identity() raises:
+    # Wave S1's core promise: generate_sampled with the
+    # default (greedy) SamplerConfig reproduces generate()'s
+    # stream bit for bit, same ids and same step calls, on
+    # the mechanics scenario whose expected ids are worked
+    # out in test_generate_mechanics_calls_and_ids.
+    var model = MockModel()
+    var prompt = List[Int]()
+    prompt.append(1)
+    prompt.append(2)
+    prompt.append(3)
+    var got = generate_sampled(model, prompt, 5, EOS_ID, SamplerConfig())
+    var expected = List[Int]()
+    for v in [4, 1, 2, 4, 0]:
+        expected.append(v)
+    assert_ids(got, expected, "sampled-greedy ids")
+    var exp_tok = List[Int]()
+    for v in [1, 2, 3, 4, 1, 2, 4]:
+        exp_tok.append(v)
+    assert_ids(model.calls_tok, exp_tok, "sampled-greedy call tokens")
+    var exp_pos = List[Int]()
+    for v in [0, 1, 2, 3, 4, 5, 6]:
+        exp_pos.append(v)
+    assert_ids(model.calls_pos, exp_pos, "sampled-greedy call positions")
+
+
+def test_generate_sampled_stream_matches_hand_driven_sampler() raises:
+    # The flat mock serves the same spread row at every
+    # position, so the loop's stream must equal a hand-driven
+    # Sampler over that row under the loop's own stop rule
+    # (EOS excluded, max_tokens cap). This pins the wiring:
+    # ONE Sampler per run, seeded from the config, one draw
+    # per pick, in order.
+    var cfg = SamplerConfig(
+        temperature=Float32(1.0), seed=UInt64(2026)
+    )
+    var flat_row = List[Float32]()
+    for v in [
+        Float32(0.3),
+        Float32(0.1),
+        Float32(0.0),
+        Float32(-0.2),
+        Float32(0.2),
+        Float32(-0.1),
+        Float32(0.05),
+        Float32(0.0),
+    ]:
+        flat_row.append(v)
+    var mirror = Sampler(cfg)
+    var expected = List[Int]()
+    while True:
+        var pick = mirror.pick(flat_row)
+        if pick == EOS_ID:
+            break
+        expected.append(pick)
+        if len(expected) >= 12:
+            break
+    var model = MockModel()
+    model.flat = True
+    var prompt = List[Int]()
+    prompt.append(1)
+    prompt.append(2)
+    prompt.append(3)
+    var got = generate_sampled(model, prompt, 12, EOS_ID, cfg)
+    assert_ids(got, expected, "sampled stream vs hand-driven sampler")
+    # Determinism: a second fresh run with the same config
+    # reproduces the stream exactly.
+    var model2 = MockModel()
+    model2.flat = True
+    var got2 = generate_sampled(model2, prompt, 12, EOS_ID, cfg)
+    assert_ids(got2, expected, "sampled stream, second run")
+
+
+def test_generate_sampled_refusals_match_greedy() raises:
+    var model = MockModel()
+    var empty = List[Int]()
+    var refused = False
+    try:
+        _ = generate_sampled(model, empty, 4, EOS_ID, SamplerConfig())
+    except e:
+        refused = String(e).find("generate_empty_prompt") != -1
+    assert_true(refused, "sampled empty prompt refuses by name")
+    var prompt = List[Int]()
+    prompt.append(1)
+    refused = False
+    try:
+        _ = generate_sampled(model, prompt, 0, EOS_ID, SamplerConfig())
+    except e:
+        refused = String(e).find("generate_bad_max_tokens") != -1
+    assert_true(refused, "sampled max_tokens 0 refuses by name")
     assert_equal(len(model.calls_tok), 0, "no step calls on refusal")
 
 

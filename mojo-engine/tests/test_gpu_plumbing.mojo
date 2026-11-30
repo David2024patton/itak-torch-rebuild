@@ -20,6 +20,7 @@ from gpu.context import (
     rope_pos_needs_fill,
     rope_pos_needs_grow,
     rope_span_needs_fill,
+    rope_span_position,
 )
 from gpu.device_kv import (
     kv_append_refusal,
@@ -438,6 +439,52 @@ def test_rope_span_sharing_policy() raises:
         not rope_pos_needs_grow(capacity, 192), "the span cache only grows"
     )
     print("gpu rope span: one fill per prefill key")
+
+
+# Span contents (Wave P1): rope_span_position is the one
+# definition every span fill writes - the shared cache's
+# fill and GpuRuntime.rope_positions_span_private's private
+# per-call fill alike - so the private path the batch step
+# now uses carries the shared span's values exactly. The
+# device fills themselves need a DeviceContext; what is
+# pinned here is the sequence both fills produce.
+def test_rope_span_position_content() raises:
+    # The two keys a sliding batch layer uses: K (per =
+    # kv_heads = 2, batch 6 = 12 entries) and Q (per =
+    # q_heads = 32, batch 6 = 192 entries), start 0. Every
+    # entry is its row's absolute position.
+    for v in range(12):
+        assert_equal(rope_span_position(0, v, 2), v // 2)
+    for v in range(192):
+        assert_equal(rope_span_position(0, v, 32), v // 32)
+    # A continued start shifts every entry by the start.
+    for v in range(12):
+        assert_equal(rope_span_position(6, v, 2), 6 + v // 2)
+    # per = 1: every vector is its own row.
+    for v in range(5):
+        assert_equal(rope_span_position(3, v, 1), 3 + v)
+    print("gpu rope span: entry content is start + v // per, exact")
+
+
+def test_rope_span_alternating_keys_diverge() raises:
+    # The batch step's real cadence, and the mechanism of
+    # the GPU-SPEC defect 3a stale read: one layer's K and
+    # Q ropes ask for DIFFERENT keys (per = kv_heads vs
+    # q_heads), so a shared span refills on every call, and
+    # the two sequences agree only on the first row - from
+    # v = 2 they name different positions, which is why a
+    # stale read rotates rows by the WRONG positions
+    # instead of benignly repeating the last fill.
+    assert_equal(rope_span_position(0, 0, 2), rope_span_position(0, 0, 32))
+    assert_equal(rope_span_position(0, 1, 2), 0)
+    assert_equal(rope_span_position(0, 1, 32), 0)
+    assert_true(
+        rope_span_position(0, 2, 2) != rope_span_position(0, 2, 32),
+        "K and Q span sequences diverge from v = 2",
+    )
+    assert_equal(rope_span_position(0, 2, 2), 1)
+    assert_equal(rope_span_position(0, 2, 32), 0)
+    print("gpu rope span: K/Q keys diverge, the stale-read mechanism")
 
 
 # Scratch pool policy (Wave F, Lane F1-A item 3): the pool's

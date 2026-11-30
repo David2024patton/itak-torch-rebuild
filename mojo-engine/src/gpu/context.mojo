@@ -189,6 +189,16 @@ def rope_span_needs_fill(
     )
 
 
+def rope_span_position(start: Int, v: Int, per: Int) -> Int:
+    """The value of span entry v: the absolute position of
+    the row v belongs to, start + v // per. This is the ONE
+    definition of a span's contents: every span fill (the
+    shared cache's, while it lasts, and the private per-call
+    fill in rope_positions_span_private) writes exactly this
+    sequence, so no two fill paths can drift apart."""
+    return start + v // per
+
+
 # ---------------------------------------------------------------------------
 # Zero-fill kernels (one exact grid, one element per thread)
 # ---------------------------------------------------------------------------
@@ -513,7 +523,11 @@ struct GpuRuntime(Movable):
         ):
             var host = self.rope_span_host[0].copy()
             for v in range(vectors):
-                host[v] = Int32(start_position + v // vectors_per_batch)
+                host[v] = Int32(
+                    rope_span_position(
+                        start_position, v, vectors_per_batch
+                    )
+                )
             self.ctx.enqueue_copy(
                 src_buf=host, dst_buf=self.rope_span_dev[0]
             )
@@ -530,6 +544,65 @@ struct GpuRuntime(Movable):
                 + String(self.rope_span_capacity),
             )
         return self.rope_span_dev[0].copy()
+
+    def rope_positions_span_private(
+        mut self, start_position: Int, vectors: Int, vectors_per_batch: Int
+    ) raises -> DeviceBuffer[DType.int32]:
+        """A PRIVATE span RoPE buffer for ONE rope call
+        (Wave P1): the shared span's contents entry for
+        entry (rope_span_position), but the host and device
+        buffers are created fresh for this call, written
+        once, and never refilled; ownership passes to the
+        caller.
+
+        Why private: the shared span above is refilled in
+        place whenever its (start, vectors, vectors-per-
+        batch) key changes, and in the batch step the key
+        changes on EVERY rope call (the K rope's key
+        carries kv_heads per row, the Q rope's q_heads),
+        so the one buffer is rewritten back to back while
+        earlier rope kernels may still be queued against
+        it. The GPU-SPEC card windows proved the hazard on
+        device: a rope kernel read the span stale when its
+        refill copy had not landed (bench/mojo-engine-wave-
+        gpu-spec-2026-11-29.md, defect 3a; the verify path
+        hit it first and moved to private buffers in
+        GPU-SPEC 9). A buffer written once and owned by
+        one call carries no ordering assumption at all.
+        Same gpu_copy_shape refusals as the shared method.
+        """
+        if vectors <= 0 or vectors_per_batch <= 0:
+            raise Error(
+                "gpu_copy_shape: rope span vectors / vectors-per-batch"
+                " must be positive, got "
+                + String(vectors)
+                + " / "
+                + String(vectors_per_batch)
+            )
+        if start_position < 0:
+            raise Error(
+                "gpu_copy_shape: rope span start must not be negative, got "
+                + String(start_position)
+            )
+        var pos_dev = self.ctx.enqueue_create_buffer[DType.int32](vectors)
+        var pos_host = self.ctx.enqueue_create_host_buffer[DType.int32](
+            vectors
+        )
+        for v in range(vectors):
+            pos_host[v] = Int32(
+                rope_span_position(start_position, v, vectors_per_batch)
+            )
+        self.ctx.enqueue_copy(src_buf=pos_host, dst_buf=pos_dev)
+        _ = log_debug(
+            "gpu",
+            "rope span private start="
+            + String(start_position)
+            + " vectors="
+            + String(vectors)
+            + " per="
+            + String(vectors_per_batch),
+        )
+        return pos_dev^
 
     def acquire_f32(
         mut self, n: Int

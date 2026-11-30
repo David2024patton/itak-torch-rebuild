@@ -550,6 +550,37 @@ def test_refusal_alignment_u64_wrap() raises:
     )
 
 
+def test_trailing_bytes_flagged_not_fatal() raises:
+    # 37 junk bytes appended after the last tensor (the
+    # Malspark hiding place): the load still succeeds, the
+    # tensor data is untouched, and the count is on record.
+    var built = build_good_file()
+    var b = built[0].copy()
+    for i in range(37):
+        b.append(UInt8(0xA0 + (i % 16)))
+    var path = "/tmp/test_loader_full_trailing.gguf"
+    write_file(path, b)
+    var model = parse_gguf(path)
+    assert_equal(model.trailing_bytes, 37)
+    assert_equal(model.file_len, len(built[0]) + 37)
+    var qb = model.tensor_bytes("w.q4k")
+    assert_equal(len(qb), 144)
+    for i in range(144):
+        assert_equal(Int(qb[i]), (i * 3 + 1) % 256)
+
+
+def test_trailing_bytes_zero_on_clean_files() raises:
+    var built = build_good_file()
+    var path = "/tmp/test_loader_full_clean.gguf"
+    write_file(path, built[0].copy())
+    var model = parse_gguf(path)
+    assert_equal(model.trailing_bytes, 0)
+    # The shipped tokenizer fixture (0 tensors, no alignment
+    # padding written) must also audit clean.
+    var tiny = parse_gguf("tests/fixtures/tiny.gguf")
+    assert_equal(tiny.trailing_bytes, 0)
+
+
 def test_refusal_io_missing_file() raises:
     assert_true(
         refusal_of("/tmp/test_loader_full_absent_file.gguf").find(

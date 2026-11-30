@@ -636,6 +636,7 @@ struct GgufFile(Copyable, Movable):
     var alignment: Int
     var data_start: Int
     var file_len: Int
+    var trailing_bytes: Int
     var metadata: List[MetadataEntry]
     var tensors: List[TensorInfo]
 
@@ -646,6 +647,7 @@ struct GgufFile(Copyable, Movable):
         alignment: Int,
         data_start: Int,
         file_len: Int,
+        trailing_bytes: Int,
         var metadata: List[MetadataEntry],
         var tensors: List[TensorInfo],
     ):
@@ -654,6 +656,7 @@ struct GgufFile(Copyable, Movable):
         self.alignment = alignment
         self.data_start = data_start
         self.file_len = file_len
+        self.trailing_bytes = trailing_bytes
         self.metadata = metadata^
         self.tensors = tensors^
 
@@ -1202,6 +1205,40 @@ def parse_gguf(path: String) raises -> GgufFile:
                     + " bytes); the file is truncated or corrupt"
                 )
 
+    # Trailing-byte audit (the Malspark gap: payload bytes
+    # appended after the last tensor are invisible to every
+    # loader in the field census; the November 2026 malicious
+    # GGUF repos hid exactly there). Policy: WARN, never refuse,
+    # never read. The refusal contract of this loader covers the
+    # structures the file declares; bytes no structure declares
+    # cannot make a valid file invalid without breaking files
+    # this engine loads today, but they are never silent either:
+    # the count is recorded on the parsed file and emitted
+    # through the diagnostic channel at load. Nothing in the
+    # engine ever reads past accounted_end.
+    var accounted_end = data_start
+    if accounted_end > file_len:
+        accounted_end = file_len
+    for i in range(len(tensors)):
+        var n = tensors[i].byte_len()
+        if n != -1:
+            var end = data_start + tensors[i].rel_offset + n
+            if end > accounted_end:
+                accounted_end = end
+    var trailing_bytes = file_len - accounted_end
+    if trailing_bytes > 0:
+        _ = log_debug(
+            "gguf",
+            "gguf_trailing_bytes: "
+            + String(trailing_bytes)
+            + " bytes after the last tensor's data (tensor data"
+            + " ends at "
+            + String(accounted_end)
+            + " of "
+            + String(file_len)
+            + ") belong to no tensor; flagged, never read",
+        )
+
     reader.handle.close()
     _ = log_debug(
         "gguf",
@@ -1217,7 +1254,14 @@ def parse_gguf(path: String) raises -> GgufFile:
         + String(file_len),
     )
     return GgufFile(
-        path, version, alignment, data_start, file_len, entries^, tensors^
+        path,
+        version,
+        alignment,
+        data_start,
+        file_len,
+        trailing_bytes,
+        entries^,
+        tensors^,
     )
 
 

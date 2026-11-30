@@ -168,6 +168,10 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # plumbing and promotion law). Routes the batched
     # prefill projections through kernels/gemm_wmma.mojo.
     var prefill_wmma: Bool
+    # Wave W1: the wide-tile WMMA variant knob (default
+    # off; same plumbing and promotion law). Selects
+    # kernels/gemm_wmma_wide.mojo when prefill_wmma is on.
+    var prefill_wmma_wide: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -192,6 +196,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         fuse_qkv_mixed_v: Bool = False,
         gemv_vdr: Bool = False,
         prefill_wmma: Bool = False,
+        prefill_wmma_wide: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -206,6 +211,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 "gpu_model_bad_shape: prefill batch-route minimum tokens"
                 " must be positive, got "
                 + String(prefill_batch_min_tokens)
+            )
+        if prefill_wmma_wide and not prefill_wmma:
+            raise Error(
+                "gpu_model_bad_shape: prefill_wmma_wide requires"
+                " prefill_wmma (the wide tiles are a variant of"
+                " the WMMA prefill path, not a path of their own)"
             )
         # Build the device trio from the borrowed CPU model
         # BEFORE it moves into the struct: weights upload from
@@ -236,6 +247,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
         self.prefill_wmma = prefill_wmma
+        self.prefill_wmma_wide = prefill_wmma_wide
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -607,6 +619,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.attn_max_splits,
                 self.attn_split_span_positions,
                 self.prefill_wmma,
+                self.prefill_wmma_wide,
             )
         _ = log_debug(
             "model",

@@ -404,6 +404,7 @@ def _run_generation(
             cfg.fuse_qkv_mixed_v,
             cfg.gemv_vdr,
             cfg.prefill_wmma,
+            cfg.prefill_wmma_wide,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv.total_bytes // MIB_BYTES

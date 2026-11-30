@@ -17,6 +17,7 @@ from model.gpu_layer import DT_Q4_K, DT_Q6_K, DT_Q5_K, DT_F32, DT_F16
 from model.gpu_layer_batch import (
     gpu_layer_check_proj_batch,
     gpu_layer_check_prefill_wmma,
+    gpu_layer_check_prefill_wmma_wide,
     batch_row_slice,
     batch_row_place,
 )
@@ -100,6 +101,51 @@ def test_check_prefill_wmma_coverage() raises:
         assert_true(
             names[i].find("gpu_layer_prefill_wmma_unsupported") != -1,
             "wmma refusal misnamed at case " + String(i),
+        )
+
+
+def test_check_prefill_wmma_wide_coverage() raises:
+    # Covered: the three quantized shapes at super-block
+    # cols with a batch of at least one full wide tile
+    # (32), partial output tiles included.
+    gpu_layer_check_prefill_wmma_wide("attn_q", DT_Q4_K, 4096, 6656, 1022)
+    gpu_layer_check_prefill_wmma_wide("ffn_down", DT_Q6_K, 6656, 19968, 32)
+    gpu_layer_check_prefill_wmma_wide("output", DT_Q5_K, 202048, 6656, 33)
+    gpu_layer_check_prefill_wmma_wide("odd_rows", DT_Q4_K, 4095, 6656, 64)
+    # Refused by name, all in the F2 family: F32 slots,
+    # off-step cols, zero batch (the F2 checks), and the
+    # wide-specific rule, a batch below one full wide
+    # tile (16 and 31).
+    var names = List[String]()
+    try:
+        gpu_layer_check_prefill_wmma_wide("x", DT_F32, 4096, 6656, 64)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma_wide("x", DT_Q4_K, 4096, 6657, 64)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma_wide("x", DT_Q6_K, 4096, 6656, 0)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma_wide("x", DT_Q4_K, 4096, 6656, 16)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_wmma_wide("x", DT_Q5_K, 4096, 6656, 31)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(5):
+        assert_true(
+            names[i].find("gpu_layer_prefill_wmma_unsupported") != -1,
+            "wide wmma refusal misnamed at case " + String(i),
         )
 
 

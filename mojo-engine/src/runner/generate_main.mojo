@@ -166,6 +166,7 @@ def _gpu_generate_phase(
     load_plan_on: Bool,
     prefix_pool_bytes: Int,
     load_plan_min_context_len: Int,
+    prefill_wmma_wide: Bool,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -212,6 +213,7 @@ def _gpu_generate_phase(
         fuse_qkv_mixed_v,
         gemv_vdr,
         prefill_wmma,
+        prefill_wmma_wide,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -242,6 +244,7 @@ def _gpu_prefill_phase(
     load_plan_on: Bool,
     prefix_pool_bytes: Int,
     load_plan_min_context_len: Int,
+    prefill_wmma_wide: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -281,6 +284,7 @@ def _gpu_prefill_phase(
         fuse_qkv_mixed_v,
         gemv_vdr,
         prefill_wmma,
+        prefill_wmma_wide,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -469,6 +473,7 @@ def _run_gpu_spec(
         config.fuse_qkv_mixed_v,
         config.gemv_vdr,
         config.prefill_wmma,
+        config.prefill_wmma_wide,
     )
     var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -523,6 +528,7 @@ def _run_gpu(
     load_plan_on: Bool,
     prefix_pool_bytes: Int,
     load_plan_min_context_len: Int,
+    prefill_wmma_wide: Bool,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -550,6 +556,7 @@ def _run_gpu(
         load_plan_on,
         prefix_pool_bytes,
         load_plan_min_context_len,
+        prefill_wmma_wide,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -575,6 +582,7 @@ def _run_gpu(
         load_plan_on,
         prefix_pool_bytes,
         load_plan_min_context_len,
+        prefill_wmma_wide,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -655,6 +663,7 @@ def run() raises:
             config.load_plan,
             config.prefix_pool_bytes,
             config.load_plan_min_context_len,
+            config.prefill_wmma_wide,
         )
         return
 

@@ -923,10 +923,25 @@ def _rope_buf_batch(
 ) raises -> DeviceBuffer[DType.float32]:
     """rope_kernel over a resident flat [batch][vectors]
     [head_dim] batch; the positions buffer carries each
-    element's own absolute position, served by the runtime's
-    SHARED span buffer (GpuRuntime.rope_positions_span,
-    Wave F item 4): one fill per prefill instead of one
-    host buffer + device buffer + copy per layer call."""
+    element's own absolute position, served by a PRIVATE
+    span buffer per call (GpuRuntime.
+    rope_positions_span_private, Wave P1).
+
+    This path read the runtime's SHARED span from Wave F
+    item 4 until Wave P1. The sharing raced: this step's
+    K and Q ropes carry different span keys (kv_heads vs
+    q_heads per row), so the shared buffer refilled on
+    every call, and the GPU-SPEC card windows proved on
+    device that a rope kernel could read the previous
+    fill when its refill copy had not landed (the verify
+    path hit it first and went private in GPU-SPEC 9;
+    bench/mojo-engine-wave-gpu-spec-2026-11-29.md,
+    defect 3a). A private buffer is written once and
+    never refilled, so no ordering assumption remains.
+    The contents are the shared span's exactly
+    (rope_span_position is the one definition both fills
+    write) and the launch geometry is unchanged; only
+    the buffer's ownership changed."""
     var vectors = batch * vectors_per_batch
     if n != vectors * head_dim:
         raise Error(
@@ -937,7 +952,7 @@ def _rope_buf_batch(
         )
     var shape = rope_launch_shape(vectors * (head_dim // 2))
     var y_dev = create_zero_f32(rt, n)
-    var pos_dev = rt.rope_positions_span(
+    var pos_dev = rt.rope_positions_span_private(
         start_position, vectors, vectors_per_batch
     )
     rt.ctx.enqueue_function[rope_kernel](

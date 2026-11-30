@@ -62,6 +62,10 @@ echo "$out" | grep -q "spec_burst_min 2" || fail "probe default spec burst min"
 echo "$out" | grep -q "spec_burst_max 6" || fail "probe default spec burst max"
 echo "$out" | grep -q "spec_verify_min_t 2" || fail "probe default spec verify min T"
 echo "$out" | grep -q "spec_verify_max_t 8" || fail "probe default spec verify max T"
+echo "$out" | grep -q "load_plan False" || fail "probe default load plan flag"
+echo "$out" | grep -q "prefix_pool_bytes 0" || fail "probe default prefix pool"
+echo "$out" | grep -q "load_plan_min_context_len 4096" || fail "probe default load plan min ctx"
+echo "$out" | grep -q "load_plan_min_draft_cache_positions 1024" || fail "probe default load plan min draft"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -102,6 +106,26 @@ if out=$(env MOJO_ENGINE_SPEC_DEPTH=9 \
 fi
 echo "$out" | grep -q "MOJO_ENGINE_SPEC_DEPTH" \
     || fail "probe out-of-range depth refusal must name the env var"
+
+echo "== config probe: load plan knobs =="
+out=$(env MOJO_ENGINE_LOAD_PLAN=1 MOJO_ENGINE_PREFIX_POOL_BYTES=1048576 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe load plan override"
+echo "$out"
+echo "$out" | grep -q "load_plan True" || fail "probe load plan override flag"
+echo "$out" | grep -q "prefix_pool_bytes 1048576" \
+    || fail "probe load plan override prefix pool"
+if out=$(env MOJO_ENGINE_LOAD_PLAN=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad load plan flag exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_LOAD_PLAN" \
+    || fail "probe bad load plan flag refusal must name the env var"
+if out=$(env MOJO_ENGINE_PREFIX_POOL_BYTES=-5 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe negative prefix pool exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_PREFIX_POOL_BYTES" \
+    || fail "probe negative prefix pool refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

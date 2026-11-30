@@ -164,6 +164,26 @@ comptime DEFAULT_SPEC_BURST_MAX = 6
 comptime DEFAULT_SPEC_VERIFY_MIN_T = 2
 comptime DEFAULT_SPEC_VERIFY_MAX_T = 8
 
+# Wave H2 knobs (2026-11-29): the priced load plan
+# (src/gpu/load_plan.mojo). LOAD_PLAN is the experiment
+# flag, off by default under the repo rule: with it off,
+# loads are exactly what they were before the plan existed;
+# with it on, every GPU load is priced before allocation
+# and a load that only fits by yielding builds at the
+# yielded figures. PREFIX_POOL_BYTES is the reservation
+# charged for the prefix cache pool (lane H5's pool; 0 =
+# no reservation, the honest figure until that cache
+# exists). The two MIN_ knobs are the yield floors: the
+# context yield never shrinks below
+# LOAD_PLAN_MIN_CONTEXT_LEN and the draft cache yield
+# never below LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS; both
+# are config because how small a serving is still useful
+# is an operator fact, not a compiled constant.
+comptime DEFAULT_LOAD_PLAN = False
+comptime DEFAULT_PREFIX_POOL_BYTES = 0
+comptime DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN = 4096
+comptime DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS = 1024
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -725,6 +745,57 @@ def parse_spec_verify_max_t(raw: String) raises -> Int:
 
 
 # ===== END Wave PL-SPEC block (parsers) =====
+# =====================================================================
+# BEGIN Wave H2 block: parsers for the load-plan knobs above.
+# The flag shares the F1-B strict parser; the byte count
+# accepts 0 (no reservation is a real value) and refuses
+# negatives by name; the floors share _parse_positive.
+# =====================================================================
+
+
+def parse_load_plan(raw: String) raises -> Bool:
+    """MOJO_ENGINE_LOAD_PLAN: price every GPU load before
+    allocation (Wave H2)."""
+    return parse_flag(raw, "MOJO_ENGINE_LOAD_PLAN")
+
+
+def parse_prefix_pool_bytes(raw: String) raises -> Int:
+    """MOJO_ENGINE_PREFIX_POOL_BYTES: the prefix pool
+    reservation charged in the load plan."""
+    var parsed: Int
+    try:
+        parsed = Int(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES is not a"
+            " whole number: '"
+            + raw
+            + "'"
+        )
+    if parsed < 0:
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES must not"
+            " be negative, got "
+            + String(parsed)
+        )
+    return parsed
+
+
+def parse_load_plan_min_context_len(raw: String) raises -> Int:
+    """MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN: the context
+    yield's floor."""
+    return _parse_positive(raw, "MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN")
+
+
+def parse_load_plan_min_draft_cache_positions(raw: String) raises -> Int:
+    """MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS: the
+    draft cache yield's floor."""
+    return _parse_positive(
+        raw, "MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS"
+    )
+
+
+# ===== END Wave H2 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -799,6 +870,14 @@ struct EngineConfig(Copyable, Movable):
     var spec_burst_max: Int
     var spec_verify_min_t: Int
     var spec_verify_max_t: Int
+    # -- Wave H2 knobs (2026-11-29): appended LAST, the
+    # same positional-safety rule. All inert by default:
+    # the plan flag off, no prefix reservation, the yield
+    # floors at their recorded defaults.
+    var load_plan: Bool
+    var prefix_pool_bytes: Int
+    var load_plan_min_context_len: Int
+    var load_plan_min_draft_cache_positions: Int
 
     def __init__(
         out self,
@@ -846,6 +925,10 @@ struct EngineConfig(Copyable, Movable):
         spec_burst_max: Int = DEFAULT_SPEC_BURST_MAX,
         spec_verify_min_t: Int = DEFAULT_SPEC_VERIFY_MIN_T,
         spec_verify_max_t: Int = DEFAULT_SPEC_VERIFY_MAX_T,
+        load_plan: Bool = DEFAULT_LOAD_PLAN,
+        prefix_pool_bytes: Int = DEFAULT_PREFIX_POOL_BYTES,
+        load_plan_min_context_len: Int = DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN,
+        load_plan_min_draft_cache_positions: Int = DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -891,6 +974,12 @@ struct EngineConfig(Copyable, Movable):
         self.spec_burst_max = spec_burst_max
         self.spec_verify_min_t = spec_verify_min_t
         self.spec_verify_max_t = spec_verify_max_t
+        self.load_plan = load_plan
+        self.prefix_pool_bytes = prefix_pool_bytes
+        self.load_plan_min_context_len = load_plan_min_context_len
+        self.load_plan_min_draft_cache_positions = (
+            load_plan_min_draft_cache_positions
+        )
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1112,6 +1201,40 @@ struct EngineConfig(Copyable, Movable):
         if raw_vmax != "":
             spec_verify_max_t = parse_spec_verify_max_t(raw_vmax)
 
+        var load_plan_flag = DEFAULT_LOAD_PLAN
+        var raw_load_plan = getenv("MOJO_ENGINE_LOAD_PLAN")
+        if raw_load_plan != "":
+            load_plan_flag = parse_load_plan(raw_load_plan)
+
+        var prefix_pool = DEFAULT_PREFIX_POOL_BYTES
+        var raw_prefix = getenv("MOJO_ENGINE_PREFIX_POOL_BYTES")
+        if raw_prefix != "":
+            prefix_pool = parse_prefix_pool_bytes(raw_prefix)
+
+        var min_ctx_floor = DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN
+        var raw_min_ctx = getenv("MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN")
+        if raw_min_ctx != "":
+            min_ctx_floor = parse_load_plan_min_context_len(raw_min_ctx)
+
+        var min_draft_floor = DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS
+        var raw_min_draft = getenv(
+            "MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS"
+        )
+        if raw_min_draft != "":
+            min_draft_floor = parse_load_plan_min_draft_cache_positions(
+                raw_min_draft
+            )
+
+        if min_ctx_floor > context_len:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN"
+                " ("
+                + String(min_ctx_floor)
+                + ") exceeds MOJO_ENGINE_CONTEXT_LEN ("
+                + String(context_len)
+                + ")"
+            )
+
         # Cross-knob validation for the speculative knobs:
         # the burst range must be a range, the starting depth
         # must sit inside it, and the verify T range must be
@@ -1194,4 +1317,8 @@ struct EngineConfig(Copyable, Movable):
             spec_burst_max,
             spec_verify_min_t,
             spec_verify_max_t,
+            load_plan_flag,
+            prefix_pool,
+            min_ctx_floor,
+            min_draft_floor,
         )

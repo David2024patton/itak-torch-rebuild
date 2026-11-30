@@ -45,6 +45,14 @@ def main():
         print("spec_burst_max", cfg.spec_burst_max)
         print("spec_verify_min_t", cfg.spec_verify_min_t)
         print("spec_verify_max_t", cfg.spec_verify_max_t)
+        # Wave H2: load-plan knobs (off / inert by default).
+        print("load_plan", cfg.load_plan)
+        print("prefix_pool_bytes", cfg.prefix_pool_bytes)
+        print("load_plan_min_context_len", cfg.load_plan_min_context_len)
+        print(
+            "load_plan_min_draft_cache_positions",
+            cfg.load_plan_min_draft_cache_positions,
+        )
     except e:
         print("REFUSAL", e)
         exit(2)

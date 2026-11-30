@@ -336,3 +336,57 @@ and the comparison baseline change.
   verify class is ever compiled, the verify route's
   chunking shrinks; the GEMM route already covers the
   production shapes.
+
+## Card window: P2 re-measure (2026-11-30)
+
+VERIFIED_GPU_EXECUTION on the RX 7900 XTX (gfx1100),
+integrated tree at 3e796ab (ten-lane integration, host
+suite 464/464), staged by git archive with the archive
+sha256 verified before building. The window ran under
+the runbook: phase lock held, deploy-glimmer-llama-1
+restart policy pinned to no before the drain and
+restored after, Cortex core containers untouched, host
+production Glimmer on 8080 left down as found. Restore
+verified after the window: 8091 / 18098 / container
+8095 all 200, restart policy unless-stopped, VRAM back
+to 25,707,040,768 B used, phase lock free. Raw logs:
+~/gpu-windows-2026-11-30/out2/ on the server. Method
+mirrors GPU-SPEC window 5 exactly (context 4096,
+SPEC_VERIFY_MIN_T=1, the same 16-token golden fixture,
+plain leg then spec legs).
+
+Baseline gate: teacher-forced 8/8, runner golden PASS.
+
+- Plain leg: GENERATE_MS 777, PREFILL_MS 180,
+  GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1 (window 5
+  plain: 720 / 762; consistent).
+- Spec legs x3 (scalar GEMM draft route):
+  GENERATE_MS 5,341 / 5,350 / 6,182; SPEC_ROUNDS 11,
+  SPEC_PROPOSED 22, SPEC_ACCEPTED 4, acceptance rate
+  0.1818 on every leg; GOLDEN_FIRST8_MATCH 1,
+  TEXT_STRICT_OK 1, token stream identical to the
+  plain leg on every leg.
+- Spec leg with MOJO_ENGINE_PREFILL_WMMA=1 (the WMMA
+  draft route): GENERATE_MS 1,988; SPEC_ROUNDS 6,
+  SPEC_PROPOSED 21, SPEC_ACCEPTED 9, acceptance rate
+  0.4286; golden PASS, token stream identical.
+
+Against window 5's spec legs (12,209 / 12,452 /
+14,548 ms, rounds 6, proposed 21, accepted 9, rate
+0.4286): the WMMA-arm leg reproduces window 5's
+acceptance walk exactly and cuts generate time 6.1x
+to 7.3x. The scalar-route legs cut it 2.3x but walk a
+different acceptance path (11 rounds, 4 accepted):
+the two draft routes' numerics diverge enough on this
+fixture to change which draft rows the target accepts,
+while the verified output stays lossless-identical on
+every leg. Verdict: P2's restructure is correct and
+lossless on the card, and with the WMMA draft route
+the spec path is now about 2.6x slower than plain
+(1,988 ms vs 777 ms for 16 tokens), inside the
+wave's estimated 3-6x band's optimistic edge; the
+scalar route at about 7x slower sits outside it.
+Speculation is still NOT net-positive on this fixture;
+the remaining cost is the verify forward's per-layer
+host crossings, as this note's follow-up list already
+names. No flag defaults changed.

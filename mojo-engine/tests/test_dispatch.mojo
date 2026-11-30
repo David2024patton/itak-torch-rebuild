@@ -367,7 +367,137 @@ def test_dispatched_flags_on_applies_seeded() raises:
     assert_true(eff.fuse_qkv)
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)
+    assert_true(eff.prefill_wmma_wide)
     assert_true(len(eff.decisions) > 0)
+
+
+def test_default_config_resolves_exactly_the_proven_set() raises:
+    # The promotion proof (dispatch-default wave): a
+    # config carrying NO operator choices at all - every
+    # knob at its default, which since 2026-11-30 means
+    # tuned_dispatch on and the seeded table in force -
+    # resolves to exactly the card-proven set, and every
+    # exercised key hits: no miss, no loser, no alarm.
+    var cfg = EngineConfig("m.gguf", 1024, 1000)
+    assert_true(cfg.tuned_dispatch)
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.gemv_vdr)
+    assert_true(eff.fuse_gate_up)
+    assert_true(eff.fuse_qkv)
+    assert_true(eff.fuse_qkv_mixed_v)
+    assert_true(eff.prefill_wmma)
+    assert_true(eff.prefill_wmma_wide)
+    assert_false(eff.gemv_wave32)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 2 prefill asks.
+    assert_equal(len(eff.decisions), 8)
+    for i in range(len(eff.decisions)):
+        assert_true(eff.decisions[i].hit)
+        assert_false(eff.decisions[i].loser)
+        assert_equal(eff.decisions[i].alarm, String(""))
+    # The spec verify key, exercised directly: the table
+    # resolves it to the verify GEMV class with its byte
+    # identity claim, as before this wave.
+    var table = seeded_table()
+    var dv = table.resolve(
+        DispatchKey(
+            SITE_SPEC_VERIFY, "Q4_K", SHAPE_ROW, ARCH_GFX1100, "b2_11"
+        )
+    )
+    assert_true(dv.hit)
+    assert_equal(dv.variant, "verify_gemv")
+    assert_true(
+        dv.citation == "bench/mojo-engine-wave-spec-2026-11-29.md"
+    )
+
+
+def test_default_on_reversal_restores_prior_behavior() raises:
+    # The reversal proof: the same default-shaped config
+    # with the one reversal setting (tuned_dispatch off)
+    # returns every flag exactly as configured - the wide
+    # flag included - and runs zero resolutions. This is
+    # the pre-promotion behavior, launch-for-launch.
+    var cfg = EngineConfig(
+        "m.gguf",
+        1024,
+        1000,
+        tuned_dispatch=False,
+        gemv_wave32=True,
+        fuse_gate_up=False,
+        gemv_vdr=True,
+        prefill_wmma=True,
+        prefill_wmma_wide=True,
+    )
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.gemv_wave32)
+    assert_false(eff.fuse_gate_up)
+    assert_false(eff.fuse_qkv)
+    assert_false(eff.fuse_qkv_mixed_v)
+    assert_true(eff.gemv_vdr)
+    assert_true(eff.prefill_wmma)
+    assert_true(eff.prefill_wmma_wide)
+    assert_equal(len(eff.decisions), 0)
+
+
+def test_alarms_still_fire_under_default_on() raises:
+    # Default-on does not mute the alarms: with an
+    # operator table that lacks the exercised keys, the
+    # resolutions miss LOUDLY (the alarm line names the
+    # key and the fallback) and the table sets nothing.
+    var cfg = EngineConfig(
+        "m.gguf",
+        1024,
+        1000,
+        dispatch_table_spec=(
+            "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0"
+        ),
+    )
+    assert_true(cfg.tuned_dispatch)
+    var eff = dispatched_flags(cfg)
+    assert_false(eff.gemv_vdr)
+    assert_false(eff.fuse_gate_up)
+    assert_false(eff.fuse_qkv)
+    assert_false(eff.prefill_wmma)
+    assert_false(eff.prefill_wmma_wide)
+    var saw_miss = False
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].alarm.startswith("dispatch_miss:"):
+            saw_miss = True
+    assert_true(saw_miss)
+    # And the loser alarm: an operator table recording
+    # wave32 as a loser forces an operator-set wave32
+    # back off, by name, under default-on too.
+    var cfg2 = EngineConfig(
+        "m.gguf",
+        1024,
+        1000,
+        gemv_wave32=True,
+        dispatch_table_spec=(
+            "decode.gemv|Q4_K|row|gfx1100|b1|wave32|0|0"
+        ),
+    )
+    var eff2 = dispatched_flags(cfg2)
+    assert_false(eff2.gemv_wave32)
+    var saw_loser = False
+    for i in range(len(eff2.decisions)):
+        if eff2.decisions[i].loser:
+            assert_true(
+                eff2.decisions[i].alarm.startswith("dispatch_loser:")
+            )
+            saw_loser = True
+    assert_true(saw_loser)
+
+
+def test_wave32_rows_stay_unselectable() raises:
+    # The recorded loser stays recorded: every wave32 row
+    # in the seeded table is selectable=0, so no edit of
+    # resolution order can ever select it.
+    var table = seeded_table()
+    var wave32_rows = 0
+    for i in range(len(table.entries)):
+        if table.entries[i].variant == VARIANT_WAVE32:
+            wave32_rows += 1
+            assert_false(table.entries[i].selectable)
+    assert_equal(wave32_rows, 3)
 
 
 def test_dispatched_flags_bad_spec_refuses_by_name() raises:

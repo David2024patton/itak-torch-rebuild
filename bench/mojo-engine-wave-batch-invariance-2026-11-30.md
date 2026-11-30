@@ -155,3 +155,118 @@ batch path except the attention reduction itself:
   wiring.
 - The filing commit carrying this note + the MJ-TESTS
   relational map refresh.
+
+## Device results (card window 2026-11-30, staged 602d130)
+
+The device confirmation named above as owed ran the
+same day, staged as a git archive of mojo-max-engine
+at 602d1308f6d1cbee5aef989d83b2c7b09dd068fb (archive
+sha256 e7771932b1435b43c92d0662256986f4b3a2978c50e6
+b52727e21dff523dfafc, verified before building)
+under the standing RUNBOOK discipline: phase lock
+held, deploy-glimmer-llama-1 restart policy pinned
+to no before the drain and restored after, Cortex
+core containers never stopped, tenant baseline the
+containers (8091 / 18098 / 8095 = 200 at entry and
+at restore), port 8080 down as found, final VRAM
+back at the ~25.707 GB tenant baseline, witness max
+busy 100%. Baseline gate before the legs:
+teacher-forced 8/8 and the plain runner leg golden,
+GENERATE_MS 781. Raw records on the server at
+~/gpu-windows-2026-11-30b/ (windowB status, outB
+logs, witness log, restore verification).
+
+Method (window-local proof file
+tests/server_proof_batch_invariance_device.mojo in
+the staged tree, the window-local pattern of
+server_proof_windows_timing3.mojo and its kin): for
+each n = 1..64 over one deterministic token stream
+(LCG seed 777, the host harness's discipline; ids
+(state >> 8) % 200000, the server proofs' range),
+the batch arm composes prefill_batch's own body
+statement for statement (per-token embedding rows,
+the model's plain embedding-norm batch, then
+gpu_layer_step_batch_cfg per layer with the model's
+own knobs), keeping every position's hidden row;
+the per-row arm is GpuGlimmerModel.step per token
+at its absolute position; both arms finish through
+the same GpuGlimmerModel.logits and start from a
+freshly rebuilt device KV cache, so every size is
+compared from position 0 on an empty cache exactly
+as the host harness's fresh fixture does. A
+cross-check at n = 64 runs the real prefill_batch
+on a fresh cache and compares its last hidden row
+against the composed arm's. The full 52-layer
+production file is the subject throughout, which
+discharges the depth caveat the host note carried.
+
+PLAIN ARM (all variant flags off): PASS at the
+card's D2 bar class. Worst over n = 1..64:
+max_abs 3.528594970703125e-05, max_rel
+2.7998594621893735e-06 at n = 3 (bar rel <= 1e-5,
+about 3.6x headroom). Readings: n = 1 max_abs
+9.179115295410156e-06 rel 7.283418195560195e-07
+(the device batch at n = 1 is NOT exactly 0 as the
+host twins were - both arms are f32 device kernel
+chains here, and the split-KV reduction difference
+the host harness isolated is present from the
+first position); n = 27 max_abs
+2.181529998779297e-05 rel 1.4417526266369328e-06;
+n = 64 max_abs 2.3603439331054688e-05 rel
+1.5599290714432388e-06. Argmax agreement 2080/2080
+positions (every position of every size).
+Cross-check: prefill_batch's last hidden row vs
+the composed arm's, max_abs 0.0 - the composition
+is the method it mirrors, bit for bit.
+
+WMMA ARM (MOJO_ENGINE_PREFILL_WMMA=1 threaded
+through the batch layer calls): PASS at Wave F2's
+fp16-class bar. Worst over n = 1..64: max_abs
+0.009671211242675781, max_rel
+0.0007673885082719578 at n = 1 (bar rel <= 5e-3,
+about 6.5x headroom). Argmax agreement again
+2080/2080. The max_abs is the SAME value at n = 1,
+2, 3, 27, and 64: one element's f16 rounding
+dominates from the first position and nothing
+grows with batch size, the expected signature of
+the WMMA arm's declared operand rounding rather
+than a batching effect. The WMMA process's
+cross-check line reads 0.03376007080078125 and is
+NOT a composition discrepancy: in that process the
+real prefill_batch ran with the model knob off
+(GpuGlimmerModel.open's default; the config flag
+reaches the model only through the runner's
+construction), so the line measures the
+WMMA-composed last hidden row against the PLAIN
+prefill_batch's - a cross-path hidden-row
+difference at f16 class. The plain process's 0.0
+is the composition verification.
+
+Side by side with the host verdict, per the
+standing CPU-then-GPU pattern: host batch arm
+worst max logit diff 2.384185791015625e-07
+(two-layer fixture, f32 twins against the f64
+solo core, asserted bound 1.0e-6); device plain
+arm worst 3.53e-05 absolute / 2.80e-06 relative
+(52-layer production file, f32 device kernels on
+both arms). The device absolute figure is about
+150x the fixture's, the expected cost of 52 layers
+of accumulation over 2, and it sits inside the D2
+bar class with headroom; at no size and in neither
+variant did a single position's argmax flip. The
+batch path's device behavior matches its host
+proof's claim: batching changes nothing beyond
+the attention reduction's rounding, now measured
+on device at production depth.
+
+Still open, by name: the W1 wide-tile WMMA
+variant (MOJO_ENGINE_PREFILL_WMMA_WIDE) was not
+run in this window - the WMMA arm above is the F2
+tiles; sliding-window wrap remains outside the
+range by construction (the batch step refuses it
+by name, gpu_kv_window_wrapped, as the host note
+recorded); and the device proof file is
+window-local in the staged tree, so a permanent
+home for this comparison (a tests/ file wired
+into the suite) is a lane decision, not a window
+act.

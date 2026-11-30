@@ -424,7 +424,11 @@ def _run_gpu_spec(
     )
     var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
-        config.spec_draft_path, model.cpu, draft_capacity, draft_cap
+        config.spec_draft_path,
+        model.cpu,
+        draft_capacity,
+        draft_cap,
+        config.prefill_wmma,
     )
     var layers = speculator.config().target_layers.copy()
     var session = GpuSpecSession[DeviceDflashSpeculator].from_engine_config(

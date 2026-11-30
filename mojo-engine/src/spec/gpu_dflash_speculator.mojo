@@ -95,12 +95,15 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         target: GlimmerModel,
         cache_capacity: Int,
         budget_cap_bytes: Int,
+        wmma: Bool = False,
     ) raises -> DeviceDflashSpeculator:
         """Build a device speculator from a draft file and
         the target it borrows from: the CPU open's pairing
         validation, then the byte ledger against the
         budget cap, then the device build in a fresh
-        runtime whose cap is the construction parameter."""
+        runtime whose cap is the construction parameter.
+        wmma is the engine's prefill WMMA flag, threaded
+        to the device model's block projections."""
         if draft_path == "":
             raise Error(
                 "spec_draft_not_loaded: speculation was"
@@ -163,7 +166,7 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         var cache_bytes = dflash_device_cache_bytes(cpu_model.cfg, capacity)
         rt.reserve_weights(total_bytes - cache_bytes)
         rt.reserve_kv(cache_bytes)
-        var model = DeviceDflashModel.build(rt, cpu_model^, capacity)
+        var model = DeviceDflashModel.build(rt, cpu_model^, capacity, wmma)
         _ = log_debug(
             "spec.gpu_dflash",
             "device speculator built: bytes="

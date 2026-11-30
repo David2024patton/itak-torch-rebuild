@@ -1,5 +1,9 @@
 # gpu_dflash_model.mojo - Wave GPU-SPEC: the DFlash draft
 # model ON DEVICE - residency, inject, block forward.
+# Wave P2: every projection is a BLOCK projection (one
+# launch over the whole resident block) instead of the
+# per-row GEMV chain; see _block_proj_u8 / _block_proj_f32
+# and spec/dflash_block_proj.mojo for the route contract.
 #
 # The device twin of DflashModel (spec/dflash_model.mojo),
 # built to the wave's wiring law: the draft's weights are
@@ -7,9 +11,9 @@
 # (gpu/context's upload_u8 / upload_f32, the same calls
 # DeviceWeights._add_slot makes, wrapped in launcher views
 # by the local _upload_slot_* helpers), and the forward runs the
-# target's proven kernel machinery - the tuned GEMV family
-# for every projection (per block row; the draft block is
-# 16 rows and the GEMV is the decode-shaped kernel),
+# target's proven kernel machinery - the batched GEMM
+# family (or the small-T verify class, per the block
+# route) for every projection,
 # rms_norm_kernel for every norm, attn_gate / swiglu /
 # residual_add for the elementwise steps, the target's
 # device embedding for the block tokens, and the TARGET's
@@ -57,6 +61,7 @@ from std.math import sqrt
 
 from max.gpu.host import DeviceBuffer
 
+from config import DEFAULT_GEMM_TILED_MIN_BATCH
 from diag import log_debug
 from gpu.context import (
     GpuRuntime,
@@ -67,29 +72,23 @@ from gpu.context import (
 )
 from gpu.device_kv import kv_row_copy_kernel
 from gpu.weights import DeviceSlotF32, DeviceSlotU8
-from kernels.f32_gemv import (
-    f16_gemv_kernel,
-    f32_gemv_kernel,
-    THREADS as DF_THREADS,
-    ROWS_PER_WG as DF_ROWS_PER_WG,
+from kernels.verify_gemv import (
+    VERIFY_T_CAP,
+    verify_gemv_device_f32,
+    verify_gemv_device_u8,
 )
-from kernels.k1_gemv import (
-    k1_gemv_kernel,
-    THREADS as K1_THREADS,
-    ROWS_PER_WG as K1_ROWS_PER_WG,
-)
-from kernels.q5k_gemv import (
-    q5k_gemv_kernel,
-    THREADS as Q5_THREADS,
-    ROWS_PER_WG as Q5_ROWS_PER_WG,
-)
-from kernels.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
 from model.gpu_layer import GATE_THREADS
+from model.gpu_layer_batch import _gemm_f32_buf_batch, _gemm_u8_buf_batch
 from model.model import DT_F32, TensorSlot
 from ops.gpu_embedding import EMB_THREADS, embedding_dequant_kernel
 from ops.residual import residual_add_kernel
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 from ops.swiglu import swiglu_kernel
+from spec.dflash_block_proj import (
+    DFLASH_BLOCK_ROUTE_GEMM,
+    dflash_block_chunks,
+    dflash_block_route,
+)
 from spec.dflash_config import DflashConfig
 from spec.dflash_model import DFLASH_SUFFIX_COUNT, DflashModel
 from spec.gpu_dflash_cache import DeviceDflashCache, dflash_cache_layout
@@ -175,76 +174,121 @@ def _check_slot(
         )
 
 
-def _gemv_u8(
+def _range_copy(
+    mut rt: GpuRuntime,
+    dst: DeviceBuffer[DType.float32],
+    src: DeviceBuffer[DType.float32],
+    count: Int,
+    dst_off: Int,
+    src_off: Int,
+) raises:
+    """Copy a flat element range between two resident
+    buffers (kv_row_copy_kernel at explicit offsets; the
+    verify route's chunk in/out copies)."""
+    rt.ctx.enqueue_function[kv_row_copy_kernel](
+        dst,
+        src,
+        Int32(count),
+        Int32(dst_off),
+        Int32(src_off),
+        grid_dim=1,
+        block_dim=_ROW_THREADS,
+    )
+
+
+def _block_proj_u8(
     mut rt: GpuRuntime,
     view: DeviceSlotU8,
-    x_buf: DeviceBuffer[DType.float32],
+    cpu_slot: TensorSlot,
+    x_block: DeviceBuffer[DType.float32],
+    rows: Int,
+    wmma: Bool,
 ) raises -> DeviceBuffer[DType.float32]:
-    """One tuned GEMV launch for a byte-stored draft slot:
-    gpu_layer._gemv_u8_buf's plain variants and grids,
-    verbatim geometry."""
-    var y_dev = create_zero_f32(rt, view.rows)
-    if view.type_id == 12:  # Q4_K
-        rt.ctx.enqueue_function[k1_gemv_kernel](
-            view.buffer,
-            x_buf,
-            y_dev,
-            Int32(view.cols),
-            grid_dim=view.rows // K1_ROWS_PER_WG,
-            block_dim=K1_THREADS,
+    """One byte-stored draft slot projected over the whole
+    resident block [rows][cols] -> [rows][view.rows], by
+    the block route (spec/dflash_block_proj.mojo): the
+    GEMM route is the batch layer's own GEMM launcher
+    (plain or register-tiled at the engine's configured
+    threshold, WMMA under the existing prefill flag); the
+    verify route runs the small-T verify class in chunks
+    of at most VERIFY_T_CAP rows, staged through range
+    copies (the class takes whole buffers)."""
+    var route = dflash_block_route(
+        cpu_slot.name, cpu_slot.type_id, cpu_slot.rows, cpu_slot.cols
+    )
+    if route == DFLASH_BLOCK_ROUTE_GEMM:
+        return _gemm_u8_buf_batch(
+            rt, view, x_block, rows, DEFAULT_GEMM_TILED_MIN_BATCH, wmma
         )
-    elif view.type_id == 14:  # Q6_K
-        rt.ctx.enqueue_function[q6k_gemv_kernel](
-            view.buffer,
-            x_buf,
-            y_dev,
-            Int32(view.cols),
-            grid_dim=view.rows,
-            block_dim=Q6_THREADS,
+    var out_block = create_zero_f32(rt, rows * view.rows)
+    var chunks = dflash_block_chunks(rows)
+    var c0 = 0
+    for ci in range(len(chunks)):
+        var cn = chunks[ci]
+        var chunk_in = create_zero_f32(rt, cn * view.cols)
+        _range_copy(rt, chunk_in, x_block, cn * view.cols, 0, c0 * view.cols)
+        var chunk_out = verify_gemv_device_u8(
+            rt, view, chunk_in, cn, 1, VERIFY_T_CAP
         )
-    elif view.type_id == 13:  # Q5_K
-        rt.ctx.enqueue_function[q5k_gemv_kernel](
-            view.buffer,
-            x_buf,
-            y_dev,
-            Int32(view.cols),
-            grid_dim=view.rows // Q5_ROWS_PER_WG,
-            block_dim=Q5_THREADS,
+        _range_copy(
+            rt, out_block, chunk_out, cn * view.rows, c0 * view.rows, 0
         )
-    elif view.type_id == 1:  # F16
-        rt.ctx.enqueue_function[f16_gemv_kernel](
-            view.buffer,
-            x_buf,
-            y_dev,
-            Int32(view.cols),
-            grid_dim=view.rows // DF_ROWS_PER_WG,
-            block_dim=DF_THREADS,
-        )
-    else:
-        raise Error(
-            "spec_dflash_device_slot_mismatch: "
-            + view.name
-            + " reached the byte GEMV path with ggml type id "
-            + String(view.type_id)
-        )
-    return y_dev^
+        rt.release_f32(chunk_out^, cn * view.rows)
+        c0 += cn
+    _ = log_debug(
+        "spec.gpu_dflash.model",
+        "block proj verify route "
+        + view.name
+        + " rows="
+        + String(rows)
+        + " chunks="
+        + String(len(chunks)),
+    )
+    return out_block^
 
 
-def _gemv_f32(
+def _block_proj_f32(
     mut rt: GpuRuntime,
     view: DeviceSlotF32,
-    x_buf: DeviceBuffer[DType.float32],
+    cpu_slot: TensorSlot,
+    x_block: DeviceBuffer[DType.float32],
+    rows: Int,
 ) raises -> DeviceBuffer[DType.float32]:
-    var y_dev = create_zero_f32(rt, view.rows)
-    rt.ctx.enqueue_function[f32_gemv_kernel](
-        view.buffer,
-        x_buf,
-        y_dev,
-        Int32(view.cols),
-        grid_dim=view.rows,
-        block_dim=DF_THREADS,
+    """The F32 form of _block_proj_u8: GEMM route through
+    the batch layer's F32 GEMM launcher, verify route
+    through the F32 verify launcher in chunks."""
+    var route = dflash_block_route(
+        cpu_slot.name, cpu_slot.type_id, cpu_slot.rows, cpu_slot.cols
     )
-    return y_dev^
+    if route == DFLASH_BLOCK_ROUTE_GEMM:
+        return _gemm_f32_buf_batch(
+            rt, view, x_block, rows, DEFAULT_GEMM_TILED_MIN_BATCH
+        )
+    var out_block = create_zero_f32(rt, rows * view.rows)
+    var chunks = dflash_block_chunks(rows)
+    var c0 = 0
+    for ci in range(len(chunks)):
+        var cn = chunks[ci]
+        var chunk_in = create_zero_f32(rt, cn * view.cols)
+        _range_copy(rt, chunk_in, x_block, cn * view.cols, 0, c0 * view.cols)
+        var chunk_out = verify_gemv_device_f32(
+            rt, view, chunk_in, cn, 1, VERIFY_T_CAP
+        )
+        _range_copy(
+            rt, out_block, chunk_out, cn * view.rows, c0 * view.rows, 0
+        )
+        rt.release_f32(chunk_out^, cn * view.rows)
+        c0 += cn
+    _ = log_debug(
+        "spec.gpu_dflash.model",
+        "block proj verify route "
+        + view.name
+        + " rows="
+        + String(rows)
+        + " chunks="
+        + String(len(chunks)),
+    )
+    return out_block^
 
 
 def _row_slice(
@@ -519,13 +563,20 @@ struct DeviceDflashModel(Movable):
     var weights: DeviceDflashWeights
     var cpu: DflashModel
     var cache: DeviceDflashCache
+    var wmma: Bool
 
     @staticmethod
     def build(
         mut rt: GpuRuntime,
         var cpu: DflashModel,
         cache_capacity: Int,
+        wmma: Bool = False,
     ) raises -> DeviceDflashModel:
+        """wmma is the engine's existing prefill WMMA flag
+        (MOJO_ENGINE_PREFILL_WMMA, off by default), threaded
+        from the runner: on the block route's GEMM arm it
+        selects the WMMA GEMM kernels for byte slots,
+        exactly the batch layer's own choice."""
         var weights = DeviceDflashWeights.build(rt, cpu)
         var cache = DeviceDflashCache.build(rt, cpu.cfg.copy(), cache_capacity)
         _ = log_debug(
@@ -535,62 +586,48 @@ struct DeviceDflashModel(Movable):
             + " capacity="
             + String(cache_capacity),
         )
-        return DeviceDflashModel(weights^, cpu^, cache^)
+        return DeviceDflashModel(weights^, cpu^, cache^, wmma)
 
     def __init__(
         out self,
         var weights: DeviceDflashWeights,
         var cpu: DflashModel,
         var cache: DeviceDflashCache,
+        wmma: Bool = False,
     ):
         self.weights = weights^
         self.cpu = cpu^
         self.cache = cache^
+        self.wmma = wmma
 
     def cfg(self) -> DflashConfig:
         return self.cpu.cfg.copy()
 
-    def _proj(
-        self,
-        mut rt: GpuRuntime,
-        layer: Int,
-        suffix_index: Int,
-        x_buf: DeviceBuffer[DType.float32],
-    ) raises -> DeviceBuffer[DType.float32]:
-        """One draft projection for one row through the
-        tuned GEMV family, cross-checked against the CPU
-        slot."""
-        var cpu_slot = self.cpu.slot(layer, suffix_index)
-        if cpu_slot.type_id == DT_F32:
-            var fview = self.weights.slot_f32(layer, suffix_index)
-            _check_slot(
-                fview.name, fview.type_id, fview.rows, fview.cols, cpu_slot
-            )
-            return _gemv_f32(rt, fview, x_buf)
-        var view = self.weights.slot_u8(layer, suffix_index)
-        _check_slot(view.name, view.type_id, view.rows, view.cols, cpu_slot)
-        return _gemv_u8(rt, view, x_buf)
-
-    def _proj_rows(
+    def _proj_block(
         self,
         mut rt: GpuRuntime,
         layer: Int,
         suffix_index: Int,
         x_block: DeviceBuffer[DType.float32],
         rows: Int,
-        in_width: Int,
-        out_width: Int,
     ) raises -> DeviceBuffer[DType.float32]:
-        """A projection over a whole resident block, row by
-        row through the GEMV chain (the draft block is
-        small; the per-row form is the decode-shaped one).
-        """
-        var out_block = create_zero_f32(rt, rows * out_width)
-        for r in range(rows):
-            var x_row = _row_slice(rt, x_block, r, in_width)
-            var y_row = self._proj(rt, layer, suffix_index, x_row)
-            _row_place(rt, out_block, y_row, r, out_width)
-        return out_block^
+        """One draft projection over a whole resident
+        block, cross-checked against the CPU slot: the
+        block route's launcher for the slot's storage
+        (spec/dflash_block_proj.mojo). Replaces the
+        GPU-SPEC per-row GEMV chain (one slice + GEMV +
+        place per row) with one launch per projection on
+        the GEMM route."""
+        var cpu_slot = self.cpu.slot(layer, suffix_index)
+        if cpu_slot.type_id == DT_F32:
+            var fview = self.weights.slot_f32(layer, suffix_index)
+            _check_slot(
+                fview.name, fview.type_id, fview.rows, fview.cols, cpu_slot
+            )
+            return _block_proj_f32(rt, fview, cpu_slot, x_block, rows)
+        var view = self.weights.slot_u8(layer, suffix_index)
+        _check_slot(view.name, view.type_id, view.rows, view.cols, cpu_slot)
+        return _block_proj_u8(rt, view, cpu_slot, x_block, rows, self.wmma)
 
     def _fuse_device(
         self,
@@ -598,40 +635,39 @@ struct DeviceDflashModel(Movable):
         features: List[Float32],
         rows: Int,
     ) raises -> DeviceBuffer[DType.float32]:
-        """DflashModel.fuse on device: fc per row, then the
-        encoder output norm over the block."""
+        """DflashModel.fuse on device: fc over the whole
+        block (one block projection), then the encoder
+        output norm over the block."""
         var cond = upload_f32(rt, features)
-        var fused = create_zero_f32(rt, rows * self.cpu.cfg.hidden)
-        for r in range(rows):
-            var x_row = _row_slice(rt, cond, r, self.cpu.conditioning_width)
-            var y_row: DeviceBuffer[DType.float32]
-            if self.cpu.fc.type_id == DT_F32:
-                if len(self.weights.fc_f32) != 1:
-                    raise Error(
-                        "spec_dflash_device_slot_mismatch: fc has no"
-                        " F32 device view"
-                    )
-                var fview = self.weights.fc_f32[0].copy()
-                _check_slot(
-                    fview.name,
-                    fview.type_id,
-                    fview.rows,
-                    fview.cols,
-                    self.cpu.fc,
+        var fused: DeviceBuffer[DType.float32]
+        if self.cpu.fc.type_id == DT_F32:
+            if len(self.weights.fc_f32) != 1:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: fc has no"
+                    " F32 device view"
                 )
-                y_row = _gemv_f32(rt, fview, x_row)
-            else:
-                if len(self.weights.fc_u8) != 1:
-                    raise Error(
-                        "spec_dflash_device_slot_mismatch: fc has no"
-                        " byte device view"
-                    )
-                var view = self.weights.fc_u8[0].copy()
-                _check_slot(
-                    view.name, view.type_id, view.rows, view.cols, self.cpu.fc
+            var fview = self.weights.fc_f32[0].copy()
+            _check_slot(
+                fview.name,
+                fview.type_id,
+                fview.rows,
+                fview.cols,
+                self.cpu.fc,
+            )
+            fused = _block_proj_f32(rt, fview, self.cpu.fc, cond, rows)
+        else:
+            if len(self.weights.fc_u8) != 1:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: fc has no"
+                    " byte device view"
                 )
-                y_row = _gemv_u8(rt, view, x_row)
-            _row_place(rt, fused, y_row, r, self.cpu.cfg.hidden)
+            var view = self.weights.fc_u8[0].copy()
+            _check_slot(
+                view.name, view.type_id, view.rows, view.cols, self.cpu.fc
+            )
+            fused = _block_proj_u8(
+                rt, view, self.cpu.fc, cond, rows, self.wmma
+            )
         return _norm_block(
             rt,
             fused,
@@ -690,9 +726,7 @@ struct DeviceDflashModel(Movable):
         var all_k = List[DeviceBuffer[DType.float32]]()
         var all_v = List[DeviceBuffer[DType.float32]]()
         for layer in range(cfg.block_count):
-            var k_all = self._proj_rows(
-                rt, layer, 2, fused, rows, cfg.hidden, k_w
-            )
+            var k_all = self._proj_block(rt, layer, 2, fused, rows)
             k_all = _norm_block(
                 rt,
                 k_all,
@@ -715,7 +749,7 @@ struct DeviceDflashModel(Movable):
                 block_dim=_ROPE_THREADS,
             )
             all_k.append(k_roped^)
-            all_v.append(self._proj_rows(rt, layer, 3, fused, rows, cfg.hidden, v_w))
+            all_v.append(self._proj_block(rt, layer, 3, fused, rows))
         for r in range(rows):
             var k_block = create_zero_f32(rt, cfg.block_count * k_w)
             var v_block = create_zero_f32(rt, cfg.block_count * v_w)
@@ -831,9 +865,9 @@ struct DeviceDflashModel(Movable):
             var h = _norm_block(
                 rt, x, self.weights.norm_buffer(layer, 0), rows, hidden, cfg.rms_eps
             )
-            var q = self._proj_rows(rt, layer, 1, h, rows, hidden, q_w)
-            var k = self._proj_rows(rt, layer, 2, h, rows, hidden, k_w)
-            var v = self._proj_rows(rt, layer, 3, h, rows, hidden, v_w)
+            var q = self._proj_block(rt, layer, 1, h, rows)
+            var k = self._proj_block(rt, layer, 2, h, rows)
+            var v = self._proj_block(rt, layer, 3, h, rows)
             q = _norm_block(
                 rt,
                 q,
@@ -920,9 +954,7 @@ struct DeviceDflashModel(Movable):
             )
             # No attention gate in the draft (the CPU chain
             # goes attention -> out projection directly).
-            var out = self._proj_rows(
-                rt, layer, 6, attn, rows, cfg.attn_out_width(), hidden
-            )
+            var out = self._proj_block(rt, layer, 6, attn, rows)
             if self.weights.has_post_attn[layer]:
                 out = _norm_block(
                     rt,
@@ -945,8 +977,8 @@ struct DeviceDflashModel(Movable):
                 rt, x2, self.weights.norm_buffer(layer, 7), rows, hidden, cfg.rms_eps
             )
             var ffn_w = self.cpu.slot(layer, 8).rows
-            var g = self._proj_rows(rt, layer, 8, h2, rows, hidden, ffn_w)
-            var u = self._proj_rows(rt, layer, 9, h2, rows, hidden, ffn_w)
+            var g = self._proj_block(rt, layer, 8, h2, rows)
+            var u = self._proj_block(rt, layer, 9, h2, rows)
             var act = create_zero_f32(rt, rows * ffn_w)
             rt.ctx.enqueue_function[swiglu_kernel](
                 g,
@@ -956,7 +988,7 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(rows * ffn_w + GATE_THREADS - 1) // GATE_THREADS,
                 block_dim=GATE_THREADS,
             )
-            var ffn = self._proj_rows(rt, layer, 10, act, rows, ffn_w, hidden)
+            var ffn = self._proj_block(rt, layer, 10, act, rows)
             if self.weights.has_post_ffw[layer]:
                 ffn = _norm_block(
                     rt,
@@ -979,43 +1011,40 @@ struct DeviceDflashModel(Movable):
         var normed = _norm_block(
             rt, x, self.weights.output_norm_buf, rows, hidden, cfg.rms_eps
         )
-        var vocab = self.cpu.output.rows
-        var logits = create_zero_f32(rt, rows * vocab)
-        for r in range(rows):
-            var x_row = _row_slice(rt, normed, r, hidden)
-            var y_row: DeviceBuffer[DType.float32]
-            if self.cpu.output.type_id == DT_F32:
-                if len(self.weights.out_f32) != 1:
-                    raise Error(
-                        "spec_dflash_device_slot_mismatch: output has"
-                        " no F32 device view"
-                    )
-                var fview = self.weights.out_f32[0].copy()
-                _check_slot(
-                    fview.name,
-                    fview.type_id,
-                    fview.rows,
-                    fview.cols,
-                    self.cpu.output,
+        var logits: DeviceBuffer[DType.float32]
+        if self.cpu.output.type_id == DT_F32:
+            if len(self.weights.out_f32) != 1:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: output has"
+                    " no F32 device view"
                 )
-                y_row = _gemv_f32(rt, fview, x_row)
-            else:
-                if len(self.weights.out_u8) != 1:
-                    raise Error(
-                        "spec_dflash_device_slot_mismatch: output has"
-                        " no byte device view"
-                    )
-                var view = self.weights.out_u8[0].copy()
-                _check_slot(
-                    view.name,
-                    view.type_id,
-                    view.rows,
-                    view.cols,
-                    self.cpu.output,
+            var fview = self.weights.out_f32[0].copy()
+            _check_slot(
+                fview.name,
+                fview.type_id,
+                fview.rows,
+                fview.cols,
+                self.cpu.output,
+            )
+            logits = _block_proj_f32(rt, fview, self.cpu.output, normed, rows)
+        else:
+            if len(self.weights.out_u8) != 1:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: output has"
+                    " no byte device view"
                 )
-                y_row = _gemv_u8(rt, view, x_row)
-            _row_place(rt, logits, y_row, r, vocab)
-        var out_list = download_f32(rt, logits, rows * vocab)
+            var view = self.weights.out_u8[0].copy()
+            _check_slot(
+                view.name,
+                view.type_id,
+                view.rows,
+                view.cols,
+                self.cpu.output,
+            )
+            logits = _block_proj_u8(
+                rt, view, self.cpu.output, normed, rows, self.wmma
+            )
+        var out_list = download_f32(rt, logits, rows * self.cpu.output.rows)
         _ = log_debug(
             "spec.gpu_dflash.model",
             "forward rows="

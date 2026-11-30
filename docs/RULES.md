@@ -27,6 +27,23 @@ Patton and apply to every module, every language, every time.
   broken module gets fixed or swapped alone; the system never rebuilds
   around it.
 
+## Modularity in the engine: one core, modules pulled in (David, 2026-11-30)
+- The engine is ONE CORE pulling modules in. Every section of the
+  engine is its own module with its own small files: to edit a
+  section, you edit its little file, never the whole program.
+- A file that several features append to or live inside is a
+  defect to split, not a convenience. Each feature's code, tests,
+  and settings live in that feature's module and nowhere else.
+- Settings live OUTSIDE the core, in one editable settings file,
+  one section per module, mirroring the module split. Nothing a
+  user may tune is baked into the program.
+- Behavior settings (sampler, guessing depth, speed table rows,
+  cache policy) are re-read while the engine serves, so a tweak
+  takes effect without a restart. Settings that size memory
+  (context length, device budget, load floors) refuse a live
+  change BY NAME and take effect at restart; a setting is never
+  silently ignored and never silently half-applied.
+
 ## Build 20 years ahead
 - Design for the bottleneck that is COMING, not just today's.
 - Interface seams at every change-prone boundary: model providers,

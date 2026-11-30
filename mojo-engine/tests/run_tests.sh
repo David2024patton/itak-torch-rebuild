@@ -81,6 +81,8 @@ echo "$out" | grep -q "sample_temperature 0.0" || fail "probe default sample tem
 echo "$out" | grep -q "sample_top_k 0" || fail "probe default sample top_k"
 echo "$out" | grep -q "sample_top_p 1.0" || fail "probe default sample top_p"
 echo "$out" | grep -q "sample_seed 0" || fail "probe default sample seed"
+echo "$out" | grep -q "tuned_dispatch False" || fail "probe default tuned dispatch flag"
+echo "$out" | grep -q "dispatch_arch gfx1100" || fail "probe default dispatch arch"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -235,7 +237,19 @@ if out=$(env MOJO_ENGINE_SAMPLE_TOP_K=-3 \
     fail "probe negative top_k exited 0"
 fi
 echo "$out" | grep -q "MOJO_ENGINE_SAMPLE_TOP_K" \
-    || fail "probe negative top_k refusal must name the env var"
+
+echo "== config probe: tuned dispatch override and bad value =="
+out=$(env MOJO_ENGINE_TUNED_DISPATCH=1 MOJO_ENGINE_DISPATCH_ARCH=gfx1201 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe dispatch override"
+echo "$out"
+echo "$out" | grep -q "tuned_dispatch True" || fail "probe dispatch override flag"
+echo "$out" | grep -q "dispatch_arch gfx1201" || fail "probe dispatch override arch"
+if out=$(env MOJO_ENGINE_TUNED_DISPATCH=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad tuned dispatch flag exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_TUNED_DISPATCH" \
+    || fail "probe bad tuned dispatch refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

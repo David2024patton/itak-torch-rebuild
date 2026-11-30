@@ -251,6 +251,17 @@ comptime DEFAULT_SAMPLE_TEMPERATURE = Float32(0.0)
 comptime DEFAULT_SAMPLE_TOP_K = 0
 comptime DEFAULT_SAMPLE_TOP_P = Float32(1.0)
 comptime DEFAULT_SAMPLE_SEED = UInt64(0)
+# Wave H3 knobs (2026-11-29): tuned dispatch. The flag is
+# off by default under the same law as every experiment
+# flag here. dispatch_table_spec is the operator table as
+# text (src/dispatch/table.mojo format); empty means the
+# seeded table built from filed measurements.
+# dispatch_arch is an operator fact like
+# serve_backend_target: the arch string dispatch keys are
+# resolved against, recorded, never probed.
+comptime DEFAULT_TUNED_DISPATCH = False
+comptime DEFAULT_DISPATCH_TABLE = ""
+comptime DEFAULT_DISPATCH_ARCH = "gfx1100"
 
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
@@ -1047,6 +1058,34 @@ def parse_sample_seed(raw: String) raises -> UInt64:
     spec xorshift64* seed; 0 remaps to the golden-ratio
     constant inside SpecRng, as in the spec session)."""
     return UInt64(_parse_nonnegative_sampler(raw, "MOJO_ENGINE_SAMPLE_SEED"))
+# BEGIN Wave H3 block: parsers for the tuned-dispatch knobs
+# above. The flag shares the strict 0/1 parser; the table
+# spec and arch share the non-empty-text rule (their content
+# is validated by the dispatch module's own parser at use).
+# =====================================================================
+
+
+def parse_tuned_dispatch(raw: String) raises -> Bool:
+    """MOJO_ENGINE_TUNED_DISPATCH: resolve the kernel-variant
+    flags through the dispatch table at model construction."""
+    return parse_flag(raw, "MOJO_ENGINE_TUNED_DISPATCH")
+
+
+def parse_dispatch_table(raw: String) raises -> String:
+    """MOJO_ENGINE_DISPATCH_TABLE: the operator dispatch
+    table as text; empty selects the seeded table, so this
+    parser only runs on a set (non-empty) value and passes
+    it through for parse_dispatch_table to validate."""
+    return parse_serve_dir(raw, "MOJO_ENGINE_DISPATCH_TABLE")
+
+
+def parse_dispatch_arch(raw: String) raises -> String:
+    """MOJO_ENGINE_DISPATCH_ARCH: the arch string dispatch
+    keys resolve against (an operator fact, never probed)."""
+    return parse_serve_dir(raw, "MOJO_ENGINE_DISPATCH_ARCH")
+
+
+# ===== END Wave H3 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -1158,6 +1197,12 @@ struct EngineConfig(Copyable, Movable):
     var sample_top_k: Int
     var sample_top_p: Float32
     var sample_seed: UInt64
+    # -- Wave H3 knobs (2026-11-29): appended LAST, the same
+    # positional-safety rule. Flag off by default; empty
+    # table spec = the seeded table.
+    var tuned_dispatch: Bool
+    var dispatch_table_spec: String
+    var dispatch_arch: String
 
     def __init__(
         out self,
@@ -1224,6 +1269,9 @@ struct EngineConfig(Copyable, Movable):
         sample_top_k: Int = DEFAULT_SAMPLE_TOP_K,
         sample_top_p: Float32 = DEFAULT_SAMPLE_TOP_P,
         sample_seed: UInt64 = DEFAULT_SAMPLE_SEED,
+        tuned_dispatch: Bool = DEFAULT_TUNED_DISPATCH,
+        dispatch_table_spec: String = DEFAULT_DISPATCH_TABLE,
+        dispatch_arch: String = DEFAULT_DISPATCH_ARCH,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -1290,6 +1338,9 @@ struct EngineConfig(Copyable, Movable):
         self.sample_top_k = sample_top_k
         self.sample_top_p = sample_top_p
         self.sample_seed = sample_seed
+        self.tuned_dispatch = tuned_dispatch
+        self.dispatch_table_spec = dispatch_table_spec
+        self.dispatch_arch = dispatch_arch
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1677,6 +1728,22 @@ struct EngineConfig(Copyable, Movable):
                 " requires MOJO_ENGINE_PREFILL_WMMA (the wide tiles"
                 " are a variant of the WMMA prefill path)"
             )
+
+        var tuned_dispatch = DEFAULT_TUNED_DISPATCH
+        var raw_td = getenv("MOJO_ENGINE_TUNED_DISPATCH")
+        if raw_td != "":
+            tuned_dispatch = parse_tuned_dispatch(raw_td)
+
+        var dispatch_table_spec = DEFAULT_DISPATCH_TABLE
+        var raw_dt = getenv("MOJO_ENGINE_DISPATCH_TABLE")
+        if raw_dt != "":
+            dispatch_table_spec = parse_dispatch_table(raw_dt)
+
+        var dispatch_arch = DEFAULT_DISPATCH_ARCH
+        var raw_da = getenv("MOJO_ENGINE_DISPATCH_ARCH")
+        if raw_da != "":
+            dispatch_arch = parse_dispatch_arch(raw_da)
+
         if serve_default_max_tokens > serve_max_tokens:
             raise Error(
                 "mojo_engine_config: MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS"
@@ -1747,4 +1814,7 @@ struct EngineConfig(Copyable, Movable):
             sample_top_k,
             sample_top_p,
             sample_seed,
+            tuned_dispatch,
+            dispatch_table_spec,
+            dispatch_arch,
         )

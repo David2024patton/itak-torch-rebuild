@@ -759,5 +759,41 @@ def test_parse_spec_lookup_knobs_accept_and_refuse() raises:
     assert_equal(saw, len(cases))
 
 
+def test_h3_knob_defaults_are_inert() raises:
+    # Wave H3: tuned dispatch off, seeded table (empty spec),
+    # and the recorded arch fact, in a clean environment.
+    assert_equal(DEFAULT_TUNED_DISPATCH, False)
+    assert_equal(DEFAULT_DISPATCH_TABLE, String(""))
+    assert_equal(DEFAULT_DISPATCH_ARCH, String("gfx1100"))
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.tuned_dispatch, False)
+    assert_equal(cfg.dispatch_table_spec, String(""))
+    assert_equal(cfg.dispatch_arch, String("gfx1100"))
+
+
+def test_parse_h3_knobs_accept_and_refuse() raises:
+    assert_equal(parse_tuned_dispatch(String("1")), True)
+    assert_equal(parse_tuned_dispatch(String("0")), False)
+    assert_equal(
+        parse_dispatch_arch(String("gfx1201")), String("gfx1201")
+    )
+    assert_equal(
+        parse_dispatch_table(String("decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0")),
+        String("decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0"),
+    )
+    var refused = False
+    try:
+        _ = parse_tuned_dispatch(String("yes"))
+    except e:
+        refused = String(e).find("MOJO_ENGINE_TUNED_DISPATCH") != -1
+    assert_true(refused)
+    var refused2 = False
+    try:
+        _ = parse_dispatch_arch(String(""))
+    except e:
+        refused2 = String(e).find("MOJO_ENGINE_DISPATCH_ARCH") != -1
+    assert_true(refused2)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

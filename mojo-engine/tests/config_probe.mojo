@@ -72,6 +72,9 @@ def main():
         print("sample_top_k", cfg.sample_top_k)
         print("sample_top_p", cfg.sample_top_p)
         print("sample_seed", cfg.sample_seed)
+        # Wave H3 knobs (off / seeded by default).
+        print("tuned_dispatch", cfg.tuned_dispatch)
+        print("dispatch_arch", cfg.dispatch_arch)
     except e:
         print("REFUSAL", e)
         exit(2)

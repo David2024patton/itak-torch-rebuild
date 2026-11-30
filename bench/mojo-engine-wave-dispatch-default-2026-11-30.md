@@ -191,3 +191,128 @@ proof from the staged tree.
   and without the wide rows; the scripted window is
   what promotes that evidence to the default-on,
   wide-carrying path.
+
+## Card window results (2026-11-30, the pair completed)
+
+Run on the RX 7900 XTX (gfx1100) against the landed
+tree at 42bf4f9, staged by git archive (archive sha256
+f16c2aff... verified before extraction; the staged
+tree's config.mojo, dispatch/table.mojo, and
+runner/generate_main.mojo hashes verified again on
+the server before building). David's explicit
+approval for processing and running the tree in this
+window: 2026-11-30 16:48 EST. Full RUNBOOK
+discipline: phase lock held; deploy-glimmer-llama-1
+restart policy pinned to no before the drain and
+restored to unless-stopped after; Cortex core
+containers never stopped; tenant baseline is the
+containers; port 8080 left DOWN as found, never
+started. Witness sampling saw GPU busy reach 100%,
+so every leg is VERIFIED_GPU_EXECUTION. Restore
+verified after the window: 8091 / 18098 / 8095
+(container) = 200, 8080 unreachable, policy
+unless-stopped, final VRAM 25,706,946,560 B, phase
+lock FREE. Raw records: server
+~/gpu-dd-window-2026-11-30/ (window_status.txt, out/,
+witness.log, predrain.txt, restore-verify.txt, build
+log, driver). Driver and the timing variant also
+kept locally at ~/workspace/lanes/
+card-window-dispatch-default/.
+
+One harness note, filed plainly: the timing proof is
+the per-phase-process timing3 with ONE window-local
+change (timing4, staging only, never committed).
+timing3 was written before this lane and read
+prefill_wmma_wide from the config directly; since
+this lane the runner takes it from the resolved
+EffectiveFlags. timing4 mirrors the new runner
+construction exactly (build argument and printed
+resolved value both read eff.prefill_wmma_wide);
+every other line, the phase split, and the measured
+method are timing3's unchanged. Timings are the
+per-phase-process split (eight processes, one model
+build each; prefill medians across the three
+single-rep processes).
+
+Baseline gate, dispatch at its new default (no
+MOJO_ENGINE_TUNED_DISPATCH in the environment):
+teacher-forced TEACHER_FORCED_GPU 8/8, runner golden
+GOLDEN_FIRST8_MATCH 1 + TEXT_STRICT_OK 1, TOKENS
+[13796, 26, 1573, 373, 290, 2167, 26899, 1212, 6996,
+310, 11698, 341, 290, 2167, 26899, 1212];
+GENERATE_MS 814.
+
+### The three arms (same session)
+
+| Arm | Decode loop median | Prefill 512 | Prefill 1,022 | Golden |
+| --- | --- | --- | --- | --- |
+| A: default-on (no env) | 26,588 us = 37.61 tok/s | 7,718 ms = 66.34 tok/s | 16,351 ms = 62.51 tok/s | PASS |
+| B: off, no flags | 28,116 us = 35.57 tok/s | 16,967 ms = 30.18 tok/s | 34,900 ms = 29.28 tok/s | PASS |
+| C: off + manual proven set | 27,011 us = 37.02 tok/s | 7,800 ms = 65.64 tok/s | 16,424 ms = 62.23 tok/s | PASS |
+
+Golden in every arm is the timing proof's own check
+(W123 warm and timed golden_first8_match 1, verdict
+OK in all three assembled logs), on top of the
+runner baseline gate above.
+
+Arm A's resolved flags, printed by the proof from
+its own construction: tuned_dispatch 1, gemv_vdr 1,
+fuse_gate_up 1, fuse_qkv 1, fuse_qkv_mixed_v 1,
+prefill_wmma 1, prefill_wmma_wide 1, gemv_wave32 0 -
+exactly the proven set, resolved through the table
+with no operator env. Arm C's resolved set is
+identical, flag for flag. Arm B resolved all zeros.
+
+Arm A's dispatch diag record (DEBUG on, all eight
+phase processes): dispatch_hit 64 (8 keys x 8
+processes), dispatch_miss 0, dispatch_loser 0. The
+decode process's hits name the seeded winners:
+decode.gemv Q4_K / Q5_K / Q6_K to vdr, decode.qkv
+Q6_K to fuse_qkv, decode.qkv Q4_K to
+fuse_qkv_mixed_v, decode.ffn_pair to fuse_gate_up,
+prefill.gemm tokens_512 and tokens_1022plus to
+wmma_wide.
+
+Identity: arm A and arm C prefill fingerprints are
+bit-identical at both shapes (argmax 301 at 512,
+302 at 1,022; hidden_sum 369.1010090652853 at 512,
+99.85849310085177 at 1,022, in every rep of both
+arms). The default-on path does not merely match
+the manual set's speed; it computes the same
+numbers.
+
+### Bars, checked
+
+- Golden PASS on every arm: yes (above).
+- Arm A at or better than arm C within noise: yes,
+  arm A is nominally ahead on all three measures
+  (decode 1.6 percent, prefill 512 1.1 percent,
+  prefill 1,022 0.4 percent; all inside or near
+  session noise, and in no case behind).
+- Arm A clearly better than arm B: yes. Decode
+  +5.7 percent in tok/s; prefill 2.20x at 512 and
+  2.13x at 1,022.
+- dispatch_miss = 0 and dispatch_loser = 0 in arm
+  A: yes (64 hits, 0, 0).
+
+### The pair, side by side (David's CPU-then-GPU rule)
+
+CPU side (this wave's host proofs): full suite
+486/486 PASS on the landed tree; default config
+resolves exactly the proven set, 8/8 seam decisions
+hits, zero alarms; the reversal restores prior
+behavior flag for flag. GPU side (this window, the
+real Glimmer file): the default-on path resolves
+the same set on device with zero misses and zero
+losers, golden-passes every arm, matches the manual
+proven set's speed within noise on decode and both
+prefill shapes, beats the flags-off arm clearly,
+and produces bit-identical prefill output to the
+manual set. **The dispatch-default flip is now
+fully proven, CPU and GPU. No default was adjusted
+by this window.**
+
+Remaining gaps after this window, by name: none for
+this flip. The gaps named in the sections above
+that belong to other waves (the settings file, the
+config split) are untouched by this window.

@@ -152,3 +152,51 @@ never run on the card. The owed window, exactly:
    the filed Wave E / F2 numbers, to price the per-call
    buffer creation. Any regression beyond noise is reported
    as measured, not argued away.
+
+## Card window: P1 confirmation (2026-11-30)
+
+VERIFIED_GPU_EXECUTION on the RX 7900 XTX (gfx1100),
+integrated tree at 3e796ab, staged by git archive with
+the archive sha256 verified before building; runbook
+discipline as in the P2 window record of the same day
+(lock, restart pin, cores untouched, 8080 left down;
+restore verified: 8091 / 18098 / 8095 all 200, VRAM
+25,707,044,864 B, lock free). Raw logs:
+~/gpu-windows-2026-11-30/out3/ on the server.
+
+Baseline gate: teacher-forced 8/8, runner golden PASS.
+
+1. The back-to-back rope check (staging probe
+   probe_p1_rope.mojo, written for this window): a
+   K-shaped batch rope (batch 6, 2 vectors per row,
+   head_dim 128, base 500000) immediately followed by
+   a Q-shaped one (batch 6, 32 vectors per row) on the
+   layer's private queue with NO synchronize between,
+   three trials. Result: K maxdiff vs the host
+   rotation 5.9604645e-07, Q maxdiff 6.556511e-07,
+   identical on every trial; run-vs-run K and Q
+   exactly 0.0. P1ROPE verdict PASS, inside the fp32
+   bar (cross-path at or below 1e-5) with room to
+   spare. The shape that produced stale-row output
+   before the fix is now exact.
+2. Batch layer proof on the real file
+   (tests/server_proof_wave_e_batch_layer.mojo):
+   WAVE_E_BATCH_LAYER_PROOF PASS. Layer 0 (sliding)
+   batch 6 rel 2.49e-07, batch 64 rel 4.76e-07;
+   layer 3 (global) batch 6 rel 1.65e-07, batch 64
+   rel 3.42e-07; cosine at or above 0.9999999997
+   everywhere, stored KV rows equal on both paths.
+3. Golden prefill+generate leg: the window's baseline
+   runner leg, GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK
+   1, stream identical to the plain path.
+4. Prefill pricing of the per-call buffer creation,
+   same day, flags off (per-phase-process timing; see
+   the 2026-11-30 card windows note for why): decode
+   loop median 27,763 us vs the window-1 baseline's
+   27,366 us (+1.4 percent, inside session noise);
+   prefill 512 median 16,920 ms vs 16,990 ms; prefill
+   1,022 in the same band. The private-buffer cost is
+   not measurable at these shapes; no regression
+   beyond noise. Verdict: the fix is confirmed on the
+   card at fp32 class, output-invisible, and free at
+   the measured shapes.

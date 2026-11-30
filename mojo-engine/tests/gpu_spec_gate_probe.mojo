@@ -13,6 +13,9 @@
 #   - the draft exception kernels (NEOX RoPE, block
 #     scores, block attend) from spec/gpu_dflash_kernels.
 #
+# Wave P2 adds the device row argmax kernel from
+# spec/gpu_argmax.mojo (the greedy finish's reduction).
+#
 # On a GPU-less host DeviceContext creation would fail
 # loudly; that is fine, the gate never executes this
 # binary. The host-side chain (session, speculator,
@@ -29,6 +32,7 @@ from kernels.verify_gemv import (
     verify_gemv_kernel_q5k,
     verify_gemv_kernel_q6k,
 )
+from spec.gpu_argmax import row_argmax_kernel
 from spec.gpu_dflash_kernels import (
     dflash_block_attend_kernel,
     dflash_block_scores_kernel,
@@ -77,6 +81,11 @@ def main() raises:
         xs_dev, xs_dev, xs_dev, xs_dev, layout_dev,
         Int32(0), Int32(16), Int32(32), Int32(4), Int32(128),
         grid_dim=512, block_dim=128,
+    )
+    var idx_dev = ctx.enqueue_create_buffer[DType.int32](16)
+    ctx.enqueue_function[row_argmax_kernel](
+        xs_dev, idx_dev, Int32(512),
+        grid_dim=16, block_dim=256,
     )
     ctx.synchronize()
     print("gpu spec gate probe launched")

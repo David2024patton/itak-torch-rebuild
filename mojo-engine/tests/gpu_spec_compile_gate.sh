@@ -13,13 +13,15 @@
 #      GEMV module (Q5_K, Q6_K, F32, F16 kernels), 3 from
 #      the draft exception module (NEOX RoPE, block
 #      scores, block attend), 1 from the device KV module
-#      (the checkpoint row copy). Sidecar FILENAMES carry
-#      the module path but the mangled kernel name
+#      (the checkpoint row copy), 1 from the device argmax
+#      module (Wave P2's row argmax). Sidecar FILENAMES
+#      carry the module path but the mangled kernel name
 #      truncates at the mangling marker, so kernels are
 #      counted per module group, not named individually:
-#      the probe enqueues exactly 4/3/1, so a kernel that
-#      failed to instantiate drops its group's count (and
-#      a kernel that failed to compile fails the build).
+#      the probe enqueues exactly 4/3/1/1, so a kernel
+#      that failed to instantiate drops its group's count
+#      (and a kernel that failed to compile fails the
+#      build).
 #   2. Build the full runner (src/runner/generate_main.
 #      mojo) for the host, which forces the whole
 #      host-side chain - GpuSpecSession, the device
@@ -58,10 +60,11 @@ check_group() {
 check_group "probe_kernels_verify_gemv_" 4 "verify_gemv (q5k q6k f32 f16)"
 check_group "probe_spec_gpu_dflash_kernels_" 3 "gpu_dflash_kernels (rope_neox scores attend)"
 check_group "probe_gpu_device_kv_" 1 "device_kv (kv_row_copy)"
+check_group "probe_spec_gpu_argmax_" 1 "gpu_argmax (row_argmax)"
 
 mojo build --target-accelerator gfx1100 \
     -I src src/runner/generate_main.mojo \
     -o "$OUT_DIR/generate_main" \
     || fail "runner build (host chain compile)"
 
-echo "GPU_SPEC_GATE PASS kernels 8 target gfx1100 artifact probe.s + 8 kernel sidecars + runner build"
+echo "GPU_SPEC_GATE PASS kernels 9 target gfx1100 artifact probe.s + 9 kernel sidecars + runner build"

@@ -84,6 +84,15 @@ from config import (
     parse_load_plan_min_context_len,
     parse_load_plan_min_draft_cache_positions,
     parse_prefix_pool_bytes,
+    # Wave H5: prefix-cache knobs, defaults and parsers.
+    DEFAULT_PREFIX_BLOCK_TOKENS,
+    DEFAULT_PREFIX_CACHE,
+    DEFAULT_PREFIX_MAX_BLOCKS,
+    DEFAULT_PREFIX_TOOL_CACHE_MAX,
+    parse_prefix_block_tokens,
+    parse_prefix_cache,
+    parse_prefix_max_blocks,
+    parse_prefix_tool_cache_max,
 )
 
 
@@ -579,6 +588,56 @@ def test_parse_h2_knobs_accept_and_refuse() raises:
         )
         saw += 1
     assert_equal(saw, 4)
+def test_h5_knob_defaults_are_inert() raises:
+    # H5 ships off (same earning-a-default rule as F1-B and
+    # PL-SPEC): no pool, the recorded block size and caps.
+    assert_equal(DEFAULT_PREFIX_CACHE, False)
+    assert_equal(DEFAULT_PREFIX_BLOCK_TOKENS, 16)
+    assert_equal(DEFAULT_PREFIX_MAX_BLOCKS, 4096)
+    assert_equal(DEFAULT_PREFIX_TOOL_CACHE_MAX, 512)
+    assert_equal(cfg.prefix_cache, False)
+    assert_equal(cfg.prefix_block_tokens, 16)
+    assert_equal(cfg.prefix_max_blocks, 4096)
+    assert_equal(cfg.prefix_tool_cache_max, 512)
+def test_parse_h5_knobs_accept_and_refuse() raises:
+    assert_equal(parse_prefix_cache(String("1")), True)
+    assert_equal(parse_prefix_cache(String("0")), False)
+    assert_equal(parse_prefix_block_tokens(String("8")), 8)
+    assert_equal(parse_prefix_max_blocks(String("1024")), 1024)
+    assert_equal(parse_prefix_tool_cache_max(String("64")), 64)
+    # Bad spellings refuse, naming mojo_engine_config and the
+    # knob's own env var.
+    var cases = List[Tuple[Int, String, String]]()
+    cases.append((0, String("yes"), String("MOJO_ENGINE_PREFIX_CACHE")))
+    cases.append((1, String("0"), String("MOJO_ENGINE_PREFIX_BLOCK_TOKENS")))
+    cases.append((1, String("-4"), String("MOJO_ENGINE_PREFIX_BLOCK_TOKENS")))
+    cases.append((2, String("x"), String("MOJO_ENGINE_PREFIX_MAX_BLOCKS")))
+    cases.append((3, String(""), String("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")))
+    for i in range(len(cases)):
+        var which = cases[i][0]
+        var raw = cases[i][1]
+        var env_name = cases[i][2]
+        try:
+            if which == 0:
+                _ = parse_prefix_cache(raw)
+            elif which == 1:
+                _ = parse_prefix_block_tokens(raw)
+            elif which == 2:
+                _ = parse_prefix_max_blocks(raw)
+            else:
+                _ = parse_prefix_tool_cache_max(raw)
+            assert_true(False, "bad H5 knob must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find(env_name) != -1,
+                "refusal must name its env var " + env_name,
+            )
+            saw += 1
+    assert_equal(saw, len(cases))
 
 
 def main() raises:

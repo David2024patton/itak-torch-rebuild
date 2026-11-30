@@ -66,6 +66,10 @@ echo "$out" | grep -q "load_plan False" || fail "probe default load plan flag"
 echo "$out" | grep -q "prefix_pool_bytes 0" || fail "probe default prefix pool"
 echo "$out" | grep -q "load_plan_min_context_len 4096" || fail "probe default load plan min ctx"
 echo "$out" | grep -q "load_plan_min_draft_cache_positions 1024" || fail "probe default load plan min draft"
+echo "$out" | grep -q "prefix_cache False" || fail "probe default prefix cache flag"
+echo "$out" | grep -q "prefix_block_tokens 16" || fail "probe default prefix block tokens"
+echo "$out" | grep -q "prefix_max_blocks 4096" || fail "probe default prefix max blocks"
+echo "$out" | grep -q "prefix_tool_cache_max 512" || fail "probe default prefix tool cache max"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
@@ -125,7 +129,27 @@ if out=$(env MOJO_ENGINE_PREFIX_POOL_BYTES=-5 \
     fail "probe negative prefix pool exited 0"
 fi
 echo "$out" | grep -q "MOJO_ENGINE_PREFIX_POOL_BYTES" \
-    || fail "probe negative prefix pool refusal must name the env var"
+
+echo "== config probe: H5 flag override and bad H5 values =="
+out=$(env MOJO_ENGINE_PREFIX_CACHE=1 MOJO_ENGINE_PREFIX_BLOCK_TOKENS=8 \
+    mojo run -I src tests/config_probe.mojo) || fail "probe H5 override"
+echo "$out"
+echo "$out" | grep -q "prefix_cache True" || fail "probe H5 override flag"
+echo "$out" | grep -q "prefix_block_tokens 8" || fail "probe H5 override block tokens"
+if out=$(env MOJO_ENGINE_PREFIX_CACHE=yes \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad H5 flag exited 0"
+fi
+echo "$out" | grep -q "REFUSAL mojo_engine_config" \
+    || fail "probe bad H5 flag refusal unnamed"
+echo "$out" | grep -q "MOJO_ENGINE_PREFIX_CACHE" \
+    || fail "probe bad H5 flag refusal must name the env var"
+if out=$(env MOJO_ENGINE_PREFIX_MAX_BLOCKS=0 \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad H5 max blocks exited 0"
+fi
+echo "$out" | grep -q "MOJO_ENGINE_PREFIX_MAX_BLOCKS" \
+    || fail "probe bad H5 max blocks refusal must name the env var"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

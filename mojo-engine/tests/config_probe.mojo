@@ -53,6 +53,11 @@ def main():
             "load_plan_min_draft_cache_positions",
             cfg.load_plan_min_draft_cache_positions,
         )
+        # Wave H5 knobs (off / inert by default).
+        print("prefix_cache", cfg.prefix_cache)
+        print("prefix_block_tokens", cfg.prefix_block_tokens)
+        print("prefix_max_blocks", cfg.prefix_max_blocks)
+        print("prefix_tool_cache_max", cfg.prefix_tool_cache_max)
     except e:
         print("REFUSAL", e)
         exit(2)

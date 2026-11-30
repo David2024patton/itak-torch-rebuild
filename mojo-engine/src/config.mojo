@@ -183,6 +183,26 @@ comptime DEFAULT_LOAD_PLAN = False
 comptime DEFAULT_PREFIX_POOL_BYTES = 0
 comptime DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN = 4096
 comptime DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS = 1024
+# Wave H5 knobs (2026-11-29): prefix caching with per-request
+# isolation (src/kv/prefix.mojo). Everything off / inert by
+# default under the same earning-a-default rule as the F1-B
+# and PL-SPEC flags: MOJO_ENGINE_PREFIX_CACHE enables the
+# prefix pool; with it off, no pool is built and generation
+# is byte-identical to the pre-H5 tree. PREFIX_BLOCK_TOKENS
+# is the pool's block size in tokens (the block is the unit
+# of content hashing, sharing, and eviction; 16 matches the
+# block size the field converged on, vLLM and RAD alike).
+# PREFIX_MAX_BLOCKS caps the pool in blocks; past the cap
+# the pool evicts least-recently-used unpinned blocks, and a
+# store that finds nothing evictable refuses BY NAME
+# (prefix_pool_full) instead of growing without bound.
+# PREFIX_TOOL_CACHE_MAX caps the verbatim tool_call_id cache
+# (src/kv/tool_calls.mojo) in entries; past the cap the
+# oldest entry is evicted FIFO (RAD's 512-entry shape).
+comptime DEFAULT_PREFIX_CACHE = False
+comptime DEFAULT_PREFIX_BLOCK_TOKENS = 16
+comptime DEFAULT_PREFIX_MAX_BLOCKS = 4096
+comptime DEFAULT_PREFIX_TOOL_CACHE_MAX = 512
 
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
@@ -796,6 +816,26 @@ def parse_load_plan_min_draft_cache_positions(raw: String) raises -> Int:
 
 
 # ===== END Wave H2 block (parsers) =====
+# BEGIN Wave H5 block: parsers for the prefix-cache knobs
+# above. The flag shares the F1-B strict parser (only "0"/"1"
+# legal); the numeric knobs share _parse_positive.
+def parse_prefix_cache(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFIX_CACHE: enable the content-hashed
+    prefix pool with per-request salt isolation (Wave H5)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFIX_CACHE")
+def parse_prefix_block_tokens(raw: String) raises -> Int:
+    """MOJO_ENGINE_PREFIX_BLOCK_TOKENS: tokens per prefix
+    block (the hashing / sharing / eviction unit)."""
+    return _parse_positive(raw, "MOJO_ENGINE_PREFIX_BLOCK_TOKENS")
+def parse_prefix_max_blocks(raw: String) raises -> Int:
+    """MOJO_ENGINE_PREFIX_MAX_BLOCKS: pool capacity in
+    blocks; past it, LRU eviction of unpinned blocks."""
+    return _parse_positive(raw, "MOJO_ENGINE_PREFIX_MAX_BLOCKS")
+def parse_prefix_tool_cache_max(raw: String) raises -> Int:
+    """MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX: verbatim
+    tool_call_id cache capacity in entries (FIFO eviction)."""
+    return _parse_positive(raw, "MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")
+# ===== END Wave H5 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -878,6 +918,14 @@ struct EngineConfig(Copyable, Movable):
     var prefix_pool_bytes: Int
     var load_plan_min_context_len: Int
     var load_plan_min_draft_cache_positions: Int
+    # -- Wave H5 knobs (2026-11-29): appended AFTER the
+    # PL-SPEC knobs, deliberately, the same positional-safety
+    # rule. All inert by default; see the defaults block by
+    # parse_prefix_cache for the earning-a-default rule.
+    var prefix_cache: Bool
+    var prefix_block_tokens: Int
+    var prefix_max_blocks: Int
+    var prefix_tool_cache_max: Int
 
     def __init__(
         out self,
@@ -929,6 +977,10 @@ struct EngineConfig(Copyable, Movable):
         prefix_pool_bytes: Int = DEFAULT_PREFIX_POOL_BYTES,
         load_plan_min_context_len: Int = DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN,
         load_plan_min_draft_cache_positions: Int = DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS,
+        prefix_cache: Bool = DEFAULT_PREFIX_CACHE,
+        prefix_block_tokens: Int = DEFAULT_PREFIX_BLOCK_TOKENS,
+        prefix_max_blocks: Int = DEFAULT_PREFIX_MAX_BLOCKS,
+        prefix_tool_cache_max: Int = DEFAULT_PREFIX_TOOL_CACHE_MAX,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -980,6 +1032,10 @@ struct EngineConfig(Copyable, Movable):
         self.load_plan_min_draft_cache_positions = (
             load_plan_min_draft_cache_positions
         )
+        self.prefix_cache = prefix_cache
+        self.prefix_block_tokens = prefix_block_tokens
+        self.prefix_max_blocks = prefix_max_blocks
+        self.prefix_tool_cache_max = prefix_tool_cache_max
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1234,6 +1290,21 @@ struct EngineConfig(Copyable, Movable):
                 + String(context_len)
                 + ")"
             )
+        var prefix_cache = DEFAULT_PREFIX_CACHE
+        var raw_prefix = getenv("MOJO_ENGINE_PREFIX_CACHE")
+            prefix_cache = parse_prefix_cache(raw_prefix)
+        var prefix_block_tokens = DEFAULT_PREFIX_BLOCK_TOKENS
+        var raw_block_tokens = getenv("MOJO_ENGINE_PREFIX_BLOCK_TOKENS")
+        if raw_block_tokens != "":
+            prefix_block_tokens = parse_prefix_block_tokens(raw_block_tokens)
+        var prefix_max_blocks = DEFAULT_PREFIX_MAX_BLOCKS
+        var raw_max_blocks = getenv("MOJO_ENGINE_PREFIX_MAX_BLOCKS")
+        if raw_max_blocks != "":
+            prefix_max_blocks = parse_prefix_max_blocks(raw_max_blocks)
+        var prefix_tool_cache_max = DEFAULT_PREFIX_TOOL_CACHE_MAX
+        var raw_tool_max = getenv("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")
+        if raw_tool_max != "":
+            prefix_tool_cache_max = parse_prefix_tool_cache_max(raw_tool_max)
 
         # Cross-knob validation for the speculative knobs:
         # the burst range must be a range, the starting depth
@@ -1321,4 +1392,8 @@ struct EngineConfig(Copyable, Movable):
             prefix_pool,
             min_ctx_floor,
             min_draft_floor,
+            prefix_cache,
+            prefix_block_tokens,
+            prefix_max_blocks,
+            prefix_tool_cache_max,
         )

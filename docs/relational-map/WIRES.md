@@ -120,7 +120,7 @@ runs today.
 | W84 | PL-DISSECT | RS-GGUF | writes (PLANNED: .itf files the loader reads) | RS-GGUF reads what PL-DISSECT writes |
 | W85 | GO-SERVER | EXT-REG | reads (PLANNED: model pulls; no pull code exists today) | EXT-REG serves pulls to GO-SERVER |
 | W86 | MJ-SERVE | PL-VISION | refuses (PLANNED path: images answered vision_not_ready until it lands) | PL-VISION lands behind the MJ-SERVE refusal |
-| W87 | MJ-GEN | PL-SAMPLER | extends (PLANNED: the sampler family grows out of the greedy sampler) | PL-SAMPLER completes MJ-GEN |
+| W87 | MJ-GEN | PL-SAMPLER | extends (landed 2026-11-29: the sampler family grew out of the greedy sampler as src/sampler/; the sampled generate twins sit beside the untouched greedy loops, greedy stays the default everywhere, and the spec sessions take temperature / top_p / seed through their existing seam while spec top_k refuses by name) | PL-SAMPLER completes MJ-GEN |
 | W88 | MJ-MODEL | PL-QWEN | extends (PLANNED: the qwen35 architecture lands in the model module) | PL-QWEN runs inside MJ-MODEL |
 | W89 | MJ-KERNELS | PL-F1B | extends (landed 2026-11-29: wave32-striped variants in the GEMV kernels, flag off by default) | PL-F1B speeds up MJ-KERNELS |
 | W90 | MJ-MODEL | PL-F1B | extends (landed 2026-11-29: QKV and Gate/Up fusions in the layer assembly, flags off by default) | PL-F1B speeds up MJ-MODEL |

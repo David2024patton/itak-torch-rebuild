@@ -144,11 +144,15 @@ Each step lands as its own lane on this branch, proves parity
    the batched tiled split-KV attention; prefill routes
    per-row below 16 tokens and batched at/above, by the
    MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS knob). The
-   temperature/top-k/top-p sampler family remains owed;
-   the serving seam (step 7) is decided and built.
-6. **Sampler. GREEDY LANDED (Wave B, Lane B4).** First-max
-   tie-break, EOS excluded per engine.rs. The
-   temperature/top-k/top-p family is still to come.
+   temperature/top-k/top-p sampler family LANDED IN WAVE
+   S1 (2026-11-29, src/sampler/; greedy remains the
+   default everywhere); the serving seam (step 7) is
+   decided and built.
+6. **Sampler. GREEDY LANDED (Wave B, Lane B4); FULL FAMILY
+   LANDED (Wave S1, 2026-11-29).** First-max tie-break,
+   EOS excluded per engine.rs. The temperature/top-k/top-p
+   family lives in src/sampler/ on top of the greedy pick
+   and the spec wave's RNG and distribution construction.
 7. **Serving seam. DECIDED (David, 2026-11-08): Mojo-only.**
    The endpoint lives inside the engine process, written in
    Mojo (`src/serve/` + `src/runner/serve_main.mojo`): an

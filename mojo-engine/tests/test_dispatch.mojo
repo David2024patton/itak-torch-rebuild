@@ -238,13 +238,16 @@ def test_apply_dispatch_empty_table_changes_nothing() raises:
 
 
 def test_dispatched_flags_off_is_identity() raises:
-    # Feature off: the config's flags come back untouched
-    # and no resolution ran at all. This is the host proof
-    # that the off path cannot change a single launch.
+    # Feature explicitly off (the reversal setting, since
+    # the 2026-11-30 promotion made dispatch default-on):
+    # the config's flags come back untouched and no
+    # resolution ran at all. This is the host proof that
+    # the off path cannot change a single launch.
     var cfg = EngineConfig(
         "m.gguf",
         1024,
         1000,
+        tuned_dispatch=False,
         gemv_wave32=True,
         fuse_gate_up=True,
         gemv_vdr=False,

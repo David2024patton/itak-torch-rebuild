@@ -20,6 +20,12 @@ RULES:
 - No secrets, passwords, or tokens in this file, ever.
 -->
 # DECISIONS: iTaK Torch Rebuild
+## 2026-11-30: Tuned dispatch is on by default in the Mojo engine
+- **Decided:** MOJO_ENGINE_TUNED_DISPATCH defaults to ON, so the seeded dispatch table (the card-proven kernel-variant winners: GEMV VDR, Gate/Up fusion, the fused QKV mixed-V pair, WMMA prefill, and the wide-tile WMMA prefill rows added the same day) resolves at model construction with no operator action. MOJO_ENGINE_TUNED_DISPATCH=0 restores the previous behavior exactly.
+- **Why:** David's words: "Turn on the proven speed set through the dispatch table" (2026-11-30). The proof is filed: every seeded row was measured on the RX 7900 XTX, and card window 5(e) (bench/mojo-engine-card-windows-2026-11-30.md) showed dispatch resolution equal to the manual flags within 0.24 percent noise with zero misses and zero losers. This is the promotion the off-by-default law (2026-10-27, below) provides for: an experiment earning its default with hardware proof recorded in this repo.
+- **Supersedes:** the off-by-default state of this one flag from Wave H3 (2026-11-29). The off-by-default law itself stands for every other experiment flag.
+- **By:** David
+
 ## 2026-10-27: Models live on a dedicated NVMe drive in the server
 - **Decided:** Model weights get their own NVMe drive in the server (the Kingston NV3 1 TB David bought for this purpose), mounted as the models volume. Downloads, re-downloads, and the streaming experiments all target that drive.
 - **Why:** Serving loads a model once and runs it from VRAM, but the MoE streaming work reads experts constantly, and NVMe reads run roughly ten times SATA speed. The array is bulk storage and the wrong tier for hot model data. David's words: models on the NVMe is exactly why he got it.

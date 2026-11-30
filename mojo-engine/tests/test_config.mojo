@@ -766,14 +766,16 @@ def test_parse_spec_lookup_knobs_accept_and_refuse() raises:
     assert_equal(saw, len(cases))
 
 
-def test_h3_knob_defaults_are_inert() raises:
-    # Wave H3: tuned dispatch off, seeded table (empty spec),
-    # and the recorded arch fact, in a clean environment.
-    assert_equal(DEFAULT_TUNED_DISPATCH, False)
+def test_h3_knob_defaults() raises:
+    # Wave H3, as promoted by the dispatch-default wave
+    # (2026-11-30, David's approval): tuned dispatch ON by
+    # default, seeded table (empty spec), and the recorded
+    # arch fact, in a clean environment.
+    assert_equal(DEFAULT_TUNED_DISPATCH, True)
     assert_equal(DEFAULT_DISPATCH_TABLE, String(""))
     assert_equal(DEFAULT_DISPATCH_ARCH, String("gfx1100"))
     var cfg = EngineConfig.load()
-    assert_equal(cfg.tuned_dispatch, False)
+    assert_equal(cfg.tuned_dispatch, True)
     assert_equal(cfg.dispatch_table_spec, String(""))
     assert_equal(cfg.dispatch_arch, String("gfx1100"))
 

@@ -251,15 +251,31 @@ comptime DEFAULT_SAMPLE_TEMPERATURE = Float32(0.0)
 comptime DEFAULT_SAMPLE_TOP_K = 0
 comptime DEFAULT_SAMPLE_TOP_P = Float32(1.0)
 comptime DEFAULT_SAMPLE_SEED = UInt64(0)
-# Wave H3 knobs (2026-11-29): tuned dispatch. The flag is
-# off by default under the same law as every experiment
-# flag here. dispatch_table_spec is the operator table as
-# text (src/dispatch/table.mojo format); empty means the
+# Wave H3 knobs (2026-11-29): tuned dispatch.
+# dispatch_table_spec is the operator table as text
+# (src/dispatch/table.mojo format); empty means the
 # seeded table built from filed measurements.
 # dispatch_arch is an operator fact like
 # serve_backend_target: the arch string dispatch keys are
 # resolved against, recorded, never probed.
-comptime DEFAULT_TUNED_DISPATCH = False
+#
+# PROMOTED to default ON by the dispatch-default wave
+# (2026-11-30), on David's approval ("Turn on the proven
+# speed set through the dispatch table", 2026-11-30).
+# The promotion evidence is filed: every seeded row is
+# card-proven on the RX 7900 XTX (the H3 wave note), and
+# card window 5(e) (bench/mojo-engine-card-windows-
+# 2026-11-30.md) measured dispatch resolution equal to
+# the manual flags within 0.24 percent noise with zero
+# misses and zero losers on the exercised keys. This is
+# the one deliberate exception to the off-by-default law
+# in this file, and it covers exactly this enabling
+# default and the seeded proven rows, nothing else.
+# Reversal is one setting: MOJO_ENGINE_TUNED_DISPATCH=0
+# restores the pre-promotion behavior exactly (the off
+# path returns the config flags untouched and runs zero
+# resolutions; proven by test).
+comptime DEFAULT_TUNED_DISPATCH = True
 comptime DEFAULT_DISPATCH_TABLE = ""
 comptime DEFAULT_DISPATCH_ARCH = "gfx1100"
 
@@ -1198,8 +1214,10 @@ struct EngineConfig(Copyable, Movable):
     var sample_top_p: Float32
     var sample_seed: UInt64
     # -- Wave H3 knobs (2026-11-29): appended LAST, the same
-    # positional-safety rule. Flag off by default; empty
-    # table spec = the seeded table.
+    # positional-safety rule. The enabling flag defaults ON
+    # since the 2026-11-30 promotion (see the defaults
+    # block at DEFAULT_TUNED_DISPATCH); empty table spec =
+    # the seeded table.
     var tuned_dispatch: Bool
     var dispatch_table_spec: String
     var dispatch_arch: String

@@ -856,17 +856,6 @@ def parse_load_plan(raw: String) raises -> Bool:
 def parse_prefix_pool_bytes(raw: String) raises -> Int:
     """MOJO_ENGINE_PREFIX_POOL_BYTES: the prefix pool
     reservation charged in the load plan."""
-# BEGIN Wave S1 block: parsers for the sampler knobs above.
-# Same discipline: split out of load() so the refusal names
-# are directly testable, every bad value refused as
-# mojo_engine_config naming its env var.
-# =====================================================================
-
-
-def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
-    """Shared nonnegative-whole-number parse for the sampler
-    knobs (zero is legal there: top_k 0 disables the filter,
-    seed 0 is the default the spec RNG remaps)."""
     var parsed: Int
     try:
         parsed = Int(raw)
@@ -874,9 +863,6 @@ def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES is not a"
             " whole number: '"
-            "mojo_engine_config: "
-            + env_name
-            + " is not a whole number: '"
             + raw
             + "'"
         )
@@ -884,9 +870,6 @@ def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_PREFIX_POOL_BYTES must not"
             " be negative, got "
-            "mojo_engine_config: "
-            + env_name
-            + " must be >= 0, got "
             + String(parsed)
         )
     return parsed
@@ -999,6 +982,33 @@ def parse_prefill_wmma_wide(raw: String) raises -> Bool:
 
 
 # ===== END Wave W1 block (parsers) =====
+
+
+def _parse_nonnegative_sampler(raw: String, env_name: String) raises -> Int:
+    """Shared nonnegative-whole-number parse for the sampler
+    knobs (zero is legal there: top_k 0 disables the filter,
+    seed 0 is the default the spec RNG remaps)."""
+    var parsed: Int
+    try:
+        parsed = Int(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " is not a whole number: '"
+            + raw
+            + "'"
+        )
+    if parsed < 0:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " must be >= 0, got "
+            + String(parsed)
+        )
+    return parsed
+
+
 def parse_sample_temperature(raw: String) raises -> Float32:
     """MOJO_ENGINE_SAMPLE_TEMPERATURE: 0 is greedy, any
     positive value samples; negative refuses (the sampler
@@ -1016,7 +1026,7 @@ def parse_sample_temperature(raw: String) raises -> Float32:
 
 def parse_sample_top_k(raw: String) raises -> Int:
     """MOJO_ENGINE_SAMPLE_TOP_K: 0 disables the top-k filter."""
-    return _parse_nonnegative(raw, "MOJO_ENGINE_SAMPLE_TOP_K")
+    return _parse_nonnegative_sampler(raw, "MOJO_ENGINE_SAMPLE_TOP_K")
 
 
 def parse_sample_top_p(raw: String) raises -> Float32:
@@ -1036,10 +1046,7 @@ def parse_sample_seed(raw: String) raises -> UInt64:
     """MOJO_ENGINE_SAMPLE_SEED: the sampler RNG seed (the
     spec xorshift64* seed; 0 remaps to the golden-ratio
     constant inside SpecRng, as in the spec session)."""
-    return UInt64(_parse_nonnegative(raw, "MOJO_ENGINE_SAMPLE_SEED"))
-
-
-# ===== END Wave S1 block (parsers) =====
+    return UInt64(_parse_nonnegative_sampler(raw, "MOJO_ENGINE_SAMPLE_SEED"))
 
 
 struct EngineConfig(Copyable, Movable):

@@ -124,9 +124,94 @@ window (section at the end).
   where it plugs in, and no GPU arm names it because there is
   nothing to route to yet.
 
-## Card window (executed 2026-11-29, this wave's own window)
+## Card windows (executed 2026-11-29/30, this wave's own windows)
 
-[TO BE FILLED FROM THE WINDOW RUN: staging hash, baseline golden,
-spec golden + token identity vs plain stream, acceptance rate and
-mean accepted length, decode timings spec-on vs spec-off, restore
-verification.]
+Five windows under the inference-lab RUNBOOK discipline (phase
+lock held throughout, deploy-glimmer-llama-1 restart policy
+pinned to `no` before every drain and restored to
+unless-stopped after, cortex core containers never stopped,
+port 8080 down as found and never started). Every window
+restored cleanly: health 8091=200, 18098=200, 8095=200,
+8080=000, VRAM back to ~25.16 GB, lock released. All runs at
+MOJO_ENGINE_CONTEXT_LEN=4096 (the draft cache ledger at the
+file's native 131072 context is ~5.24 GB by design).
+
+The windows caught three real defects in this wave's own new
+code, each fixed in a named commit and re-proven:
+
+1. Window 1 (staged c4a444c, archive sha256 93f6355a...):
+   plain legs golden PASS; spec legs refused by name
+   (spec_dflash_device_norm_dtype) because the device draft
+   weights assumed the target's tensor suffix layout. The
+   draft's own layout has no attention gate; FFN reads
+   suffixes 7/8/9/10. Fixed in GPU-SPEC 8 (e68df04).
+2. Window 2 (staged 79129e5): spec legs refused
+   spec_verify_t_out_of_range on the final round: with
+   exactly one token left to emit, the round is a T=1
+   verify and the band's default minimum is 2. A latent
+   tail gap in BOTH sessions (Lane B's code verbatim); the
+   engine's own knob MOJO_ENGINE_SPEC_VERIFY_MIN_T=1
+   covers it and the later windows run with it. Whether
+   the default minimum should become 1 is a design
+   question left open, not changed here.
+3. Windows 3-4 plus a diagnostic series (staged 79129e5,
+   then d21042e): the session ran but produced garbage,
+   then (window 4) the exact plain stream with 0/30
+   proposals accepted. Two separate root causes, both
+   proven by device probes (per-dtype GEMV parity, stage
+   chain comparison, cache readback, rotation fingerprint,
+   CPU-vs-device draft parity):
+   a. The runtime's SHARED rope span can be read stale by
+      a rope kernel whose refill copy has not landed yet.
+      gpu_layer_step_verify now ropes through a private
+      positions buffer per call (_rope_verify, GPU-SPEC 9,
+      ec49d1f): verify run-vs-run maxdiff 0.0,
+      verify-vs-batch layer 0 maxdiff 7.6e-06. The batch
+      step carries the same latent race (its second
+      back-to-back call in the probes read the stale span);
+      it has never fired at production cadence. Filed as a
+      follow-up below, not fixed in this wave.
+   b. The draft model's _row_slice/_row_place passed raw
+      row indices where kv_row_copy_kernel takes ELEMENT
+      offsets, so every draft row after row 0 was sliced
+      shifted. Fixed in GPU-SPEC 10 (65e64d8): device-vs-CPU
+      draft parity on identical conditioning, cache K
+      2.1e-05 / V 3.0e-05, block logits maxdiff 1.9e-04,
+      argmax identical per row.
+
+Final measurement window (window 5, staged from the
+integrated commit dfc67a7, archive sha256 95e837c4...,
+window dir ~/gpu-spec-window5-2026-11-29 on the server;
+witness 451 samples, peak VRAM 25,570,738,176 B, max GPU
+busy 89%, power unreadable as always on this rig):
+
+- Plain baseline (same session): legs 1 and 3 exit 0,
+  GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1, the exact plain
+  16-token stream, GENERATE_MS 720 / 762, PREFILL_MS 176.
+  Leg 2's generate half was golden, then its prefill phase
+  hit the known second-model hipErrorOutOfMemory (MAX
+  allocator fragmentation, the same harness issue recorded
+  in windows 1-3 of the earlier card session; the spec
+  path builds no second model and is not exposed).
+- Speculative legs (MOJO_ENGINE_SPEC_DFLASH=1,
+  MOJO_ENGINE_SPEC_VERIFY_MIN_T=1): all three exit 0,
+  GOLDEN_FIRST8_MATCH 1, TEXT_STRICT_OK 1, TOKENS IDENTICAL
+  to the plain stream on every leg (the lossless property
+  holds on device). SPEC_ROUNDS 6, SPEC_PROPOSED 21,
+  SPEC_ACCEPTED 9, SPEC_ACCEPTANCE_RATE 0.4286, mean
+  accepted draft length 1.5 per round. GENERATE_MS 12209 /
+  12452 / 14548, PREFILL_MS (session begin) 116 / 116 / 118.
+
+Honest verdict: the GPU speculative path is CORRECT and
+lossless on the card, with real draft acceptance. It is
+NOT yet a speed win: at ~12.2 s per 16 tokens against the
+plain path's ~0.72 s it is roughly 17x slower, because the
+round cost is dominated by the draft's per-row GEMV launch
+chains and host round trips, not by math. The speed
+follow-ups, in expected-value order: (1) batch the draft's
+per-row projection chains into block GEMM calls; (2) cut
+the per-round host downloads (draft logits walk data) to
+the rows the walk consumes; (3) revisit the shared rope
+span race in the batch path (item 3a) as an engine-level
+fix. PL-SPEC on device is LIVE (correctness) with the
+speed work named and open.

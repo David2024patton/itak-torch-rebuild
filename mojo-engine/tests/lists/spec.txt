@@ -1,0 +1,16 @@
+# spec tests. One test file per line; assembled by tests/test_list.sh.
+test_spec_sampler.mojo
+test_verify_gemv_cpu.mojo
+test_spec_dflash_config.mojo
+test_spec_dflash_model.mojo
+test_spec_session.mojo
+test_verify_wrap.mojo
+test_verify_gemv_typed.mojo
+test_gpu_verify_vm.mojo
+test_gpu_dflash_vm.mojo
+test_gpu_spec_session_vm.mojo
+test_dflash_block_proj.mojo
+test_gpu_argmax_vm.mojo
+test_spec_lookup.mojo
+test_spec_lookup_session.mojo
+test_gpu_lookup_session_vm.mojo

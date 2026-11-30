@@ -1,0 +1,15 @@
+# kernels tests. One test file per line; assembled by tests/test_list.sh.
+test_k1_cpu.mojo
+test_q6k_cpu.mojo
+test_q5k_cpu.mojo
+test_f32_cpu.mojo
+test_k1_gpu_helpers.mojo
+test_q6k_gpu_helpers.mojo
+test_q5k_gpu_helpers.mojo
+test_f32_gpu_helpers.mojo
+test_gate_up_gpu_helpers.mojo
+test_qkv_gpu_helpers.mojo
+test_gemm_cpu.mojo
+test_gemm_wmma_cpu.mojo
+test_dequant_rows.mojo
+test_gemm_wmma_wide_cpu.mojo

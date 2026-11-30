@@ -1,0 +1,4 @@
+# gpu tests. One test file per line; assembled by tests/test_list.sh.
+test_gpu_plumbing.mojo
+test_device_kv_checkpoint.mojo
+test_load_plan.mojo

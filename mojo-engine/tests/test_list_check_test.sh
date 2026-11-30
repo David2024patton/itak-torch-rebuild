@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# test_list_check_test.sh - self-test for the test list
+# mechanism (tests/test_list.sh). Pure shell, synthetic fixture
+# trees, no toolchain: it proves the assembler assembles, and
+# that every named refusal fires on its planted defect (the
+# negative controls), before run_tests.sh trusts the mechanism
+# with the real list. Also runs the assembler against the real
+# tests/ tree as the discovery-completeness check.
+# shellcheck: NOT RUN on the authoring VM (shellcheck absent
+# there, same standing note as run_tests.sh); bash -n clean.
+set -u
+cd "$(dirname "$0")/.."
+
+HELPER=tests/test_list.sh
+MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch"
+
+fail() { echo "test_list_check_test: FAIL: $*" >&2; exit 1; }
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# build_fixture DIR: a complete, valid tests tree: every module
+# list present (empty except as noted), test_alpha.mojo claimed
+# by core, test_beta.mojo claimed by spec.
+build_fixture() {
+    local root=$1 m
+    mkdir -p "$root/lists"
+    for m in $MODULES; do : > "$root/lists/$m.txt"; done
+    printf 'test_alpha.mojo\n' > "$root/lists/core.txt"
+    printf 'test_beta.mojo\n' > "$root/lists/spec.txt"
+    : > "$root/test_alpha.mojo"
+    : > "$root/test_beta.mojo"
+}
+
+# expect_refusal CASE_DIR NAME_PATTERN FILE_PATTERN: the helper
+# must exit nonzero, and its stderr must name both the refusal
+# and the offending file.
+expect_refusal() {
+    local dir=$1 name=$2 file=$3 out
+    if out=$(bash "$HELPER" "$dir" 2>&1); then
+        fail "planted defect in $dir exited 0 (wanted $name)"
+    fi
+    printf '%s' "$out" | grep -q "$name" \
+        || fail "refusal for $dir does not name $name: $out"
+    printf '%s' "$out" | grep -q "$file" \
+        || fail "refusal for $dir does not name $file: $out"
+}
+
+# Case 1: a complete fixture assembles, in module order (core
+# before spec), with the runner's tests/ path shape.
+build_fixture "$TMP/ok"
+out=$(bash "$HELPER" "$TMP/ok") || fail "complete fixture refused: $out"
+expected='tests/test_alpha.mojo
+tests/test_beta.mojo'
+[ "$out" = "$expected" ] || fail "complete fixture order wrong: $out"
+
+# Case 2: ordering is stable across runs.
+out2=$(bash "$HELPER" "$TMP/ok") || fail "complete fixture second run refused"
+[ "$out2" = "$out" ] || fail "assembly order is not stable across runs"
+
+# Case 3 (negative control): an unclaimed test file on disk
+# fires the unclaimed alarm and names the file.
+build_fixture "$TMP/unclaimed"
+: > "$TMP/unclaimed/test_rogue.mojo"
+expect_refusal "$TMP/unclaimed" test_list_unclaimed_file test_rogue.mojo
+
+# Case 4 (negative control): a listed file missing from disk
+# refuses by name.
+build_fixture "$TMP/missing"
+printf 'test_ghost.mojo\n' >> "$TMP/missing/lists/core.txt"
+expect_refusal "$TMP/missing" test_list_missing_file test_ghost.mojo
+
+# Case 5 (negative control): a file claimed by two modules
+# refuses by name.
+build_fixture "$TMP/dup"
+printf 'test_alpha.mojo\n' >> "$TMP/dup/lists/spec.txt"
+expect_refusal "$TMP/dup" test_list_duplicate_claim test_alpha.mojo
+
+# Case 6 (negative control): a module with no list file
+# refuses by name.
+build_fixture "$TMP/nolist"
+rm "$TMP/nolist/lists/dispatch.txt"
+expect_refusal "$TMP/nolist" test_list_missing_list dispatch
+
+# Case 7 (negative control): a list file no module claims
+# refuses by name.
+build_fixture "$TMP/unwired"
+: > "$TMP/unwired/lists/bogus.txt"
+expect_refusal "$TMP/unwired" test_list_unwired_list bogus
+
+# Case 8 (negative control): an entry that is not a test file
+# name refuses by name.
+build_fixture "$TMP/badentry"
+printf 'README.md\n' >> "$TMP/badentry/lists/core.txt"
+expect_refusal "$TMP/badentry" test_list_bad_entry README.md
+
+# Case 9: discovery completeness on the real tree. The
+# assembler must accept the real lists and claim every
+# test_*.mojo on disk exactly once (the helper itself refuses
+# duplicates and unclaimed files; here the counts must agree).
+real_out=$(bash "$HELPER" tests) || fail "real tree assembly refused"
+listed=$(printf '%s\n' "$real_out" | grep -c '^tests/test_.*\.mojo$')
+ondisk=$(ls tests/test_*.mojo | wc -l)
+[ "$listed" -eq "$ondisk" ] \
+    || fail "real tree: $listed listed vs $ondisk on disk"
+
+echo "test_list_check_test: PASS"

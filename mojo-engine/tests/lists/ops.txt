@@ -1,0 +1,7 @@
+# ops tests. One test file per line; assembled by tests/test_list.sh.
+test_ops_rms_norm.mojo
+test_ops_rope.mojo
+test_ops_swiglu_residual.mojo
+test_ops_softmax_logit.mojo
+test_ops_embedding.mojo
+test_gpu_embedding_vm.mojo

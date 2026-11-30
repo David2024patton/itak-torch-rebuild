@@ -1,0 +1,2 @@
+# config tests. One test file per line; assembled by tests/test_list.sh.
+test_config.mojo

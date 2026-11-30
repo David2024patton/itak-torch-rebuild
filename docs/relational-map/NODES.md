@@ -105,6 +105,7 @@ of it as if present and it is not in the tree.
 | PL-H4 | Wave H4 GGUF coverage completion | module | LIVE |
 | PL-H2 | Wave H2 priced load planning | module | LIVE |
 | PL-PREFIX | Mojo prefix caching wave (H5) | module | LIVE |
+| PL-H3 | Tuned dispatch with named-miss alarm (Mojo) | module | LIVE |
 | PL-CORE | itak-core (Go contracts) | module | PLANNED |
 | PL-TYPES | itak-types (Rust contracts) | module | PLANNED |
 | PL-SSM | itak-ssm | module | PLANNED |

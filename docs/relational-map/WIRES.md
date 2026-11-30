@@ -144,6 +144,7 @@ runs today.
 
 ## Totals
 
-107 wires: 84 live wires between LIVE nodes, 19 planned wires,
+108 wires: 85 live wires between LIVE nodes, 19 planned wires,
 4 absent wires.
+| W108 | MJ-RUNNER | PL-H3 | resolves through (landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH, off by default: both runners pass their kernel-variant flags through dispatched_flags before model construction; off returns the config flags untouched with zero resolutions) | PL-H3 tunes MJ-RUNNER |
 4 absent wires.

@@ -102,6 +102,7 @@ of it as if present and it is not in the tree.
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |
 | PL-SPEC | Mojo speculative decoding wave | module | LIVE |
 | PL-H4 | Wave H4 GGUF coverage completion | module | LIVE |
+| PL-H2 | Wave H2 priced load planning | module | LIVE |
 | PL-CORE | itak-core (Go contracts) | module | PLANNED |
 | PL-TYPES | itak-types (Rust contracts) | module | PLANNED |
 | PL-SSM | itak-ssm | module | PLANNED |
@@ -123,5 +124,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-72 nodes: 52 LIVE (28 on the live Mojo and support lines, 24 on
+73 nodes: 53 LIVE (29 on the live Mojo and support lines, 24 on
 the paused Rust and Go lines), 16 PLANNED, 4 ABSENT.

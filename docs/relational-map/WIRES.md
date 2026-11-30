@@ -134,8 +134,12 @@ runs today.
 | W98 | SUP-DOCS | AB-CI | informs (ABSENT: RULES.md names the gates as target state) | none |
 | W99 | SUP-DOCS | AB-FUZZ | informs (ABSENT: RULES.md names fuzz targets as target state) | none |
 | W100 | GO-SERVER | AB-DB | reads and writes (ABSENT: no database calls exist; state is in memory) | none |
+| W101 | MJ-GPU | PL-H2 | extends (landed 2026-11-29: the load plan lives in the gpu module, pricing through the same accounting the builders reserve with: weights_total_bytes, kv_total_bytes, the scratch envelope) | PL-H2 prices MJ-GPU loads |
+| W102 | MJ-RUNNER | PL-H2 | calls (generate phases and the GPU+spec arm price before building when MOJO_ENGINE_LOAD_PLAN is on, off by default; the spec arm also prices the draft and builds at the yielded figures) | PL-H2 gates MJ-RUNNER device builds |
+| W103 | MJ-SERVE | PL-H2 | calls (the per-request GPU rebuild prices through the same plan form when the flag is on; an over-budget request refuses by name at the plan) | PL-H2 gates MJ-SERVE rebuilds |
+| W104 | MJ-CONFIG | PL-H2 | configures (MOJO_ENGINE_LOAD_PLAN, MOJO_ENGINE_PREFIX_POOL_BYTES, and the two yield-floor knobs, all with inert defaults) | PL-H2 reads its limits from MJ-CONFIG |
 
 ## Totals
 
-100 wires: 79 live wires between LIVE nodes, 17 planned wires,
+104 wires: 83 live wires between LIVE nodes, 17 planned wires,
 4 absent wires.

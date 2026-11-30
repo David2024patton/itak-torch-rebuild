@@ -65,6 +65,8 @@ def main():
         print("spec_lookup_max_proposals", cfg.spec_lookup_max_proposals)
         print("spec_lookup_window", cfg.spec_lookup_window)
         print("spec_lookup_history", cfg.spec_lookup_history)
+        # Wave W1 experiment flag (off by default).
+        print("prefill_wmma_wide", cfg.prefill_wmma_wide)
     except e:
         print("REFUSAL", e)
         exit(2)

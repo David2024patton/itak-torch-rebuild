@@ -106,6 +106,9 @@ from config import (
     parse_prefix_cache,
     parse_prefix_max_blocks,
     parse_prefix_tool_cache_max,
+    # Wave W1: wide-tile WMMA flag default and parser.
+    DEFAULT_PREFILL_WMMA_WIDE,
+    parse_prefill_wmma_wide,
 )
 
 
@@ -455,6 +458,34 @@ def test_parse_f2_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_WMMA") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_WMMA",
+            )
+
+
+def test_w1_flag_default_is_off() raises:
+    # The Wave W1 wide-tile WMMA variant ships off (same
+    # earning-a-default rule as F2: card proof first).
+    assert_equal(DEFAULT_PREFILL_WMMA_WIDE, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill_wmma_wide, False)
+
+
+def test_parse_w1_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_wmma_wide(String("1")), True)
+    assert_equal(parse_prefill_wmma_wide(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and MOJO_ENGINE_PREFILL_WMMA_WIDE.
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_wmma_wide(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_WMMA_WIDE") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_WMMA_WIDE",
             )
 
 

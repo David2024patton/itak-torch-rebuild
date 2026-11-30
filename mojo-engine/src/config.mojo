@@ -222,6 +222,21 @@ comptime DEFAULT_PREFIX_BLOCK_TOKENS = 16
 comptime DEFAULT_PREFIX_MAX_BLOCKS = 4096
 comptime DEFAULT_PREFIX_TOOL_CACHE_MAX = 512
 
+# Wave W1 experiment flag (2026-11-29): the wide-tile
+# variant of the Wave F2 WMMA prefill path
+# (src/kernels/gemm_wmma_wide.mojo: one workgroup of four
+# wavefronts owns a 32x32 output tile over one staged
+# activation block, instead of F2's one wavefront per
+# 16x16 tile). Appended after the PL-SPEC knobs, same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is earned
+# only with card proof filed in this repo. The flag is a
+# VARIANT selector, not a path of its own: it requires
+# MOJO_ENGINE_PREFILL_WMMA, and load() refuses the
+# combination without it by name. With either flag off,
+# prefill is launch-for-launch the pre-W1 tree.
+comptime DEFAULT_PREFILL_WMMA_WIDE = False
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -939,6 +954,19 @@ def parse_spec_lookup_history(raw: String) raises -> Int:
 
 
 # ===== END Wave L1 block (parsers) =====
+# BEGIN Wave W1 block: parser for the wide-tile WMMA flag
+# above. Same shared strict parser as the F1-B / F2 flags.
+# =====================================================================
+
+
+def parse_prefill_wmma_wide(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_WMMA_WIDE: run the batched
+    prefill projections through the wide-tile WMMA GEMM
+    kernels (Wave W1; requires MOJO_ENGINE_PREFILL_WMMA)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA_WIDE")
+
+
+# ===== END Wave W1 block (parsers) =====
 
 
 struct EngineConfig(Copyable, Movable):
@@ -1039,6 +1067,9 @@ struct EngineConfig(Copyable, Movable):
     var spec_lookup_max_proposals: Int
     var spec_lookup_window: Int
     var spec_lookup_history: Int
+    # -- Wave W1 experiment flag (2026-11-29): appended
+    # after the PL-SPEC knobs, same positional-safety rule.
+    var prefill_wmma_wide: Bool
 
     def __init__(
         out self,
@@ -1100,6 +1131,7 @@ struct EngineConfig(Copyable, Movable):
         spec_lookup_max_proposals: Int = DEFAULT_SPEC_LOOKUP_MAX_PROPOSALS,
         spec_lookup_window: Int = DEFAULT_SPEC_LOOKUP_WINDOW,
         spec_lookup_history: Int = DEFAULT_SPEC_LOOKUP_HISTORY,
+        prefill_wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -1161,6 +1193,7 @@ struct EngineConfig(Copyable, Movable):
         self.spec_lookup_max_proposals = spec_lookup_max_proposals
         self.spec_lookup_window = spec_lookup_window
         self.spec_lookup_history = spec_lookup_history
+        self.prefill_wmma_wide = prefill_wmma_wide
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1465,6 +1498,10 @@ struct EngineConfig(Copyable, Movable):
         var raw_lk_hist = getenv("MOJO_ENGINE_SPEC_LOOKUP_HISTORY")
         if raw_lk_hist != "":
             spec_lookup_history = parse_spec_lookup_history(raw_lk_hist)
+        var prefill_wmma_wide = DEFAULT_PREFILL_WMMA_WIDE
+        var raw_prefill_wmma_wide = getenv("MOJO_ENGINE_PREFILL_WMMA_WIDE")
+        if raw_prefill_wmma_wide != "":
+            prefill_wmma_wide = parse_prefill_wmma_wide(raw_prefill_wmma_wide)
 
         # Cross-knob validation for the speculative knobs:
         # the burst range must be a range, the starting depth
@@ -1514,6 +1551,15 @@ struct EngineConfig(Copyable, Movable):
                 "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"
                 " MOJO_ENGINE_SPEC_DFLASH each select a draft"
                 " source; set only one"
+        # Wave W1 cross-knob validation: the wide tiles are
+        # a variant of the WMMA path, not a path of their
+        # own; wide without WMMA refuses by name rather
+        # than silently doing nothing.
+        if prefill_wmma_wide and not prefill_wmma:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_PREFILL_WMMA_WIDE"
+                " requires MOJO_ENGINE_PREFILL_WMMA (the wide tiles"
+                " are a variant of the WMMA prefill path)"
             )
 
         if serve_default_max_tokens > serve_max_tokens:
@@ -1581,4 +1627,5 @@ struct EngineConfig(Copyable, Movable):
             spec_lookup_max_proposals,
             spec_lookup_window,
             spec_lookup_history,
+            prefill_wmma_wide,
         )

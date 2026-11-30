@@ -637,6 +637,8 @@ struct GgufFile(Copyable, Movable):
     var data_start: Int
     var file_len: Int
     var trailing_bytes: Int
+    var chat_template_present: Bool
+    var chat_template_len: Int
     var metadata: List[MetadataEntry]
     var tensors: List[TensorInfo]
 
@@ -648,6 +650,8 @@ struct GgufFile(Copyable, Movable):
         data_start: Int,
         file_len: Int,
         trailing_bytes: Int,
+        chat_template_present: Bool,
+        chat_template_len: Int,
         var metadata: List[MetadataEntry],
         var tensors: List[TensorInfo],
     ):
@@ -657,6 +661,8 @@ struct GgufFile(Copyable, Movable):
         self.data_start = data_start
         self.file_len = file_len
         self.trailing_bytes = trailing_bytes
+        self.chat_template_present = chat_template_present
+        self.chat_template_len = chat_template_len
         self.metadata = metadata^
         self.tensors = tensors^
 
@@ -1000,6 +1006,34 @@ struct GgufFile(Copyable, Movable):
         return out^
 
 
+def chat_template_notice(f: GgufFile) -> String:
+    """The load-diagnostic line for an embedded chat template.
+
+    A GGUF chat template is untrusted file content: template
+    poisoning was half of the November 2026 Malspark attack.
+    This engine never interprets one (the serve layer states
+    the same), so the loader's whole duty is to surface it:
+    present, sized, and named, on the parsed file and through
+    the diagnostic channel. Returns "" when the file carries
+    no tokenizer.chat_template key.
+    """
+    if not f.chat_template_present:
+        return String("")
+    if f.chat_template_len < 0:
+        return (
+            "gguf_chat_template_untrusted: tokenizer.chat_template"
+            + " is present but is not a string; untrusted file"
+            + " content, reported only, never interpreted"
+        )
+    return (
+        "gguf_chat_template_untrusted: tokenizer.chat_template"
+        + " present ("
+        + String(f.chat_template_len)
+        + " bytes); untrusted file content, reported only,"
+        + " never interpreted"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Parse
 # ---------------------------------------------------------------------------
@@ -1239,6 +1273,21 @@ def parse_gguf(path: String) raises -> GgufFile:
             + ") belong to no tensor; flagged, never read",
         )
 
+    # Chat template audit: surface tokenizer.chat_template as
+    # untrusted content (see chat_template_notice). Recorded on
+    # the parsed file and emitted through the diagnostic
+    # channel; the value itself is never interpreted here.
+    var chat_template_present = False
+    var chat_template_len = 0
+    for i in range(len(entries)):
+        if entries[i].key == "tokenizer.chat_template":
+            chat_template_present = True
+            if entries[i].value.type_id == META_STRING:
+                chat_template_len = entries[i].value.string_value.byte_length()
+            else:
+                chat_template_len = -1
+            break
+
     reader.handle.close()
     _ = log_debug(
         "gguf",
@@ -1253,16 +1302,22 @@ def parse_gguf(path: String) raises -> GgufFile:
         + " file_len="
         + String(file_len),
     )
-    return GgufFile(
+    var parsed = GgufFile(
         path,
         version,
         alignment,
         data_start,
         file_len,
         trailing_bytes,
+        chat_template_present,
+        chat_template_len,
         entries^,
         tensors^,
     )
+    var notice = chat_template_notice(parsed)
+    if notice != "":
+        _ = log_debug("gguf", notice)
+    return parsed^
 
 
 # ---------------------------------------------------------------------------

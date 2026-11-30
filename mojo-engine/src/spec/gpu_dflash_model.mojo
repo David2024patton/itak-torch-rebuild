@@ -261,7 +261,7 @@ def _row_slice(
         buf,
         Int32(row_len),
         Int32(0),
-        Int32(row),
+        Int32(row * row_len),
         grid_dim=1,
         block_dim=_ROW_THREADS,
     )
@@ -281,7 +281,7 @@ def _row_place(
         dst,
         src,
         Int32(row_len),
-        Int32(row),
+        Int32(row * row_len),
         Int32(0),
         grid_dim=1,
         block_dim=_ROW_THREADS,

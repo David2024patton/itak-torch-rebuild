@@ -31,31 +31,36 @@
 # norm + scale/softcap finish is gpu_logits' chain with the
 # head swapped to the verify class.
 #
-# INHERITED LIMIT, named not hidden: the batch attention
-# consumes the layer's visible rows from position 0, so a
-# sliding layer whose block would start at or wrap past
-# its window refuses gpu_kv_window_wrapped, exactly the
-# batch path's Wave C limit; the verify step checks it up
-# front (before any KV append) with the batch step's own
-# refusal. The CPU session's rounds at deep positions are
-# unaffected (that path is the step loop). Widening the
-# batch attention past the wrap is kernel work for a later
-# wave; this module refuses by name instead of reading the
-# wrong rows.
+# WINDOW WRAPS (Wave VERIFY-WRAP): the batch attention
+# appends the whole block before its single launch, so
+# past a sliding layer's window every element but the
+# last would attend to rows the block's own appends
+# evicted - the Wave C limit this forward used to refuse
+# by gpu_kv_window_wrapped. A verify block that wraps
+# now takes the step loop's own interleave at the
+# append/attention pair instead (verify_block_wraps
+# chooses): per row, append that row, run the resident
+# step's single-row attention over the visible-order
+# gather, place the row. Everything else stays batched.
+# The diagnosis, the worked counterexample to the
+# relative-count patch, and why a two-way split cannot
+# compose exactly are filed in
+# bench/mojo-engine-wave-verify-wrap-2026-11-30.md.
+# The batch / prefill step keeps its own wrap refusal;
+# this module raises gpu_kv_window_wrapped nowhere.
 #
 # Refusals: the verify class's (spec_verify_t_out_of_range,
 # spec_verify_dtype_unsupported, spec_verify_bad_shape),
 # the batch machinery's own (gpu_layer_bad_shape,
-# gpu_layer_shape_mismatch, gpu_kv_window_wrapped,
-# gpu_kv_*), propagated untouched. Diag: spec.gpu_verify
-# events.
+# gpu_layer_shape_mismatch, gpu_kv_*), propagated
+# untouched. Diag: spec.gpu_verify events.
 
 from max.gpu.host import DeviceBuffer
 
 from attention.attention import attn_split_count, attn_validate_tile
 from diag import log_debug
 from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
-from gpu.device_kv import DeviceKvCache
+from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
 from gpu.weights import DeviceWeights
 from kernels.verify_gemv import (
     verify_gemv_device_f32,
@@ -67,6 +72,7 @@ from model.gpu_layer_batch import (
     _batch_ffn_width,
     _check_view_batch,
     _kv_append_batch_device,
+    _kv_append_one_device,
     _norm_buffer_batch,
     _residual_add_buf_batch,
     _rms_norm_buf_batch,
@@ -80,12 +86,17 @@ from model.model import (
     POST_NORM_EPS,
     GlimmerModel,
 )
-from model.gpu_layer import rope_launch_shape
+from model.gpu_layer import attention_device_resident_cfg, rope_launch_shape
 from ops.final_logit import final_logit_kernel
 from ops.rope import rope_kernel
 from spec.gpu_argmax import row_argmax_device
 
 comptime _LOGIT_THREADS = 256
+# The row-copy launches' block width: kv_row_copy_kernel
+# strides the row from one block, the device KV module's
+# own _KV_BLOCK width (gpu_dflash_model's _ROW_THREADS is
+# the same choice).
+comptime _VERIFY_ROW_THREADS = 256
 
 
 def spec_capture_layer_index(capture_layers: List[Int], layer: Int) -> Int:
@@ -97,6 +108,93 @@ def spec_capture_layer_index(capture_layers: List[Int], layer: Int) -> Int:
         if capture_layers[i] == layer:
             return i
     return -1
+
+
+def verify_block_wraps(
+    sliding: Bool, start_position: Int, batch: Int, window: Int
+) -> Bool:
+    """True when a verify block on a sliding layer must
+    take the rows route: its appends pass the window, so
+    at least one element's attended rows would be
+    evicted by the block's own later appends under the
+    append-all-then-attend batch shape (see the module
+    header). The boundary is exact: start + batch ==
+    window evicts nothing and stays on the batch route;
+    start + batch == window + 1 is the first wrapping
+    block. Global layers never wrap. Pure, so the route
+    table is VM-testable without a device."""
+    return sliding and start_position + batch > window
+
+
+def _attention_verify_rows(
+    mut rt: GpuRuntime,
+    mut kv: DeviceKvCache,
+    layer: Int,
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    q_buf: DeviceBuffer[DType.float32],
+    batch: Int,
+    start_position: Int,
+    q_heads: Int,
+    kv_heads: Int,
+    head_dim: Int,
+    tile: Int,
+    max_splits: Int,
+    split_span: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """The wrapping block's attention: the step loop's
+    append/attend interleave over the block's resident
+    buffers. Per row: append that row alone
+    (_kv_append_one_device, the batch append's own
+    per-element body), slice the row's rotated Q into a
+    one-row buffer, run the resident step's single-row
+    attention (attention_device_resident_cfg - the exact
+    launch gpu_layer_step_buf runs, over the cache's
+    visible-order gather, so the row attends precisely
+    [max(0, position + 1 - window), position] as the
+    step loop computes it), and place the output row
+    into the block's [batch][q_heads * head_dim] result.
+    The single-row attention returns a pooled buffer;
+    it is released back after its row is copied out,
+    the resident step's own discipline."""
+    var q_w = q_heads * head_dim
+    var out = create_zero_f32(rt, batch * q_w)
+    for i in range(batch):
+        var position = start_position + i
+        _kv_append_one_device(rt, kv, layer, k_buf, v_buf, i, position)
+        var q_row = create_zero_f32(rt, q_w)
+        rt.ctx.enqueue_function[kv_row_copy_kernel](
+            q_row,
+            q_buf,
+            Int32(q_w),
+            Int32(0),
+            Int32(i * q_w),
+            grid_dim=1,
+            block_dim=_VERIFY_ROW_THREADS,
+        )
+        var a_row = attention_device_resident_cfg(
+            rt,
+            kv,
+            q_row,
+            layer,
+            q_heads,
+            kv_heads,
+            head_dim,
+            tile,
+            max_splits,
+            split_span,
+        )
+        rt.ctx.enqueue_function[kv_row_copy_kernel](
+            out,
+            a_row,
+            Int32(q_w),
+            Int32(i * q_w),
+            Int32(0),
+            grid_dim=1,
+            block_dim=_VERIFY_ROW_THREADS,
+        )
+        rt.release_f32(a_row^, q_w)
+    return out^
 
 
 def _proj_verify(
@@ -226,7 +324,14 @@ def gpu_layer_step_verify(
     verify GEMV class instead of the prefill GEMM (and no
     WMMA route). Positions are start_position ..
     start_position + batch - 1; the block's K/V rows append
-    to the device KV cache as the layer runs."""
+    to the device KV cache as the layer runs. The one
+    deliberate divergence from the batch step is the
+    append/attention pair on a wrapping block
+    (verify_block_wraps): the batch step refuses there,
+    this step takes the rows route (see the module
+    header), because a verify block at a deep position
+    has no other device shape - the session's rounds
+    must run past the window."""
     var cfg = cpu_model.cfg.copy()
     if layer < 0 or layer >= cfg.layers:
         raise Error(
@@ -249,22 +354,13 @@ def gpu_layer_step_verify(
         )
     var kind = cfg.kinds[layer].copy()
     var sliding = not kind.is_global
-    if sliding and start_position + batch - 1 >= kind.window:
-        raise Error(
-            "gpu_kv_window_wrapped: layer "
-            + String(layer)
-            + " verify block positions "
-            + String(start_position)
-            + ".."
-            + String(start_position + batch - 1)
-            + " would wrap its window "
-            + String(kind.window)
-            + "; the batch attention's Wave C limit, inherited"
-            + " by the device verify forward (see gpu_verify"
-            + " header)"
-        )
+    var wraps = verify_block_wraps(
+        sliding, start_position, batch, kind.window
+    )
     # The attention knobs gate BEFORE any KV append, exactly
-    # as the batch step gates them.
+    # as the batch step gates them; both attention routes
+    # re-validate per launch below, this call is the
+    # no-mutation gate.
     attn_validate_tile(attn_tile)
     _ = attn_split_count(
         batch_attention_stored(start_position, batch - 1),
@@ -339,21 +435,51 @@ def gpu_layer_step_verify(
             start_position,
             cfg.rope_base_swa,
         )
-    _kv_append_batch_device(rt, kv, layer, k, v, batch, start_position)
-    var attn = _attention_batch_tiled_buf(
-        rt,
-        kv,
-        layer,
-        q_for_attn,
-        batch,
-        start_position,
-        cfg.q_heads,
-        cfg.kv_heads,
-        cfg.head_dim,
-        attn_tile,
-        attn_max_splits,
-        attn_split_span,
-    )
+    var attn: DeviceBuffer[DType.float32]
+    if wraps:
+        _ = log_debug(
+            "spec.gpu_verify",
+            "route=rows layer="
+            + String(layer)
+            + " start="
+            + String(start_position)
+            + " batch="
+            + String(batch)
+            + " window="
+            + String(kind.window),
+        )
+        attn = _attention_verify_rows(
+            rt,
+            kv,
+            layer,
+            k,
+            v,
+            q_for_attn,
+            batch,
+            start_position,
+            cfg.q_heads,
+            cfg.kv_heads,
+            cfg.head_dim,
+            attn_tile,
+            attn_max_splits,
+            attn_split_span,
+        )
+    else:
+        _kv_append_batch_device(rt, kv, layer, k, v, batch, start_position)
+        attn = _attention_batch_tiled_buf(
+            rt,
+            kv,
+            layer,
+            q_for_attn,
+            batch,
+            start_position,
+            cfg.q_heads,
+            cfg.kv_heads,
+            cfg.head_dim,
+            attn_tile,
+            attn_max_splits,
+            attn_split_span,
+        )
     var gate = _proj_verify(
         rt, weights, cpu_model, layer, 7, h, batch, verify_min_t, verify_max_t
     )

@@ -771,8 +771,8 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         the device cache's next position, returning (logits,
         captures) in GlimmerModel.forward_block_capturing's
         exact layouts (see spec/gpu_verify.mojo for the
-        construction and its inherited batch-attention
-        window limit). The block width is gated by the
+        construction, including its route past a sliding
+        layer's window wrap). The block width is gated by the
         verify class's T validator (spec_verify_t_out_of_
         range) before any device work; the embedding stage
         is prefill_batch's (per-token rows + the plain batch

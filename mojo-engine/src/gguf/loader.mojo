@@ -578,6 +578,17 @@ def read_metadata_value(mut reader: Reader) raises -> MetadataValue:
     if type_id != META_ARRAY:
         return read_metadata_scalar(reader, type_id)
     var elem_type = Int(reader.read_u32("metadata array element type"))
+    # Validate the element type BEFORE the length: GGUF arrays
+    # are flat scalars and cannot nest, and an unassigned id is
+    # meaningless at any length. Checking length first made the
+    # refusal for a nested array depend on how many payload
+    # bytes happened to follow (gguf_truncated when none did).
+    if elem_type == META_ARRAY or elem_type > META_F64:
+        raise Error(
+            "gguf_unknown_metadata_type: metadata array element type id "
+            + String(elem_type)
+            + " is not a GGUF scalar value type"
+        )
     var len_u = reader.read_u64("metadata array length")
     # Every element costs at least one byte on disk (Rust rule).
     if len_u > UInt64(reader.remaining()):

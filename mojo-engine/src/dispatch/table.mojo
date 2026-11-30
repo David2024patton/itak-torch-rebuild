@@ -57,6 +57,7 @@
 # checks each entry against the reference path under
 # exactly that claim.
 
+from config import EngineConfig
 from diag import log_debug
 
 # Variant names (the strings the seeded table and operator
@@ -722,6 +723,45 @@ def apply_dispatch(
         out_vdr,
         out_wmma,
         decisions^,
+    )
+
+
+def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
+    """The runners' one wiring point: the effective
+    kernel-variant flags for a config.
+
+    Feature off (the default): the config's own flags come
+    back untouched and NO resolution runs, so construction
+    is launch-for-launch the pre-H3 tree. Feature on: the
+    table (the operator spec when one is configured, else
+    the seeded table) is applied over the config's flags;
+    a malformed operator spec refuses BY NAME here, at
+    construction time, before any model is built.
+    """
+    if not config.tuned_dispatch:
+        return EffectiveFlags(
+            config.gemv_wave32,
+            config.fuse_gate_up,
+            config.fuse_qkv,
+            config.fuse_qkv_mixed_v,
+            config.gemv_vdr,
+            config.prefill_wmma,
+            List[DispatchDecision](),
+        )
+    var table: DispatchTable
+    if config.dispatch_table_spec != "":
+        table = parse_dispatch_table(config.dispatch_table_spec)
+    else:
+        table = seeded_table()
+    return apply_dispatch(
+        table,
+        config.dispatch_arch,
+        config.gemv_wave32,
+        config.fuse_gate_up,
+        config.fuse_qkv,
+        config.fuse_qkv_mixed_v,
+        config.gemv_vdr,
+        config.prefill_wmma,
     )
 
 

@@ -24,6 +24,7 @@
 
 from std.testing import TestSuite, assert_true, assert_false, assert_equal
 
+from config import EngineConfig
 from dispatch.table import (
     ARCH_GFX1100,
     SITE_DECODE_FFN_PAIR,
@@ -41,6 +42,7 @@ from dispatch.table import (
     VARIANT_WMMA,
     DispatchKey,
     apply_dispatch,
+    dispatched_flags,
     batch_class_of,
     empty_table,
     parse_dispatch_table,
@@ -233,6 +235,57 @@ def test_apply_dispatch_empty_table_changes_nothing() raises:
         assert_true(
             eff.decisions[i].alarm.startswith("dispatch_miss:")
         )
+
+
+def test_dispatched_flags_off_is_identity() raises:
+    # Feature off: the config's flags come back untouched
+    # and no resolution ran at all. This is the host proof
+    # that the off path cannot change a single launch.
+    var cfg = EngineConfig(
+        "m.gguf",
+        1024,
+        1000,
+        gemv_wave32=True,
+        fuse_gate_up=True,
+        gemv_vdr=False,
+        prefill_wmma=True,
+    )
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.gemv_wave32)
+    assert_true(eff.fuse_gate_up)
+    assert_false(eff.fuse_qkv)
+    assert_false(eff.gemv_vdr)
+    assert_true(eff.prefill_wmma)
+    assert_equal(len(eff.decisions), 0)
+
+
+def test_dispatched_flags_on_applies_seeded() raises:
+    var cfg = EngineConfig(
+        "m.gguf", 1024, 1000, tuned_dispatch=True
+    )
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.gemv_vdr)
+    assert_true(eff.fuse_gate_up)
+    assert_true(eff.fuse_qkv)
+    assert_true(eff.fuse_qkv_mixed_v)
+    assert_true(eff.prefill_wmma)
+    assert_true(len(eff.decisions) > 0)
+
+
+def test_dispatched_flags_bad_spec_refuses_by_name() raises:
+    var cfg = EngineConfig(
+        "m.gguf",
+        1024,
+        1000,
+        tuned_dispatch=True,
+        dispatch_table_spec="not|a|table",
+    )
+    var refused = False
+    try:
+        _ = dispatched_flags(cfg)
+    except e:
+        refused = String(e).startswith("dispatch_table_bad_entry")
+    assert_true(refused)
 
 
 def main() raises:

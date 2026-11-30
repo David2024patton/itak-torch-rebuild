@@ -72,6 +72,7 @@ from std.time import perf_counter_ns
 
 from config import ENGINE_VERSION, EngineConfig, parse_ipv4
 from diag import debug_value_enabled, log_debug
+from dispatch.table import dispatched_flags
 from generate.generate import ForwardModel, ResidentForwardModel
 from generate.sampler import greedy_argmax
 from gpu.load_plan import emit_plan, plan_for_gpu_model
@@ -365,6 +366,7 @@ def _run_generation(
         # exactly as the proven runner builds it (open_attn
         # would pin the GEMM batch knobs at their defaults and
         # silently drop the MOJO_ENGINE_PREFILL_* overrides).
+        var eff = dispatched_flags(cfg)
         # Wave H2: with the load plan on, the fresh build is
         # priced before allocation and built at the plan's
         # effective context (the requested one whenever the
@@ -398,12 +400,12 @@ def _run_generation(
             cfg.prefill_gemm_min_batch,
             cfg.gemm_tiled_min_batch,
             cfg.prefill_batch_min_tokens,
-            cfg.gemv_wave32,
-            cfg.fuse_gate_up,
-            cfg.fuse_qkv,
-            cfg.fuse_qkv_mixed_v,
-            cfg.gemv_vdr,
-            cfg.prefill_wmma,
+            eff.gemv_wave32,
+            eff.fuse_gate_up,
+            eff.fuse_qkv,
+            eff.fuse_qkv_mixed_v,
+            eff.gemv_vdr,
+            eff.prefill_wmma,
             cfg.prefill_wmma_wide,
         )
         var reserved = model.rt.total_reserved()

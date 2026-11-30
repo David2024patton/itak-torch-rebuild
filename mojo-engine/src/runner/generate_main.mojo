@@ -61,6 +61,7 @@ from std.time import perf_counter_ns
 
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from diag import debug_value_enabled, log_debug
+from dispatch.table import dispatched_flags
 from generate.generate import (
     generate,
     generate_device,
@@ -450,6 +451,7 @@ def _run_gpu_spec(
     print("SPEC_DFLASH", "1")
     print("SPEC_DEVICE", "1")
     print("SPEC_DRAFT_PATH", config.spec_draft_path)
+    var eff = dispatched_flags(config)
     var t0 = perf_counter_ns()
     # Wave H2: with the load plan on, BOTH loads are priced
     # before either device build: the draft is opened on the
@@ -502,12 +504,12 @@ def _run_gpu_spec(
         config.prefill_gemm_min_batch,
         config.gemm_tiled_min_batch,
         config.prefill_batch_min_tokens,
-        config.gemv_wave32,
-        config.fuse_gate_up,
-        config.fuse_qkv,
-        config.fuse_qkv_mixed_v,
-        config.gemv_vdr,
-        config.prefill_wmma,
+        eff.gemv_wave32,
+        eff.fuse_gate_up,
+        eff.fuse_qkv,
+        eff.fuse_qkv_mixed_v,
+        eff.gemv_vdr,
+        eff.prefill_wmma,
         config.prefill_wmma_wide,
     )
     var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
@@ -659,6 +661,11 @@ def run() raises:
 
     var use_gpu = _use_gpu()
     print("MODEL_PATH_KIND", "gpu" if use_gpu else "cpu")
+    # Wave H3: the effective kernel-variant flags. With
+    # tuned dispatch off this is the config's own flag set
+    # untouched; with it on, the dispatch table has spoken
+    # (and logged) before any model is built.
+    var eff = dispatched_flags(config)
     if config.spec_lookup:
         # Wave L1: the lookup arm. The GPU session has no
         # lookup construction in this wave (the device
@@ -724,12 +731,12 @@ def run() raises:
             config.prefill_gemm_min_batch,
             config.gemm_tiled_min_batch,
             config.prefill_batch_min_tokens,
-            config.gemv_wave32,
-            config.fuse_gate_up,
-            config.fuse_qkv,
-            config.fuse_qkv_mixed_v,
-            config.gemv_vdr,
-            config.prefill_wmma,
+            eff.gemv_wave32,
+            eff.fuse_gate_up,
+            eff.fuse_qkv,
+            eff.fuse_qkv_mixed_v,
+            eff.gemv_vdr,
+            eff.prefill_wmma,
             config.load_plan,
             config.prefix_pool_bytes,
             config.load_plan_min_context_len,

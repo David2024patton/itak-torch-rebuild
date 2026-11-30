@@ -40,6 +40,20 @@
 # exactly as Wave B shipped. One printed line names the path
 # taken: MODEL_PATH_KIND gpu|cpu. Every other printed line
 # keeps its Wave B format.
+#
+# Wave S1 (PL-SAMPLER): the sampler knobs arrive from
+# EngineConfig (MOJO_ENGINE_SAMPLE_*). SAMPLER_MODE prints
+# greedy or sampled; sampled prints the four knob values.
+# The plain paths call the sampled generate twins only when
+# the temperature is positive (a greedy config keeps the
+# original loops, so the default run is untouched code as
+# well as identical output). The spec paths pass
+# temperature / top_p / seed through the sessions'
+# from_engine_config seam, which already carries them as
+# per-run parameters; top_k has no spec distribution stage,
+# so spec + sampled + top_k refuses BY NAME
+# (spec_sampler_top_k_unsupported) instead of silently
+# dropping the filter.
 
 from std.os import getenv
 from std.sys import exit
@@ -47,7 +61,12 @@ from std.time import perf_counter_ns
 
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from diag import debug_value_enabled, log_debug
-from generate.generate import generate, generate_device
+from generate.generate import (
+    generate,
+    generate_device,
+    generate_device_sampled,
+    generate_sampled,
+)
 from generate.sampler import golden_first_match
 from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
 from gpu.load_plan import emit_plan, plan_for_gpu_model, plan_load
@@ -55,6 +74,7 @@ from gpu.weights import weights_total_bytes
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
 from spec.dflash_model import DflashModel
+from sampler.sampler import SamplerConfig
 from spec.dflash_speculator import DflashSpeculator
 from spec.gpu_dflash_cache import dflash_device_cache_bytes
 from spec.gpu_dflash_speculator import (
@@ -167,6 +187,7 @@ def _gpu_generate_phase(
     prefix_pool_bytes: Int,
     load_plan_min_context_len: Int,
     prefill_wmma_wide: Bool,
+    sampler_cfg: SamplerConfig,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -218,7 +239,13 @@ def _gpu_generate_phase(
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
     var t_gen0 = perf_counter_ns()
-    var out = generate_device(model, prompt.copy(), MAX_TOKENS, EOS_ID)
+    var out: List[Int]
+    if sampler_cfg.is_greedy():
+        out = generate_device(model, prompt.copy(), MAX_TOKENS, EOS_ID)
+    else:
+        out = generate_device_sampled(
+            model, prompt.copy(), MAX_TOKENS, EOS_ID, sampler_cfg
+        )
     var t_gen1 = perf_counter_ns()
     var generate_ms = Int((t_gen1 - t_gen0) // 1_000_000)
     return (out^, load_ms, generate_ms)
@@ -297,6 +324,7 @@ def _run_spec(
     path: String,
     tok: Tokenizer,
     prompt: List[Int],
+    sampler_cfg: SamplerConfig,
 ) raises:
     """The Wave PL-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1): the
     speculative session over the CPU target with the DFlash
@@ -314,7 +342,13 @@ def _run_spec(
     var speculator = DflashSpeculator.open(config.spec_draft_path, model)
     var layers = speculator.model.cfg.target_layers.copy()
     var session = SpecSession[DflashSpeculator].from_engine_config(
-        model^, speculator^, layers, config
+        model^,
+        speculator^,
+        layers,
+        config,
+        sampler_cfg.temperature,
+        sampler_cfg.top_p,
+        sampler_cfg.seed,
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
@@ -392,6 +426,7 @@ def _run_gpu_spec(
     path: String,
     tok: Tokenizer,
     prompt: List[Int],
+    sampler_cfg: SamplerConfig,
 ) raises:
     """The Wave GPU-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1 with
     MOJO_ENGINE_GPU set): the speculative session over the
@@ -485,7 +520,13 @@ def _run_gpu_spec(
     )
     var layers = speculator.config().target_layers.copy()
     var session = GpuSpecSession[DeviceDflashSpeculator].from_engine_config(
-        model^, speculator^, layers, config
+        model^,
+        speculator^,
+        layers,
+        config,
+        sampler_cfg.temperature,
+        sampler_cfg.top_p,
+        sampler_cfg.seed,
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
@@ -529,6 +570,7 @@ def _run_gpu(
     prefix_pool_bytes: Int,
     load_plan_min_context_len: Int,
     prefill_wmma_wide: Bool,
+    sampler_cfg: SamplerConfig,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -557,6 +599,7 @@ def _run_gpu(
         prefix_pool_bytes,
         load_plan_min_context_len,
         prefill_wmma_wide,
+        sampler_cfg,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -634,12 +677,39 @@ def run() raises:
             )
         _run_lookup(config, path, tok, prompt)
         return
+    # Wave S1: one SamplerConfig per run from the engine
+    # config knobs (construction re-validates by name; the
+    # config layer already refused the same values at load).
+    var sampler_cfg = SamplerConfig(
+        config.sample_temperature,
+        config.sample_top_k,
+        config.sample_top_p,
+        config.sample_seed,
+    )
+    if sampler_cfg.is_greedy():
+        print("SAMPLER_MODE", "greedy")
+    else:
+        print("SAMPLER_MODE", "sampled")
+        print("SAMPLER_TEMPERATURE", String(sampler_cfg.temperature))
+        print("SAMPLER_TOP_K", String(sampler_cfg.top_k))
+        print("SAMPLER_TOP_P", String(sampler_cfg.top_p))
+        print("SAMPLER_SEED", String(sampler_cfg.seed))
     if config.spec_dflash:
+        if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
+            raise Error(
+                "spec_sampler_top_k_unsupported: the speculative"
+                " distribution has no top-k stage; SAMPLE_TOP_K "
+                + String(sampler_cfg.top_k)
+                + " at temperature "
+                + String(sampler_cfg.temperature)
+                + " cannot be honored on the spec path (top_k"
+                " with temperature 0 is inert and stays legal)"
+            )
         var route = gpu_spec_route(config.spec_dflash, use_gpu)
         if route == "gpu_spec":
-            _run_gpu_spec(config, path, tok, prompt)
+            _run_gpu_spec(config, path, tok, prompt, sampler_cfg)
         else:
-            _run_spec(config, path, tok, prompt)
+            _run_spec(config, path, tok, prompt, sampler_cfg)
         return
     if use_gpu:
         _run_gpu(
@@ -664,6 +734,7 @@ def run() raises:
             config.prefix_pool_bytes,
             config.load_plan_min_context_len,
             config.prefill_wmma_wide,
+            sampler_cfg,
         )
         return
 
@@ -674,7 +745,13 @@ def run() raises:
 
     var adapter = GlimmerForwardAdapter(model^)
     var t_gen0 = perf_counter_ns()
-    var out = generate(adapter, prompt.copy(), MAX_TOKENS, EOS_ID)
+    var out: List[Int]
+    if sampler_cfg.is_greedy():
+        out = generate(adapter, prompt.copy(), MAX_TOKENS, EOS_ID)
+    else:
+        out = generate_sampled(
+            adapter, prompt.copy(), MAX_TOKENS, EOS_ID, sampler_cfg
+        )
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
     _report_results(tok, out, generate_ms)

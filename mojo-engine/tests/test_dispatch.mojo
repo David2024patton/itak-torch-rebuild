@@ -26,7 +26,13 @@
 
 from std.testing import TestSuite, assert_true, assert_false, assert_equal
 
-from config import EngineConfig
+from config import (
+    DispatchKnobs,
+    EngineConfig,
+    KernelsKnobs,
+    ModelKnobs,
+    PrefillKnobs,
+)
 from dispatch.table import (
     ARCH_GFX1100,
     SITE_DECODE_FFN_PAIR,
@@ -339,14 +345,14 @@ def test_dispatched_flags_off_is_identity() raises:
     # resolution ran at all. This is the host proof that
     # the off path cannot change a single launch.
     var cfg = EngineConfig(
-        "m.gguf",
-        1024,
-        1000,
-        tuned_dispatch=False,
-        gemv_wave32=True,
-        fuse_gate_up=True,
-        gemv_vdr=False,
-        prefill_wmma=True,
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(
+            gemv_wave32=True,
+            fuse_gate_up=True,
+            gemv_vdr=False,
+        ),
+        prefill=PrefillKnobs(wmma=True),
+        dispatch=DispatchKnobs(tuned_dispatch=False),
     )
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_wave32)
@@ -359,7 +365,8 @@ def test_dispatched_flags_off_is_identity() raises:
 
 def test_dispatched_flags_on_applies_seeded() raises:
     var cfg = EngineConfig(
-        "m.gguf", 1024, 1000, tuned_dispatch=True
+        ModelKnobs("m.gguf", 1024, 1000),
+        dispatch=DispatchKnobs(tuned_dispatch=True),
     )
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_vdr)
@@ -378,8 +385,8 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # tuned_dispatch on and the seeded table in force -
     # resolves to exactly the card-proven set, and every
     # exercised key hits: no miss, no loser, no alarm.
-    var cfg = EngineConfig("m.gguf", 1024, 1000)
-    assert_true(cfg.tuned_dispatch)
+    var cfg = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    assert_true(cfg.dispatch.tuned_dispatch)
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_vdr)
     assert_true(eff.fuse_gate_up)
@@ -417,15 +424,14 @@ def test_default_on_reversal_restores_prior_behavior() raises:
     # flag included - and runs zero resolutions. This is
     # the pre-promotion behavior, launch-for-launch.
     var cfg = EngineConfig(
-        "m.gguf",
-        1024,
-        1000,
-        tuned_dispatch=False,
-        gemv_wave32=True,
-        fuse_gate_up=False,
-        gemv_vdr=True,
-        prefill_wmma=True,
-        prefill_wmma_wide=True,
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(
+            gemv_wave32=True,
+            fuse_gate_up=False,
+            gemv_vdr=True,
+        ),
+        prefill=PrefillKnobs(wmma=True, wmma_wide=True),
+        dispatch=DispatchKnobs(tuned_dispatch=False),
     )
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_wave32)
@@ -444,14 +450,12 @@ def test_alarms_still_fire_under_default_on() raises:
     # resolutions miss LOUDLY (the alarm line names the
     # key and the fallback) and the table sets nothing.
     var cfg = EngineConfig(
-        "m.gguf",
-        1024,
-        1000,
-        dispatch_table_spec=(
-            "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0"
+        ModelKnobs("m.gguf", 1024, 1000),
+        dispatch=DispatchKnobs(
+            table_spec="decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0"
         ),
     )
-    assert_true(cfg.tuned_dispatch)
+    assert_true(cfg.dispatch.tuned_dispatch)
     var eff = dispatched_flags(cfg)
     assert_false(eff.gemv_vdr)
     assert_false(eff.fuse_gate_up)
@@ -467,12 +471,10 @@ def test_alarms_still_fire_under_default_on() raises:
     # wave32 as a loser forces an operator-set wave32
     # back off, by name, under default-on too.
     var cfg2 = EngineConfig(
-        "m.gguf",
-        1024,
-        1000,
-        gemv_wave32=True,
-        dispatch_table_spec=(
-            "decode.gemv|Q4_K|row|gfx1100|b1|wave32|0|0"
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_wave32=True),
+        dispatch=DispatchKnobs(
+            table_spec="decode.gemv|Q4_K|row|gfx1100|b1|wave32|0|0"
         ),
     )
     var eff2 = dispatched_flags(cfg2)
@@ -502,11 +504,11 @@ def test_wave32_rows_stay_unselectable() raises:
 
 def test_dispatched_flags_bad_spec_refuses_by_name() raises:
     var cfg = EngineConfig(
-        "m.gguf",
-        1024,
-        1000,
-        tuned_dispatch=True,
-        dispatch_table_spec="not|a|table",
+        ModelKnobs("m.gguf", 1024, 1000),
+        dispatch=DispatchKnobs(
+            tuned_dispatch=True,
+            table_spec="not|a|table",
+        ),
     )
     var refused = False
     try:

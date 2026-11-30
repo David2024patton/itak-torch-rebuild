@@ -112,7 +112,7 @@ def compare_rows(a: List[Float32], b: List[Float32]) -> Tuple[Float64, Float64]:
 
 def run() raises:
     var config = EngineConfig.load()
-    var path = config.model_path
+    var path = config.model.model_path
     print("WAVE_E_ROUTE_PROOF model_path", path)
     var sizes = List[Int]()
     for n in [6, 16, 32, 64, 128, 256, 512, 1022]:
@@ -134,8 +134,8 @@ def run() raises:
                 var label = "batch" if is_batch else "rows"
                 var res = arm_prefill(
                     path,
-                    config.gpu_budget_bytes,
-                    config.gemm_tiled_min_batch,
+                    config.model.gpu_budget_bytes,
+                    config.prefill.gemm_tiled_min_batch,
                     gemm_min,
                     tokens,
                 )

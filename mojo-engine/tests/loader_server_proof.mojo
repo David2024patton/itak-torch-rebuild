@@ -56,7 +56,7 @@ def run() raises:
     var args = List[String]()
     for a in argv():
         args.append(String(a))
-    var default_path = EngineConfig.load().model_path
+    var default_path = EngineConfig.load().model.model_path
     var path = arg_value(args, "--model", default_path)
     var tensor_name = arg_value(args, "--tensor", "blk.0.ffn_gate.weight")
     var dump_path = arg_value(args, "--dump", "")

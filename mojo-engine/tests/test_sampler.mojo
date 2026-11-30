@@ -12,6 +12,7 @@ from std.testing import TestSuite, assert_equal, assert_true
 
 from config import (
     EngineConfig,
+    ModelKnobs,
     parse_sample_seed,
     parse_sample_temperature,
     parse_sample_top_k,
@@ -338,11 +339,11 @@ def test_engine_config_sampler_defaults() raises:
     # a launch that sets no sampler env var is the pre-S1
     # engine (process-level proof is the config probe block
     # in tests/run_tests.sh).
-    var cfg = EngineConfig("m.gguf", 1024, 1)
-    assert_equal(cfg.sample_temperature, Float32(0.0), "cfg temperature")
-    assert_equal(cfg.sample_top_k, 0, "cfg top_k")
-    assert_equal(cfg.sample_top_p, Float32(1.0), "cfg top_p")
-    assert_equal(cfg.sample_seed, UInt64(0), "cfg seed")
+    var cfg = EngineConfig(ModelKnobs("m.gguf", 1024, 1))
+    assert_equal(cfg.sampler.temperature, Float32(0.0), "cfg temperature")
+    assert_equal(cfg.sampler.top_k, 0, "cfg top_k")
+    assert_equal(cfg.sampler.top_p, Float32(1.0), "cfg top_p")
+    assert_equal(cfg.sampler.seed, UInt64(0), "cfg seed")
 
 
 def test_config_parsers_accept_and_refuse() raises:

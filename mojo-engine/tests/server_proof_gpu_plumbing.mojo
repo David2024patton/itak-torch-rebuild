@@ -109,13 +109,13 @@ def _rows_equal(
 def run() raises -> Bool:
     var ok = True
     var cfg = EngineConfig.load()
-    print("PROOF config model_path", cfg.model_path)
-    print("PROOF config context_len", cfg.context_len)
-    print("PROOF config gpu_budget_bytes", cfg.gpu_budget_bytes)
+    print("PROOF config model_path", cfg.model.model_path)
+    print("PROOF config context_len", cfg.model.context_len)
+    print("PROOF config gpu_budget_bytes", cfg.model.gpu_budget_bytes)
 
     # ---- 1. real model, exact weights total -------------------
     var t0 = perf_counter_ns()
-    var model = GlimmerModel.open(cfg.model_path)
+    var model = GlimmerModel.open(cfg.model.model_path)
     var t_load = (perf_counter_ns() - t0) // 1_000_000
     print("PROOF model loaded ms", t_load, "layers", model.cfg.layers)
     var exact_weights = weights_total_bytes(model)
@@ -141,7 +141,7 @@ def run() raises -> Bool:
         ok = False
 
     # ---- 2. device weights + hash proof -----------------------
-    var rt = GpuRuntime.create(cfg.gpu_budget_bytes)
+    var rt = GpuRuntime.create(cfg.model.gpu_budget_bytes)
     print("PROOF runtime cap", rt.budget_cap_bytes)
     var t1 = perf_counter_ns()
     var weights = DeviceWeights.build(rt, model)
@@ -238,7 +238,7 @@ def run() raises -> Bool:
         model.cfg.kinds.copy(),
         model.cfg.kv_heads,
         model.cfg.head_dim,
-        cfg.context_len,
+        cfg.model.context_len,
     )
     var t_kv = (perf_counter_ns() - t2) // 1_000_000
     print("PROOF device_kv full built ms", t_kv)
@@ -250,7 +250,7 @@ def run() raises -> Bool:
     print("PROOF kv capacity layer3 (global)", kv.capacity_positions(3))
     if (
         kv.capacity_positions(0) != 2048
-        or kv.capacity_positions(3) != cfg.context_len
+        or kv.capacity_positions(3) != cfg.model.context_len
     ):
         print("PROOF FAIL KV capacities wrong")
         ok = False

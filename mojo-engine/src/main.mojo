@@ -15,9 +15,9 @@ from gguf.loader import loader_state
 def run() raises:
     print(ENGINE_NAME, ENGINE_VERSION)
     var config = EngineConfig.load()
-    _ = log_debug("config", "model_path=" + config.model_path)
-    _ = log_debug("config", "context_len=" + String(config.context_len))
-    print("config ok: context_len", config.context_len)
+    _ = log_debug("config", "model_path=" + config.model.model_path)
+    _ = log_debug("config", "context_len=" + String(config.model.context_len))
+    print("config ok: context_len", config.model.context_len)
     print("loader:", loader_state())
 
 

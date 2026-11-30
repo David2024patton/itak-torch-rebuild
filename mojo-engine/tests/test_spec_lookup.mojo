@@ -15,7 +15,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from config import EngineConfig
+from config import EngineConfig, LookupKnobs, ModelKnobs
 from spec.lookup_source import (
     LookupConfig,
     LookupDraftSource,
@@ -322,15 +322,15 @@ def test_mode_depth_and_engine_config_wiring() raises:
     # LookupConfig.from_engine_config maps every knob the
     # runner will hand it.
     var engine = EngineConfig(
-        String("/tmp/m.gguf"),
-        1024,
-        1024,
-        spec_lookup=True,
-        spec_lookup_max_match=5,
-        spec_lookup_min_match=3,
-        spec_lookup_max_proposals=7,
-        spec_lookup_window=0,
-        spec_lookup_history=0,
+        ModelKnobs(String("/tmp/m.gguf"), 1024, 1024),
+        lookup=LookupKnobs(
+            enabled=True,
+            max_match=5,
+            min_match=3,
+            max_proposals=7,
+            window=0,
+            history=0,
+        ),
     )
     var cfg = LookupConfig.from_engine_config(engine)
     assert_equal(cfg.max_match_len, 5)

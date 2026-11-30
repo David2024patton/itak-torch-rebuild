@@ -1,0 +1,198 @@
+# config/prefill.mojo - the prefill module's knobs: the
+# GEMM routing thresholds (Wave D / Wave E) and the WMMA
+# prefill flags (Wave F2, Wave W1).
+#
+# Owns: PrefillKnobs, its defaults, its parse_* defs,
+# prefill_uses_batch, load_prefill, and validate_prefill
+# (the wide-requires-WMMA rule: both knobs are this
+# module's own).
+
+from config.core import EnvView, _parse_positive, parse_flag
+
+# Prefill GEMM knobs (Wave D, Lane D1): a prompt batch at or
+# above PREFILL_GEMM_MIN_BATCH rows takes the batched GEMM
+# projection path on device (below it the per-row GEMV path is
+# kept - at one or two rows the GEMV launches are already the
+# cheap shape, and decode always uses GEMV); at or above
+# GEMM_TILED_MIN_BATCH rows the register-tiled GEMM structure
+# is used instead of the straightforward batched one. Setting
+# PREFILL_GEMM_MIN_BATCH above any real prompt length disables
+# the GEMM path entirely (the A/B control the Wave D timing
+# harness uses). Both are positive whole numbers, refused by
+# name like every other value here.
+comptime DEFAULT_PREFILL_GEMM_MIN_BATCH = 2
+comptime DEFAULT_GEMM_TILED_MIN_BATCH = 8
+
+# Prefill routing knob (Wave E, Lane E1): a prompt at or
+# above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
+# prefill route (GEMM projections + resident batch layer
+# step + batched tiled attention); below it, prefill runs
+# the per-row resident step loop. The route is taken only
+# when BOTH this knob and PREFILL_GEMM_MIN_BATCH admit the
+# prompt, so the Wave D A/B control (raising the GEMM
+# minimum above any prompt length) still forces the
+# per-row arm on its own. The default is the measured
+# batch-vs-per-row crossover on the real model
+# (2026-11-08, RX 7900 XTX, interleaved fresh-model
+# arms): at 6 tokens the batch arm loses (286 ms vs the
+# per-row arm's 218 ms); at 16 tokens it wins (364 ms vs
+# 557 ms) and it stays ahead at every larger measured
+# length (32/64/128/256/512/1022). So prompts below 16
+# tokens prefill per-row and prompts at or above 16 take
+# the batch route. The trial record is
+# bench/mojo-engine-wave-e1-batch-2026-11-08.md.
+comptime DEFAULT_PREFILL_BATCH_MIN_TOKENS = 16
+
+# Wave F2 experiment flag (2026-11-29): the WMMA prefill
+# GEMM path (src/kernels/gemm_wmma.mojo). Same law as the
+# F1-B flags: off by default, the strict "0"/"1" spellings
+# only, and a default is earned only with card proof filed
+# in this repo. With the flag off, prefill is
+# launch-for-launch the pre-F2 tree.
+comptime DEFAULT_PREFILL_WMMA = False
+
+# Wave W1 experiment flag (2026-11-29): the wide-tile
+# variant of the Wave F2 WMMA prefill path
+# (src/kernels/gemm_wmma_wide.mojo: one workgroup of four
+# wavefronts owns a 32x32 output tile over one staged
+# activation block, instead of F2's one wavefront per
+# 16x16 tile). Same law as every experiment flag here: off
+# by default, the strict "0"/"1" spellings only, and a
+# default is earned only with card proof filed in this
+# repo. The flag is a VARIANT selector, not a path of its
+# own: it requires MOJO_ENGINE_PREFILL_WMMA, and
+# validate_prefill refuses the combination without it by
+# name. With either flag off, prefill is launch-for-launch
+# the pre-W1 tree.
+comptime DEFAULT_PREFILL_WMMA_WIDE = False
+
+
+struct PrefillKnobs(Copyable, Movable):
+    """The prefill module's values.
+
+    wmma_wide_set records whether the operator set
+    MOJO_ENGINE_PREFILL_WMMA_WIDE at all (dispatch-default
+    wave, 2026-11-30): the flag's value alone cannot tell
+    an explicit 0 from the unset default, and the dispatch
+    precedence rule needs the difference: an explicit 0 is
+    an opt-out of the table's wide rows.
+    """
+
+    var gemm_min_batch: Int
+    var gemm_tiled_min_batch: Int
+    var batch_min_tokens: Int
+    var wmma: Bool
+    var wmma_wide: Bool
+    var wmma_wide_set: Bool
+
+    def __init__(
+        out self,
+        gemm_min_batch: Int = DEFAULT_PREFILL_GEMM_MIN_BATCH,
+        gemm_tiled_min_batch: Int = DEFAULT_GEMM_TILED_MIN_BATCH,
+        batch_min_tokens: Int = DEFAULT_PREFILL_BATCH_MIN_TOKENS,
+        wmma: Bool = DEFAULT_PREFILL_WMMA,
+        wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
+        wmma_wide_set: Bool = False,
+    ):
+        self.gemm_min_batch = gemm_min_batch
+        self.gemm_tiled_min_batch = gemm_tiled_min_batch
+        self.batch_min_tokens = batch_min_tokens
+        self.wmma = wmma
+        self.wmma_wide = wmma_wide
+        self.wmma_wide_set = wmma_wide_set
+
+
+def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
+    """Parse and validate a prefill GEMM minimum batch value.
+
+    Split out of load() so the refusal names are directly
+    testable, exactly like parse_context_len. Raises
+    mojo_engine_config on anything that is not a positive
+    whole number.
+    """
+    return _parse_positive(raw, "MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH")
+
+
+def parse_gemm_tiled_min_batch(raw: String) raises -> Int:
+    """Parse and validate a tiled-GEMM minimum batch value.
+
+    Split out of load() so the refusal names are directly
+    testable, exactly like parse_context_len. Raises
+    mojo_engine_config on anything that is not a positive
+    whole number.
+    """
+    return _parse_positive(raw, "MOJO_ENGINE_GEMM_TILED_MIN_BATCH")
+
+
+def parse_prefill_batch_min_tokens(raw: String) raises -> Int:
+    """Parse and validate a prefill batch-route minimum
+    token count (Wave E): prompts at or above it take the
+    batched prefill route."""
+    return _parse_positive(raw, "MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS")
+
+
+def prefill_uses_batch(
+    prompt_len: Int, gemm_min_batch: Int, batch_min_tokens: Int
+) -> Bool:
+    """The prefill routing rule (pure, VM-testable): the
+    batched route serves a prompt only when its length
+    reaches BOTH the GEMM minimum batch (the Wave D A/B
+    control) and the batch-route minimum token count (the
+    Wave E crossover knob)."""
+    return prompt_len >= gemm_min_batch and prompt_len >= batch_min_tokens
+
+
+def parse_prefill_wmma(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_WMMA: run the batched prefill
+    projections through the WMMA GEMM kernels (Wave F2)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA")
+
+
+def parse_prefill_wmma_wide(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_WMMA_WIDE: run the batched
+    prefill projections through the wide-tile WMMA GEMM
+    kernels (Wave W1; requires MOJO_ENGINE_PREFILL_WMMA)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA_WIDE")
+
+
+def load_prefill(view: EnvView) raises -> PrefillKnobs:
+    """The prefill module's values: the recorded defaults,
+    each overridden by its env value when the view has one.
+    """
+    var knobs = PrefillKnobs()
+    var raw_min = view.get("MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH")
+    if raw_min:
+        knobs.gemm_min_batch = parse_prefill_gemm_min_batch(raw_min.value())
+    var raw_tiled = view.get("MOJO_ENGINE_GEMM_TILED_MIN_BATCH")
+    if raw_tiled:
+        knobs.gemm_tiled_min_batch = parse_gemm_tiled_min_batch(
+            raw_tiled.value()
+        )
+    var raw_route = view.get("MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS")
+    if raw_route:
+        knobs.batch_min_tokens = parse_prefill_batch_min_tokens(
+            raw_route.value()
+        )
+    var raw_prefill_wmma = view.get("MOJO_ENGINE_PREFILL_WMMA")
+    if raw_prefill_wmma:
+        knobs.wmma = parse_prefill_wmma(raw_prefill_wmma.value())
+    var raw_prefill_wmma_wide = view.get("MOJO_ENGINE_PREFILL_WMMA_WIDE")
+    if raw_prefill_wmma_wide:
+        knobs.wmma_wide_set = True
+        knobs.wmma_wide = parse_prefill_wmma_wide(
+            raw_prefill_wmma_wide.value()
+        )
+    return knobs^
+
+
+def validate_prefill(knobs: PrefillKnobs) raises:
+    """The prefill module's cross-knob rule: the wide
+    tiles are a variant of the WMMA path, not a path of
+    their own; wide without WMMA refuses by name rather
+    than silently doing nothing."""
+    if knobs.wmma_wide and not knobs.wmma:
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_PREFILL_WMMA_WIDE"
+            " requires MOJO_ENGINE_PREFILL_WMMA (the wide tiles"
+            " are a variant of the WMMA prefill path)"
+        )

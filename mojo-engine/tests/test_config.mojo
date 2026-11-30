@@ -121,19 +121,19 @@ from config import (
 
 def test_defaults_in_clean_env() raises:
     var cfg = EngineConfig.load()
-    assert_equal(cfg.context_len, DEFAULT_CONTEXT_LEN)
-    assert_equal(cfg.model_path, DEFAULT_MODEL_PATH)
-    assert_equal(cfg.context_len, 131072)
-    assert_equal(cfg.gpu_budget_bytes, DEFAULT_GPU_BUDGET_BYTES)
-    assert_equal(cfg.attn_tile_positions, DEFAULT_ATTN_TILE_POSITIONS)
-    assert_equal(cfg.attn_max_splits, DEFAULT_ATTN_MAX_SPLITS)
+    assert_equal(cfg.model.context_len, DEFAULT_CONTEXT_LEN)
+    assert_equal(cfg.model.model_path, DEFAULT_MODEL_PATH)
+    assert_equal(cfg.model.context_len, 131072)
+    assert_equal(cfg.model.gpu_budget_bytes, DEFAULT_GPU_BUDGET_BYTES)
+    assert_equal(cfg.attention.tile_positions, DEFAULT_ATTN_TILE_POSITIONS)
+    assert_equal(cfg.attention.max_splits, DEFAULT_ATTN_MAX_SPLITS)
     assert_equal(
-        cfg.attn_split_span_positions, DEFAULT_ATTN_SPLIT_SPAN_POSITIONS
+        cfg.attention.split_span_positions, DEFAULT_ATTN_SPLIT_SPAN_POSITIONS
     )
-    assert_equal(cfg.prefill_gemm_min_batch, DEFAULT_PREFILL_GEMM_MIN_BATCH)
-    assert_equal(cfg.gemm_tiled_min_batch, DEFAULT_GEMM_TILED_MIN_BATCH)
-    assert_equal(cfg.prefill_gemm_min_batch, 2)
-    assert_equal(cfg.gemm_tiled_min_batch, 8)
+    assert_equal(cfg.prefill.gemm_min_batch, DEFAULT_PREFILL_GEMM_MIN_BATCH)
+    assert_equal(cfg.prefill.gemm_tiled_min_batch, DEFAULT_GEMM_TILED_MIN_BATCH)
+    assert_equal(cfg.prefill.gemm_min_batch, 2)
+    assert_equal(cfg.prefill.gemm_tiled_min_batch, 8)
 
 
 def test_attn_knob_defaults_are_the_recorded_ones() raises:
@@ -279,17 +279,17 @@ def test_glimmer_op_defaults_are_the_recorded_ones() raises:
     assert_equal(DEFAULT_HIDDEN, 6656)
     assert_equal(DEFAULT_VOCAB, 202048)
     var cfg = EngineConfig.load()
-    assert_true(cfg.rms_eps == DEFAULT_RMS_EPS, "cfg rms_eps default")
-    assert_true(cfg.rope_base == DEFAULT_ROPE_BASE, "cfg rope_base default")
+    assert_true(cfg.model.rms_eps == DEFAULT_RMS_EPS, "cfg rms_eps default")
+    assert_true(cfg.model.rope_base == DEFAULT_ROPE_BASE, "cfg rope_base default")
     assert_true(
-        cfg.logit_scale == DEFAULT_LOGIT_SCALE, "cfg logit_scale default"
+        cfg.model.logit_scale == DEFAULT_LOGIT_SCALE, "cfg logit_scale default"
     )
     assert_true(
-        cfg.logit_softcap == DEFAULT_LOGIT_SOFTCAP, "cfg softcap default"
+        cfg.model.logit_softcap == DEFAULT_LOGIT_SOFTCAP, "cfg softcap default"
     )
-    assert_equal(cfg.head_dim, DEFAULT_HEAD_DIM)
-    assert_equal(cfg.hidden, DEFAULT_HIDDEN)
-    assert_equal(cfg.vocab, DEFAULT_VOCAB)
+    assert_equal(cfg.model.head_dim, DEFAULT_HEAD_DIM)
+    assert_equal(cfg.model.hidden, DEFAULT_HIDDEN)
+    assert_equal(cfg.model.vocab, DEFAULT_VOCAB)
 
 
 def test_parse_glimmer_op_knobs_accept() raises:
@@ -366,12 +366,12 @@ def test_f1b_flag_defaults_are_off() raises:
     assert_equal(DEFAULT_FUSE_QKV, False)
     assert_equal(DEFAULT_FUSE_GATE_UP, False)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.gemv_wave32, False)
-    assert_equal(cfg.fuse_qkv, False)
-    assert_equal(cfg.fuse_gate_up, False)
-    assert_equal(cfg.fuse_qkv_mixed_v, False)
+    assert_equal(cfg.kernels.gemv_wave32, False)
+    assert_equal(cfg.kernels.fuse_qkv, False)
+    assert_equal(cfg.kernels.fuse_gate_up, False)
+    assert_equal(cfg.kernels.fuse_qkv_mixed_v, False)
     assert_equal(DEFAULT_FUSE_QKV_MIXED_V, False)
-    assert_equal(cfg.gemv_vdr, False)
+    assert_equal(cfg.kernels.gemv_vdr, False)
     assert_equal(DEFAULT_GEMV_VDR, False)
 
 
@@ -445,7 +445,7 @@ def test_f2_flag_default_is_off() raises:
     # proof filed in this repo).
     assert_equal(DEFAULT_PREFILL_WMMA, False)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.prefill_wmma, False)
+    assert_equal(cfg.prefill.wmma, False)
 
 
 def test_parse_f2_flag_accept_and_refuse() raises:
@@ -479,8 +479,8 @@ def test_w1_flag_default_is_off() raises:
     # the unset default.
     assert_equal(DEFAULT_PREFILL_WMMA_WIDE, False)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.prefill_wmma_wide, False)
-    assert_equal(cfg.prefill_wmma_wide_set, False)
+    assert_equal(cfg.prefill.wmma_wide, False)
+    assert_equal(cfg.prefill.wmma_wide_set, False)
 
 
 def test_parse_w1_flag_accept_and_refuse() raises:
@@ -515,13 +515,13 @@ def test_spec_knob_defaults_are_inert() raises:
     assert_equal(DEFAULT_SPEC_VERIFY_MIN_T, 2)
     assert_equal(DEFAULT_SPEC_VERIFY_MAX_T, 8)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.spec_dflash, False)
-    assert_equal(cfg.spec_draft_path, String(""))
-    assert_equal(cfg.spec_depth, 4)
-    assert_equal(cfg.spec_burst_min, 2)
-    assert_equal(cfg.spec_burst_max, 6)
-    assert_equal(cfg.spec_verify_min_t, 2)
-    assert_equal(cfg.spec_verify_max_t, 8)
+    assert_equal(cfg.spec.dflash, False)
+    assert_equal(cfg.spec.draft_path, String(""))
+    assert_equal(cfg.spec.depth, 4)
+    assert_equal(cfg.spec.burst_min, 2)
+    assert_equal(cfg.spec.burst_max, 6)
+    assert_equal(cfg.spec.verify_min_t, 2)
+    assert_equal(cfg.spec.verify_max_t, 8)
 
 
 def test_parse_spec_knobs_accept_and_refuse() raises:
@@ -582,19 +582,19 @@ def test_parse_spec_knobs_accept_and_refuse() raises:
 
 def test_h2_knob_defaults_are_inert() raises:
     var cfg = EngineConfig.load()
-    assert_equal(cfg.load_plan, DEFAULT_LOAD_PLAN)
-    assert_equal(cfg.load_plan, False)
-    assert_equal(cfg.prefix_pool_bytes, DEFAULT_PREFIX_POOL_BYTES)
-    assert_equal(cfg.prefix_pool_bytes, 0)
+    assert_equal(cfg.load_plan.enabled, DEFAULT_LOAD_PLAN)
+    assert_equal(cfg.load_plan.enabled, False)
+    assert_equal(cfg.load_plan.prefix_pool_bytes, DEFAULT_PREFIX_POOL_BYTES)
+    assert_equal(cfg.load_plan.prefix_pool_bytes, 0)
     assert_equal(
-        cfg.load_plan_min_context_len, DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN
+        cfg.load_plan.min_context_len, DEFAULT_LOAD_PLAN_MIN_CONTEXT_LEN
     )
-    assert_equal(cfg.load_plan_min_context_len, 4096)
+    assert_equal(cfg.load_plan.min_context_len, 4096)
     assert_equal(
-        cfg.load_plan_min_draft_cache_positions,
+        cfg.load_plan.min_draft_cache_positions,
         DEFAULT_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS,
     )
-    assert_equal(cfg.load_plan_min_draft_cache_positions, 1024)
+    assert_equal(cfg.load_plan.min_draft_cache_positions, 1024)
 
 
 def test_parse_h2_knobs_accept_and_refuse() raises:
@@ -654,10 +654,10 @@ def test_h5_knob_defaults_are_inert() raises:
     assert_equal(DEFAULT_PREFIX_MAX_BLOCKS, 4096)
     assert_equal(DEFAULT_PREFIX_TOOL_CACHE_MAX, 512)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.prefix_cache, False)
-    assert_equal(cfg.prefix_block_tokens, 16)
-    assert_equal(cfg.prefix_max_blocks, 4096)
-    assert_equal(cfg.prefix_tool_cache_max, 512)
+    assert_equal(cfg.prefix.enabled, False)
+    assert_equal(cfg.prefix.block_tokens, 16)
+    assert_equal(cfg.prefix.max_blocks, 4096)
+    assert_equal(cfg.prefix.tool_cache_max, 512)
 
 
 def test_parse_h5_knobs_accept_and_refuse() raises:
@@ -712,12 +712,12 @@ def test_spec_lookup_knob_defaults_are_inert() raises:
     assert_equal(DEFAULT_SPEC_LOOKUP_WINDOW, 65536)
     assert_equal(DEFAULT_SPEC_LOOKUP_HISTORY, 1048576)
     var cfg = EngineConfig.load()
-    assert_equal(cfg.spec_lookup, False)
-    assert_equal(cfg.spec_lookup_max_match, 8)
-    assert_equal(cfg.spec_lookup_min_match, 2)
-    assert_equal(cfg.spec_lookup_max_proposals, 16)
-    assert_equal(cfg.spec_lookup_window, 65536)
-    assert_equal(cfg.spec_lookup_history, 1048576)
+    assert_equal(cfg.lookup.enabled, False)
+    assert_equal(cfg.lookup.max_match, 8)
+    assert_equal(cfg.lookup.min_match, 2)
+    assert_equal(cfg.lookup.max_proposals, 16)
+    assert_equal(cfg.lookup.window, 65536)
+    assert_equal(cfg.lookup.history, 1048576)
 
 
 def test_parse_spec_lookup_knobs_accept_and_refuse() raises:
@@ -782,9 +782,9 @@ def test_h3_knob_defaults() raises:
     assert_equal(DEFAULT_DISPATCH_TABLE, String(""))
     assert_equal(DEFAULT_DISPATCH_ARCH, String("gfx1100"))
     var cfg = EngineConfig.load()
-    assert_equal(cfg.tuned_dispatch, True)
-    assert_equal(cfg.dispatch_table_spec, String(""))
-    assert_equal(cfg.dispatch_arch, String("gfx1100"))
+    assert_equal(cfg.dispatch.tuned_dispatch, True)
+    assert_equal(cfg.dispatch.table_spec, String(""))
+    assert_equal(cfg.dispatch.arch, String("gfx1100"))
 
 
 def test_parse_h3_knobs_accept_and_refuse() raises:

@@ -31,7 +31,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from config import EngineConfig
+from config import EngineConfig, LookupKnobs, ModelKnobs
 from model.model import GlimmerModel
 from spec.lookup_source import LookupConfig, LookupDraftSource
 from spec.sampler_walk import spec_argmax_row
@@ -585,15 +585,15 @@ def test_lookup_session_from_engine_config() raises:
     # knobs off EngineConfig, source off the target,
     # session off SpecSession.from_engine_config.
     var engine = EngineConfig(
-        String("/tmp/m.gguf"),
-        1024,
-        1024,
-        spec_lookup=True,
-        spec_lookup_max_match=6,
-        spec_lookup_min_match=2,
-        spec_lookup_max_proposals=8,
-        spec_lookup_window=0,
-        spec_lookup_history=0,
+        ModelKnobs(String("/tmp/m.gguf"), 1024, 1024),
+        lookup=LookupKnobs(
+            enabled=True,
+            max_match=6,
+            min_match=2,
+            max_proposals=8,
+            window=0,
+            history=0,
+        ),
     )
     var target = GlimmerModel.open(TARGET_PATH)
     var source = LookupDraftSource.open(

@@ -351,10 +351,10 @@ def _run_spec(
     route and the round stats. Prefill timing uses the same
     second-fresh-model construction as the CPU path."""
     print("SPEC_DFLASH", "1")
-    print("SPEC_DRAFT_PATH", config.spec_draft_path)
+    print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var t0 = perf_counter_ns()
     var model = GlimmerModel.open(path)
-    var speculator = DflashSpeculator.open(config.spec_draft_path, model)
+    var speculator = DflashSpeculator.open(config.spec.draft_path, model)
     var layers = speculator.model.cfg.target_layers.copy()
     var session = SpecSession[DflashSpeculator].from_engine_config(
         model^,
@@ -473,31 +473,31 @@ def _run_gpu_lookup(
     var eff = dispatched_flags(config)
     var t0 = perf_counter_ns()
     var cpu_model = GlimmerModel.open(path)
-    var context_len = config.context_len
-    if config.load_plan:
+    var context_len = config.model.context_len
+    if config.load_plan.enabled:
         var plan = plan_for_gpu_model(
             cpu_model,
-            config.context_len,
-            config.load_plan_min_context_len,
-            config.prefix_pool_bytes,
+            config.model.context_len,
+            config.load_plan.min_context_len,
+            config.load_plan.prefix_pool_bytes,
             0,
             0,
             0,
             0,
-            config.gpu_budget_bytes,
+            config.model.gpu_budget_bytes,
         )
         _ = emit_plan(plan)
         context_len = plan.context_len
     var model = GpuGlimmerModel(
         cpu_model^,
         context_len,
-        config.gpu_budget_bytes,
-        config.attn_tile_positions,
-        config.attn_max_splits,
-        config.attn_split_span_positions,
-        config.prefill_gemm_min_batch,
-        config.gemm_tiled_min_batch,
-        config.prefill_batch_min_tokens,
+        config.model.gpu_budget_bytes,
+        config.attention.tile_positions,
+        config.attention.max_splits,
+        config.attention.split_span_positions,
+        config.prefill.gemm_min_batch,
+        config.prefill.gemm_tiled_min_batch,
+        config.prefill.batch_min_tokens,
         eff.gemv_wave32,
         eff.fuse_gate_up,
         eff.fuse_qkv,
@@ -567,7 +567,7 @@ def _run_gpu_spec(
     priming cost of this path."""
     print("SPEC_DFLASH", "1")
     print("SPEC_DEVICE", "1")
-    print("SPEC_DRAFT_PATH", config.spec_draft_path)
+    print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var eff = dispatched_flags(config)
     var t0 = perf_counter_ns()
     # Wave H2: with the load plan on, BOTH loads are priced
@@ -581,15 +581,15 @@ def _run_gpu_spec(
     # below; the plan is the earlier, fuller accounting
     # (it also charges the prefix pool reservation).
     var cpu_model = GlimmerModel.open(path)
-    var context_len = config.context_len
-    var draft_capacity = config.context_len
-    if config.load_plan:
+    var context_len = config.model.context_len
+    var draft_capacity = config.model.context_len
+    if config.load_plan.enabled:
         var draft_cpu = DflashModel.open(
-            config.spec_draft_path,
+            config.spec.draft_path,
             cpu_model.embd.copy(),
             cpu_model.output.copy(),
         )
-        var requested_capacity = config.context_len
+        var requested_capacity = config.model.context_len
         if requested_capacity > draft_cpu.cfg.context_length:
             requested_capacity = draft_cpu.cfg.context_length
         var plan = plan_load(
@@ -597,16 +597,16 @@ def _run_gpu_spec(
             cpu_model.cfg.kinds.copy(),
             cpu_model.cfg.kv_heads,
             cpu_model.cfg.head_dim,
-            config.context_len,
-            config.load_plan_min_context_len,
-            config.prefix_pool_bytes,
+            config.model.context_len,
+            config.load_plan.min_context_len,
+            config.load_plan.prefix_pool_bytes,
             dflash_device_total_bytes(draft_cpu, 0)
             + GPU_SCRATCH_ENVELOPE_BYTES,
             dflash_device_cache_bytes(draft_cpu.cfg, 1),
             requested_capacity,
-            config.load_plan_min_draft_cache_positions,
+            config.load_plan.min_draft_cache_positions,
             GPU_SCRATCH_ENVELOPE_BYTES,
-            config.gpu_budget_bytes,
+            config.model.gpu_budget_bytes,
         )
         _ = emit_plan(plan)
         context_len = plan.context_len
@@ -614,13 +614,13 @@ def _run_gpu_spec(
     var model = GpuGlimmerModel(
         cpu_model^,
         context_len,
-        config.gpu_budget_bytes,
-        config.attn_tile_positions,
-        config.attn_max_splits,
-        config.attn_split_span_positions,
-        config.prefill_gemm_min_batch,
-        config.gemm_tiled_min_batch,
-        config.prefill_batch_min_tokens,
+        config.model.gpu_budget_bytes,
+        config.attention.tile_positions,
+        config.attention.max_splits,
+        config.attention.split_span_positions,
+        config.prefill.gemm_min_batch,
+        config.prefill.gemm_tiled_min_batch,
+        config.prefill.batch_min_tokens,
         eff.gemv_wave32,
         eff.fuse_gate_up,
         eff.fuse_qkv,
@@ -629,13 +629,13 @@ def _run_gpu_spec(
         eff.prefill_wmma,
         eff.prefill_wmma_wide,
     )
-    var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
+    var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
-        config.spec_draft_path,
+        config.spec.draft_path,
         model.cpu,
         draft_capacity,
         draft_cap,
-        config.prefill_wmma,
+        config.prefill.wmma,
     )
     var layers = speculator.config().target_layers.copy()
     var session = GpuSpecSession[DeviceDflashSpeculator].from_engine_config(
@@ -752,7 +752,7 @@ def _run_gpu(
 def run() raises:
     print("RUNNER", ENGINE_NAME, ENGINE_VERSION)
     var config = EngineConfig.load()
-    var path = config.model_path
+    var path = config.model.model_path
     print("MODEL_PATH", path)
 
     var data = load_tokenizer_data(path)
@@ -791,12 +791,12 @@ def run() raises:
     # S1 position below, so the CPU lookup arm's output is
     # byte-identical to the L1 wave's.
     var sampler_cfg = SamplerConfig(
-        config.sample_temperature,
-        config.sample_top_k,
-        config.sample_top_p,
-        config.sample_seed,
+        config.sampler.temperature,
+        config.sampler.top_k,
+        config.sampler.top_p,
+        config.sampler.seed,
     )
-    if config.spec_lookup:
+    if config.lookup.enabled:
         # Wave L1 + L1-GPU: the lookup arms, chosen by the
         # pure lookup_spec_route. The CPU arm is L1's greedy
         # session, unchanged. The GPU arm drives the device
@@ -807,7 +807,7 @@ def run() raises:
         # prints the sampler lines the DFlash arms print.
         # Both draft flags together never reach here:
         # load() refuses them as mutually exclusive.
-        var route = lookup_spec_route(config.spec_lookup, use_gpu)
+        var route = lookup_spec_route(config.lookup.enabled, use_gpu)
         if route == "gpu_lookup":
             if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
                 raise Error(
@@ -841,7 +841,7 @@ def run() raises:
         print("SAMPLER_TOP_K", String(sampler_cfg.top_k))
         print("SAMPLER_TOP_P", String(sampler_cfg.top_p))
         print("SAMPLER_SEED", String(sampler_cfg.seed))
-    if config.spec_dflash:
+    if config.spec.dflash:
         if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
             raise Error(
                 "spec_sampler_top_k_unsupported: the speculative"
@@ -852,7 +852,7 @@ def run() raises:
                 + " cannot be honored on the spec path (top_k"
                 " with temperature 0 is inert and stays legal)"
             )
-        var route = gpu_spec_route(config.spec_dflash, use_gpu)
+        var route = gpu_spec_route(config.spec.dflash, use_gpu)
         if route == "gpu_spec":
             _run_gpu_spec(config, path, tok, prompt, sampler_cfg)
         else:
@@ -861,25 +861,25 @@ def run() raises:
     if use_gpu:
         _run_gpu(
             path,
-            config.context_len,
-            config.gpu_budget_bytes,
-            config.attn_tile_positions,
-            config.attn_max_splits,
-            config.attn_split_span_positions,
+            config.model.context_len,
+            config.model.gpu_budget_bytes,
+            config.attention.tile_positions,
+            config.attention.max_splits,
+            config.attention.split_span_positions,
             tok,
             prompt,
-            config.prefill_gemm_min_batch,
-            config.gemm_tiled_min_batch,
-            config.prefill_batch_min_tokens,
+            config.prefill.gemm_min_batch,
+            config.prefill.gemm_tiled_min_batch,
+            config.prefill.batch_min_tokens,
             eff.gemv_wave32,
             eff.fuse_gate_up,
             eff.fuse_qkv,
             eff.fuse_qkv_mixed_v,
             eff.gemv_vdr,
             eff.prefill_wmma,
-            config.load_plan,
-            config.prefix_pool_bytes,
-            config.load_plan_min_context_len,
+            config.load_plan.enabled,
+            config.load_plan.prefix_pool_bytes,
+            config.load_plan.min_context_len,
             eff.prefill_wmma_wide,
             sampler_cfg,
         )

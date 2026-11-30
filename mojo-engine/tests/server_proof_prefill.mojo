@@ -111,7 +111,7 @@ def compare_rows(a: List[Float32], b: List[Float32]) -> Tuple[Float64, Float64]:
 
 def run() raises:
     var config = EngineConfig.load()
-    var path = config.model_path
+    var path = config.model.model_path
     print("PREFILL_PROOF model_path", path)
     print(
         "PREFILL_PROOF tokens",
@@ -132,8 +132,8 @@ def run() raises:
             var label = "new" if is_new else "old"
             var res = arm_prefill(
                 path,
-                config.gpu_budget_bytes,
-                config.gemm_tiled_min_batch,
+                config.model.gpu_budget_bytes,
+                config.prefill.gemm_tiled_min_batch,
                 min_batch,
                 tokens,
             )

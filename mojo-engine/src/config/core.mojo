@@ -1,0 +1,296 @@
+# config/core.mojo - the config core: the lookup seam, the
+# shared scalar parsers, and EngineConfig itself.
+#
+# David's law: operational limits are config with defaults,
+# never compiled-in constants scattered through the code.
+# Every setting lives in exactly one place (the owning
+# module file under src/config/), each one overridable by
+# an env var at launch, and a bad value is refused BY NAME
+# at load time instead of being silently clamped or
+# ignored. Nothing else in the engine reads env vars
+# directly.
+#
+# The split (modularity restructure step 2, 2026-11-30):
+# this file is the core that pulls the config modules in.
+# Each module file owns its knobs' defaults, its parse_*
+# defs, a small per-module struct, and its own cross-knob
+# validation. load() below is only an orchestrator: it
+# calls the module loaders in a fixed documented order,
+# runs the validations in the order the pre-split load()
+# ran them, and assembles EngineConfig as a composition
+# of the module structs.
+#
+# THE SEAM. The one interface between this core and the
+# module files is EnvView: a single lookup,
+# get(name) -> Optional[String], which in this lane is
+# backed by the process environment. A name whose value
+# is unset or empty reads as None, which is exactly the
+# pre-split load()'s rule (every knob treated "" as
+# unset). The settings-file lane plugs into this seam:
+# it will back the same lookup with file values under
+# env precedence, and no parser is touched twice.
+
+from std.math import isnan, isinf
+from std.os import getenv
+
+from config.attention import AttentionKnobs, load_attention
+from config.dispatch import DispatchKnobs, load_dispatch
+from config.kernels import KernelsKnobs, load_kernels
+from config.load_plan import (
+    LoadPlanKnobs,
+    load_load_plan,
+    validate_load_plan,
+)
+from config.lookup import LookupKnobs, load_lookup, validate_lookup
+from config.model import ModelKnobs, load_model
+from config.prefill import PrefillKnobs, load_prefill, validate_prefill
+from config.prefix import PrefixKnobs, load_prefix
+from config.sampler import SamplerKnobs, load_sampler
+from config.serve import ServeKnobs, load_serve, validate_serve
+from config.spec import SpecKnobs, load_spec, validate_spec
+
+# The new engine line starts at 1.1 under the repo's versioning
+# scheme (1.<release number>, counting up, never resets).
+# 1.2: Wave A landed (GGUF loader, tuned K1, the GEMV shape
+# family, the elementwise ops, the tokenizer).
+comptime ENGINE_NAME = "mojo-engine"
+comptime ENGINE_VERSION = "1.07"
+
+
+struct EnvView(Copyable, Movable):
+    """The config lookup seam: one name in, one optional
+    raw value out. Env-backed in this lane; see the file
+    header for the contract the settings lane plugs into.
+    """
+
+    def __init__(out self):
+        pass
+
+    def get(self, name: String) -> Optional[String]:
+        """The raw value for name, or None when the name
+        is unset or set empty (the pre-split load()'s ""
+        rule, stated once here)."""
+        var raw = getenv(name)
+        if raw == "":
+            return Optional[String](None)
+        return Optional[String](raw)
+
+
+def _parse_positive(raw: String, env_name: String) raises -> Int:
+    """Shared positive-whole-number parse for the attention
+    and prefill GEMM knobs; refuses by name like the other
+    config values."""
+    var parsed: Int
+    try:
+        parsed = Int(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " is not a whole number: '"
+            + raw
+            + "'"
+        )
+    if parsed <= 0:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " must be positive, got "
+            + String(parsed)
+        )
+    return parsed
+
+
+def _parse_nonnegative(raw: String, env_name: String) raises -> Int:
+    """Shared non-negative-whole-number parse for the knobs
+    where 0 is a meaningful value rather than an error (the
+    Wave L1 lookup window and history bounds: 0 = unbounded);
+    refuses by name like the other config values."""
+    var parsed: Int
+    try:
+        parsed = Int(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " is not a whole number: '"
+            + raw
+            + "'"
+        )
+    if parsed < 0:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " must be at least 0, got "
+            + String(parsed)
+        )
+    return parsed
+
+
+def _parse_float(raw: String, env_name: String) raises -> Float32:
+    """Shared finite-float parse for the op-default knobs.
+
+    Float64(raw) refuses non-numeric text itself; NaN and the
+    infinities PARSE in Mojo, so they are refused here by
+    name, matching the ops' own bad-value rules (their CPU
+    twins refuse non-finite eps/base/scale/cap by name too).
+    """
+    var parsed: Float64
+    try:
+        parsed = Float64(raw)
+    except:
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " is not a number: '"
+            + raw
+            + "'"
+        )
+    if isnan(parsed) or isinf(parsed):
+        raise Error(
+            "mojo_engine_config: "
+            + env_name
+            + " must be finite, got '"
+            + raw
+            + "'"
+        )
+    return Float32(parsed)
+
+
+def parse_flag(raw: String, env_name: String) raises -> Bool:
+    """Shared 0/1 parse for the experiment flags: the only
+    legal spellings are "0" and "1", so a typo can never
+    silently read as a flag state."""
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
+    raise Error(
+        "mojo_engine_config: " + env_name + " must be 0 or 1, got '" + raw + "'"
+    )
+
+
+def parse_serve_dir(raw: String, env_name: String) raises -> String:
+    """A directory path knob (history dir, models dir): any
+    non-empty path is accepted as text; existence is checked
+    by the consumer at use time with its own named refusal."""
+    if raw == "":
+        raise Error("mojo_engine_config: " + env_name + " must not be empty")
+    return raw
+
+
+struct EngineConfig(Copyable, Movable):
+    """One loaded configuration; build via EngineConfig.load().
+
+    A composition of the per-module structs, one field per
+    config module, plus build_sha: the git head sha of the
+    tree this binary was built from, supplied through config
+    at launch (MOJO_ENGINE_BUILD_SHA) and stamped into every
+    run record's hash chain. Empty when the operator does
+    not supply it; the chain still computes, over the empty
+    provenance, and the record shows it empty.
+    """
+
+    var model: ModelKnobs
+    var attention: AttentionKnobs
+    var kernels: KernelsKnobs
+    var prefill: PrefillKnobs
+    var spec: SpecKnobs
+    var lookup: LookupKnobs
+    var load_plan: LoadPlanKnobs
+    var prefix: PrefixKnobs
+    var sampler: SamplerKnobs
+    var dispatch: DispatchKnobs
+    var serve: ServeKnobs
+    var build_sha: String
+
+    def __init__(
+        out self,
+        var model: ModelKnobs = ModelKnobs(),
+        var attention: AttentionKnobs = AttentionKnobs(),
+        var kernels: KernelsKnobs = KernelsKnobs(),
+        var prefill: PrefillKnobs = PrefillKnobs(),
+        var spec: SpecKnobs = SpecKnobs(),
+        var lookup: LookupKnobs = LookupKnobs(),
+        var load_plan: LoadPlanKnobs = LoadPlanKnobs(),
+        var prefix: PrefixKnobs = PrefixKnobs(),
+        var sampler: SamplerKnobs = SamplerKnobs(),
+        var dispatch: DispatchKnobs = DispatchKnobs(),
+        var serve: ServeKnobs = ServeKnobs(),
+        build_sha: String = "",
+    ):
+        self.model = model^
+        self.attention = attention^
+        self.kernels = kernels^
+        self.prefill = prefill^
+        self.spec = spec^
+        self.lookup = lookup^
+        self.load_plan = load_plan^
+        self.prefix = prefix^
+        self.sampler = sampler^
+        self.dispatch = dispatch^
+        self.serve = serve^
+        self.build_sha = build_sha
+
+    @staticmethod
+    def load() raises -> EngineConfig:
+        """Load from the environment over the defaults.
+
+        The orchestrator: module loaders run in the fixed
+        order below, then the validations run in the order
+        the pre-split load() ran them (each module's own
+        rules in its validate_* def; the one cross-module
+        rule that is no single module's, the draft-source
+        exclusivity, lives here). Raises a named error
+        (mojo_engine_config: ...) on any bad value; the
+        caller decides how to present the refusal.
+        """
+        var view = EnvView()
+        var model = load_model(view)
+        var attention = load_attention(view)
+        var prefill = load_prefill(view)
+        var serve = load_serve(view)
+        var kernels = load_kernels(view)
+        var spec = load_spec(view)
+        var load_plan = load_load_plan(view)
+        validate_load_plan(load_plan, model.context_len)
+        var prefix = load_prefix(view)
+        var lookup = load_lookup(view)
+        var sampler = load_sampler(view)
+        validate_spec(spec)
+        validate_lookup(lookup)
+        # Cross-module validation: the two draft sources
+        # are mutually exclusive (the Rust SpecMode is one
+        # enum for exactly this reason); both set refuses
+        # by name rather than silently picking one.
+        if lookup.enabled and spec.dflash:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"
+                " MOJO_ENGINE_SPEC_DFLASH each select a draft"
+                " source; set only one"
+            )
+        validate_prefill(prefill)
+        var dispatch = load_dispatch(view)
+        validate_serve(serve)
+
+        # Build provenance for the run-record hash chain: a
+        # plain stamp, taken as given ("" when unset).
+        var build_sha = String("")
+        var raw_sha = view.get("MOJO_ENGINE_BUILD_SHA")
+        if raw_sha:
+            build_sha = raw_sha.value()
+
+        return EngineConfig(
+            model=model^,
+            attention=attention^,
+            kernels=kernels^,
+            prefill=prefill^,
+            spec=spec^,
+            lookup=lookup^,
+            load_plan=load_plan^,
+            prefix=prefix^,
+            sampler=sampler^,
+            dispatch=dispatch^,
+            serve=serve^,
+            build_sha=build_sha,
+        )

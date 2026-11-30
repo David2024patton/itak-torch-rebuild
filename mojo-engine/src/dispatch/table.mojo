@@ -833,33 +833,33 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
     a malformed operator spec refuses BY NAME here, at
     construction time, before any model is built.
     """
-    if not config.tuned_dispatch:
+    if not config.dispatch.tuned_dispatch:
         return EffectiveFlags(
-            config.gemv_wave32,
-            config.fuse_gate_up,
-            config.fuse_qkv,
-            config.fuse_qkv_mixed_v,
-            config.gemv_vdr,
-            config.prefill_wmma,
-            config.prefill_wmma_wide,
+            config.kernels.gemv_wave32,
+            config.kernels.fuse_gate_up,
+            config.kernels.fuse_qkv,
+            config.kernels.fuse_qkv_mixed_v,
+            config.kernels.gemv_vdr,
+            config.prefill.wmma,
+            config.prefill.wmma_wide,
             List[DispatchDecision](),
         )
     var table: DispatchTable
-    if config.dispatch_table_spec != "":
-        table = parse_dispatch_table(config.dispatch_table_spec)
+    if config.dispatch.table_spec != "":
+        table = parse_dispatch_table(config.dispatch.table_spec)
     else:
         table = seeded_table()
     return apply_dispatch(
         table,
-        config.dispatch_arch,
-        config.gemv_wave32,
-        config.fuse_gate_up,
-        config.fuse_qkv,
-        config.fuse_qkv_mixed_v,
-        config.gemv_vdr,
-        config.prefill_wmma,
-        config.prefill_wmma_wide,
-        config.prefill_wmma_wide_set,
+        config.dispatch.arch,
+        config.kernels.gemv_wave32,
+        config.kernels.fuse_gate_up,
+        config.kernels.fuse_qkv,
+        config.kernels.fuse_qkv_mixed_v,
+        config.kernels.gemv_vdr,
+        config.prefill.wmma,
+        config.prefill.wmma_wide,
+        config.prefill.wmma_wide_set,
     )
 
 

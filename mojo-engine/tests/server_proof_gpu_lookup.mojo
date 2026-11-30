@@ -85,7 +85,7 @@ def _run_leg(
     The session and its device model are destroyed on
     return, freeing the card for the plain build."""
     var model = GpuGlimmerModel.open(
-        path, PROOF_CONTEXT_LEN, config.gpu_budget_bytes
+        path, PROOF_CONTEXT_LEN, config.model.gpu_budget_bytes
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -101,7 +101,7 @@ def _run_leg(
 
 def run() raises:
     var config = EngineConfig.load()
-    var path = config.model_path
+    var path = config.model.model_path
     print("GPU_LOOKUP_PROOF model_path", path)
     print("GPU_LOOKUP_PROOF context_len", String(PROOF_CONTEXT_LEN))
 
@@ -116,7 +116,7 @@ def run() raises:
         var spec = _run_leg(name, prompt, config, path)
         var t_spec = perf_counter_ns()
         var plain_model = GpuGlimmerModel.open(
-            path, PROOF_CONTEXT_LEN, config.gpu_budget_bytes
+            path, PROOF_CONTEXT_LEN, config.model.gpu_budget_bytes
         )
         var plain = generate_device(
             plain_model, prompt.copy(), MAX_TOKENS, EOS_ID

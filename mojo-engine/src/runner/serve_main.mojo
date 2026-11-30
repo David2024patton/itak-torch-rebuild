@@ -195,7 +195,7 @@ struct ServeState(Movable):
         fingerprint: String,
         fingerprint_note: String,
     ):
-        self.model_name = model_display_name(config.model_path)
+        self.model_name = model_display_name(config.model.model_path)
         self.model_id = self.model_name
         self.gpu = _use_gpu()
         self.fingerprint = fingerprint
@@ -205,7 +205,7 @@ struct ServeState(Movable):
         # header read fails, and the slot stays null then.
         self.model_file_bytes = 0
         try:
-            self.model_file_bytes = fact_sheet(config.model_path).file_bytes
+            self.model_file_bytes = fact_sheet(config.model.model_path).file_bytes
         except:
             self.model_file_bytes = 0
         # Hash chain head (zero-trust gate 3): the last
@@ -213,12 +213,12 @@ struct ServeState(Movable):
         # continues the chain instead of forking it. The
         # zero hash when history is empty or pre-chain.
         self.last_record_sha = String(ZERO_RECORD_HASH)
-        var existing = load_records(config.serve_history_dir)
+        var existing = load_records(config.serve.history_dir)
         for i in range(len(existing)):
             if existing[i].record_sha256 != "":
                 self.last_record_sha = existing[i].record_sha256
         self.stats = ServeStats()
-        self.ring = DebugRing(config.serve_debug_ring_lines)
+        self.ring = DebugRing(config.serve.debug_ring_lines)
         self.seq = 0
         self.config = config^
         self.tok = tok^
@@ -374,32 +374,32 @@ def _run_generation(
         # request, so the plan is also the per-request ledger
         # check: an over-budget request refuses by name here
         # instead of failing inside an allocation.
-        var cpu_model = GlimmerModel.open(cfg.model_path)
-        var context_len = cfg.context_len
-        if cfg.load_plan:
+        var cpu_model = GlimmerModel.open(cfg.model.model_path)
+        var context_len = cfg.model.context_len
+        if cfg.load_plan.enabled:
             var plan = plan_for_gpu_model(
                 cpu_model,
-                cfg.context_len,
-                cfg.load_plan_min_context_len,
-                cfg.prefix_pool_bytes,
+                cfg.model.context_len,
+                cfg.load_plan.min_context_len,
+                cfg.load_plan.prefix_pool_bytes,
                 0,
                 0,
                 0,
                 0,
-                cfg.gpu_budget_bytes,
+                cfg.model.gpu_budget_bytes,
             )
             _ = emit_plan(plan)
             context_len = plan.context_len
         var model = GpuGlimmerModel(
             cpu_model^,
             context_len,
-            cfg.gpu_budget_bytes,
-            cfg.attn_tile_positions,
-            cfg.attn_max_splits,
-            cfg.attn_split_span_positions,
-            cfg.prefill_gemm_min_batch,
-            cfg.gemm_tiled_min_batch,
-            cfg.prefill_batch_min_tokens,
+            cfg.model.gpu_budget_bytes,
+            cfg.attention.tile_positions,
+            cfg.attention.max_splits,
+            cfg.attention.split_span_positions,
+            cfg.prefill.gemm_min_batch,
+            cfg.prefill.gemm_tiled_min_batch,
+            cfg.prefill.batch_min_tokens,
             eff.gemv_wave32,
             eff.fuse_gate_up,
             eff.fuse_qkv,
@@ -418,7 +418,7 @@ def _run_generation(
             reserved // MIB_BYTES,
             kv_mib,
         )
-    var cpu = GlimmerModel.open(cfg.model_path)
+    var cpu = GlimmerModel.open(cfg.model.model_path)
     var adapter = GlimmerForwardAdapter(cpu^)
     return _generate_timed(
         adapter, prompt_ids, max_tokens, st.tok.eos_id(), 0, 0
@@ -433,9 +433,9 @@ def _do_chat(
     caller renders them."""
     var req = parse_chat_request(
         body,
-        st.config.serve_default_max_tokens,
-        st.config.serve_max_tokens,
-        st.config.serve_max_context_bytes,
+        st.config.serve.default_max_tokens,
+        st.config.serve.max_tokens,
+        st.config.serve.max_context_bytes,
     )
     var source = req.source
     if source_override != "":
@@ -513,7 +513,7 @@ def _do_chat(
     if not has_bw:
         bw_note = String("no decode steps measured; nothing to stream against")
     elif st.gpu:
-        bw_pct = bw / st.config.gpu_peak_bandwidth_gbps * 100.0
+        bw_pct = bw / st.config.serve.gpu_peak_bandwidth_gbps * 100.0
         has_pct = True
     else:
         bw_note = String(
@@ -543,7 +543,7 @@ def _do_chat(
         st.model_id,
         st.fingerprint,
         st.fingerprint_note,
-        st.config.serve_backend_target,
+        st.config.serve.backend_target,
         len(prompt_ids),
         outcome.prefill_ms,
         decode_tok_s,
@@ -569,7 +569,7 @@ def _do_chat(
         record_sha256=rec_sha,
     )
     try:
-        append_record(st.config.serve_history_dir, rec)
+        append_record(st.config.serve.history_dir, rec)
         st.last_record_sha = rec_sha
     except e:
         st.note("serve.history", "run record append failed: " + String(e))
@@ -599,13 +599,13 @@ def _registry_json(st: ServeState) -> String:
     var first = True
     # The served model first, from its own file.
     try:
-        var sheet = fact_sheet(st.config.model_path)
+        var sheet = fact_sheet(st.config.model.model_path)
         out += fact_sheet_json(sheet, True)
         first = False
     except e:
         out += (
             '{"path":"'
-            + json_escape(st.config.model_path)
+            + json_escape(st.config.model.model_path)
             + '","error":"'
             + json_escape(String(e))
             + '"}'
@@ -613,9 +613,9 @@ def _registry_json(st: ServeState) -> String:
         first = False
     # Every other .gguf one level under the models directory.
     try:
-        var files = scan_model_files(st.config.serve_models_dir)
+        var files = scan_model_files(st.config.serve.models_dir)
         for i in range(len(files)):
-            if files[i] == st.config.model_path:
+            if files[i] == st.config.model.model_path:
                 continue
             if not first:
                 out += ","
@@ -634,7 +634,7 @@ def _registry_json(st: ServeState) -> String:
     except e:
         out += (
             ',{"path":"'
-            + json_escape(st.config.serve_models_dir)
+            + json_escape(st.config.serve.models_dir)
             + '","error":"'
             + json_escape(String(e))
             + '"}'
@@ -645,9 +645,9 @@ def _registry_json(st: ServeState) -> String:
 
 def _model_detail_json(st: ServeState, want_id: String) raises -> String:
     var candidates = List[String]()
-    candidates.append(st.config.model_path)
+    candidates.append(st.config.model.model_path)
     try:
-        var files = scan_model_files(st.config.serve_models_dir)
+        var files = scan_model_files(st.config.serve.models_dir)
         for i in range(len(files)):
             candidates.append(files[i])
     except:
@@ -655,7 +655,7 @@ def _model_detail_json(st: ServeState, want_id: String) raises -> String:
     for i in range(len(candidates)):
         if model_display_name(candidates[i]) == want_id:
             var sheet = fact_sheet(candidates[i])
-            return fact_sheet_json(sheet, candidates[i] == st.config.model_path)
+            return fact_sheet_json(sheet, candidates[i] == st.config.model.model_path)
     raise Error(
         "serve_model_not_found: no model with id '"
         + want_id
@@ -678,19 +678,19 @@ def _mcp_dispatch(
     endpoints; chat runs carry source mcp into history."""
     if tool == "health":
         return _mcp_result_json(
-            tool, health_json(st.config.model_path, True, st.gpu)
+            tool, health_json(st.config.model.model_path, True, st.gpu)
         )
     if tool == "stats":
         return _mcp_result_json(tool, st.stats.to_json())
     if tool == "debug_log":
         return _mcp_result_json(tool, st.ring.to_json())
     if tool == "history":
-        var records = load_records(st.config.serve_history_dir)
+        var records = load_records(st.config.serve.history_dir)
         return _mcp_result_json(
             tool, history_json(records, String(""), String(""))
         )
     if tool == "leaderboard":
-        var records2 = load_records(st.config.serve_history_dir)
+        var records2 = load_records(st.config.serve.history_dir)
         return _mcp_result_json(tool, leaderboard_json(records2))
     if tool == "chat":
         return _mcp_result_json(tool, _do_chat(st, body, String("mcp")))
@@ -767,7 +767,7 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
         st.stats.note_request()
         var route = route_request(req.method, req.path)
         if route == ROUTE_HEALTH:
-            body = health_json(st.config.model_path, True, st.gpu)
+            body = health_json(st.config.model.model_path, True, st.gpu)
             body = _with_serve_fields(body, st)
         elif route == ROUTE_MODELS:
             body = _registry_json(st)
@@ -782,29 +782,29 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
             ctype = "text/html; charset=utf-8"
             body = dashboard_html(
                 st.model_name,
-                st.config.serve_attach_warn_tokens,
-                st.config.serve_max_context_bytes,
+                st.config.serve.attach_warn_tokens,
+                st.config.serve.max_context_bytes,
             )
         elif route == ROUTE_DEBUG_LOG:
             body = st.ring.to_json()
         elif route == ROUTE_HISTORY:
-            var records = load_records(st.config.serve_history_dir)
+            var records = load_records(st.config.serve.history_dir)
             body = history_json(
                 records,
                 query_param(req.query, "source"),
                 query_param(req.query, "model"),
             )
         elif route == ROUTE_HISTORY_EXPORT:
-            var records2 = load_records(st.config.serve_history_dir)
-            body = bundle_json(records2, st.config.serve_backend_target)
+            var records2 = load_records(st.config.serve.history_dir)
+            body = bundle_json(records2, st.config.serve.backend_target)
         elif route == ROUTE_LEADERBOARD:
-            var records3 = load_records(st.config.serve_history_dir)
+            var records3 = load_records(st.config.serve.history_dir)
             body = leaderboard_json(records3)
         elif route == ROUTE_RUNS_INGEST:
             body = _do_ingest(st, req.body)
         elif route == ROUTE_ATTACHMENT:
             var parsed = parse_attachment_request(
-                req.body, st.config.serve_max_context_bytes
+                req.body, st.config.serve.max_context_bytes
             )
             body = attachment_result_json(parsed[0], parsed[1])
             st.note("serve.attachment", "validated " + parsed[0])
@@ -863,14 +863,14 @@ def _with_serve_fields(body: String, st: ServeState) -> String:
     var extra = String("")
     extra += (
         ',"backend_target":"'
-        + json_escape(st.config.serve_backend_target)
+        + json_escape(st.config.serve.backend_target)
         + '"'
     )
     extra += ',"attach_warn_tokens":' + String(
-        st.config.serve_attach_warn_tokens
+        st.config.serve.attach_warn_tokens
     )
-    extra += ',"max_context_bytes":' + String(st.config.serve_max_context_bytes)
-    extra += ',"history_dir":"' + json_escape(st.config.serve_history_dir) + '"'
+    extra += ',"max_context_bytes":' + String(st.config.serve.max_context_bytes)
+    extra += ',"history_dir":"' + json_escape(st.config.serve.history_dir) + '"'
     # Splice before the closing brace of the health body.
     var trimmed = String(body[byte = 0 : body.byte_length() - 1])
     return trimmed + extra + "}"
@@ -896,7 +896,7 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
                     + " carries a record_sha256 that does not"
                     + " recompute from its chain inputs"
                 )
-            append_record(st.config.serve_history_dir, rec^)
+            append_record(st.config.serve.history_dir, rec^)
             accepted += 1
         except e:
             rejected += 1
@@ -910,7 +910,7 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
 
 def run() raises:
     var config = EngineConfig.load()
-    if config.spec_dflash or config.spec_lookup:
+    if config.spec.dflash or config.lookup.enabled:
         # Wave PL-SPEC, extended by Wave L1 to the lookup
         # flag: the serve path does not run the speculative
         # loop in this wave, for either draft source. Refuse
@@ -923,12 +923,12 @@ def run() raises:
             " path has no speculative session in this wave;"
             " unset it to serve plainly"
         )
-    _mkdirs(config.serve_history_dir)
+    _mkdirs(config.serve.history_dir)
     _ = log_debug(
         "serve",
-        "loading tokenizer + fact sheet for " + config.model_path,
+        "loading tokenizer + fact sheet for " + config.model.model_path,
     )
-    var data = load_tokenizer_data(config.model_path)
+    var data = load_tokenizer_data(config.model.model_path)
     _ = log_debug("serve", "tokenizer data loaded; building tokenizer")
     var tok = Tokenizer.build(data^)
     _ = log_debug("serve", "tokenizer built")
@@ -937,14 +937,14 @@ def run() raises:
     var fingerprint = String("")
     var fingerprint_note = String("")
     try:
-        fingerprint = file_sha256_hex(config.model_path)
+        fingerprint = file_sha256_hex(config.model.model_path)
         _ = log_debug("serve", "model fingerprint sha256=" + fingerprint)
     except e:
         fingerprint_note = "sha256 failed at serve start: " + String(e)
         _ = log_debug("serve", "fingerprint failed: " + String(e))
     var st = ServeState(config^, tok^, fingerprint, fingerprint_note)
-    var octets = parse_ipv4(st.config.serve_host)
-    var listener = TcpListener.bind_listen(octets, st.config.serve_port)
+    var octets = parse_ipv4(st.config.serve.host)
+    var listener = TcpListener.bind_listen(octets, st.config.serve.port)
     st.note(
         "serve.listen",
         "mojo-engine "
@@ -952,25 +952,25 @@ def run() raises:
         + " serving "
         + st.model_name
         + " on "
-        + st.config.serve_host
+        + st.config.serve.host
         + ":"
-        + String(st.config.serve_port)
+        + String(st.config.serve.port)
         + " backend="
         + ("gpu" if st.gpu else "cpu")
         + " history_dir="
-        + st.config.serve_history_dir,
+        + st.config.serve.history_dir,
     )
     print(
         "SERVING",
         st.model_name,
         "on",
-        st.config.serve_host + ":" + String(st.config.serve_port),
+        st.config.serve.host + ":" + String(st.config.serve.port),
         "backend=" + ("gpu" if st.gpu else "cpu"),
     )
     while True:
         var cfd = listener.accept_conn()
         try:
-            var raw = read_request(cfd, st.config.serve_max_body_bytes)
+            var raw = read_request(cfd, st.config.serve.max_body_bytes)
             var response = _dispatch(st, raw)
             send_all(cfd, response)
         except e:

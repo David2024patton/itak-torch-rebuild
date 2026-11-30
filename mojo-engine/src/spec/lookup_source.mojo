@@ -176,11 +176,11 @@ struct LookupConfig(Copyable, Movable):
         MOJO_ENGINE_SPEC_LOOKUP_* values load() parsed and
         cross-validated)."""
         return LookupConfig(
-            engine.spec_lookup_max_match,
-            engine.spec_lookup_min_match,
-            engine.spec_lookup_max_proposals,
-            engine.spec_lookup_window,
-            engine.spec_lookup_history,
+            engine.lookup.max_match,
+            engine.lookup.min_match,
+            engine.lookup.max_proposals,
+            engine.lookup.window,
+            engine.lookup.history,
         )
 
 

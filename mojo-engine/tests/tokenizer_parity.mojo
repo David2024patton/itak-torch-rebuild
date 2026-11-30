@@ -167,7 +167,7 @@ def run() raises -> Int:
     if len(args) > 1:
         gguf_path = args[1]
     else:
-        gguf_path = EngineConfig.load().model_path
+        gguf_path = EngineConfig.load().model.model_path
     if len(args) > 2:
         tokref_path = args[2]
     else:

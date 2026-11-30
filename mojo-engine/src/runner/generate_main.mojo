@@ -62,6 +62,7 @@ from spec.gpu_dflash_speculator import (
     dflash_device_total_bytes,
 )
 from spec.gpu_session import GpuSpecSession, gpu_spec_route
+from spec.lookup_source import LookupConfig, LookupDraftSource
 from spec.session import SpecSession
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
@@ -335,6 +336,53 @@ def _run_spec(
     _report_prefill(prefill_ms, generate_ms)
 
 
+def _run_lookup(
+    config: EngineConfig,
+    path: String,
+    tok: Tokenizer,
+    prompt: List[Int],
+) raises:
+    """The Wave L1 path (MOJO_ENGINE_SPEC_LOOKUP=1): the
+    speculative session over the CPU target with the
+    history lookup draft source. Same result prints as
+    _run_spec; the source runs no forward, so there is no
+    draft path to print and LOAD_MS carries no draft load.
+    Prefill timing uses the same second-fresh-model
+    construction as the CPU paths."""
+    print("SPEC_LOOKUP", "1")
+    var t0 = perf_counter_ns()
+    var model = GlimmerModel.open(path)
+    var source = LookupDraftSource.open(
+        model, LookupConfig.from_engine_config(config)
+    )
+    var layers = List[Int]()
+    var session = SpecSession[LookupDraftSource].from_engine_config(
+        model^, source^, layers, config
+    )
+    var t_load = perf_counter_ns()
+    print("LOAD_MS", String((t_load - t0) // 1_000_000))
+
+    var t_gen0 = perf_counter_ns()
+    session.begin(prompt)
+    var out = session.generate(MAX_TOKENS, [EOS_ID])
+    var t_gen1 = perf_counter_ns()
+    var generate_ms = (t_gen1 - t_gen0) // 1_000_000
+    _report_results(tok, out, generate_ms)
+    print("SPEC_ROUNDS", String(session.stats.rounds))
+    print("SPEC_PROPOSED", String(session.stats.proposed))
+    print("SPEC_ACCEPTED", String(session.stats.accepted))
+    print(
+        "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
+    )
+
+    var fresh = GlimmerModel.open(path)
+    var t_pf0 = perf_counter_ns()
+    _ = fresh.forward_rows(prompt.copy())
+    var t_pf1 = perf_counter_ns()
+    var prefill_ms = (t_pf1 - t_pf0) // 1_000_000
+    _report_prefill(prefill_ms, generate_ms)
+
+
 def _run_gpu_spec(
     config: EngineConfig,
     path: String,
@@ -560,6 +608,24 @@ def run() raises:
 
     var use_gpu = _use_gpu()
     print("MODEL_PATH_KIND", "gpu" if use_gpu else "cpu")
+    if config.spec_lookup:
+        # Wave L1: the lookup arm. The GPU session has no
+        # lookup construction in this wave (the device
+        # session's only source is the device DFlash), so
+        # the combination refuses by name instead of
+        # silently falling back to a plain or DFlash run.
+        # Both flags together never reach here: load()
+        # refuses them as mutually exclusive.
+        if use_gpu:
+            raise Error(
+                "spec_lookup_device_unsupported:"
+                " MOJO_ENGINE_SPEC_LOOKUP is set with the GPU"
+                " path, but the lookup source has no device"
+                " session in this wave; run it on the CPU path"
+                " or unset it"
+            )
+        _run_lookup(config, path, tok, prompt)
+        return
     if config.spec_dflash:
         var route = gpu_spec_route(config.spec_dflash, use_gpu)
         if route == "gpu_spec":

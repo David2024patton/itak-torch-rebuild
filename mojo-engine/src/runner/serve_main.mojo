@@ -907,14 +907,18 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
 
 def run() raises:
     var config = EngineConfig.load()
-    if config.spec_dflash:
-        # Wave PL-SPEC: the serve path does not run the
-        # speculative loop in this wave. Refuse by name at
-        # startup rather than silently ignoring the flag.
+    if config.spec_dflash or config.spec_lookup:
+        # Wave PL-SPEC, extended by Wave L1 to the lookup
+        # flag: the serve path does not run the speculative
+        # loop in this wave, for either draft source. Refuse
+        # by name at startup rather than silently ignoring
+        # the flag.
         raise Error(
-            "spec_serve_unsupported: MOJO_ENGINE_SPEC_DFLASH is"
-            " set but the serve path has no speculative"
-            " session in this wave; unset it to serve plainly"
+            "spec_serve_unsupported: a speculative flag"
+            " (MOJO_ENGINE_SPEC_DFLASH or"
+            " MOJO_ENGINE_SPEC_LOOKUP) is set but the serve"
+            " path has no speculative session in this wave;"
+            " unset it to serve plainly"
         )
     _mkdirs(config.serve_history_dir)
     _ = log_debug(

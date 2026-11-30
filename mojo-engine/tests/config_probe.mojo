@@ -67,6 +67,8 @@ def main():
         print("spec_lookup_history", cfg.spec_lookup_history)
         # Wave W1 experiment flag (off by default).
         print("prefill_wmma_wide", cfg.prefill_wmma_wide)
+        # Dispatch-default wave: was the wide flag set at all.
+        print("prefill_wmma_wide_set", cfg.prefill_wmma_wide_set)
         # Wave S1 sampler knobs (the greedy point by default).
         print("sample_temperature", cfg.sample_temperature)
         print("sample_top_k", cfg.sample_top_k)

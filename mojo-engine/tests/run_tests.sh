@@ -77,6 +77,7 @@ echo "$out" | grep -q "spec_lookup_max_proposals 16" || fail "probe default spec
 echo "$out" | grep -q "spec_lookup_window 65536" || fail "probe default spec lookup window"
 echo "$out" | grep -q "spec_lookup_history 1048576" || fail "probe default spec lookup history"
 echo "$out" | grep -q "prefill_wmma_wide False" || fail "probe default prefill wmma wide flag"
+echo "$out" | grep -q "prefill_wmma_wide_set False" || fail "probe default prefill wmma wide set flag"
 echo "$out" | grep -q "sample_temperature 0.0" || fail "probe default sample temperature"
 echo "$out" | grep -q "sample_top_k 0" || fail "probe default sample top_k"
 echo "$out" | grep -q "sample_top_p 1.0" || fail "probe default sample top_p"
@@ -195,6 +196,7 @@ out=$(env MOJO_ENGINE_PREFILL_WMMA=1 MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
 echo "$out"
 echo "$out" | grep -q "prefill_wmma True" || fail "probe w1 override wmma flag"
 echo "$out" | grep -q "prefill_wmma_wide True" || fail "probe w1 override wide flag"
+echo "$out" | grep -q "prefill_wmma_wide_set True" || fail "probe w1 override wide set flag"
 if out=$(env MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe wide-without-wmma exited 0"

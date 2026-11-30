@@ -70,6 +70,7 @@ comptime VARIANT_FUSE_GATE_UP = "fuse_gate_up"
 comptime VARIANT_FUSE_QKV = "fuse_qkv"
 comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
 comptime VARIANT_WMMA = "wmma"
+comptime VARIANT_WMMA_WIDE = "wmma_wide"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -513,7 +514,49 @@ def seeded_table() -> DispatchTable:
     # Prefill GEMM through the WMMA kernels, per measured
     # shape: the gain is shape-dependent, so the shape
     # class carries the token count class that was timed.
+    # Each key carries TWO selectable rows: the wide tile
+    # first (it beat the F2 tile at both shapes in the
+    # 2026-11-30 card window, so plain resolution selects
+    # it) and the F2 row second (the fallback the flag
+    # seam asks for by name when an operator explicitly
+    # opts out of wide; see apply_dispatch).
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_WMMA_WIDE,
+                True,
+                False,
+                "fp16-class rel <= 5e-3 vs the f32 GEMM twins;"
+                " argmax identical across the off/F2/wide arms"
+                " on card; hidden_sum bit-identical to the F2 arm",
+                "bench/mojo-engine-wave-w1-tiles-2026-11-29.md",
+                "wide-tile prefill 66.76 tok/s at 512 tokens"
+                " (2.17x the F2 arm's 30.74 in the same"
+                " session), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_WMMA_WIDE,
+                True,
+                False,
+                "fp16-class rel <= 5e-3 vs the f32 GEMM twins;"
+                " argmax identical across the off/F2/wide arms"
+                " on card; hidden_sum bit-identical to the F2 arm",
+                "bench/mojo-engine-wave-w1-tiles-2026-11-29.md",
+                "wide-tile prefill 63.38 tok/s at 1,022 tokens"
+                " (1.99x the F2 arm's 31.84 in the same"
+                " session), golden PASS",
+            )
+        )
         entries.append(
             _entry(
                 SITE_PREFILL_GEMM,
@@ -579,9 +622,12 @@ def empty_table() -> DispatchTable:
 
 struct EffectiveFlags(Copyable, Movable):
     """The kernel-variant knobs after dispatch has spoken:
-    the same six bools the runners already thread into the
-    model, plus every decision that produced them (so the
-    caller can log or record the full story)."""
+    the same bools the runners thread into the model (the
+    six H3 knobs plus prefill_wmma_wide, added by the
+    dispatch-default wave so the table's wide rows have
+    somewhere to land), plus every decision that produced
+    them (so the caller can log or record the full
+    story)."""
 
     var gemv_wave32: Bool
     var fuse_gate_up: Bool
@@ -589,6 +635,7 @@ struct EffectiveFlags(Copyable, Movable):
     var fuse_qkv_mixed_v: Bool
     var gemv_vdr: Bool
     var prefill_wmma: Bool
+    var prefill_wmma_wide: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -599,6 +646,7 @@ struct EffectiveFlags(Copyable, Movable):
         fuse_qkv_mixed_v: Bool,
         gemv_vdr: Bool,
         prefill_wmma: Bool,
+        prefill_wmma_wide: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -607,6 +655,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
         self.prefill_wmma = prefill_wmma
+        self.prefill_wmma_wide = prefill_wmma_wide
         self.decisions = decisions^
 
 
@@ -619,6 +668,8 @@ def apply_dispatch(
     fuse_qkv_mixed_v: Bool,
     gemv_vdr: Bool,
     prefill_wmma: Bool,
+    prefill_wmma_wide: Bool,
+    prefill_wmma_wide_set: Bool,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -642,9 +693,22 @@ def apply_dispatch(
       Q6_K keys select the plain fusion, a Q4_K key
       selects the mixed-V pair (fuse_qkv AND
       fuse_qkv_mixed_v, the pair the tuning wave proved).
-    - Prefill: the 1,022-token shape class is the shape
-      the WMMA gain was proven at; a hit there turns
-      prefill_wmma on.
+    - Prefill: both measured shape classes are asked.
+      PRECEDENCE RULE (dispatch-default wave): the seeded
+      rows carry the wide tile first (it beat the F2 tile
+      at both shapes on card), so plain resolution selects
+      wide and sets prefill_wmma AND prefill_wmma_wide.
+      An operator who explicitly set
+      MOJO_ENGINE_PREFILL_WMMA_WIDE=0 (prefill_wmma_wide_set
+      and not prefill_wmma_wide) has opted out of wide by
+      name: dispatch then asks for the F2 variant
+      specifically and wide stays off, so the explicit
+      opt-out falls back to the F2 resolution. An
+      operator-set wide=True stands as set and keeps
+      prefill_wmma on with it (the pair the model
+      requires). A table with no wide rows (an operator
+      table) resolves prefill to its F2 row exactly as
+      before this wave.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -656,6 +720,7 @@ def apply_dispatch(
     var out_mixed_v = fuse_qkv_mixed_v
     var out_vdr = gemv_vdr
     var out_wmma = prefill_wmma
+    var out_wide = prefill_wmma_wide
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -706,14 +771,41 @@ def apply_dispatch(
             out_mixed_v = True
         decisions.append(d^)
 
-    var dw = table.resolve_and_log(
-        DispatchKey(
-            SITE_PREFILL_GEMM, "Q4_K", SHAPE_PREFILL_1022, arch, "b12p"
-        )
-    )
-    if dw.hit and dw.variant == VARIANT_WMMA:
+    # Prefill, under the precedence rule in the docstring:
+    # both measured shapes are asked, so the decisions
+    # record the full prefill story.
+    var wide_opt_out = prefill_wmma_wide_set and not prefill_wmma_wide
+    for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
+        if wide_opt_out:
+            var d = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
+                ),
+                VARIANT_WMMA,
+            )
+            if d.hit:
+                out_wmma = True
+            if d.loser or not d.hit:
+                _ = log_debug("dispatch", d.alarm)
+            decisions.append(d^)
+        else:
+            var d = table.resolve_and_log(
+                DispatchKey(
+                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
+                )
+            )
+            if d.hit and d.variant == VARIANT_WMMA_WIDE:
+                out_wmma = True
+                out_wide = True
+            elif d.hit and d.variant == VARIANT_WMMA:
+                out_wmma = True
+            decisions.append(d^)
+    if prefill_wmma_wide:
+        # An operator-set wide stands, and the pair stays
+        # constructible: wide is a variant of the WMMA
+        # path, never a path of its own.
+        out_wide = True
         out_wmma = True
-    decisions.append(dw^)
 
     return EffectiveFlags(
         out_wave32,
@@ -722,6 +814,7 @@ def apply_dispatch(
         out_mixed_v,
         out_vdr,
         out_wmma,
+        out_wide,
         decisions^,
     )
 
@@ -730,7 +823,9 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
     """The runners' one wiring point: the effective
     kernel-variant flags for a config.
 
-    Feature off (the default): the config's own flags come
+    Feature off (MOJO_ENGINE_TUNED_DISPATCH=0, the
+    reversal setting since the 2026-11-30 promotion made
+    the feature default-on): the config's own flags come
     back untouched and NO resolution runs, so construction
     is launch-for-launch the pre-H3 tree. Feature on: the
     table (the operator spec when one is configured, else
@@ -746,6 +841,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.fuse_qkv_mixed_v,
             config.gemv_vdr,
             config.prefill_wmma,
+            config.prefill_wmma_wide,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -762,6 +858,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.fuse_qkv_mixed_v,
         config.gemv_vdr,
         config.prefill_wmma,
+        config.prefill_wmma_wide,
+        config.prefill_wmma_wide_set,
     )
 
 

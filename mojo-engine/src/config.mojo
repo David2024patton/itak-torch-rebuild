@@ -1221,6 +1221,14 @@ struct EngineConfig(Copyable, Movable):
     var tuned_dispatch: Bool
     var dispatch_table_spec: String
     var dispatch_arch: String
+    # -- Dispatch-default wave (2026-11-30): whether the
+    # operator set MOJO_ENGINE_PREFILL_WMMA_WIDE at all.
+    # The flag's value alone cannot tell an explicit 0
+    # from the unset default, and the dispatch precedence
+    # rule needs the difference: an explicit 0 is an
+    # opt-out of the table's wide rows. Appended LAST,
+    # the same positional-safety rule.
+    var prefill_wmma_wide_set: Bool
 
     def __init__(
         out self,
@@ -1290,6 +1298,7 @@ struct EngineConfig(Copyable, Movable):
         tuned_dispatch: Bool = DEFAULT_TUNED_DISPATCH,
         dispatch_table_spec: String = DEFAULT_DISPATCH_TABLE,
         dispatch_arch: String = DEFAULT_DISPATCH_ARCH,
+        prefill_wmma_wide_set: Bool = False,
     ):
         self.model_path = model_path
         self.context_len = context_len
@@ -1359,6 +1368,7 @@ struct EngineConfig(Copyable, Movable):
         self.tuned_dispatch = tuned_dispatch
         self.dispatch_table_spec = dispatch_table_spec
         self.dispatch_arch = dispatch_arch
+        self.prefill_wmma_wide_set = prefill_wmma_wide_set
 
     @staticmethod
     def load() raises -> EngineConfig:
@@ -1664,8 +1674,10 @@ struct EngineConfig(Copyable, Movable):
         if raw_lk_hist != "":
             spec_lookup_history = parse_spec_lookup_history(raw_lk_hist)
         var prefill_wmma_wide = DEFAULT_PREFILL_WMMA_WIDE
+        var prefill_wmma_wide_set = False
         var raw_prefill_wmma_wide = getenv("MOJO_ENGINE_PREFILL_WMMA_WIDE")
         if raw_prefill_wmma_wide != "":
+            prefill_wmma_wide_set = True
             prefill_wmma_wide = parse_prefill_wmma_wide(raw_prefill_wmma_wide)
         var sample_temperature = DEFAULT_SAMPLE_TEMPERATURE
         var raw_sample_t = getenv("MOJO_ENGINE_SAMPLE_TEMPERATURE")
@@ -1835,4 +1847,5 @@ struct EngineConfig(Copyable, Movable):
             tuned_dispatch,
             dispatch_table_spec,
             dispatch_arch,
+            prefill_wmma_wide_set,
         )

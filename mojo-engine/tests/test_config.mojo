@@ -471,9 +471,16 @@ def test_parse_f2_flag_accept_and_refuse() raises:
 def test_w1_flag_default_is_off() raises:
     # The Wave W1 wide-tile WMMA variant ships off (same
     # earning-a-default rule as F2: card proof first).
+    # The dispatch-default wave did NOT flip this flag:
+    # wide reaches prefill through the dispatch table's
+    # rows, and this config default stays off. In a clean
+    # environment the flag is also recorded as not set,
+    # which is what lets dispatch tell an explicit 0 from
+    # the unset default.
     assert_equal(DEFAULT_PREFILL_WMMA_WIDE, False)
     var cfg = EngineConfig.load()
     assert_equal(cfg.prefill_wmma_wide, False)
+    assert_equal(cfg.prefill_wmma_wide_set, False)
 
 
 def test_parse_w1_flag_accept_and_refuse() raises:

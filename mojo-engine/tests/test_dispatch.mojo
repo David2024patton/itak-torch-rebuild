@@ -18,9 +18,11 @@
 #     operator row is never dressed as a measurement;
 #   - the flag seam: apply_dispatch on the seeded table
 #     turns on exactly the proven set (VDR, gate/up, the
-#     mixed-V QKV pair, WMMA prefill), forces an
-#     operator-set wave32 back off, and on an empty table
-#     changes nothing at all.
+#     mixed-V QKV pair, WMMA prefill and its wide tile),
+#     forces an operator-set wave32 back off, honors an
+#     explicit wide opt-out by falling back to the F2
+#     resolution, and on an empty table changes nothing
+#     at all.
 
 from std.testing import TestSuite, assert_true, assert_false, assert_equal
 
@@ -33,6 +35,7 @@ from dispatch.table import (
     SITE_PREFILL_GEMM,
     SITE_SPEC_VERIFY,
     SHAPE_ANY,
+    SHAPE_PREFILL_512,
     SHAPE_PREFILL_1022,
     SHAPE_ROW,
     VARIANT_FUSE_GATE_UP,
@@ -40,6 +43,7 @@ from dispatch.table import (
     VARIANT_VDR,
     VARIANT_WAVE32,
     VARIANT_WMMA,
+    VARIANT_WMMA_WIDE,
     DispatchKey,
     apply_dispatch,
     dispatched_flags,
@@ -103,13 +107,34 @@ def test_seeded_fusions_and_prefill() raises:
     )
     assert_true(dq.hit)
     assert_equal(dq.variant, VARIANT_FUSE_QKV_MIXED_V)
-    var dw = table.resolve(
+    # Prefill resolves to the wide tile at both measured
+    # shapes (the dispatch-default wave's rows: wide beat
+    # F2 at both in the 2026-11-30 card window).
+    for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
+        var dw = table.resolve(
+            DispatchKey(
+                SITE_PREFILL_GEMM, "Q6_K", shape, ARCH_GFX1100, "b12p"
+            )
+        )
+        assert_true(dw.hit)
+        assert_equal(dw.variant, VARIANT_WMMA_WIDE)
+        assert_equal(
+            dw.citation, "bench/mojo-engine-wave-w1-tiles-2026-11-29.md"
+        )
+    # The F2 row is still in the table under the same
+    # keys, reachable by name: it is the fallback the
+    # explicit wide opt-out resolves to.
+    var df2 = table.variant_decision(
         DispatchKey(
             SITE_PREFILL_GEMM, "Q6_K", SHAPE_PREFILL_1022, ARCH_GFX1100, "b12p"
-        )
+        ),
+        VARIANT_WMMA,
     )
-    assert_true(dw.hit)
-    assert_equal(dw.variant, VARIANT_WMMA)
+    assert_true(df2.hit)
+    assert_equal(df2.variant, VARIANT_WMMA)
+    assert_equal(
+        df2.citation, "bench/mojo-engine-wave-f2-2026-11-29.md"
+    )
     var dv = table.resolve(
         DispatchKey(SITE_SPEC_VERIFY, "Q5_K", SHAPE_ROW, ARCH_GFX1100, "b2_11")
     )
@@ -200,13 +225,25 @@ def test_bad_spec_refuses_by_name() raises:
 def test_apply_dispatch_seeded() raises:
     var table = seeded_table()
     var eff = apply_dispatch(
-        table, ARCH_GFX1100, True, False, False, False, False, False
+        table,
+        ARCH_GFX1100,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
     )
     assert_true(eff.gemv_vdr)
     assert_true(eff.fuse_gate_up)
     assert_true(eff.fuse_qkv)
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)
+    # Wide was never set by the operator, so the table's
+    # wide rows resolve: prefill runs the wide tile.
+    assert_true(eff.prefill_wmma_wide)
     # The operator asked for wave32; the table's loser
     # verdict forces it back off, with the decision kept.
     assert_false(eff.gemv_wave32)
@@ -217,10 +254,67 @@ def test_apply_dispatch_seeded() raises:
     assert_true(saw_loser)
 
 
+def test_apply_dispatch_wide_opt_out_falls_back_to_f2() raises:
+    # The precedence rule: an explicit
+    # MOJO_ENGINE_PREFILL_WMMA_WIDE=0 (set, value False)
+    # opts out of the table's wide rows by name, and
+    # prefill falls back to the F2 resolution.
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_true(eff.prefill_wmma)
+    assert_false(eff.prefill_wmma_wide)
+    var saw_f2 = False
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].hit and eff.decisions[i].variant == VARIANT_WMMA:
+            saw_f2 = True
+    assert_true(saw_f2)
+
+
+def test_apply_dispatch_operator_wide_stands() raises:
+    # An operator-set wide=True stands as set, and the
+    # seam keeps the pair constructible (wide implies
+    # the WMMA path it is a variant of).
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_wmma_wide)
+    assert_true(eff.prefill_wmma)
+
+
 def test_apply_dispatch_empty_table_changes_nothing() raises:
     var table = empty_table()
     var eff = apply_dispatch(
-        table, ARCH_GFX1100, False, True, False, False, True, False
+        table,
+        ARCH_GFX1100,
+        False,
+        True,
+        False,
+        False,
+        True,
+        False,
+        False,
+        False,
     )
     assert_false(eff.gemv_wave32)
     assert_true(eff.fuse_gate_up)
@@ -228,6 +322,7 @@ def test_apply_dispatch_empty_table_changes_nothing() raises:
     assert_false(eff.fuse_qkv_mixed_v)
     assert_true(eff.gemv_vdr)
     assert_false(eff.prefill_wmma)
+    assert_false(eff.prefill_wmma_wide)
     # Every decision is a loud miss on the empty table.
     assert_true(len(eff.decisions) > 0)
     for i in range(len(eff.decisions)):

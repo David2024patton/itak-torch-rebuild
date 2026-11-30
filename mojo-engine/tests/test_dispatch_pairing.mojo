@@ -12,6 +12,8 @@
 #     (rel <= 5e-3), plus a KL-divergence check between
 #     the softmaxed outputs (KL <= 1e-2 per row) - the
 #     distribution-level check, not just a max-error one.
+#     The wide-tile rows (added by the dispatch-default
+#     wave) pair the same way through the wide mirrors.
 #   - verify_gemv entries (identity=True): the Q4_K host
 #     twin must be BYTE-IDENTICAL to running the reference
 #     decode GEMV per row; the Q5_K/Q6_K rows carry the
@@ -41,6 +43,7 @@ from dispatch.table import (
     VARIANT_VERIFY_GEMV,
     VARIANT_WAVE32,
     VARIANT_WMMA,
+    VARIANT_WMMA_WIDE,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -48,6 +51,11 @@ from kernels.gemm_wmma import (
     q4k_gemm_wmma_cpu,
     q5k_gemm_wmma_cpu,
     q6k_gemm_wmma_cpu,
+)
+from kernels.gemm_wmma_wide import (
+    q4k_gemm_wmma_wide_cpu,
+    q5k_gemm_wmma_wide_cpu,
+    q6k_gemm_wmma_wide_cpu,
 )
 from kernels.k1_gemv import k1_gemv_cpu
 from kernels.verify_gemv import verify_gemv_cpu
@@ -168,9 +176,47 @@ def _pair_wmma(tensor_type: String) raises:
     )
 
 
+def _pair_wmma_wide(tensor_type: String) raises:
+    # The wide tile's host mirrors delegate to the F2
+    # mirrors (src/kernels/gemm_wmma_wide.mojo), so the
+    # claim checked here is the same fp16-class claim
+    # through the wide entry point itself: the wide rows
+    # in the table name these mirrors, and their outputs
+    # must sit inside the declared bar against the f32
+    # GEMM twins, distribution included.
+    comptime ROWS = 32
+    comptime COLS = 512
+    comptime BATCH = 17
+    var x = _make_x(BATCH, COLS, UInt32(9200))
+    var got: List[Float32]
+    var want: List[Float32]
+    if tensor_type == "Q4_K":
+        var w = _fixture(ROWS, COLS, 144, UInt32(52), 12)
+        got = q4k_gemm_wmma_wide_cpu(w, x, BATCH, ROWS, COLS)
+        want = q4k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    elif tensor_type == "Q6_K":
+        var w = _fixture(ROWS, COLS, 210, UInt32(53), 14)
+        got = q6k_gemm_wmma_wide_cpu(w, x, BATCH, ROWS, COLS)
+        want = q6k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    else:
+        var w = _fixture(ROWS, COLS, 176, UInt32(54), 13)
+        got = q5k_gemm_wmma_wide_cpu(w, x, BATCH, ROWS, COLS)
+        want = q5k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    var rel = _rel_err(got, want)
+    assert_true(
+        rel <= 5.0e-3,
+        "wmma wide pairing outside the fp16 bar for " + tensor_type,
+    )
+    var kl = _kl_rows(got, want, BATCH, ROWS)
+    assert_true(
+        kl <= 1.0e-2, "wmma wide pairing KL too large for " + tensor_type
+    )
+
+
 def test_pairing_walks_every_seeded_entry() raises:
     var table = seeded_table()
     var wmma_checked = List[String]()
+    var wide_checked = List[String]()
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -184,7 +230,16 @@ def test_pairing_walks_every_seeded_entry() raises:
             losers += 1
             assert_equal(e.variant, VARIANT_WAVE32)
             continue
-        if e.variant == VARIANT_WMMA:
+        if e.variant == VARIANT_WMMA_WIDE:
+            assert_true(not e.identity)
+            var seen_w = False
+            for j in range(len(wide_checked)):
+                if wide_checked[j] == e.key.tensor_type:
+                    seen_w = True
+            if not seen_w:
+                _pair_wmma_wide(e.key.tensor_type)
+                wide_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_WMMA:
             assert_true(not e.identity)
             var seen = False
             for j in range(len(wmma_checked)):
@@ -213,6 +268,7 @@ def test_pairing_walks_every_seeded_entry() raises:
         else:
             assert_true(False, "unknown seeded variant: " + e.variant)
     assert_equal(len(wmma_checked), 3)
+    assert_equal(len(wide_checked), 3)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

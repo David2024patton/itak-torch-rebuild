@@ -504,7 +504,7 @@ def _run_gpu_lookup(
         eff.fuse_qkv_mixed_v,
         eff.gemv_vdr,
         eff.prefill_wmma,
-        config.prefill_wmma_wide,
+        eff.prefill_wmma_wide,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -627,7 +627,7 @@ def _run_gpu_spec(
         eff.fuse_qkv_mixed_v,
         eff.gemv_vdr,
         eff.prefill_wmma,
-        config.prefill_wmma_wide,
+        eff.prefill_wmma_wide,
     )
     var draft_cap = config.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -880,7 +880,7 @@ def run() raises:
             config.load_plan,
             config.prefix_pool_bytes,
             config.load_plan_min_context_len,
-            config.prefill_wmma_wide,
+            eff.prefill_wmma_wide,
             sampler_cfg,
         )
         return

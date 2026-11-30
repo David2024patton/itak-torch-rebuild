@@ -341,6 +341,12 @@ def test_refusal_truncated_tensor_data() raises:
 
 
 def build_one_tensor_file(type_id: UInt32, dim: UInt64) -> List[UInt8]:
+    return build_one_tensor_file_at(type_id, dim, 0)
+
+
+def build_one_tensor_file_at(
+    type_id: UInt32, dim: UInt64, offset: UInt64
+) -> List[UInt8]:
     var b = List[UInt8]()
     b.append(0x47)
     b.append(0x47)
@@ -353,7 +359,7 @@ def build_one_tensor_file(type_id: UInt32, dim: UInt64) -> List[UInt8]:
     put_u32(b, 1)
     put_u64(b, dim)
     put_u32(b, type_id)
-    put_u64(b, 0)
+    put_u64(b, offset)
     var data_start = ((len(b) + 31) // 32) * 32
     while len(b) < data_start:
         b.append(0)
@@ -465,6 +471,33 @@ def test_refusal_bad_element_count() raises:
     assert_true(
         refusal_of(path).find("gguf_bad_element_count") != -1,
         "Q4_K with 100 elements must refuse as gguf_bad_element_count",
+    )
+
+
+def test_refusal_byte_len_overflow() raises:
+    # F32 with 2^61 elements needs 2^63 bytes: the byte length
+    # itself overflows Int. It must refuse by name at parse,
+    # never wrap into a length that passes the bounds check.
+    var path = "/tmp/test_loader_full_bytelen_overflow.gguf"
+    write_file(
+        path, build_one_tensor_file(0, 2305843009213693952)
+    )
+    assert_true(
+        refusal_of(path).find("gguf_length_overflow") != -1,
+        "F32 tensor with 2^61 elements must refuse as"
+        " gguf_length_overflow",
+    )
+
+
+def test_refusal_lying_tensor_offset() raises:
+    # The directory claims the tensor lives 4096 bytes into a
+    # data section that holds only 1024 bytes.
+    var path = "/tmp/test_loader_full_lying_offset.gguf"
+    write_file(path, build_one_tensor_file_at(12, 256, 4096))
+    assert_true(
+        refusal_of(path).find("gguf_tensor_out_of_bounds") != -1,
+        "tensor offset past end of file must refuse as"
+        " gguf_tensor_out_of_bounds",
     )
 
 

@@ -215,13 +215,38 @@ def ggml_block_bytes(type_id: Int) -> Int:
 
 
 def ggml_byte_len(type_id: Int, elements: Int) -> Int:
-    """On-disk byte length, or -1 when unsupported / not whole blocks."""
+    """On-disk byte length, or -1 when unsupported / not whole blocks.
+
+    Also -1 when the true byte length overflows Int: a lying
+    dimension set (an F32 tensor claiming 2^61 elements needs
+    2^63 bytes) must never wrap into a small or negative length
+    that slips past the file-bounds check (llama.cpp refuses the
+    same files at ggml_nbytes time). Callers that can raise
+    distinguish the overflow case via ggml_byte_len_overflows.
+    """
     if not ggml_supported(type_id):
         return -1
     var block = ggml_block_size(type_id)
     if elements % block != 0:
         return -1
-    return (elements // block) * ggml_block_bytes(type_id)
+    var blocks = elements // block
+    var per_block = ggml_block_bytes(type_id)
+    if blocks > 9223372036854775807 // per_block:
+        return -1
+    return blocks * per_block
+
+
+def ggml_byte_len_overflows(type_id: Int, elements: Int) -> Bool:
+    """True when a supported, whole-block tensor's byte length
+    cannot be represented in an Int (see ggml_byte_len)."""
+    if not ggml_supported(type_id):
+        return False
+    var block = ggml_block_size(type_id)
+    if elements % block != 0:
+        return False
+    return (elements // block) > 9223372036854775807 // ggml_block_bytes(
+        type_id
+    )
 
 
 def dtype_refusal(name: String, type_id: Int) -> String:
@@ -880,6 +905,15 @@ struct GgufFile(Copyable, Movable):
         var n = info.byte_len()
         if n == -1:
             if ggml_supported(info.type_id):
+                if ggml_byte_len_overflows(info.type_id, info.elements):
+                    raise Error(
+                        "gguf_length_overflow: tensor "
+                        + name
+                        + " has "
+                        + String(info.elements)
+                        + " elements whose byte length cannot fit"
+                        + " in memory"
+                    )
                 raise Error(
                     "gguf_bad_element_count: tensor "
                     + name
@@ -1074,6 +1108,15 @@ def parse_gguf(path: String) raises -> GgufFile:
                     + String(ggml_block_size(type_id))
                     + "-element blocks"
                 )
+            if ggml_byte_len_overflows(type_id, elements):
+                raise Error(
+                    "gguf_length_overflow: tensor "
+                    + name
+                    + " has "
+                    + String(elements)
+                    + " elements whose byte length cannot fit"
+                    + " in memory"
+                )
         for i in range(len(tensors)):
             if tensors[i].name == name:
                 raise Error(
@@ -1123,11 +1166,17 @@ def parse_gguf(path: String) raises -> GgufFile:
     var header_len = reader.pos
     var data_start = align_up(header_len, alignment)
 
+    # Overflow-safe form: a lying rel_offset near 2^62 must
+    # refuse here, never wrap start + n back inside the file.
     for i in range(len(tensors)):
         var n = tensors[i].byte_len()
         if n != -1:
             var start = data_start + tensors[i].rel_offset
-            if start + n > file_len:
+            if (
+                tensors[i].rel_offset > file_len
+                or start > file_len
+                or n > file_len - start
+            ):
                 raise Error(
                     "gguf_tensor_out_of_bounds: tensor "
                     + tensors[i].name

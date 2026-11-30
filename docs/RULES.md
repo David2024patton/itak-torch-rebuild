@@ -71,6 +71,14 @@ Patton and apply to every module, every language, every time.
   note, or a live check. "It compiles" is not proof.
 - Never blindly trust delegated work; re-run the gates before merging.
 - Emulation-proven is not bench-proven; label which one a claim is.
+- CPU first, then GPU (David's standing test pattern, 2026-11-30):
+  every feature is proven on the CPU path first, then on the GPU
+  path, and the pair of numbers is recorded side by side in the
+  feature's bench note. A feature with only one side of the pair
+  is not fully proven; the missing side is named as owed in the
+  note until its run lands. The pair is also the overflow record:
+  the CPU side is what a model too big for the card falls back
+  to, so both sides stay measured, not just the fast one.
 
 ## Writing
 - Plain, direct, technical. No em dashes in prose, docs, or code.

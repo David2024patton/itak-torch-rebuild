@@ -19,7 +19,6 @@ from gpu.context import (
     rope_pos_grown_capacity,
     rope_pos_needs_fill,
     rope_pos_needs_grow,
-    rope_span_needs_fill,
     rope_span_position,
 )
 from gpu.device_kv import (
@@ -356,13 +355,13 @@ def test_kv_visible_order_arithmetic() raises:
     print("gpu kv visible order: slot map + gather-needed exact")
 
 
-# Shared RoPE position buffers (Wave F, Lane F1-A item 4):
+# Shared RoPE position buffer (Wave F, Lane F1-A item 4):
 # the runtime's cache policy, simulated as plain ints through
-# the SAME pure functions GpuRuntime.rope_positions /
-# rope_positions_span delegate to (the methods themselves need
-# a DeviceContext). Scenario: a decode step at position 41 on
-# Glimmer shapes - K rope asks for kv_heads=2 vectors, Q rope
-# for q_heads=32, on each of the 39 sliding layers.
+# the SAME pure functions GpuRuntime.rope_positions delegates
+# to (the method itself needs a DeviceContext). Scenario: a
+# decode step at position 41 on Glimmer shapes - K rope asks
+# for kv_heads=2 vectors, Q rope for q_heads=32, on each of
+# the 39 sliding layers.
 def test_rope_pos_sharing_policy() raises:
     # First call ever: no capacity, nothing filled.
     var capacity = 0
@@ -409,45 +408,16 @@ def test_rope_pos_sharing_policy() raises:
     print("gpu rope positions: grow/fill policy shares one buffer per step")
 
 
-def test_rope_span_sharing_policy() raises:
-    # One prefill: start 0, 6 rows x 32 vectors-per-row = 192
-    # entries, every layer's K and Q ropes on the same key.
-    var capacity = 0
-    assert_true(rope_pos_needs_grow(capacity, 192), "first span must grow")
-    capacity = rope_pos_grown_capacity(capacity, 192)
-    assert_true(
-        rope_span_needs_fill(-1, 0, 0, 0, 192, 32, True),
-        "a grow always refills the span",
-    )
-    # Same key, all 52 layers: no refill.
-    for _ in range(52):
-        assert_true(
-            not rope_span_needs_fill(0, 192, 32, 0, 192, 32, False),
-            "same span key: no refill inside a prefill",
-        )
-    # A new prompt at a continued position, or a different
-    # batch shape, refills; nothing here grows again.
-    assert_true(
-        rope_span_needs_fill(0, 192, 32, 6, 192, 32, False),
-        "a later start refills",
-    )
-    assert_true(
-        rope_span_needs_fill(0, 192, 32, 0, 192, 2, False),
-        "a different vectors-per-row refills",
-    )
-    assert_true(
-        not rope_pos_needs_grow(capacity, 192), "the span cache only grows"
-    )
-    print("gpu rope span: one fill per prefill key")
-
-
 # Span contents (Wave P1): rope_span_position is the one
-# definition every span fill writes - the shared cache's
-# fill and GpuRuntime.rope_positions_span_private's private
-# per-call fill alike - so the private path the batch step
-# now uses carries the shared span's values exactly. The
-# device fills themselves need a DeviceContext; what is
-# pinned here is the sequence both fills produce.
+# definition every span fill writes - the removed shared
+# cache's fill delegated to it, and GpuRuntime.
+# rope_positions_span_private's private per-call fill writes
+# it now - so the private path the batch step uses carries
+# the shared span's values exactly. (The sharing-policy test
+# that stood here until Wave P1 tested the removed cache's
+# fill rule and went with it.) The device fills themselves
+# need a DeviceContext; what is pinned here is the sequence
+# the fill produces.
 def test_rope_span_position_content() raises:
     # The two keys a sliding batch layer uses: K (per =
     # kv_heads = 2, batch 6 = 12 entries) and Q (per =

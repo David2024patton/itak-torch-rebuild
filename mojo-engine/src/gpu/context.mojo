@@ -29,13 +29,30 @@
 # push the resident total over the cap, or a size overflows),
 # gpu_copy_shape (empty / negative / length-mismatched copies).
 #
-# Wave F (Lane F1-A, item 4): the runtime also owns the two
-# SHARED RoPE position buffers the layer steps used to rebuild
+# Wave F (Lane F1-A, item 4): the runtime also owns the
+# SHARED RoPE position buffer the decode step used to rebuild
 # per call - rope_positions (one absolute position repeated,
-# the decode step's shape) and rope_positions_span (a run of
-# consecutive positions, the prefill batch's shape). One host
-# buffer, one device buffer, and one copy per POSITION CHANGE
-# now serve every rope launch in a step; see the methods.
+# the decode step's shape). One host buffer, one device
+# buffer, and one copy per POSITION CHANGE now serve every
+# rope launch in a step; see the method.
+#
+# Wave P1: the second Wave F buffer, the shared span
+# (rope_positions_span, a run of consecutive positions for
+# the prefill batch), is REMOVED. Its in-place refill raced:
+# the batch step's K and Q ropes carry different span keys,
+# so the buffer refilled on every call, and the GPU-SPEC
+# card windows proved a rope kernel could read the previous
+# fill when its refill copy had not landed (defect 3a in
+# bench/mojo-engine-wave-gpu-spec-2026-11-29.md). The batch
+# path now builds a PRIVATE span per call
+# (rope_positions_span_private) with identical contents
+# (rope_span_position). The decode step's rope_positions
+# keeps the shared shape: its key is the step's one
+# position, constant across all 52 layers of a step, and
+# the step boundary crosses a host download, so no refill
+# can be in flight against a queued rope launch. That
+# reasoning is host-side; the batch fix's card proof is
+# the window named in the Wave P1 bench note.
 #
 # Wave F (Lane F1-A, item 3): the runtime also owns the
 # step's SCRATCH POOL (gpu/scratch.mojo): acquire_f32 /
@@ -136,9 +153,9 @@ def budget_release(current: Int, amount: Int, what: String) raises -> Int:
 
 
 # ---------------------------------------------------------------------------
-# Shared RoPE position buffers: pure policy (VM-testable, no
+# RoPE position buffers: pure policy (VM-testable, no
 # device). The runtime methods below delegate every decision
-# to these three functions; the scenario the policy encodes is
+# to these functions; the scenario the policy encodes is
 # in test_gpu_plumbing.mojo.
 # ---------------------------------------------------------------------------
 
@@ -168,34 +185,15 @@ def rope_pos_needs_fill(
     return grew or cached_position != position
 
 
-def rope_span_needs_fill(
-    cached_start: Int,
-    cached_vectors: Int,
-    cached_per: Int,
-    start: Int,
-    vectors: Int,
-    per: Int,
-    grew: Bool,
-) -> Bool:
-    """The span buffer's fill rule: refill after a grow or when
-    the (start, vectors, vectors-per-position) key changes.
-    Inside one prefill, every layer's two rope launches share
-    one key, so the span is filled once per prefill."""
-    return (
-        grew
-        or cached_start != start
-        or cached_vectors != vectors
-        or cached_per != per
-    )
-
-
 def rope_span_position(start: Int, v: Int, per: Int) -> Int:
     """The value of span entry v: the absolute position of
     the row v belongs to, start + v // per. This is the ONE
-    definition of a span's contents: every span fill (the
-    shared cache's, while it lasts, and the private per-call
-    fill in rope_positions_span_private) writes exactly this
-    sequence, so no two fill paths can drift apart."""
+    definition of a span's contents: the private per-call
+    fill (rope_positions_span_private) writes exactly this
+    sequence, and the shared span cache removed in Wave P1
+    delegated to it before its removal, so the batch path's
+    positions are entry-for-entry what they were under the
+    shared buffer."""
     return start + v // per
 
 
@@ -239,24 +237,19 @@ struct GpuRuntime(Movable):
     var weights_bytes: Int
     var kv_bytes: Int
     var scratch_bytes: Int
-    # Shared RoPE position buffers (Wave F, item 4): the host
+    # Shared RoPE position buffer (Wave F, item 4): the host
     # and device buffers sit in one-element lists (empty = not
     # built yet) because the struct is constructed before any
     # rope launch sizes are known; capacities grow-only.
     # rope_pos_* caches one repeated absolute position (the
     # decode step); rope_pos_position is -1 before the first
-    # fill. rope_span_* caches a run of consecutive positions
-    # keyed by (start, vectors, vectors-per-position).
+    # fill. The span cache that sat beside it is gone (Wave
+    # P1, see the header): batch spans are private per call
+    # and need no runtime state.
     var rope_pos_host: List[HostBuffer[DType.int32]]
     var rope_pos_dev: List[DeviceBuffer[DType.int32]]
     var rope_pos_capacity: Int
     var rope_pos_position: Int
-    var rope_span_host: List[HostBuffer[DType.int32]]
-    var rope_span_dev: List[DeviceBuffer[DType.int32]]
-    var rope_span_capacity: Int
-    var rope_span_start: Int
-    var rope_span_vectors: Int
-    var rope_span_per: Int
     # The decode step's scratch pool (Wave F, item 3); LAST
     # field and LAST __init__ parameter, the positional law.
     var scratch: ScratchPool
@@ -272,12 +265,6 @@ struct GpuRuntime(Movable):
         var rope_pos_dev: List[DeviceBuffer[DType.int32]],
         rope_pos_capacity: Int,
         rope_pos_position: Int,
-        var rope_span_host: List[HostBuffer[DType.int32]],
-        var rope_span_dev: List[DeviceBuffer[DType.int32]],
-        rope_span_capacity: Int,
-        rope_span_start: Int,
-        rope_span_vectors: Int,
-        rope_span_per: Int,
         var scratch: ScratchPool,
     ):
         self.ctx = ctx^
@@ -289,12 +276,6 @@ struct GpuRuntime(Movable):
         self.rope_pos_dev = rope_pos_dev^
         self.rope_pos_capacity = rope_pos_capacity
         self.rope_pos_position = rope_pos_position
-        self.rope_span_host = rope_span_host^
-        self.rope_span_dev = rope_span_dev^
-        self.rope_span_capacity = rope_span_capacity
-        self.rope_span_start = rope_span_start
-        self.rope_span_vectors = rope_span_vectors
-        self.rope_span_per = rope_span_per
         self.scratch = scratch^
 
     @staticmethod
@@ -335,12 +316,6 @@ struct GpuRuntime(Movable):
             List[DeviceBuffer[DType.int32]](),
             0,
             -1,
-            List[HostBuffer[DType.int32]](),
-            List[DeviceBuffer[DType.int32]](),
-            0,
-            -1,
-            0,
-            0,
             ScratchPool(),
         )
 
@@ -473,103 +448,32 @@ struct GpuRuntime(Movable):
             )
         return self.rope_pos_dev[0].copy()
 
-    def rope_positions_span(
-        mut self, start_position: Int, vectors: Int, vectors_per_batch: Int
-    ) raises -> DeviceBuffer[DType.int32]:
-        """The shared span RoPE buffer (prefill batch shape):
-        entry v equals start_position + v // vectors_per_batch,
-        the per-row positions _rope_buf_batch builds. Same
-        caching law as rope_positions, keyed by (start,
-        vectors, vectors_per_batch): inside one prefill every
-        layer's K and Q ropes share one key, so the span is
-        built and filled once per prefill instead of twice
-        per layer. The returned buffer is a view of the
-        cached one, under the same hold-across-refill rule."""
-        if vectors <= 0 or vectors_per_batch <= 0:
-            raise Error(
-                "gpu_copy_shape: rope span vectors / vectors-per-batch"
-                " must be positive, got "
-                + String(vectors)
-                + " / "
-                + String(vectors_per_batch)
-            )
-        if start_position < 0:
-            raise Error(
-                "gpu_copy_shape: rope span start must not be negative, got "
-                + String(start_position)
-            )
-        var grew = rope_pos_needs_grow(self.rope_span_capacity, vectors)
-        if grew:
-            var capacity = rope_pos_grown_capacity(
-                self.rope_span_capacity, vectors
-            )
-            self.rope_span_host = List[HostBuffer[DType.int32]]()
-            self.rope_span_host.append(
-                self.ctx.enqueue_create_host_buffer[DType.int32](capacity)
-            )
-            self.rope_span_dev = List[DeviceBuffer[DType.int32]]()
-            self.rope_span_dev.append(
-                self.ctx.enqueue_create_buffer[DType.int32](capacity)
-            )
-            self.rope_span_capacity = capacity
-        if rope_span_needs_fill(
-            self.rope_span_start,
-            self.rope_span_vectors,
-            self.rope_span_per,
-            start_position,
-            vectors,
-            vectors_per_batch,
-            grew,
-        ):
-            var host = self.rope_span_host[0].copy()
-            for v in range(vectors):
-                host[v] = Int32(
-                    rope_span_position(
-                        start_position, v, vectors_per_batch
-                    )
-                )
-            self.ctx.enqueue_copy(
-                src_buf=host, dst_buf=self.rope_span_dev[0]
-            )
-            self.rope_span_start = start_position
-            self.rope_span_vectors = vectors
-            self.rope_span_per = vectors_per_batch
-            _ = log_debug(
-                "gpu",
-                "rope span filled start="
-                + String(start_position)
-                + " vectors="
-                + String(vectors)
-                + " capacity="
-                + String(self.rope_span_capacity),
-            )
-        return self.rope_span_dev[0].copy()
-
     def rope_positions_span_private(
         mut self, start_position: Int, vectors: Int, vectors_per_batch: Int
     ) raises -> DeviceBuffer[DType.int32]:
         """A PRIVATE span RoPE buffer for ONE rope call
-        (Wave P1): the shared span's contents entry for
-        entry (rope_span_position), but the host and device
-        buffers are created fresh for this call, written
-        once, and never refilled; ownership passes to the
-        caller.
+        (Wave P1): the removed shared span's contents entry
+        for entry (rope_span_position), but the host and
+        device buffers are created fresh for this call,
+        written once, and never refilled; ownership passes
+        to the caller.
 
-        Why private: the shared span above is refilled in
-        place whenever its (start, vectors, vectors-per-
-        batch) key changes, and in the batch step the key
-        changes on EVERY rope call (the K rope's key
-        carries kv_heads per row, the Q rope's q_heads),
-        so the one buffer is rewritten back to back while
-        earlier rope kernels may still be queued against
-        it. The GPU-SPEC card windows proved the hazard on
-        device: a rope kernel read the span stale when its
-        refill copy had not landed (bench/mojo-engine-wave-
-        gpu-spec-2026-11-29.md, defect 3a; the verify path
-        hit it first and moved to private buffers in
-        GPU-SPEC 9). A buffer written once and owned by
-        one call carries no ordering assumption at all.
-        Same gpu_copy_shape refusals as the shared method.
+        Why private: the shared span cache this replaces
+        was refilled in place whenever its (start, vectors,
+        vectors-per-batch) key changed, and in the batch
+        step the key changes on EVERY rope call (the K
+        rope's key carries kv_heads per row, the Q rope's
+        q_heads), so the one buffer was rewritten back to
+        back while earlier rope kernels could still be
+        queued against it. The GPU-SPEC card windows
+        proved the hazard on device: a rope kernel read
+        the span stale when its refill copy had not landed
+        (bench/mojo-engine-wave-gpu-spec-2026-11-29.md,
+        defect 3a; the verify path hit it first and moved
+        to private buffers in GPU-SPEC 9). A buffer written
+        once and owned by one call carries no ordering
+        assumption at all. The gpu_copy_shape refusals are
+        the removed shared method's, kept verbatim.
         """
         if vectors <= 0 or vectors_per_batch <= 0:
             raise Error(

@@ -1059,6 +1059,51 @@ def _rope_buf_batch(
     return y_dev^
 
 
+def _kv_append_one_device(
+    mut rt: GpuRuntime,
+    mut kv: DeviceKvCache,
+    layer: Int,
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    src_row: Int,
+    position: Int,
+) raises:
+    """Append ONE row (row `src_row` of the resident batch
+    buffers) at `position`: the per-element body of
+    _kv_append_batch_device, factored out so the verify
+    forward's wrap interleave (spec/gpu_verify.mojo) can
+    append a single row between two attention launches
+    with the identical slot validation, scatter launches,
+    and commit. The key/value buffer handles are fetched
+    per call; they are host-side accessors and change no
+    launch."""
+    var row = kv.row_len()
+    var k_dst = kv.key_buffer(layer)
+    var v_dst = kv.value_buffer(layer)
+    var slot = kv._append_slot(layer, position, row, row)
+    var dst_offset = slot * row
+    var src_offset = src_row * row
+    rt.ctx.enqueue_function[kv_batch_scatter_kernel](
+        k_dst,
+        k_buf,
+        Int32(row),
+        Int32(dst_offset),
+        Int32(src_offset),
+        grid_dim=1,
+        block_dim=_KV_SCATTER_BLOCK,
+    )
+    rt.ctx.enqueue_function[kv_batch_scatter_kernel](
+        v_dst,
+        v_buf,
+        Int32(row),
+        Int32(dst_offset),
+        Int32(src_offset),
+        grid_dim=1,
+        block_dim=_KV_SCATTER_BLOCK,
+    )
+    kv._append_commit(layer, slot, position)
+
+
 def _kv_append_batch_device(
     mut rt: GpuRuntime,
     mut kv: DeviceKvCache,
@@ -1076,34 +1121,13 @@ def _kv_append_batch_device(
     kv_batch_scatter_kernel carrying the batch row at its
     source offset. No host crossing, no per-row sync - the
     queue orders the scatters and the host-side commits
-    mirror append order."""
-    var row = kv.row_len()
-    var k_dst = kv.key_buffer(layer)
-    var v_dst = kv.value_buffer(layer)
+    mirror append order. The per-element body is
+    _kv_append_one_device; this loop is launch for launch
+    what it was before the factor-out."""
     for i in range(batch):
-        var position = start_position + i
-        var slot = kv._append_slot(layer, position, row, row)
-        var dst_offset = slot * row
-        var src_offset = i * row
-        rt.ctx.enqueue_function[kv_batch_scatter_kernel](
-            k_dst,
-            k_buf,
-            Int32(row),
-            Int32(dst_offset),
-            Int32(src_offset),
-            grid_dim=1,
-            block_dim=_KV_SCATTER_BLOCK,
+        _kv_append_one_device(
+            rt, kv, layer, k_buf, v_buf, i, start_position + i
         )
-        rt.ctx.enqueue_function[kv_batch_scatter_kernel](
-            v_dst,
-            v_buf,
-            Int32(row),
-            Int32(dst_offset),
-            Int32(src_offset),
-            grid_dim=1,
-            block_dim=_KV_SCATTER_BLOCK,
-        )
-        kv._append_commit(layer, slot, position)
 
 
 def _launch_batch_tiled(

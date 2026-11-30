@@ -19,6 +19,13 @@ fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 bash tests/wave_c_timing_extract_test.sh >/dev/null 2>&1 \
     || fail "wave_c verdict extraction self-test"
 
+# Test list mechanism self-test (synthetic fixtures; pure shell,
+# no toolchain): proves the assembler assembles and every named
+# refusal fires on its planted defect, before the list below is
+# trusted to it.
+bash tests/test_list_check_test.sh >/dev/null 2>&1 \
+    || fail "test list mechanism self-test"
+
 # Wave F2 Trap 2 gate: the WMMA disassembly gate. Compiles
 # the WMMA launch probe for gfx1100 and counts v_wmma_*
 # opcodes in the kernel sidecars; zero fails the suite, so
@@ -34,8 +41,15 @@ bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
 # Mojo 1.2 has no `mojo test` subcommand; the toolchain's own
 # runner is std.testing.TestSuite, discovered and run by each
 # test file's main() under `mojo run`.
+#
+# The file list is per-module (modularity split, 2026-11-30):
+# each module claims its tests in tests/lists/<module>.txt and
+# tests/test_list.sh assembles them in its documented order,
+# refusing by name on any gap (unclaimed, missing, duplicated),
+# so a test can never silently not run.
 echo "== TestSuite files (clean env, seam off) =="
-for t in tests/test_diag.mojo tests/test_config.mojo tests/test_k1_cpu.mojo tests/test_loader.mojo tests/test_loader_full.mojo tests/test_loader_corpus.mojo tests/test_loader_fuzz.mojo tests/test_q6k_cpu.mojo tests/test_q5k_cpu.mojo tests/test_f32_cpu.mojo tests/test_ops_rms_norm.mojo tests/test_ops_rope.mojo tests/test_ops_swiglu_residual.mojo tests/test_ops_softmax_logit.mojo tests/test_ops_embedding.mojo tests/test_k1_gpu_helpers.mojo tests/test_q6k_gpu_helpers.mojo tests/test_q5k_gpu_helpers.mojo tests/test_f32_gpu_helpers.mojo tests/test_gate_up_gpu_helpers.mojo tests/test_qkv_gpu_helpers.mojo tests/test_tokenizer.mojo tests/test_tokenizer_gguf.mojo tests/test_kv_cache.mojo tests/test_attention_cpu.mojo tests/test_attention_split_cpu.mojo tests/test_generate.mojo tests/test_model_layer.mojo tests/test_gpu_plumbing.mojo tests/test_gpu_layer_vm.mojo tests/test_gpu_embedding_vm.mojo tests/test_gemm_cpu.mojo tests/test_gemm_wmma_cpu.mojo tests/test_gpu_prefill_vm.mojo tests/test_wave_e_batch_vm.mojo tests/test_batch_invariance.mojo tests/test_attention_direct_cpu.mojo tests/test_serve.mojo tests/test_poison_gates.mojo tests/test_spec_sampler.mojo tests/test_verify_gemv_cpu.mojo tests/test_spec_dflash_config.mojo tests/test_spec_dflash_model.mojo tests/test_spec_session.mojo tests/test_verify_wrap.mojo tests/test_device_kv_checkpoint.mojo tests/test_verify_gemv_typed.mojo tests/test_gpu_verify_vm.mojo tests/test_gpu_dflash_vm.mojo tests/test_gpu_spec_session_vm.mojo tests/test_dequant_rows.mojo tests/test_load_plan.mojo tests/test_prefix_cache.mojo tests/test_prefix_affinity.mojo tests/test_prefix_tool_calls.mojo tests/test_dflash_block_proj.mojo tests/test_gpu_argmax_vm.mojo tests/test_spec_lookup.mojo tests/test_spec_lookup_session.mojo tests/test_gpu_lookup_session_vm.mojo tests/test_gemm_wmma_wide_cpu.mojo tests/test_sampler.mojo tests/test_dispatch.mojo tests/test_dispatch_pairing.mojo; do
+test_list_out=$(bash tests/test_list.sh) || fail "test list assembly"
+for t in $test_list_out; do
     env -u MOJO_ENGINE_DEBUG -u MOJO_ENGINE_MODEL_PATH \
         -u MOJO_ENGINE_CONTEXT_LEN \
         mojo run -I src "$t" || fail "TestSuite $t (seam off)"

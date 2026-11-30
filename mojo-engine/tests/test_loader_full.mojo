@@ -501,6 +501,55 @@ def test_refusal_lying_tensor_offset() raises:
     )
 
 
+def build_alignment_file(
+    type_id: UInt32, value: UInt64, width: Int
+) -> List[UInt8]:
+    var b = List[UInt8]()
+    b.append(0x47)
+    b.append(0x47)
+    b.append(0x55)
+    b.append(0x46)
+    put_u32(b, 3)
+    put_u64(b, 0)
+    put_u64(b, 1)
+    put_kv_header(b, "general.alignment", type_id)
+    if width == 4:
+        put_u32(b, UInt32(value))
+    else:
+        put_u64(b, value)
+    return b^
+
+
+def test_refusal_alignment_not_power_of_two() raises:
+    var path = "/tmp/test_loader_full_align3.gguf"
+    write_file(path, build_alignment_file(4, 3, 4))
+    assert_true(
+        refusal_of(path).find("gguf_invalid_format") != -1,
+        "alignment 3 must refuse as gguf_invalid_format",
+    )
+
+
+def test_refusal_alignment_zero() raises:
+    var path = "/tmp/test_loader_full_align0.gguf"
+    write_file(path, build_alignment_file(4, 0, 4))
+    assert_true(
+        refusal_of(path).find("gguf_invalid_format") != -1,
+        "alignment 0 must refuse as gguf_invalid_format",
+    )
+
+
+def test_refusal_alignment_u64_wrap() raises:
+    # 2^63 as a u64 wraps to Int -2^63, which slips past a
+    # signed power-of-two test; the loader must range-check in
+    # the unsigned domain and refuse by name.
+    var path = "/tmp/test_loader_full_align_wrap.gguf"
+    write_file(path, build_alignment_file(10, 9223372036854775808, 8))
+    assert_true(
+        refusal_of(path).find("gguf_invalid_format") != -1,
+        "alignment 2^63 (u64) must refuse as gguf_invalid_format",
+    )
+
+
 def test_refusal_io_missing_file() raises:
     assert_true(
         refusal_of("/tmp/test_loader_full_absent_file.gguf").find(

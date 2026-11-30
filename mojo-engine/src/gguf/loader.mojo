@@ -1137,6 +1137,19 @@ def parse_gguf(path: String) raises -> GgufFile:
                 or tid == META_U32
                 or tid == META_U64
             ):
+                # Range-check in the unsigned domain BEFORE the
+                # Int conversion: a u64 alignment of 2^63 wraps to
+                # Int -2^63, which passes the power-of-two bit test
+                # below (0x8000.. & 0x7FFF.. == 0) and the upper
+                # bound check (it is negative), leaving a garbage
+                # data_start. The signed path cannot wrap (its
+                # values are <= Int.MAX) and is caught below.
+                if entries[i].value.uint_value > UInt64(1048576):
+                    raise Error(
+                        "gguf_invalid_format: general.alignment "
+                        + String(entries[i].value.uint_value)
+                        + " is not a power of two within 1..=1048576"
+                    )
                 alignment = Int(entries[i].value.uint_value)
             elif (
                 tid == META_I8

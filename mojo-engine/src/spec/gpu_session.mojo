@@ -38,6 +38,17 @@
 #   snapshot from gpu/device_kv.mojo; its bound discipline
 #   (span must fit the smallest sliding window) is the CPU
 #   checkpoint's, enforced by the same plan code family.
+# - Wave P2: in GREEDY sessions the verify finish is the
+#   device argmax (forward_block_capturing_argmax_device):
+#   the walk consumes only per-row target argmaxes, so the
+#   [T][vocab] logits block never leaves the device. The
+#   device argmax equals spec_argmax_row exactly (the
+#   combine is a total order with the scan's tie and NaN
+#   rules; spec/gpu_argmax.mojo), so the token stream is
+#   unchanged - a device-only divergence from the CPU
+#   session's shape, with token identity preserved.
+#   Sampled sessions keep the full-logits finish: the
+#   rejection walk consumes whole distributions.
 #
 # Creation validation is factored into the pure
 # gpu_spec_check_creation so host tests pin every refusal
@@ -265,31 +276,48 @@ struct GpuSpecSession[S: DraftSource](Movable):
         )
         captures.resize(n_layers * len(prompt) * hidden, Float32(0.0))
         var last_logits = List[Float32]()
+        var last_argmax = List[Int]()
         var last_len = 0
         var off = 0
         for ci in range(len(chunks)):
             var part = List[Int](capacity=chunks[ci])
             for i in range(chunks[ci]):
                 part.append(prompt[off + i])
-            var got = self.target.forward_block_capturing_device(
-                part,
-                self.capture_layers,
-                self.verify_min_t,
-                self.verify_max_t,
-            )
-            var part_captures = got[1].copy()
+            var part_captures: List[Float32]
+            if self._greedy():
+                var got_a = self.target.forward_block_capturing_argmax_device(
+                    part,
+                    self.capture_layers,
+                    self.verify_min_t,
+                    self.verify_max_t,
+                )
+                last_argmax = got_a[0].copy()
+                part_captures = got_a[1].copy()
+            else:
+                var got = self.target.forward_block_capturing_device(
+                    part,
+                    self.capture_layers,
+                    self.verify_min_t,
+                    self.verify_max_t,
+                )
+                last_logits = got[0].copy()
+                part_captures = got[1].copy()
             for li in range(n_layers):
                 var dst = (li * len(prompt) + off) * hidden
                 var src = li * chunks[ci] * hidden
                 for j in range(chunks[ci] * hidden):
                     captures[dst + j] = part_captures[src + j]
-            last_logits = got[0].copy()
             last_len = chunks[ci]
             off += chunks[ci]
         self.source.note_captures(0, captures, len(prompt))
         self.source.commit(prompt)
-        var vocab = self.target.cpu.cfg.vocab
-        self.pending = self._draw(last_logits, (last_len - 1) * vocab)
+        if self._greedy():
+            # The pending draw is the last chunk's last-row
+            # argmax, computed on device (Wave P2).
+            self.pending = last_argmax[last_len - 1]
+        else:
+            var vocab = self.target.cpu.cfg.vocab
+            self.pending = self._draw(last_logits, (last_len - 1) * vocab)
         self.begun = True
         _ = log_debug(
             "spec.gpu_session.begin",
@@ -337,16 +365,29 @@ struct GpuSpecSession[S: DraftSource](Movable):
         for i in range(len(proposal)):
             verify_tokens.append(proposal[i])
         var logits: List[Float32]
+        var targets: List[Int]
         var captures: List[Float32]
         try:
-            var got = self.target.forward_block_capturing_device(
-                verify_tokens,
-                self.capture_layers,
-                self.verify_min_t,
-                self.verify_max_t,
-            )
-            logits = got[0].copy()
-            captures = got[1].copy()
+            if self._greedy():
+                var got_a = self.target.forward_block_capturing_argmax_device(
+                    verify_tokens,
+                    self.capture_layers,
+                    self.verify_min_t,
+                    self.verify_max_t,
+                )
+                targets = got_a[0].copy()
+                captures = got_a[1].copy()
+                logits = List[Float32]()
+            else:
+                var got = self.target.forward_block_capturing_device(
+                    verify_tokens,
+                    self.capture_layers,
+                    self.verify_min_t,
+                    self.verify_max_t,
+                )
+                logits = got[0].copy()
+                captures = got[1].copy()
+                targets = List[Int]()
         except e:
             self.target.kv.rewind_to(self.target.rt, cp, base)
             self.target.kv.release_checkpoint(cp)
@@ -366,9 +407,10 @@ struct GpuSpecSession[S: DraftSource](Movable):
         var accepted: Int
         var first_rejection: Int
         if self._greedy():
-            var targets = List[Int]()
-            for i in range(len(verify_tokens)):
-                targets.append(spec_argmax_row(logits, i * vocab, vocab))
+            # targets came from the device argmax finish
+            # (Wave P2): the same per-row winners
+            # spec_argmax_row would read off the logits,
+            # without the logits leaving the device.
             var walk = correct_greedy(targets, proposal)
             accepted = walk.accepted
             first_rejection = walk.first_rejection

@@ -111,6 +111,7 @@ from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 from spec.gpu_verify import (
     gpu_layer_step_verify,
     spec_capture_layer_index,
+    verify_logits_argmax_device,
     verify_logits_device,
 )
 
@@ -660,29 +661,21 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         cache_position over the DeviceKvCache."""
         return self.kv.next_position(0)
 
-    def forward_block_capturing_device(
+    def _forward_block_capturing_device_core(
         mut self,
         tokens: List[Int],
         capture_layers: List[Int],
         verify_min_t: Int,
         verify_max_t: Int,
     ) raises -> Tuple[List[Float32], List[Float32]]:
-        """The speculative verify/prefill forward ON DEVICE
-        (Wave GPU-SPEC): forward `tokens` as one block from
-        the device cache's next position, returning (logits,
-        captures) in GlimmerModel.forward_block_capturing's
-        exact layouts (see spec/gpu_verify.mojo for the
-        construction and its inherited batch-attention
-        window limit). The block width is gated by the
-        verify class's T validator (spec_verify_t_out_of_
-        range) before any device work; the embedding stage
-        is prefill_batch's (per-token rows + the plain batch
-        norm), the layer stack is the verify layer step, the
-        finish is the verify logits chain. Capture rows are
-        the layer INPUT rows, read off the host-side batch
-        exactly where the batch path holds them, so the
-        captures are the same values the CPU forward
-        captures, up to device arithmetic."""
+        """The shared body of the two device capturing
+        forwards: validate, embed, run the verify layer
+        stack, and return (final hidden rows [T][hidden],
+        captures [layers][T][hidden]). The finishes differ
+        only in how the logits leave the device (Wave P2):
+        forward_block_capturing_device downloads the full
+        [T][vocab] logits; forward_block_capturing_argmax_
+        device reduces them on device."""
         var cfg = self.cpu.cfg.copy()
         if len(tokens) == 0:
             raise Error(
@@ -742,15 +735,6 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 verify_min_t,
                 verify_max_t,
             )
-        var logits = verify_logits_device(
-            self.rt,
-            self.weights,
-            self.cpu,
-            x,
-            batch,
-            verify_min_t,
-            verify_max_t,
-        )
         _ = log_debug(
             "model.verify.device",
             "block tokens="
@@ -760,4 +744,71 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
             + " capture_layers="
             + String(len(capture_layers)),
         )
-        return (logits^, captures^)
+        return (x^, captures^)
+
+    def forward_block_capturing_device(
+        mut self,
+        tokens: List[Int],
+        capture_layers: List[Int],
+        verify_min_t: Int,
+        verify_max_t: Int,
+    ) raises -> Tuple[List[Float32], List[Float32]]:
+        """The speculative verify/prefill forward ON DEVICE
+        (Wave GPU-SPEC): forward `tokens` as one block from
+        the device cache's next position, returning (logits,
+        captures) in GlimmerModel.forward_block_capturing's
+        exact layouts (see spec/gpu_verify.mojo for the
+        construction and its inherited batch-attention
+        window limit). The block width is gated by the
+        verify class's T validator (spec_verify_t_out_of_
+        range) before any device work; the embedding stage
+        is prefill_batch's (per-token rows + the plain batch
+        norm), the layer stack is the verify layer step, the
+        finish is the verify logits chain. Capture rows are
+        the layer INPUT rows, read off the host-side batch
+        exactly where the batch path holds them, so the
+        captures are the same values the CPU forward
+        captures, up to device arithmetic."""
+        var core = self._forward_block_capturing_device_core(
+            tokens, capture_layers, verify_min_t, verify_max_t
+        )
+        var logits = verify_logits_device(
+            self.rt,
+            self.weights,
+            self.cpu,
+            core[0],
+            len(tokens),
+            verify_min_t,
+            verify_max_t,
+        )
+        return (logits^, core[1].copy())
+
+    def forward_block_capturing_argmax_device(
+        mut self,
+        tokens: List[Int],
+        capture_layers: List[Int],
+        verify_min_t: Int,
+        verify_max_t: Int,
+    ) raises -> Tuple[List[Int], List[Float32]]:
+        """Wave P2: the capturing forward with the greedy
+        finish - (per-row target argmax, captures) instead
+        of (full logits, captures). The device argmax
+        equals spec_argmax_row exactly (see
+        spec/gpu_argmax.mojo), so the greedy correction
+        walk sees the same targets while the [T][vocab]
+        logits block never leaves the device. The sampled
+        walk keeps forward_block_capturing_device: it
+        consumes the full distributions."""
+        var core = self._forward_block_capturing_device_core(
+            tokens, capture_layers, verify_min_t, verify_max_t
+        )
+        var argmaxes = verify_logits_argmax_device(
+            self.rt,
+            self.weights,
+            self.cpu,
+            core[0],
+            len(tokens),
+            verify_min_t,
+            verify_max_t,
+        )
+        return (argmaxes^, core[1].copy())

@@ -83,6 +83,7 @@ from model.model import (
 from model.gpu_layer import rope_launch_shape
 from ops.final_logit import final_logit_kernel
 from ops.rope import rope_kernel
+from spec.gpu_argmax import row_argmax_device
 
 comptime _LOGIT_THREADS = 256
 
@@ -417,7 +418,7 @@ def gpu_layer_step_verify(
     return download_f32(rt, result, batch * cfg.hidden)
 
 
-def verify_logits_device(
+def _verify_logits_buf_device(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
     cpu_model: GlimmerModel,
@@ -425,13 +426,17 @@ def verify_logits_device(
     batch: Int,
     verify_min_t: Int,
     verify_max_t: Int,
-) raises -> List[Float32]:
-    """Finished logits for a whole verify block, flat
-    [batch][vocab]: gpu_logits' chain (final RMSNorm, head,
-    scale-then-softcap) with the head projection routed
-    through the verify GEMV class over all rows at once.
-    The norm and the finish launch over the flat batch
-    exactly as the single-row forms do per row."""
+) raises -> DeviceBuffer[DType.float32]:
+    """The finished logits for a whole verify block,
+    STILL ON DEVICE as [batch][vocab]: gpu_logits' chain
+    (final RMSNorm, head, scale-then-softcap) with the
+    head projection routed through the verify GEMV class
+    over all rows at once. The norm and the finish launch
+    over the flat batch exactly as the single-row forms
+    do per row. Callers choose the finish:
+    verify_logits_device downloads the block;
+    verify_logits_argmax_device reduces it on device
+    (Wave P2)."""
     var cfg = cpu_model.cfg.copy()
     if batch <= 0 or len(x) != batch * cfg.hidden:
         raise Error(
@@ -495,9 +500,49 @@ def verify_logits_device(
         block_dim=_LOGIT_THREADS,
     )
     rt.release_f32(raw^, total)
-    var out = download_f32(rt, y_dev, total)
     _ = log_debug(
         "spec.gpu_verify",
         "logits batch=" + String(batch) + " vocab=" + String(raw_len),
     )
-    return out^
+    return y_dev^
+
+
+def verify_logits_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Float32]:
+    """Finished logits for a whole verify block, flat
+    [batch][vocab] on host: the resident chain plus the
+    full download. The sampled walk needs the whole
+    distribution; the greedy walk uses
+    verify_logits_argmax_device."""
+    var y_dev = _verify_logits_buf_device(
+        rt, weights, cpu_model, x, batch, verify_min_t, verify_max_t
+    )
+    return download_f32(rt, y_dev, batch * cpu_model.output.rows)
+
+
+def verify_logits_argmax_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Int]:
+    """Wave P2 finish: the resident chain plus the
+    on-device per-row argmax (spec/gpu_argmax.mojo).
+    Downloads one Int32 per row instead of the whole
+    [batch][vocab] logits block - the greedy correction
+    walk consumes only the per-row target argmax, and
+    the device argmax equals spec_argmax_row exactly."""
+    var y_dev = _verify_logits_buf_device(
+        rt, weights, cpu_model, x, batch, verify_min_t, verify_max_t
+    )
+    return row_argmax_device(rt, y_dev, batch, cpu_model.output.rows)

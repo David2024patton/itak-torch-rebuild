@@ -80,7 +80,9 @@ from model.model import (
     POST_NORM_EPS,
     GlimmerModel,
 )
+from model.gpu_layer import rope_launch_shape
 from ops.final_logit import final_logit_kernel
+from ops.rope import rope_kernel
 
 comptime _LOGIT_THREADS = 256
 
@@ -145,6 +147,61 @@ def _proj_verify(
     return verify_gemv_device_u8(
         rt, view, xs_buf, batch, verify_min_t, verify_max_t
     )
+
+
+def _rope_verify(
+    mut rt: GpuRuntime,
+    x_buf: DeviceBuffer[DType.float32],
+    n: Int,
+    batch: Int,
+    vectors_per_batch: Int,
+    head_dim: Int,
+    start_position: Int,
+    base: Float32,
+) raises -> DeviceBuffer[DType.float32]:
+    """_rope_buf_batch with a PRIVATE positions buffer per
+    call instead of the runtime's shared span.
+
+    Why: the shared span (GpuRuntime.rope_positions_span)
+    is one host buffer + one device buffer refilled on
+    every key change. The first card window's diagnostics
+    proved a refill race in that sharing: a rope kernel
+    can execute against the PREVIOUS fill's positions
+    when its own refill copy has not landed yet (the
+    batch step's K rope, run second in the diagnostic
+    probes, read the stale span and left row 1 unrotated;
+    a queue synchronize between the calls made both
+    paths exact). The batch path's cadence has never
+    lost that race in production; the verify path's
+    cadence can. A private buffer per call is written
+    once and never refilled, so no ordering assumption
+    remains. The launch geometry and math are
+    _rope_buf_batch's exactly."""
+    var vectors = batch * vectors_per_batch
+    if n != vectors * head_dim:
+        raise Error(
+            "gpu_layer_bad_shape: rope verify input has "
+            + String(n)
+            + " elements, expected "
+            + String(vectors * head_dim)
+        )
+    var shape = rope_launch_shape(vectors * (head_dim // 2))
+    var y_dev = create_zero_f32(rt, n)
+    var pos_dev = rt.ctx.enqueue_create_buffer[DType.int32](vectors)
+    var pos_host = rt.ctx.enqueue_create_host_buffer[DType.int32](vectors)
+    for v in range(vectors):
+        pos_host[v] = Int32(start_position + v // vectors_per_batch)
+    rt.ctx.enqueue_copy(src_buf=pos_host, dst_buf=pos_dev)
+    rt.ctx.enqueue_function[rope_kernel](
+        x_buf,
+        y_dev,
+        pos_dev,
+        Int32(head_dim),
+        base,
+        grid_dim=shape[0],
+        block_dim=shape[1],
+    )
+    return y_dev^
 
 
 def gpu_layer_step_verify(
@@ -261,7 +318,7 @@ def gpu_layer_step_verify(
     )
     var q_for_attn = q.copy()
     if sliding:
-        k = _rope_buf_batch(
+        k = _rope_verify(
             rt,
             k,
             batch * qkv_w,
@@ -271,7 +328,7 @@ def gpu_layer_step_verify(
             start_position,
             cfg.rope_base_swa,
         )
-        q_for_attn = _rope_buf_batch(
+        q_for_attn = _rope_verify(
             rt,
             q,
             batch * q_w,

@@ -212,10 +212,65 @@ and no speed claim is made here.
   refusal fires first, by design, on both the CPU
   and device sessions.
 
-## Host proofs
+## Host proofs (results, read from the run logs)
 
-(Completed in the filing commit; see the results
-section appended below.)
+All in tests/test_verify_wrap.mojo (4 tests, 4 passed,
+0 failed, 0 skipped; log read directly):
+
+- test_route_table: PASS. The route boundary is exact
+  at start + batch == window (batch) vs window + 1
+  (rows), leg 3B's 2048..2055 shape included, global
+  layers never wrap.
+- test_batch_attention_wrap_signature: PASS. Pre-wrap,
+  the batch twin's rows equal the step rows (< 1e-6;
+  the construction makes them the same calls). Past
+  the wrap, the batch shape's last element still
+  equals the step row (< 1e-6) and its first element
+  diverges (> 0.1; the uniform-attention expectation
+  is exactly 0.5) - the eviction signature, pinned.
+- test_session_crossings_greedy: PASS. Prompts of 6,
+  9, and 13 tokens, 32 generated (position 44 from the
+  longest prompt: wraps at 8, 16, 24, 32, 40 on both
+  sliding layers), depths 1, 2, 3, and 4: every stream
+  token-identical to the plain step-loop reference,
+  the draft proposed in every run, and rewind
+  accounting exact after every run (cache position ==
+  source committed length == prompt + generated - 1).
+- test_session_crossings_sampled: PASS. Depths 2 and
+  4 at temperature 0.7: same-seed runs identical,
+  accounting exact across the same crossings.
+
+Neighboring files on the modified tree, each run
+individually under the suite's own invocation:
+test_gpu_verify_vm 4/4 PASS, test_wave_e_batch_vm 5/5
+PASS, test_batch_invariance 5/5 PASS,
+test_device_kv_checkpoint 6/6 PASS, test_spec_session
+5/5 PASS.
+
+Compile gates on the modified tree: GPU_SPEC gate
+PASS (9 kernels, target gfx1100, runner build - the
+changed verify code compiles for the card); WMMA
+disassembly gate PASS (total v_wmma count 6,
+unchanged, as expected: this wave touches no WMMA
+kernel).
+
+Suite counts. Before: 476 at the base head cf0563e,
+by filed arithmetic - the ten-lane integration's full
+run (464/464 PASS) plus the L1-GPU lane's 7 (its
+note's full run: 471) plus the batch-invariance
+lane's 5 (its note's full run at its own base: 469 =
+464 + 5); both lanes' test files are in cf0563e's
+run_tests.sh list. A baseline full run launched from
+this worktree died with its launcher session ten
+minutes in, before any verdict; the filed arithmetic
+stands as the before-count, labeled as such. After:
+480 expected (476 + this file's 4). The full-suite
+run on the final tree was launched detached at
+filing; its log is ~/workspace/lanes/verify-wrap/
+final-suite.log on this machine, and its verdict
+belongs to the landing pass, the same settlement the
+earlier lanes used when this VM's contention cut
+full runs.
 
 ## The pair (David's CPU-then-GPU rule)
 

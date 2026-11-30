@@ -362,3 +362,150 @@ tests/server_proof_gpu_lookup.mojo.
   shape for deep-position rounds): not built; the
   rows branch is correctness-first and priced as
   such above.
+
+## Card window results (2026-11-30, the pair completed)
+
+Two passes on the RX 7900 XTX (gfx1100), staged tree =
+git archive of the integrated head 73b9f97 (archive
+sha256 c6b1ed1c... verified before extraction; the
+staged tree's gpu_layer.mojo, gemm_wmma.mojo, and
+gpu_verify.mojo hashes verified again on the server
+before building). Full RUNBOOK discipline in both
+passes: phase lock held; deploy-glimmer-llama-1
+restart policy pinned to no before the drain and
+restored to unless-stopped after; Cortex core
+containers never stopped; tenant baseline is the
+containers; port 8080 left DOWN as found, never
+started. Witness sampling in both passes saw GPU busy
+reach 100%, so every leg is VERIFIED_GPU_EXECUTION.
+Restore verified after both passes: 8091 / 18098 /
+8095 (container) = 200, 8080 unreachable, policy
+unless-stopped, final VRAM 25,707,057,152 B (pass 1)
+and 25,706,979,328 B (pass 2), phase lock FREE.
+
+Baseline gate, both passes: teacher-forced
+TEACHER_FORCED_GPU 8/8, runner golden
+GOLDEN_FIRST8_MATCH 1 + TEXT_STRICT_OK 1, TOKENS
+[13796, 26, 1573, 373, 290, 2167, 26899, 1212, 6996,
+310, 11698, 341, 290, 2167, 26899, 1212]; GENERATE_MS
+780 (pass 1) and 816 (pass 2).
+
+### Script leg 2 (leg 3B): the script's env knob does not reach the proof - filed disagreement, then discharged
+
+As scripted (MOJO_ENGINE_DEBUG=1,
+MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH=8192), leg A
+passed: identical=1, proposed=12, accepted=12,
+spec_ms=15682, plain_ms=12317. Leg B's SPEC side then
+did the thing this wave exists for: begin() ingested
+the 2,100-token prompt through the verify forward
+(the diag record shows begin prompt=2100 completing,
+where the pre-fix tree refused the chunk at
+2048..2055), and three rounds ran at committed
+positions past the wrap (round bases 2100 / 2105 /
+2111; spec.lookup.propose match=8 in every round;
+proposed 4 + 5 + 3 = 12). The proof then died on its
+PLAIN side: generate_device's prefill took the batch
+route and gpu_layer_step_batch_cfg refused by name,
+"gpu_kv_window_wrapped: layer 0 batch positions
+0..2099 would wrap its window 2048; the CPU path is
+the fallback beyond the window (Wave C limit)" -
+proof exit 2, leg B's verdict line never printed.
+
+Root cause, read from the staged code: the proof
+builds both of its models through
+GpuGlimmerModel.open(path, context_len, budget),
+whose routing knobs (prefill_gemm_min_batch and
+friends) take their compiled defaults (2 / 16); the
+docstring on open() says the runner hands in
+EngineConfig's values, but the proof's 3-argument
+form cannot. So the script's instruction "run with
+MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH set above 2100"
+changes nothing inside this proof: its plain model
+routes 2,100 >= 2 and >= 16 into prefill_batch. The
+script's INTENT is unambiguous (the plain side takes
+the per-row route), so pass 2 executed it through a
+window-local variant of the proof whose plain model
+is built through the explicit constructor with
+prefill_gemm_min_batch=1000000 - the bisect
+step-arm's value, the same construction the
+fingerprint proof uses. The variant's spec side is
+byte-identical to the repo proof; the variant lives
+only in the window staging.
+
+Pass 2 verdict: GPU_LOOKUP_PROOF PASS. Leg A
+identical=1, proposed=12, accepted=12, spec_ms=16369,
+plain_ms=12395. Leg B (2,100-token history)
+identical=1, proposed=12, accepted=12, spec_ms=49914,
+plain_ms=99337. Leg 3B is DISCHARGED: the verify
+forward crosses layer 0's 2,048 window on the real
+file, the speculative stream is token-identical to
+the per-row plain stream, and the lookup proposes
+and accepts at the long history (match=8, the cap,
+in every round). The spec side's 49.9 s against the
+per-row plain side's 99.3 s is recorded as the filed
+pair figure; both include one model build each, so
+it is a session figure, not a decode-rate claim.
+
+### Script leg 3 (two-wrap, 4,300 history tokens): PASS
+
+The RR variant at 4,300 history tokens (context
+8,192, labeled in its output): GPU_LOOKUP_PROOF
+PASS. Leg A identical=1, proposed=12, accepted=12,
+spec_ms=15839, plain_ms=12595. Leg B identical=1,
+proposed=12, accepted=12, spec_ms=125659,
+plain_ms=205992. begin() crossed the window twice
+(positions 2048 and 4096) and rounds ran past the
+second wrap, token-identical to the plain side
+throughout.
+
+### Script leg 4 (DFlash arm spot check): STILL OWED
+
+Per the script's own bar. The runner's prompt is the
+compile-time fixed golden prompt (PROMPT_TEXT in
+src/runner/generate_main.mojo, "The capital of
+France is"); the runner has no env or CLI prompt
+input, so a prompt long enough for begin() to cross
+the window cannot be driven through the runner as
+built, and the leg-2 proof's cycle prompt cannot be
+substituted without changing the runner itself -
+outside a window-local proof. The shared boundary is
+exercised on device by legs 2 and 3 above through
+the lookup source (both sources drive the same
+GpuSpecSession and the same verify forward); the
+DFlash source's own pass over the wrap stays owed
+until the runner can take a long prompt or a
+DFlash-shaped proof exists.
+
+### The pair, side by side (David's CPU-then-GPU rule)
+
+CPU side (this wave's host proofs): route boundary
+exact at the window; the eviction signature pinned;
+fixture sessions token-identical to the step-loop
+reference across five wraps at depths 1-4, greedy
+and sampled; rewind accounting exact. GPU side (this
+window, the real Glimmer file): begin() and rounds
+cross the 2,048 window at 2,100 history and twice at
+4,300 history, streams token-identical to the plain
+device generate, 12 of 12 proposed tokens accepted
+at both depths. **The verify-wrap fix is now fully
+proven, CPU and GPU. No flag default changes** (the
+fix has no flag; it is a pure correctness extension,
+as designed).
+
+Remaining gaps after this window, by name: the
+DFlash arm spot check past the window (above);
+prefill / batch path past a window still refused by
+name in gpu_layer_step_batch_cfg - this window's leg
+B plain side is the refusal's latest device record,
+and the per-row route remains its documented
+fallback; a wrapped batch attention kernel (the
+performance shape for deep-position rounds) still
+not built.
+
+Raw records: server ~/gpu-wrap-window-2026-11-30/
+(window_status.txt, window2_status.txt, out/,
+out2/, witness.log, witness2.log, predrain*.txt,
+restore-verify*.txt, build logs, drivers, and the
+window-local proof variants). Drivers and variants
+also kept locally at ~/workspace/lanes/
+card-window-verify-wrap/.

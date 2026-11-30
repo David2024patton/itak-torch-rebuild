@@ -385,8 +385,13 @@ def test_refusal_unknown_dtype() raises:
 
 
 def test_refusal_unsupported_dtype() raises:
-    var path = "/tmp/test_loader_full_dtype9.gguf"
-    write_file(path, build_one_tensor_file(9, 32))
+    # Wave H4 sized Q8_1 (this test's old example), so byte
+    # access for it now succeeds; the loader-stage refusal
+    # lives on the types H4 deliberately left unsized. TQ1_0
+    # (id 34) is the standing example: assigned by ggml,
+    # sized by no project source, refused by name here.
+    var path = "/tmp/test_loader_full_dtype34.gguf"
+    write_file(path, build_one_tensor_file(34, 256))
     var model = parse_gguf(path)
     var msg = String("")
     try:
@@ -395,9 +400,9 @@ def test_refusal_unsupported_dtype() raises:
         msg = String(e)
     assert_true(
         msg.find("gguf_unsupported_tensor_type") != -1,
-        "Q8_1 byte access must refuse as gguf_unsupported_tensor_type",
+        "TQ1_0 byte access must refuse as gguf_unsupported_tensor_type",
     )
-    assert_true(msg.find("Q8_1") != -1, "refusal must name the type")
+    assert_true(msg.find("TQ1_0") != -1, "refusal must name the type")
 
 
 def test_refusal_tensor_not_found() raises:

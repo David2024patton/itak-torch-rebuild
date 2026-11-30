@@ -178,9 +178,64 @@ def ggml_supported(type_id: Int) -> Bool:
     )
 
 
+def ggml_sized(type_id: Int) -> Bool:
+    """True for every type whose block geometry this loader
+    knows (Wave H4 coverage completion).
+
+    Sizing is stage one of the coverage table: a sized type's
+    file parses, its element counts are validated against the
+    block geometry, and its stored bytes are served exactly.
+    Whether the bytes can then be EXECUTED natively, DECODED to
+    F32 at load, or must refuse by name at the decode stage is
+    the kernels'/model's business (kernels/dequant.mojo's
+    dequantize_tensor and the model_unsupported_dtype family).
+    The sized set is the Rust set above plus the legacy quants
+    (Q4_0, Q4_1, Q5_0, Q5_1, Q8_1), Q8_K, the whole IQ family,
+    the plain integer types, F64, and MXFP4, with mainline
+    ggml block geometry. TQ1_0 and TQ2_0 stay UNSIZED on
+    purpose: their ternary packing is not held in any project
+    source, so their files refuse by name at byte access
+    (dtype_refusal) instead of being sized on a guess.
+    """
+    if ggml_supported(type_id):
+        return True
+    return (
+        type_id == 2
+        or type_id == 3
+        or type_id == 6
+        or type_id == 7
+        or type_id == 9
+        or type_id == 15
+        or type_id == 16
+        or type_id == 17
+        or type_id == 18
+        or type_id == 19
+        or type_id == 20
+        or type_id == 21
+        or type_id == 22
+        or type_id == 23
+        or type_id == 24
+        or type_id == 25
+        or type_id == 26
+        or type_id == 27
+        or type_id == 28
+        or type_id == 29
+        or type_id == 39
+    )
+
+
 def ggml_block_size(type_id: Int) -> Int:
     """Elements per quantization block; 1 for unquantized types."""
-    if type_id == 8:
+    if (
+        type_id == 2
+        or type_id == 3
+        or type_id == 6
+        or type_id == 7
+        or type_id == 8
+        or type_id == 9
+        or type_id == 20
+        or type_id == 39
+    ):
         return 32
     if (
         type_id == 10
@@ -188,19 +243,38 @@ def ggml_block_size(type_id: Int) -> Int:
         or type_id == 12
         or type_id == 13
         or type_id == 14
+        or type_id == 15
+        or type_id == 16
+        or type_id == 17
+        or type_id == 18
+        or type_id == 19
+        or type_id == 21
+        or type_id == 22
+        or type_id == 23
+        or type_id == 29
     ):
         return 256
     return 1
 
 
 def ggml_block_bytes(type_id: Int) -> Int:
-    """Bytes one block occupies in the file (supported types only)."""
+    """Bytes one block occupies in the file (sized types only)."""
     if type_id == 0:
         return 4
     if type_id == 1 or type_id == 30:
         return 2
+    if type_id == 2 or type_id == 20:
+        return 18
+    if type_id == 3:
+        return 20
+    if type_id == 6:
+        return 22
+    if type_id == 7:
+        return 24
     if type_id == 8:
         return 34
+    if type_id == 9:
+        return 36
     if type_id == 10:
         return 84
     if type_id == 11:
@@ -211,11 +285,37 @@ def ggml_block_bytes(type_id: Int) -> Int:
         return 176
     if type_id == 14:
         return 210
+    if type_id == 15:
+        return 292
+    if type_id == 16:
+        return 66
+    if type_id == 17:
+        return 74
+    if type_id == 18 or type_id == 19:
+        return 50
+    if type_id == 21:
+        return 110
+    if type_id == 22:
+        return 82
+    if type_id == 23:
+        return 136
+    if type_id == 24:
+        return 1
+    if type_id == 25:
+        return 2
+    if type_id == 26:
+        return 4
+    if type_id == 27 or type_id == 28:
+        return 8
+    if type_id == 29:
+        return 56
+    if type_id == 39:
+        return 17
     return 0
 
 
 def ggml_byte_len(type_id: Int, elements: Int) -> Int:
-    """On-disk byte length, or -1 when unsupported / not whole blocks.
+    """On-disk byte length, or -1 when unsized / not whole blocks.
 
     Also -1 when the true byte length overflows Int: a lying
     dimension set (an F32 tensor claiming 2^61 elements needs
@@ -224,7 +324,7 @@ def ggml_byte_len(type_id: Int, elements: Int) -> Int:
     same files at ggml_nbytes time). Callers that can raise
     distinguish the overflow case via ggml_byte_len_overflows.
     """
-    if not ggml_supported(type_id):
+    if not ggml_sized(type_id):
         return -1
     var block = ggml_block_size(type_id)
     if elements % block != 0:
@@ -237,9 +337,9 @@ def ggml_byte_len(type_id: Int, elements: Int) -> Int:
 
 
 def ggml_byte_len_overflows(type_id: Int, elements: Int) -> Bool:
-    """True when a supported, whole-block tensor's byte length
+    """True when a sized, whole-block tensor's byte length
     cannot be represented in an Int (see ggml_byte_len)."""
-    if not ggml_supported(type_id):
+    if not ggml_sized(type_id):
         return False
     var block = ggml_block_size(type_id)
     if elements % block != 0:
@@ -924,7 +1024,7 @@ struct GgufFile(Copyable, Movable):
         var info = self.tensor_info(name)
         var n = info.byte_len()
         if n == -1:
-            if ggml_supported(info.type_id):
+            if ggml_sized(info.type_id):
                 if ggml_byte_len_overflows(info.type_id, info.elements):
                     raise Error(
                         "gguf_length_overflow: tensor "
@@ -1145,7 +1245,7 @@ def parse_gguf(path: String) raises -> GgufFile:
         var rel_offset = u64_to_int_checked(
             reader.read_u64("tensor offset"), "tensor offset"
         )
-        if ggml_supported(type_id):
+        if ggml_sized(type_id):
             if elements % ggml_block_size(type_id) != 0:
                 raise Error(
                     "gguf_bad_element_count: tensor "

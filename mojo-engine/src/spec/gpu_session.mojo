@@ -21,6 +21,15 @@
 # inclusive. The session is generic over DraftSource
 # exactly as the CPU session is; the device DFlash source
 # (spec/gpu_dflash_speculator) is the first implementation.
+# Wave L1-GPU: the history lookup source (spec/lookup_
+# source) is the second. It needs no generalization of
+# this session: the source holds no device state and runs
+# no forward, it only answers propose/commit from its
+# host-side history, so the same session drives it with an
+# empty capture list (its note_captures keeps the trait
+# default ignore). The hard binding to DFlash was never
+# here; it was the runner's construction arm, and that is
+# where this wave wires the second source.
 #
 # TWO DEVICE-ONLY FACTS, handled openly:
 # - begin() chunks the prompt through the verify forward:
@@ -87,6 +96,19 @@ def gpu_spec_route(spec_dflash: Bool, use_gpu: Bool) -> String:
         return String("gpu_spec")
     if spec_dflash:
         return String("cpu_spec")
+    return String("plain")
+
+
+def lookup_spec_route(spec_lookup: Bool, use_gpu: Bool) -> String:
+    """The runner's lookup arm as a pure choice, beside
+    gpu_spec_route: gpu_lookup when the lookup source is
+    on and the target runs on device (the host source
+    drives this device session), cpu_lookup when it is on
+    and the target does not, plain otherwise."""
+    if spec_lookup and use_gpu:
+        return String("gpu_lookup")
+    if spec_lookup:
+        return String("cpu_lookup")
     return String("plain")
 
 

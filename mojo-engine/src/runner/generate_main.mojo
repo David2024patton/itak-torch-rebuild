@@ -54,6 +54,20 @@
 # so spec + sampled + top_k refuses BY NAME
 # (spec_sampler_top_k_unsupported) instead of silently
 # dropping the filter.
+#
+# Wave L1-GPU: MOJO_ENGINE_SPEC_LOOKUP with MOJO_ENGINE_GPU
+# set drives the DEVICE session with the host lookup source
+# (GpuSpecSession over LookupDraftSource), replacing the
+# L1 wave's spec_lookup_device_unsupported refusal. The
+# source stays on the host by design (its search is cheap
+# text work over the committed history); the target, the
+# verify forward, and the walk all run on device through
+# the same session the DFlash device arm uses, with an
+# empty capture list (the source conditions on tokens
+# only). The CPU lookup arm keeps its L1 shape exactly:
+# greedy, no sampler prints. The GPU lookup arm composes
+# with sampling through the session's from_engine_config
+# seam under the same top_k refusal as the DFlash arms.
 
 from std.os import getenv
 from std.sys import exit
@@ -82,7 +96,7 @@ from spec.gpu_dflash_speculator import (
     DeviceDflashSpeculator,
     dflash_device_total_bytes,
 )
-from spec.gpu_session import GpuSpecSession, gpu_spec_route
+from spec.gpu_session import GpuSpecSession, gpu_spec_route, lookup_spec_route
 from spec.lookup_source import LookupConfig, LookupDraftSource
 from spec.session import SpecSession
 from tokenizer.gguf_vocab import load_tokenizer_data
@@ -422,6 +436,109 @@ def _run_lookup(
     _report_prefill(prefill_ms, generate_ms)
 
 
+def _run_gpu_lookup(
+    config: EngineConfig,
+    path: String,
+    tok: Tokenizer,
+    prompt: List[Int],
+    sampler_cfg: SamplerConfig,
+) raises:
+    """The Wave L1-GPU path (MOJO_ENGINE_SPEC_LOOKUP=1 with
+    MOJO_ENGINE_GPU set): the speculative session over the
+    DEVICE target with the history lookup source driving
+    it from the host - GpuSpecSession over
+    LookupDraftSource. The source runs no forward and
+    holds no device state: it searches the committed
+    history on the host (cheap text work, by design) and
+    hands the session one proposal list per round; every
+    heavy step (the verify forward, the device KV
+    checkpoint/rewind, the correction walk's device
+    argmax finish) is the device path the DFlash arm
+    card-proved. The session is built with an empty
+    capture list: the source conditions on tokens only,
+    so there is nothing to capture for it. Same result
+    prints as _run_lookup plus SPEC_DEVICE.
+
+    Prefill timing is the session's own begin(), as on
+    the DFlash device arm: two resident device target
+    models do not fit the card, so there is no second
+    fresh model to time. Wave H2 composition: with the
+    load plan on, the target load is priced before the
+    device build (no draft figures: the lookup source
+    owns no device bytes) and the build uses the plan's
+    effective context, exactly as the plain GPU phases
+    price theirs."""
+    print("SPEC_LOOKUP", "1")
+    print("SPEC_DEVICE", "1")
+    var eff = dispatched_flags(config)
+    var t0 = perf_counter_ns()
+    var cpu_model = GlimmerModel.open(path)
+    var context_len = config.context_len
+    if config.load_plan:
+        var plan = plan_for_gpu_model(
+            cpu_model,
+            config.context_len,
+            config.load_plan_min_context_len,
+            config.prefix_pool_bytes,
+            0,
+            0,
+            0,
+            0,
+            config.gpu_budget_bytes,
+        )
+        _ = emit_plan(plan)
+        context_len = plan.context_len
+    var model = GpuGlimmerModel(
+        cpu_model^,
+        context_len,
+        config.gpu_budget_bytes,
+        config.attn_tile_positions,
+        config.attn_max_splits,
+        config.attn_split_span_positions,
+        config.prefill_gemm_min_batch,
+        config.gemm_tiled_min_batch,
+        config.prefill_batch_min_tokens,
+        eff.gemv_wave32,
+        eff.fuse_gate_up,
+        eff.fuse_qkv,
+        eff.fuse_qkv_mixed_v,
+        eff.gemv_vdr,
+        eff.prefill_wmma,
+        config.prefill_wmma_wide,
+    )
+    var source = LookupDraftSource.open(
+        model.cpu, LookupConfig.from_engine_config(config)
+    )
+    var layers = List[Int]()
+    var session = GpuSpecSession[LookupDraftSource].from_engine_config(
+        model^,
+        source^,
+        layers,
+        config,
+        sampler_cfg.temperature,
+        sampler_cfg.top_p,
+        sampler_cfg.seed,
+    )
+    var t_load = perf_counter_ns()
+    print("LOAD_MS", String((t_load - t0) // 1_000_000))
+
+    var t_gen0 = perf_counter_ns()
+    session.begin(prompt)
+    var t_begin = perf_counter_ns()
+    var out = session.generate(MAX_TOKENS, [EOS_ID])
+    var t_gen1 = perf_counter_ns()
+    var generate_ms = (t_gen1 - t_gen0) // 1_000_000
+    var begin_ms = (t_begin - t_gen0) // 1_000_000
+    _report_results(tok, out, generate_ms)
+    print("SPEC_ROUNDS", String(session.stats.rounds))
+    print("SPEC_PROPOSED", String(session.stats.proposed))
+    print("SPEC_ACCEPTED", String(session.stats.accepted))
+    print(
+        "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
+    )
+    _report_prefill(begin_ms, generate_ms)
+
+
 def _run_gpu_spec(
     config: EngineConfig,
     path: String,
@@ -666,33 +783,56 @@ def run() raises:
     # untouched; with it on, the dispatch table has spoken
     # (and logged) before any model is built.
     var eff = dispatched_flags(config)
-    if config.spec_lookup:
-        # Wave L1: the lookup arm. The GPU session has no
-        # lookup construction in this wave (the device
-        # session's only source is the device DFlash), so
-        # the combination refuses by name instead of
-        # silently falling back to a plain or DFlash run.
-        # Both flags together never reach here: load()
-        # refuses them as mutually exclusive.
-        if use_gpu:
-            raise Error(
-                "spec_lookup_device_unsupported:"
-                " MOJO_ENGINE_SPEC_LOOKUP is set with the GPU"
-                " path, but the lookup source has no device"
-                " session in this wave; run it on the CPU path"
-                " or unset it"
-            )
-        _run_lookup(config, path, tok, prompt)
-        return
     # Wave S1: one SamplerConfig per run from the engine
     # config knobs (construction re-validates by name; the
     # config layer already refused the same values at load).
+    # Built before the spec branches because both spec arms
+    # consume it; the SAMPLER_MODE prints keep their Wave
+    # S1 position below, so the CPU lookup arm's output is
+    # byte-identical to the L1 wave's.
     var sampler_cfg = SamplerConfig(
         config.sample_temperature,
         config.sample_top_k,
         config.sample_top_p,
         config.sample_seed,
     )
+    if config.spec_lookup:
+        # Wave L1 + L1-GPU: the lookup arms, chosen by the
+        # pure lookup_spec_route. The CPU arm is L1's greedy
+        # session, unchanged. The GPU arm drives the device
+        # session with the host lookup source; it composes
+        # with sampling through the session's
+        # from_engine_config seam exactly as the DFlash
+        # device arm does, under the same top_k refusal, and
+        # prints the sampler lines the DFlash arms print.
+        # Both draft flags together never reach here:
+        # load() refuses them as mutually exclusive.
+        var route = lookup_spec_route(config.spec_lookup, use_gpu)
+        if route == "gpu_lookup":
+            if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
+                raise Error(
+                    "spec_sampler_top_k_unsupported: the speculative"
+                    " distribution has no top-k stage; SAMPLE_TOP_K "
+                    + String(sampler_cfg.top_k)
+                    + " at temperature "
+                    + String(sampler_cfg.temperature)
+                    + " cannot be honored on the spec path (top_k"
+                    " with temperature 0 is inert and stays legal)"
+                )
+            if sampler_cfg.is_greedy():
+                print("SAMPLER_MODE", "greedy")
+            else:
+                print("SAMPLER_MODE", "sampled")
+                print(
+                    "SAMPLER_TEMPERATURE", String(sampler_cfg.temperature)
+                )
+                print("SAMPLER_TOP_K", String(sampler_cfg.top_k))
+                print("SAMPLER_TOP_P", String(sampler_cfg.top_p))
+                print("SAMPLER_SEED", String(sampler_cfg.seed))
+            _run_gpu_lookup(config, path, tok, prompt, sampler_cfg)
+        else:
+            _run_lookup(config, path, tok, prompt)
+        return
     if sampler_cfg.is_greedy():
         print("SAMPLER_MODE", "greedy")
     else:

@@ -595,10 +595,13 @@ def test_h5_knob_defaults_are_inert() raises:
     assert_equal(DEFAULT_PREFIX_BLOCK_TOKENS, 16)
     assert_equal(DEFAULT_PREFIX_MAX_BLOCKS, 4096)
     assert_equal(DEFAULT_PREFIX_TOOL_CACHE_MAX, 512)
+    var cfg = EngineConfig.load()
     assert_equal(cfg.prefix_cache, False)
     assert_equal(cfg.prefix_block_tokens, 16)
     assert_equal(cfg.prefix_max_blocks, 4096)
     assert_equal(cfg.prefix_tool_cache_max, 512)
+
+
 def test_parse_h5_knobs_accept_and_refuse() raises:
     assert_equal(parse_prefix_cache(String("1")), True)
     assert_equal(parse_prefix_cache(String("0")), False)
@@ -613,6 +616,7 @@ def test_parse_h5_knobs_accept_and_refuse() raises:
     cases.append((1, String("-4"), String("MOJO_ENGINE_PREFIX_BLOCK_TOKENS")))
     cases.append((2, String("x"), String("MOJO_ENGINE_PREFIX_MAX_BLOCKS")))
     cases.append((3, String(""), String("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")))
+    var saw = 0
     for i in range(len(cases)):
         var which = cases[i][0]
         var raw = cases[i][1]

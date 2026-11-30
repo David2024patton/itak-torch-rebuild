@@ -819,22 +819,33 @@ def parse_load_plan_min_draft_cache_positions(raw: String) raises -> Int:
 # BEGIN Wave H5 block: parsers for the prefix-cache knobs
 # above. The flag shares the F1-B strict parser (only "0"/"1"
 # legal); the numeric knobs share _parse_positive.
+# =====================================================================
+
+
 def parse_prefix_cache(raw: String) raises -> Bool:
     """MOJO_ENGINE_PREFIX_CACHE: enable the content-hashed
     prefix pool with per-request salt isolation (Wave H5)."""
     return parse_flag(raw, "MOJO_ENGINE_PREFIX_CACHE")
+
+
 def parse_prefix_block_tokens(raw: String) raises -> Int:
     """MOJO_ENGINE_PREFIX_BLOCK_TOKENS: tokens per prefix
     block (the hashing / sharing / eviction unit)."""
     return _parse_positive(raw, "MOJO_ENGINE_PREFIX_BLOCK_TOKENS")
+
+
 def parse_prefix_max_blocks(raw: String) raises -> Int:
     """MOJO_ENGINE_PREFIX_MAX_BLOCKS: pool capacity in
     blocks; past it, LRU eviction of unpinned blocks."""
     return _parse_positive(raw, "MOJO_ENGINE_PREFIX_MAX_BLOCKS")
+
+
 def parse_prefix_tool_cache_max(raw: String) raises -> Int:
     """MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX: verbatim
     tool_call_id cache capacity in entries (FIFO eviction)."""
     return _parse_positive(raw, "MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")
+
+
 # ===== END Wave H5 block (parsers) =====
 
 
@@ -1291,16 +1302,20 @@ struct EngineConfig(Copyable, Movable):
                 + ")"
             )
         var prefix_cache = DEFAULT_PREFIX_CACHE
-        var raw_prefix = getenv("MOJO_ENGINE_PREFIX_CACHE")
-            prefix_cache = parse_prefix_cache(raw_prefix)
+        var raw_prefix_cache = getenv("MOJO_ENGINE_PREFIX_CACHE")
+        if raw_prefix_cache != "":
+            prefix_cache = parse_prefix_cache(raw_prefix_cache)
+
         var prefix_block_tokens = DEFAULT_PREFIX_BLOCK_TOKENS
         var raw_block_tokens = getenv("MOJO_ENGINE_PREFIX_BLOCK_TOKENS")
         if raw_block_tokens != "":
             prefix_block_tokens = parse_prefix_block_tokens(raw_block_tokens)
+
         var prefix_max_blocks = DEFAULT_PREFIX_MAX_BLOCKS
         var raw_max_blocks = getenv("MOJO_ENGINE_PREFIX_MAX_BLOCKS")
         if raw_max_blocks != "":
             prefix_max_blocks = parse_prefix_max_blocks(raw_max_blocks)
+
         var prefix_tool_cache_max = DEFAULT_PREFIX_TOOL_CACHE_MAX
         var raw_tool_max = getenv("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX")
         if raw_tool_max != "":

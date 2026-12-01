@@ -73,6 +73,7 @@ comptime VARIANT_WMMA = "wmma"
 comptime VARIANT_WMMA_WIDE = "wmma_wide"
 comptime VARIANT_DEQUANT_F16 = "dequant_f16"
 comptime VARIANT_DEQUANT_F16_BIG = "dequant_f16_big"
+comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -717,7 +718,9 @@ struct EffectiveFlags(Copyable, Movable):
     somewhere to land, plus prefill_dequant_f16, added by
     Beat-It Wave 1 for its dequantize-once rows, plus
     prefill_dequant_f16_big, added by Beat-It Wave 2 for
-    its big-tile variant rows), plus
+    its big-tile variant rows, plus
+    prefill_dequant_f16_fast, added by Beat-It Wave 3
+    for its vectorized dequant rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -730,6 +733,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_wmma_wide: Bool
     var prefill_dequant_f16: Bool
     var prefill_dequant_f16_big: Bool
+    var prefill_dequant_f16_fast: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -743,6 +747,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_wmma_wide: Bool,
         prefill_dequant_f16: Bool,
         prefill_dequant_f16_big: Bool,
+        prefill_dequant_f16_fast: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -754,6 +759,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_wmma_wide = prefill_wmma_wide
         self.prefill_dequant_f16 = prefill_dequant_f16
         self.prefill_dequant_f16_big = prefill_dequant_f16_big
+        self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.decisions = decisions^
 
 
@@ -772,6 +778,8 @@ def apply_dispatch(
     prefill_dequant_f16_set: Bool = False,
     prefill_dequant_f16_big: Bool = False,
     prefill_dequant_f16_big_set: Bool = False,
+    prefill_dequant_f16_fast: Bool = False,
+    prefill_dequant_f16_fast_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -840,6 +848,23 @@ def apply_dispatch(
       prefill_dequant_f16 (the route stands with its
       big kernel). An operator-set big=True stands the
       same way, unless the dequant opt-out blocks it.
+    - Prefill dequantize-once, fast pass (Beat-It
+      Wave 3, 2026-12-01): the dequant_f16_fast variant
+      is a variant OF the dequant route's pass (the
+      vectorized kernels fill the same F16 scratch with
+      bit-identical operands), so at each prefill shape
+      it is asked BY NAME ahead of dequant_f16_big, and
+      only when neither opt-out stands: an explicit
+      MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 falls back
+      to the big/wave-1 resolution, and an explicit
+      MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the fast
+      variant too (it never engages without its route).
+      A hit sets prefill_dequant_f16_fast AND
+      prefill_dequant_f16. An operator-set fast=True
+      stands the same way, unless the dequant opt-out
+      blocks it. Fast and big compose: both flags can
+      stand together (the fast pass fills the scratch,
+      the big kernel consumes it).
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -854,6 +879,7 @@ def apply_dispatch(
     var out_wide = prefill_wmma_wide
     var out_dequant_f16 = prefill_dequant_f16
     var out_dequant_f16_big = prefill_dequant_f16_big
+    var out_dequant_f16_fast = prefill_dequant_f16_fast
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -917,12 +943,30 @@ def apply_dispatch(
     var big_opt_out = (
         prefill_dequant_f16_big_set and not prefill_dequant_f16_big
     )
+    var fast_opt_out = (
+        prefill_dequant_f16_fast_set and not prefill_dequant_f16_fast
+    )
     if dequant_opt_out:
-        # The route opt-out vetoes the variant outright:
-        # big never engages without its route, even when
-        # the operator set big=True beside the opt-out.
+        # The route opt-out vetoes the variants outright:
+        # big and fast never engage without their route,
+        # even when the operator set them beside the
+        # opt-out.
         out_dequant_f16_big = False
+        out_dequant_f16_fast = False
     for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
+        if not dequant_opt_out and not fast_opt_out:
+            var df = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
+                ),
+                VARIANT_DEQUANT_F16_FAST,
+            )
+            if df.hit:
+                out_dequant_f16_fast = True
+                out_dequant_f16 = True
+            if df.loser:
+                _ = log_debug("dispatch", df.alarm)
+            decisions.append(df^)
         if not dequant_opt_out and not big_opt_out:
             var db = table.variant_decision(
                 DispatchKey(
@@ -991,6 +1035,14 @@ def apply_dispatch(
         # without its route.
         out_dequant_f16_big = True
         out_dequant_f16 = True
+    if prefill_dequant_f16_fast and not dequant_opt_out:
+        # An operator-set fast flag stands with its route
+        # (the fast kernels are the dequant route's pass,
+        # so the route flag stands with it). The dequant
+        # opt-out blocks it: fast never engages without
+        # its route.
+        out_dequant_f16_fast = True
+        out_dequant_f16 = True
 
     return EffectiveFlags(
         out_wave32,
@@ -1002,6 +1054,7 @@ def apply_dispatch(
         out_wide,
         out_dequant_f16,
         out_dequant_f16_big,
+        out_dequant_f16_fast,
         decisions^,
     )
 
@@ -1031,6 +1084,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.wmma_wide,
             config.prefill.dequant_f16,
             config.prefill.dequant_f16_big,
+            config.prefill.dequant_f16_fast,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1053,6 +1107,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.dequant_f16_set,
         config.prefill.dequant_f16_big,
         config.prefill.dequant_f16_big_set,
+        config.prefill.dequant_f16_fast,
+        config.prefill.dequant_f16_fast_set,
     )
 
 

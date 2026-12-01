@@ -1,6 +1,6 @@
 # config/prefill.mojo - the prefill module's knobs: the
 # GEMM routing thresholds (Wave D / Wave E) and the WMMA
-# prefill flags (Wave F2, Wave W1).
+# prefill flags (Wave F2, Wave W1, Beat-It Waves 1-2).
 #
 # Owns: PrefillKnobs, its defaults, its parse_* defs,
 # prefill_uses_batch, load_prefill, and validate_prefill
@@ -86,6 +86,29 @@ comptime DEFAULT_PREFILL_WMMA_WIDE = False
 # prefill is launch-for-launch the pre-Beat-It tree.
 comptime DEFAULT_PREFILL_DEQUANT_F16 = False
 
+# Beat-It Wave 2 experiment flag (2026-12-01): the
+# big-tile variant of the dequant-F16 prefill route -
+# same dequantize-once pass, then the 128x64-tile
+# vec4-staged F16 WMMA kernel (src/kernels/
+# gemm_f16_wmma.mojo) instead of the wave-1 32x32 wide
+# kernel. The wave-2 diagnosis convicted the wave-1
+# kernel's staging path (its WMMA work runs at ~118
+# TFLOP/s with staging hoisted out; the full kernel
+# reads 8.8), and the big geometry stages each operand
+# element once per 128-row batch tile with 4-wide
+# loads (bench/mojo-engine-beat-it-prefill2-2026-12-
+# 01.md). The flag is a VARIANT of the dequant route,
+# not a path of its own: it is reachable only while
+# the dequant route itself is not opted out of
+# (MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks it in the
+# dispatch precedence), and the wave-1 kernel is the
+# named fallback (MOJO_ENGINE_PREFILL_DEQUANT_F16_
+# BIG=0). Same law as every experiment flag here: off
+# by default, the strict "0"/"1" spellings only, and a
+# default is earned only with card proof filed in
+# this repo.
+comptime DEFAULT_PREFILL_DEQUANT_F16_BIG = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -98,6 +121,9 @@ struct PrefillKnobs(Copyable, Movable):
     an opt-out of the table's wide rows.
     dequant_f16_set is the same record for
     MOJO_ENGINE_PREFILL_DEQUANT_F16 (Beat-It Wave 1).
+    dequant_f16_big_set is the same record for
+    MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG (Beat-It
+    Wave 2).
     """
 
     var gemm_min_batch: Int
@@ -108,6 +134,8 @@ struct PrefillKnobs(Copyable, Movable):
     var wmma_wide_set: Bool
     var dequant_f16: Bool
     var dequant_f16_set: Bool
+    var dequant_f16_big: Bool
+    var dequant_f16_big_set: Bool
 
     def __init__(
         out self,
@@ -119,6 +147,8 @@ struct PrefillKnobs(Copyable, Movable):
         wmma_wide_set: Bool = False,
         dequant_f16: Bool = DEFAULT_PREFILL_DEQUANT_F16,
         dequant_f16_set: Bool = False,
+        dequant_f16_big: Bool = DEFAULT_PREFILL_DEQUANT_F16_BIG,
+        dequant_f16_big_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -128,6 +158,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.wmma_wide_set = wmma_wide_set
         self.dequant_f16 = dequant_f16
         self.dequant_f16_set = dequant_f16_set
+        self.dequant_f16_big = dequant_f16_big
+        self.dequant_f16_big_set = dequant_f16_big_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -190,6 +222,14 @@ def parse_prefill_dequant_f16(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16")
 
 
+def parse_prefill_dequant_f16_big(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG: run the
+    dequantize-once prefill projections through the
+    big-tile (128x64) F16 WMMA kernel instead of the
+    wave-1 wide kernel (Beat-It Wave 2)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -224,6 +264,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.dequant_f16_set = True
         knobs.dequant_f16 = parse_prefill_dequant_f16(
             raw_prefill_dequant_f16.value()
+        )
+    var raw_prefill_dequant_f16_big = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG"
+    )
+    if raw_prefill_dequant_f16_big:
+        knobs.dequant_f16_big_set = True
+        knobs.dequant_f16_big = parse_prefill_dequant_f16_big(
+            raw_prefill_dequant_f16_big.value()
         )
     return knobs^
 

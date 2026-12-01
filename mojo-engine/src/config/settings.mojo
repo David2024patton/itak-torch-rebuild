@@ -140,6 +140,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_DEQUANT_F16", "prefill", False)
     )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG", "prefill", False)
+    )
     # spec: the draft's loading is restart-only; the
     # session knobs steer future rounds.
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_DFLASH", "spec", True))
@@ -566,6 +569,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.prefill.wmma_wide)
     if env_name == "MOJO_ENGINE_PREFILL_DEQUANT_F16":
         return String(cfg.prefill.dequant_f16)
+    if env_name == "MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG":
+        return String(cfg.prefill.dequant_f16_big)
     # spec
     if env_name == "MOJO_ENGINE_SPEC_DFLASH":
         return String(cfg.spec.dflash)

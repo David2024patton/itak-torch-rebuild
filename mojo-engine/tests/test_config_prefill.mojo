@@ -19,12 +19,14 @@ from config import (
     DEFAULT_PREFILL_WMMA,
     DEFAULT_PREFILL_WMMA_WIDE,
     DEFAULT_PREFILL_DEQUANT_F16,
+    DEFAULT_PREFILL_DEQUANT_F16_BIG,
     EngineConfig,
     parse_gemm_tiled_min_batch,
     parse_prefill_gemm_min_batch,
     parse_prefill_wmma,
     parse_prefill_wmma_wide,
     parse_prefill_dequant_f16,
+    parse_prefill_dequant_f16_big,
 )
 
 
@@ -141,6 +143,35 @@ def test_parse_beat_it_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_DEQUANT_F16") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_DEQUANT_F16",
+            )
+
+
+def test_beat_it_big_flag_default_is_off() raises:
+    # The Beat-It Wave 2 big-tile variant ships off (same
+    # earning-a-default rule: card proof first, filed in
+    # this repo; the dispatch table is the only road to
+    # default-on).
+    assert_equal(DEFAULT_PREFILL_DEQUANT_F16_BIG, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.dequant_f16_big, False)
+    assert_equal(cfg.prefill.dequant_f16_big_set, False)
+
+
+def test_parse_beat_it_big_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_dequant_f16_big(String("1")), True)
+    assert_equal(parse_prefill_dequant_f16_big(String("0")), False)
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_dequant_f16_big(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG",
             )
 
 

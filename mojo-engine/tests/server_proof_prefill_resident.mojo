@@ -183,12 +183,16 @@ def _leg_b(mut model: GpuGlimmerModel) raises -> Bool:
 
 
 def _tokens(n: Int) -> List[Int]:
-    # The timing harness's deterministic token stream.
+    # The timing harness's deterministic token stream,
+    # verbatim (its UInt32 LCG, seed 987654321, tokens
+    # (state >> 8) % 200000): leg C's sum is then directly
+    # comparable to the campaign's standing whole-prefill
+    # fingerprint, 369.1010090652853 at 512 tokens.
     var out = List[Int](capacity=n)
-    var state: UInt64 = 987654321
+    var state: UInt32 = 987654321
     for _ in range(n):
-        state = state * 6364136223846793005 + 1442695040888963407
-        out.append(Int((state >> 33) % 200000))
+        state = state * 1664525 + 1013904223
+        out.append(Int((state >> 8) % 200000))
     return out^
 
 

@@ -707,3 +707,182 @@ def emit_effective(cfg: EngineConfig, view: EnvView) -> List[String]:
         _ = log_debug("config", lines[i])
     return lines^
 
+
+
+struct SettingsWatch(Copyable, Movable):
+    """The serve loop's change detector for the settings
+    file: the (present, mtime) stamp from the last check.
+    changed() re-stats and reports whether the stamp
+    moved, adopting the new stamp either way, so a change
+    is reported exactly once (a refused reload does not
+    re-refuse on every request; the next edit is the next
+    report)."""
+
+    var path: String
+    var present: Bool
+    var mtime_sec: Int64
+    var mtime_nsec: Int64
+
+    def __init__(out self, path: String):
+        self.path = path
+        var stat = settings_stat(path)
+        self.present = stat[0]
+        self.mtime_sec = stat[1]
+        self.mtime_nsec = stat[2]
+
+    def changed(mut self) -> Bool:
+        var stat = settings_stat(self.path)
+        var moved = (
+            stat[0] != self.present
+            or stat[1] != self.mtime_sec
+            or stat[2] != self.mtime_nsec
+        )
+        self.present = stat[0]
+        self.mtime_sec = stat[1]
+        self.mtime_nsec = stat[2]
+        return moved
+
+
+struct ReloadPlan(Copyable, Movable):
+    """A planned live reload: the merged config the serve
+    state adopts (candidate values for behavior knobs,
+    running values kept for memory knobs), one diag line
+    per changed knob, and the two counts."""
+
+    var config: EngineConfig
+    var lines: List[String]
+    var applied: Int
+    var refused: Int
+
+    def __init__(
+        out self,
+        var config: EngineConfig,
+        var lines: List[String],
+        applied: Int,
+        refused: Int,
+    ):
+        self.config = config^
+        self.lines = lines^
+        self.applied = applied
+        self.refused = refused
+
+
+def _copy_memory_knob(
+    mut dst: EngineConfig, src: EngineConfig, env_name: String
+):
+    """Copy one memory knob's running value into the
+    merged config. Only the registry's memory knobs are
+    ever passed; an unlisted name copies nothing (the
+    classification test proves the list against the
+    registry)."""
+    if env_name == "MOJO_ENGINE_MODEL_PATH":
+        dst.model.model_path = src.model.model_path
+    elif env_name == "MOJO_ENGINE_CONTEXT_LEN":
+        dst.model.context_len = src.model.context_len
+    elif env_name == "MOJO_ENGINE_GPU_BUDGET_BYTES":
+        dst.model.gpu_budget_bytes = src.model.gpu_budget_bytes
+    elif env_name == "MOJO_ENGINE_RMS_EPS":
+        dst.model.rms_eps = src.model.rms_eps
+    elif env_name == "MOJO_ENGINE_ROPE_BASE":
+        dst.model.rope_base = src.model.rope_base
+    elif env_name == "MOJO_ENGINE_LOGIT_SCALE":
+        dst.model.logit_scale = src.model.logit_scale
+    elif env_name == "MOJO_ENGINE_LOGIT_SOFTCAP":
+        dst.model.logit_softcap = src.model.logit_softcap
+    elif env_name == "MOJO_ENGINE_HEAD_DIM":
+        dst.model.head_dim = src.model.head_dim
+    elif env_name == "MOJO_ENGINE_HIDDEN":
+        dst.model.hidden = src.model.hidden
+    elif env_name == "MOJO_ENGINE_VOCAB":
+        dst.model.vocab = src.model.vocab
+    elif env_name == "MOJO_ENGINE_SPEC_DFLASH":
+        dst.spec.dflash = src.spec.dflash
+    elif env_name == "MOJO_ENGINE_SPEC_DRAFT_PATH":
+        dst.spec.draft_path = src.spec.draft_path
+    elif env_name == "MOJO_ENGINE_LOAD_PLAN":
+        dst.load_plan.enabled = src.load_plan.enabled
+    elif env_name == "MOJO_ENGINE_PREFIX_POOL_BYTES":
+        dst.load_plan.prefix_pool_bytes = src.load_plan.prefix_pool_bytes
+    elif env_name == "MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN":
+        dst.load_plan.min_context_len = src.load_plan.min_context_len
+    elif env_name == "MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS":
+        dst.load_plan.min_draft_cache_positions = (
+            src.load_plan.min_draft_cache_positions
+        )
+    elif env_name == "MOJO_ENGINE_PREFIX_BLOCK_TOKENS":
+        dst.prefix.block_tokens = src.prefix.block_tokens
+    elif env_name == "MOJO_ENGINE_DISPATCH_ARCH":
+        dst.dispatch.arch = src.dispatch.arch
+    elif env_name == "MOJO_ENGINE_SERVE_HOST":
+        dst.serve.host = src.serve.host
+    elif env_name == "MOJO_ENGINE_SERVE_PORT":
+        dst.serve.port = src.serve.port
+    elif env_name == "MOJO_ENGINE_SERVE_DEBUG_RING_LINES":
+        dst.serve.debug_ring_lines = src.serve.debug_ring_lines
+    elif env_name == "MOJO_ENGINE_SERVE_HISTORY_DIR":
+        dst.serve.history_dir = src.serve.history_dir
+    elif env_name == "MOJO_ENGINE_SERVE_MODELS_DIR":
+        dst.serve.models_dir = src.serve.models_dir
+    elif env_name == "MOJO_ENGINE_SERVE_BACKEND_TARGET":
+        dst.serve.backend_target = src.serve.backend_target
+
+
+def plan_reload(
+    running: EngineConfig, candidate: EngineConfig
+) raises -> ReloadPlan:
+    """Plan a live reload of candidate over running. Both
+    configs are already fully validated (each came from
+    the load orchestrator). The merged config takes the
+    candidate's behavior values and keeps the running
+    memory values; every changed knob gets exactly one
+    line, applied or refused by name
+    (settings_reload_restart_required), so no knob is
+    ever silently held and none is half-applied.
+
+    The one cross-class rule, the draft-source
+    exclusivity (a behavior knob, lookup, against a
+    memory knob, dflash), is re-checked on the merged
+    config: a merge that would violate it refuses the
+    whole reload with the orchestrator's own error,
+    rather than adopting a config load() would refuse.
+    """
+    var merged = candidate.copy()
+    var specs = knob_specs()
+    for i in range(len(specs)):
+        if specs[i].memory:
+            _copy_memory_knob(merged, running, specs[i].env_name)
+    if merged.lookup.enabled and merged.spec.dflash:
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"
+            " MOJO_ENGINE_SPEC_DFLASH each select a draft"
+            " source; set only one"
+        )
+    var lines = List[String]()
+    var applied = 0
+    var refused = 0
+    for i in range(len(specs)):
+        var old_value = knob_value(running, specs[i].env_name)
+        var new_value = knob_value(candidate, specs[i].env_name)
+        if old_value == new_value:
+            continue
+        if specs[i].memory:
+            refused += 1
+            lines.append(
+                "settings_reload_restart_required knob="
+                + specs[i].key
+                + " running="
+                + old_value
+                + " requested="
+                + new_value
+            )
+        else:
+            applied += 1
+            lines.append(
+                "settings_reload_applied knob="
+                + specs[i].key
+                + " old="
+                + old_value
+                + " new="
+                + new_value
+            )
+    return ReloadPlan(merged^, lines^, applied, refused)

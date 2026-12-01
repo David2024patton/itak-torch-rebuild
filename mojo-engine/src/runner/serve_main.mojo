@@ -70,7 +70,14 @@ from std.os import getenv
 from std.sys import exit
 from std.time import perf_counter_ns
 
-from config import ENGINE_VERSION, EngineConfig, parse_ipv4
+from config import (
+    ENGINE_VERSION,
+    EngineConfig,
+    SettingsWatch,
+    load_env_view,
+    parse_ipv4,
+    plan_reload,
+)
 from diag import debug_value_enabled, log_debug
 from dispatch.table import dispatched_flags
 from generate.generate import ForwardModel, ResidentForwardModel
@@ -967,8 +974,38 @@ def run() raises:
         st.config.serve.host + ":" + String(st.config.serve.port),
         "backend=" + ("gpu" if st.gpu else "cpu"),
     )
+    # Settings live reload (settings lane, 2026-11-30):
+    # the watch polls the settings file the startup load
+    # consulted; at each request boundary a moved stamp
+    # loads a fully validated candidate and plans it
+    # against the running config (behavior knobs apply,
+    # memory knobs refuse by name with the running value
+    # kept, an invalid candidate refuses whole). See
+    # config/settings.mojo plan_reload.
+    var settings_watch = SettingsWatch(st.config.settings_file)
     while True:
         var cfd = listener.accept_conn()
+        if settings_watch.changed():
+            try:
+                var view = load_env_view()
+                var candidate = EngineConfig.load_from(view)
+                var plan = plan_reload(st.config, candidate)
+                for i in range(len(plan.lines)):
+                    st.note("settings.reload", plan.lines[i])
+                if plan.applied + plan.refused > 0:
+                    st.note(
+                        "settings.reload",
+                        "settings_reload_summary applied="
+                        + String(plan.applied)
+                        + " refused="
+                        + String(plan.refused),
+                    )
+                st.config = plan.config.copy()
+            except e:
+                st.note(
+                    "settings.reload",
+                    "settings_reload_refused error=" + String(e),
+                )
         try:
             var raw = read_request(cfd, st.config.serve.max_body_bytes)
             var response = _dispatch(st, raw)

@@ -24,6 +24,7 @@ from config import (
     parse_sample_top_p,
     parse_settings_text,
     settings_sections,
+    SettingsWatch,
 )
 
 
@@ -196,6 +197,19 @@ def test_absent_file_is_not_an_error() raises:
     assert_false(parsed.present)
     assert_equal(len(parsed.values), 0)
 
+
+def test_watch_fires_on_rewrite() raises:
+    var path = String("/tmp/mojo-engine-settings-watch-test.txt")
+    with open(path, "w") as f:
+        _ = f.write("[sampler]\nSAMPLE_TOP_K = 40\n")
+    var watch = SettingsWatch(path)
+    assert_false(watch.changed())
+    with open(path, "w") as f:
+        _ = f.write("[sampler]\nSAMPLE_TOP_K = 41\n# edited\n")
+    assert_true(watch.changed())
+    # The stamp was adopted: no second report for the
+    # same edit.
+    assert_false(watch.changed())
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

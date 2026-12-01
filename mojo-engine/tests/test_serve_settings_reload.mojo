@@ -1,0 +1,104 @@
+# test_serve_settings_reload.mojo - the live-reload plan
+# (config/settings.mojo plan_reload, step 3 of the
+# modularity restructure, 2026-11-30): behavior knobs
+# apply with a named line, memory knobs refuse by name
+# with the running value kept, and a merge that would
+# break the one cross-class rule refuses whole.
+#
+# The plan is a pure function of two loaded configs, so
+# it is tested here directly; the serve loop's wiring
+# (watch, candidate load, adoption) is exercised by the
+# serve surface itself. Configs are built from the
+# per-module structs with named fields, the same shape
+# the loaders produce.
+
+from std.testing import TestSuite, assert_true, assert_equal, assert_false
+
+from config import (
+    EngineConfig,
+    LookupKnobs,
+    ModelKnobs,
+    SamplerKnobs,
+    ServeKnobs,
+    SpecKnobs,
+    plan_reload,
+)
+
+
+def _line_with(lines: List[String], needle: String) -> Bool:
+    for i in range(len(lines)):
+        if lines[i].find(needle) != -1:
+            return True
+    return False
+
+
+def test_behavior_change_applies() raises:
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        sampler=SamplerKnobs(temperature=Float32(0.8)),
+        serve=ServeKnobs(max_tokens=256),
+    )
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 2)
+    assert_equal(plan.refused, 0)
+    assert_equal(plan.config.sampler.temperature, Float32(0.8))
+    assert_equal(plan.config.serve.max_tokens, 256)
+    assert_true(_line_with(plan.lines, "settings_reload_applied"))
+    assert_true(_line_with(plan.lines, "SAMPLE_TEMPERATURE"))
+    assert_true(_line_with(plan.lines, "old=0.0 new=0.8"))
+    assert_true(_line_with(plan.lines, "SERVE_MAX_TOKENS"))
+
+
+def test_memory_change_refuses_by_name() raises:
+    var running = EngineConfig()
+    var candidate = EngineConfig(model=ModelKnobs(context_len=65536))
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 0)
+    assert_equal(plan.refused, 1)
+    # The running value is kept in the merged config.
+    assert_equal(plan.config.model.context_len, 131072)
+    assert_true(
+        _line_with(plan.lines, "settings_reload_restart_required")
+    )
+    assert_true(_line_with(plan.lines, "CONTEXT_LEN"))
+    assert_true(_line_with(plan.lines, "running=131072 requested=65536"))
+
+
+def test_mixed_candidate_applies_and_refuses() raises:
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        model=ModelKnobs(context_len=65536),
+        sampler=SamplerKnobs(top_k=40),
+    )
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 1)
+    assert_equal(plan.refused, 1)
+    assert_equal(plan.config.sampler.top_k, 40)
+    assert_equal(plan.config.model.context_len, 131072)
+
+
+def test_identical_candidate_is_quiet() raises:
+    var running = EngineConfig()
+    var plan = plan_reload(running, EngineConfig())
+    assert_equal(plan.applied, 0)
+    assert_equal(plan.refused, 0)
+    assert_equal(len(plan.lines), 0)
+
+
+def test_merged_exclusivity_refuses_whole() raises:
+    # Running has the memory-class draft source on; the
+    # candidate turns the behavior-class one on. Neither
+    # config alone is invalid, but the merge would be,
+    # so the reload refuses with load()'s own error.
+    var running = EngineConfig(spec=SpecKnobs(dflash=True))
+    var candidate = EngineConfig(lookup=LookupKnobs(enabled=True))
+    var refused = String("")
+    try:
+        _ = plan_reload(running, candidate)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("each select a draft source") != -1)
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

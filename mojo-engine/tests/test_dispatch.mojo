@@ -53,6 +53,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16,
     VARIANT_DEQUANT_F16_BIG,
     VARIANT_DEQUANT_F16_FAST,
+    VARIANT_DEQUANT_F16_DBUF,
     DispatchKey,
     DispatchTable,
     apply_dispatch,
@@ -664,6 +665,211 @@ def test_apply_dispatch_seeded_fast_resolves() raises:
     assert_true(eff.prefill_dequant_f16_big)
 
 
+def _dbuf_operator_table() raises -> DispatchTable:
+    # An operator table carrying the dbuf variant at
+    # both prefill shapes plus its kernel, pass, and
+    # route rows: the shape an operator spec takes once
+    # the variant exists (the seeded rows land with the
+    # promotion).
+    var spec = String(
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16|1|0\n"
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_big|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_big|1|0\n"
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_fast|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_fast|1|0\n"
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_dbuf|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_dbuf|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_dbuf_resolves_with_its_route() raises:
+    # Beat-It Wave 4 precedence: the dbuf variant is
+    # asked by name ahead of fast and big; a hit stands
+    # the variant AND its kernel flag AND its route
+    # flag, and it composes with the fast variant (both
+    # stand).
+    var table = _dbuf_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_dequant_f16_dbuf)
+    assert_true(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16_fast)
+    assert_true(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_dbuf_opt_out_falls_back() raises:
+    # An explicit MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF
+    # =0 (set, value False) opts out of the dbuf rows
+    # by name; the fast, big, and wave-1 resolutions
+    # still stand, and no dbuf decision is recorded.
+    var table = _dbuf_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16_dbuf)
+    assert_true(eff.prefill_dequant_f16_fast)
+    assert_true(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_DEQUANT_F16_DBUF
+        )
+
+
+def test_apply_dispatch_dbuf_blocked_by_dequant_opt_out() raises:
+    # The dequant opt-out blocks the dbuf variant too,
+    # even when the operator set dbuf=True by hand:
+    # dbuf never engages without its route.
+    var table = _dbuf_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16_dbuf)
+    assert_false(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_dbuf_blocked_by_big_opt_out() raises:
+    # The big opt-out blocks the dbuf variant too, even
+    # when the operator set dbuf=True by hand: dbuf is
+    # the big kernel's variant and never engages
+    # without its kernel. The fast pass and the route
+    # still resolve.
+    var table = _dbuf_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16_dbuf)
+    assert_false(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16_fast)
+    assert_true(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_dbuf_operator_set_stands() raises:
+    # An operator-set dbuf flag stands against a table
+    # with no rows for it (the floor rule), with its
+    # kernel flag and its route flag standing beside
+    # it.
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_dequant_f16_dbuf)
+    assert_true(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_seeded_has_no_dbuf_rows_yet() raises:
+    # Pre-promotion state: the seeded table carries no
+    # dequant_f16_dbuf rows, so the seeded resolution
+    # leaves the dbuf flag at the operator's value
+    # (False here). The promotion commit flips this
+    # test when the seeded rows land.
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff.prefill_dequant_f16_dbuf)
+    assert_true(eff.prefill_dequant_f16_fast)
+    assert_true(eff.prefill_dequant_f16_big)
+
+
 def test_apply_dispatch_empty_table_changes_nothing() raises:
     var table = empty_table()
     var eff = apply_dispatch(
@@ -762,14 +968,35 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # of the proven set too - the variant resolves by
     # name at both shapes, with its route.
     assert_true(eff.prefill_dequant_f16_fast)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 8 prefill asks (the
-    # fast variant ask, the big variant ask, the dequant
-    # variant ask, and the wide/F2 ask per shape).
-    assert_equal(len(eff.decisions), 14)
+    # Beat-It Wave 4, pre-promotion: the dbuf variant is
+    # asked by name at both shapes but the seeded table
+    # carries no dbuf rows yet, so it does not resolve
+    # and the two asks stand as loud misses. The
+    # promotion commit flips these assertions when the
+    # seeded rows land.
+    assert_false(eff.prefill_dequant_f16_dbuf)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 10 prefill asks (the
+    # dbuf variant ask, the fast variant ask, the big
+    # variant ask, the dequant variant ask, and the
+    # wide/F2 ask per shape).
+    assert_equal(len(eff.decisions), 16)
+    var hits = 0
+    var misses = 0
     for i in range(len(eff.decisions)):
-        assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
-        assert_equal(eff.decisions[i].alarm, String(""))
+        if eff.decisions[i].hit:
+            hits += 1
+            assert_equal(eff.decisions[i].alarm, String(""))
+        else:
+            misses += 1
+            assert_true(
+                eff.decisions[i].alarm.find("dispatch_miss") != -1
+            )
+            assert_true(
+                eff.decisions[i].alarm.find("dequant_f16_dbuf") != -1
+            )
+    assert_equal(hits, 14)
+    assert_equal(misses, 2)
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.

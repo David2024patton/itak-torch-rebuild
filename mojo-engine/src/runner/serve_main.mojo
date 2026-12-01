@@ -417,6 +417,7 @@ def _run_generation(
             eff.prefill_dequant_f16,
             eff.prefill_dequant_f16_big,
         eff.prefill_dequant_f16_fast,
+        eff.prefill_dequant_f16_dbuf,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv.total_bytes // MIB_BYTES

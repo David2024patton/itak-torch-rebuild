@@ -20,6 +20,7 @@ from model.gpu_layer_batch import (
     gpu_layer_check_prefill_wmma_wide,
     gpu_layer_check_prefill_dequant_f16,
     gpu_layer_check_prefill_dequant_f16_fast,
+    gpu_layer_check_prefill_dequant_f16_dbuf,
     batch_row_slice,
     batch_row_place,
 )
@@ -231,6 +232,57 @@ def test_check_prefill_dequant_f16_fast_coverage() raises:
             )
             != -1,
             "dequant f16 fast refusal misnamed at case " + String(i),
+        )
+
+
+def test_check_prefill_dequant_f16_dbuf_coverage() raises:
+    # Covered (Beat-It Wave 4): the same shapes as the
+    # wave-2 big check - the dbuf variant swaps only
+    # the staging schedule inside the big kernel, so
+    # the coverage is the kernel's.
+    gpu_layer_check_prefill_dequant_f16_dbuf(
+        "attn_q", DT_Q4_K, 4096, 6656, 1022
+    )
+    gpu_layer_check_prefill_dequant_f16_dbuf(
+        "ffn_down", DT_Q6_K, 6656, 19968, 16
+    )
+    gpu_layer_check_prefill_dequant_f16_dbuf(
+        "output", DT_Q5_K, 202048, 6656, 17
+    )
+    gpu_layer_check_prefill_dequant_f16_dbuf(
+        "odd_rows", DT_Q4_K, 4095, 6656, 6
+    )
+    # Refused by name, under the dbuf name: F32 slots,
+    # off-step cols, zero batch.
+    var names = List[String]()
+    try:
+        gpu_layer_check_prefill_dequant_f16_dbuf(
+            "x", DT_F32, 4096, 6656, 6
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_dequant_f16_dbuf(
+            "x", DT_Q4_K, 4096, 6657, 6
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_dequant_f16_dbuf(
+            "x", DT_Q6_K, 4096, 6656, 0
+        )
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find(
+                "gpu_layer_prefill_dequant_f16_dbuf_unsupported"
+            )
+            != -1,
+            "dequant f16 dbuf refusal misnamed at case " + String(i),
         )
 
 

@@ -205,6 +205,7 @@ def _gpu_generate_phase(
     prefill_dequant_f16: Bool,
     prefill_dequant_f16_big: Bool,
     prefill_dequant_f16_fast: Bool,
+    prefill_dequant_f16_dbuf: Bool,
     sampler_cfg: SamplerConfig,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
@@ -256,6 +257,7 @@ def _gpu_generate_phase(
         prefill_dequant_f16,
         prefill_dequant_f16_big,
         prefill_dequant_f16_fast,
+        prefill_dequant_f16_dbuf,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -296,6 +298,7 @@ def _gpu_prefill_phase(
     prefill_dequant_f16: Bool,
     prefill_dequant_f16_big: Bool,
     prefill_dequant_f16_fast: Bool,
+    prefill_dequant_f16_dbuf: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -339,6 +342,7 @@ def _gpu_prefill_phase(
         prefill_dequant_f16,
         prefill_dequant_f16_big,
         prefill_dequant_f16_fast,
+        prefill_dequant_f16_dbuf,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -520,6 +524,7 @@ def _run_gpu_lookup(
         eff.prefill_dequant_f16,
         eff.prefill_dequant_f16_big,
         eff.prefill_dequant_f16_fast,
+        eff.prefill_dequant_f16_dbuf,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -646,6 +651,7 @@ def _run_gpu_spec(
         eff.prefill_dequant_f16,
         eff.prefill_dequant_f16_big,
         eff.prefill_dequant_f16_fast,
+        eff.prefill_dequant_f16_dbuf,
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -710,6 +716,7 @@ def _run_gpu(
     prefill_dequant_f16: Bool,
     prefill_dequant_f16_big: Bool,
     prefill_dequant_f16_fast: Bool,
+    prefill_dequant_f16_dbuf: Bool,
     sampler_cfg: SamplerConfig,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
@@ -742,6 +749,7 @@ def _run_gpu(
         prefill_dequant_f16,
         prefill_dequant_f16_big,
         prefill_dequant_f16_fast,
+        prefill_dequant_f16_dbuf,
         sampler_cfg,
     )
     var out = phase[0].copy()
@@ -772,6 +780,7 @@ def _run_gpu(
         prefill_dequant_f16,
         prefill_dequant_f16_big,
         prefill_dequant_f16_fast,
+        prefill_dequant_f16_dbuf,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -912,6 +921,7 @@ def run() raises:
             eff.prefill_dequant_f16,
             eff.prefill_dequant_f16_big,
         eff.prefill_dequant_f16_fast,
+        eff.prefill_dequant_f16_dbuf,
             sampler_cfg,
         )
         return

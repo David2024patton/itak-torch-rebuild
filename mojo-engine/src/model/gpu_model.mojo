@@ -192,6 +192,14 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # the route's F16 scratch; the wave-1 per-element
     # kernels are the fallback when it is off.
     var prefill_dequant_f16_fast: Bool
+    # Beat-It Wave 4: the double-buffered staging
+    # variant of the wave-2 big-tile kernel (default
+    # off; same plumbing and promotion law). Selects
+    # f16_gemm_wmma_big_dbuf_kernel in kernels/
+    # gemm_f16_wmma.mojo for the route's projections;
+    # the wave-2 big kernel is the fallback when it
+    # is off.
+    var prefill_dequant_f16_dbuf: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -220,6 +228,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_dequant_f16: Bool = False,
         prefill_dequant_f16_big: Bool = False,
         prefill_dequant_f16_fast: Bool = False,
+        prefill_dequant_f16_dbuf: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -274,6 +283,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16 = prefill_dequant_f16
         self.prefill_dequant_f16_big = prefill_dequant_f16_big
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
+        self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -649,6 +659,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16,
                 self.prefill_dequant_f16_big,
                 self.prefill_dequant_f16_fast,
+                self.prefill_dequant_f16_dbuf,
             )
         _ = log_debug(
             "model",

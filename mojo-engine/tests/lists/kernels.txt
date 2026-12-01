@@ -13,3 +13,4 @@ test_gemm_cpu.mojo
 test_gemm_wmma_cpu.mojo
 test_dequant_rows.mojo
 test_gemm_wmma_wide_cpu.mojo
+test_dequant_f16_cpu.mojo

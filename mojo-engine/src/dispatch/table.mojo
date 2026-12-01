@@ -636,6 +636,48 @@ def seeded_table() -> DispatchTable:
                 " the same window), golden PASS",
             )
         )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_DEQUANT_F16_BIG,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the same dequantize-once buffer);"
+                " device dequant buffer bit-exact vs the CPU"
+                " mirrors; big GEMM rel <= 1e-4 vs its"
+                " mirror, fp16-class vs the f32 twins;"
+                " batch-vs-step route proof PASS on card",
+                "bench/mojo-engine-beat-it-prefill2-2026-12-01.md",
+                "big-tile dequant F16 prefill 209.58 tok/s at"
+                " 512 tokens (1.55x the wave-1 dequant arm's"
+                " 135.24 in the same window), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_DEQUANT_F16_BIG,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the same dequantize-once buffer);"
+                " device dequant buffer bit-exact vs the CPU"
+                " mirrors; big GEMM rel <= 1e-4 vs its"
+                " mirror, fp16-class vs the f32 twins;"
+                " batch-vs-step route proof PASS on card",
+                "bench/mojo-engine-beat-it-prefill2-2026-12-01.md",
+                "big-tile dequant F16 prefill 188.01 tok/s at"
+                " 1,022 tokens (1.61x the wave-1 dequant arm's"
+                " 116.72 in the same window), golden PASS",
+            )
+        )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

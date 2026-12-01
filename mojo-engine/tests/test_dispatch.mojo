@@ -256,6 +256,9 @@ def test_apply_dispatch_seeded() raises:
     # Beat-It Wave 1: the dequantize-once rows resolve by
     # name ahead of the wide story (never opted out here).
     assert_true(eff.prefill_dequant_f16)
+    # Beat-It Wave 2: the big-tile rows resolve by name
+    # ahead of the dequant rows, with their route.
+    assert_true(eff.prefill_dequant_f16_big)
     # The operator asked for wave32; the table's loser
     # verdict forces it back off, with the decision kept.
     assert_false(eff.gemv_wave32)
@@ -590,21 +593,15 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # are part of the proven set a default config resolves.
     assert_true(eff.prefill_dequant_f16)
     assert_false(eff.gemv_wave32)
-    # Beat-It Wave 2, pre-promotion: the big-tile variant
-    # is asked by name at both shapes but has no seeded
-    # rows yet, so it does not resolve and its two asks
-    # stand as named misses in the record. The promotion
-    # commit restores the exact-proven-set form below.
-    assert_false(eff.prefill_dequant_f16_big)
+    # Beat-It Wave 2 promotion: the big-tile rows are
+    # part of the proven set too - the variant resolves
+    # by name at both shapes, with its route.
+    assert_true(eff.prefill_dequant_f16_big)
     # 3 GEMV + 1 FFN pair + 2 QKV + 6 prefill asks (the
     # big variant ask, the dequant variant ask, and the
     # wide/F2 ask per shape).
     assert_equal(len(eff.decisions), 12)
     for i in range(len(eff.decisions)):
-        if eff.decisions[i].alarm.find("variant=dequant_f16_big") != -1:
-            assert_false(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            continue
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
         assert_equal(eff.decisions[i].alarm, String(""))

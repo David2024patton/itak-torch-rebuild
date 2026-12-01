@@ -156,8 +156,10 @@ runs today.
 | W119 | PL-H3 | PL-BEAT5 | promotes | The seeded dispatch table resolves the attn_gqa variant at the prefill.attention site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 5); MOJO_ENGINE_PREFILL_ATTN_GQA=0 is the named opt-out back to the Wave E per-head kernel |
 | W120 | MJ-MODEL | PL-BEAT6 | extends | PL-BEAT6 adds the device-resident prefill route inside the GPU model (model/gpu_model.mojo gains prefill_batch_resident and _plain_rms_norm_batch_device; ops/gpu_embedding.mojo gains the batched embedding gather; model/gpu_layer_batch.mojo gains the resident layer-step boundary gpu_layer_step_batch_buf_cfg): the batch lives on device from the embedding gather to the single final download, where the host-chained route crosses to the host at every stage boundary |
 | W121 | PL-H3 | PL-BEAT6 | promotes | The seeded dispatch table resolves the prefill_resident variant at the prefill.residency site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 6); MOJO_ENGINE_PREFILL_RESIDENT=0 is the named opt-out back to the host-chained route |
+| W122 | MJ-MODEL | PL-BEAT7 | extends | PL-BEAT7 adds the batched KV append inside the batched layer step (model/gpu_layer_batch.mojo gains kv_batch_scatter_rows_kernel, the kv_append_slots_consecutive plan gate, and the kv_scatter_rows_cpu mirror): the append is planned through the cache's own slot validation and commit, then scattered in one launch per K/V when the planned slots are consecutive, where the per-row route launches twice per row |
+| W123 | PL-H3 | PL-BEAT7 | promotes | The seeded dispatch table resolves the prefill_kv_append_batch variant at the prefill.kv_append site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 7); MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0 is the named opt-out back to the per-row append |
 
 ## Totals
 
-121 wires: 104 live wires between LIVE nodes, 13 planned wires,
+123 wires: 106 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

@@ -21,6 +21,11 @@
 # (f16_gemm_wmma_big_cpu) held EXACTLY against the F2
 # mirrors at shapes crossing its 128x64 tile, and the
 # big grid / LDS shape rules.
+# Beat-It Wave 4 adds: the double-buffered big-tile
+# mirror (f16_gemm_wmma_big_dbuf_cpu) held EXACTLY
+# against the F2 mirrors at the same shapes (the
+# ping-pong schedule changes no arithmetic), and the
+# dbuf LDS shape rule.
 # The device kernel is proven on the card by tests/
 # server_proof_wmma_f16.mojo, and the WMMA instruction
 # claim itself by tests/wmma_disasm_gate.sh (Trap 2).
@@ -38,8 +43,10 @@ from kernels.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
     check_gemm_f16_dims,
     f16_gemm_wmma_big_cpu,
+    f16_gemm_wmma_big_dbuf_cpu,
     wmma_big_grid,
     wmma_big_lds_bytes,
+    wmma_big_dbuf_lds_bytes,
     WMMA_BIG_TILE_M,
     WMMA_BIG_TILE_N,
 )
@@ -248,6 +255,44 @@ def test_big_grid_and_shape_rules() raises:
     except e:
         refused = String(e).find("gemm_f16_wmma_bad_shape") != -1
     assert_true(refused, "big mirror must refuse cols off the K tile")
+
+
+def test_dbuf_mirror_matches_f2_exactly() raises:
+    # Beat-It Wave 4: the double-buffered mirror is the
+    # shared mirror under the big shape rules (the
+    # ping-pong schedule changes no arithmetic), so the
+    # composed path through it equals the F2 mirrors
+    # EXACTLY, at the big test's shapes.
+    comptime ROWS = 96
+    comptime COLS = 512
+    comptime ROW_BYTES = (COLS // 256) * 144
+    var w = make_bytes(ROWS * ROW_BYTES, UInt32(45))
+    for row in range(ROWS):
+        for sb in range(COLS // 256):
+            var off = row * ROW_BYTES + sb * 144
+            w[off] = 0x00
+            w[off + 1] = 0x1C
+            w[off + 2] = 0x00
+            w[off + 3] = 0x18
+    var w16 = q4k_dequant_f16_cpu(w, ROWS, COLS)
+    for batch in [1, 64, 127, 128, 129]:
+        var x = make_x(batch, COLS, UInt32(8000 + batch))
+        var got = f16_gemm_wmma_big_dbuf_cpu(w16, x, batch, ROWS, COLS)
+        var want = q4k_gemm_wmma_cpu(w, x, batch, ROWS, COLS)
+        assert_exact(got, want, "q4k dbuf composed path vs F2 mirror")
+
+
+def test_dbuf_shape_rules() raises:
+    assert_equal(wmma_big_dbuf_lds_bytes(), 24 * 16 * 16 * 2)
+    var refused = False
+    try:
+        var w16 = List[Float32](capacity=16)
+        w16.resize(16, Float32(0.0))
+        var x = make_x(2, 512, UInt32(1))
+        _ = f16_gemm_wmma_big_dbuf_cpu(w16, x, 2, 32, 520)
+    except e:
+        refused = String(e).find("gemm_f16_wmma_bad_shape") != -1
+    assert_true(refused, "dbuf mirror must refuse cols off the K tile")
 
 
 def main() raises:

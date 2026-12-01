@@ -66,6 +66,26 @@ comptime DEFAULT_PREFILL_WMMA = False
 # the pre-W1 tree.
 comptime DEFAULT_PREFILL_WMMA_WIDE = False
 
+# Beat-It Wave 1 experiment flag (2026-12-01): run the
+# batched prefill projections through the dequantize-once
+# F16 WMMA path (src/kernels/dequant_f16.mojo +
+# src/kernels/gemm_f16_wmma.mojo): each byte-quantized
+# slot is dequantized once per GEMM call into an F16
+# scratch buffer, and the wide-tile WMMA GEMM stages
+# plain F16 loads from it, instead of the F2/W1 kernels'
+# in-kernel per-tile dequant. The 2026-12-01 diagnosis
+# convicted that in-kernel dequant (prefill GEMM family
+# at ~5.2 TFLOP/s effective; bench/mojo-engine-beat-it-
+# prefill-2026-12-01.md). Same law as every experiment
+# flag here: off by default, the strict "0"/"1"
+# spellings only, and a default is earned only with
+# card proof filed in this repo. The flag is a full
+# route of its own at the GEMM seam (it does not
+# require the F2/W1 flags; where it resolves on, it
+# supersedes them for byte slots). With the flag off,
+# prefill is launch-for-launch the pre-Beat-It tree.
+comptime DEFAULT_PREFILL_DEQUANT_F16 = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -76,6 +96,8 @@ struct PrefillKnobs(Copyable, Movable):
     an explicit 0 from the unset default, and the dispatch
     precedence rule needs the difference: an explicit 0 is
     an opt-out of the table's wide rows.
+    dequant_f16_set is the same record for
+    MOJO_ENGINE_PREFILL_DEQUANT_F16 (Beat-It Wave 1).
     """
 
     var gemm_min_batch: Int
@@ -84,6 +106,8 @@ struct PrefillKnobs(Copyable, Movable):
     var wmma: Bool
     var wmma_wide: Bool
     var wmma_wide_set: Bool
+    var dequant_f16: Bool
+    var dequant_f16_set: Bool
 
     def __init__(
         out self,
@@ -93,6 +117,8 @@ struct PrefillKnobs(Copyable, Movable):
         wmma: Bool = DEFAULT_PREFILL_WMMA,
         wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
         wmma_wide_set: Bool = False,
+        dequant_f16: Bool = DEFAULT_PREFILL_DEQUANT_F16,
+        dequant_f16_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -100,6 +126,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.wmma = wmma
         self.wmma_wide = wmma_wide
         self.wmma_wide_set = wmma_wide_set
+        self.dequant_f16 = dequant_f16
+        self.dequant_f16_set = dequant_f16_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -155,6 +183,13 @@ def parse_prefill_wmma_wide(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA_WIDE")
 
 
+def parse_prefill_dequant_f16(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16: run the batched
+    prefill projections through the dequantize-once F16
+    WMMA GEMM path (Beat-It Wave 1)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -181,6 +216,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.wmma_wide_set = True
         knobs.wmma_wide = parse_prefill_wmma_wide(
             raw_prefill_wmma_wide.value()
+        )
+    var raw_prefill_dequant_f16 = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16"
+    )
+    if raw_prefill_dequant_f16:
+        knobs.dequant_f16_set = True
+        knobs.dequant_f16 = parse_prefill_dequant_f16(
+            raw_prefill_dequant_f16.value()
         )
     return knobs^
 

@@ -18,11 +18,13 @@ from std.testing import TestSuite, assert_true, assert_equal
 from config import (
     DEFAULT_PREFILL_WMMA,
     DEFAULT_PREFILL_WMMA_WIDE,
+    DEFAULT_PREFILL_DEQUANT_F16,
     EngineConfig,
     parse_gemm_tiled_min_batch,
     parse_prefill_gemm_min_batch,
     parse_prefill_wmma,
     parse_prefill_wmma_wide,
+    parse_prefill_dequant_f16,
 )
 
 
@@ -110,6 +112,35 @@ def test_parse_w1_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_WMMA_WIDE") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_WMMA_WIDE",
+            )
+
+
+def test_beat_it_flag_default_is_off() raises:
+    # The Beat-It Wave 1 dequantize-once F16 prefill path
+    # ships off (same earning-a-default rule as F2/W1:
+    # card proof first, filed in this repo).
+    assert_equal(DEFAULT_PREFILL_DEQUANT_F16, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.dequant_f16, False)
+    assert_equal(cfg.prefill.dequant_f16_set, False)
+
+def test_parse_beat_it_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_dequant_f16(String("1")), True)
+    assert_equal(parse_prefill_dequant_f16(String("0")), False)
+    # Every other spelling refuses, naming mojo_engine_config
+    # and MOJO_ENGINE_PREFILL_DEQUANT_F16.
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_dequant_f16(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_DEQUANT_F16") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_DEQUANT_F16",
             )
 
 

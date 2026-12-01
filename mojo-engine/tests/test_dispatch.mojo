@@ -54,6 +54,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_BIG,
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
+    VARIANT_ATTN_GQA,
     DispatchKey,
     DispatchTable,
     apply_dispatch,
@@ -972,15 +973,28 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # of the proven set too - the variant resolves by
     # name at both shapes, with its kernel and route.
     assert_true(eff.prefill_dequant_f16_dbuf)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 10 prefill asks (the
-    # dbuf variant ask, the fast variant ask, the big
-    # variant ask, the dequant variant ask, and the
-    # wide/F2 ask per shape).
-    assert_equal(len(eff.decisions), 16)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 12 prefill asks (the
+    # dbuf variant ask, the attn_gqa variant ask, the
+    # fast variant ask, the big variant ask, the
+    # dequant variant ask, and the wide/F2 ask per
+    # shape).
+    assert_equal(len(eff.decisions), 18)
+    # Beat-It Wave 5 pre-promotion: the two attn_gqa
+    # asks stand as loud misses (their alarms name the
+    # variant) until the C5 seeded rows land; every
+    # other decision is a clean hit.
+    assert_false(eff.prefill_attn_gqa)
+    var attn_misses = 0
     for i in range(len(eff.decisions)):
+        if eff.decisions[i].alarm.find("variant=attn_gqa") != -1:
+            assert_false(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            attn_misses += 1
+            continue
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
         assert_equal(eff.decisions[i].alarm, String(""))
+    assert_equal(attn_misses, 2)
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1096,6 +1110,143 @@ def test_dispatched_flags_bad_spec_refuses_by_name() raises:
     except e:
         refused = String(e).startswith("dispatch_table_bad_entry")
     assert_true(refused)
+
+
+
+def _gqa_operator_table() raises -> DispatchTable:
+    # An operator table carrying the attn_gqa variant
+    # at both prefill shapes: the shape an operator
+    # spec takes once the variant exists (the seeded
+    # rows land with the promotion).
+    var spec = String(
+        "prefill.attention|any|tokens_512|gfx1100|b12p"
+        "|attn_gqa|1|0\n"
+        "prefill.attention|any|tokens_1022plus|gfx1100|b12p"
+        "|attn_gqa|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_attn_gqa_resolves() raises:
+    # Beat-It Wave 5: the attn_gqa variant is asked by
+    # name at both prefill shapes; a hit stands the
+    # flag, and the decisions record both hits.
+    var table = _gqa_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_attn_gqa)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_ATTN_GQA:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
+
+
+def test_apply_dispatch_attn_gqa_opt_out() raises:
+    # An explicit MOJO_ENGINE_PREFILL_ATTN_GQA=0 (set,
+    # value False) opts out of the attn_gqa rows by
+    # name: the flag stays off and no attn_gqa decision
+    # is recorded at all.
+    var table = _gqa_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_attn_gqa)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_ATTN_GQA
+        )
+        assert_true(
+            eff.decisions[i].alarm.find("variant=attn_gqa") == -1
+        )
+
+
+def test_apply_dispatch_attn_gqa_seeded_miss_is_loud() raises:
+    # Pre-promotion (Beat-It Wave 5, dispatch C3): the
+    # seeded table carries no attn_gqa rows yet, so the
+    # asks at both shapes stand as recorded MISSES and
+    # the flag stays off. The promotion (C5) flips this
+    # test to hits when the card proof lands.
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff.prefill_attn_gqa)
+    var misses = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].alarm.find("variant=attn_gqa") != -1:
+            assert_false(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            misses += 1
+    assert_equal(misses, 2)
+
+
+def test_apply_dispatch_attn_gqa_operator_set_stands() raises:
+    # An operator-set attn_gqa flag stands against a
+    # table with no rows for it (the floor rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_attn_gqa)
 
 
 def main() raises:

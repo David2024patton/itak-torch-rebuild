@@ -75,6 +75,7 @@ comptime VARIANT_DEQUANT_F16 = "dequant_f16"
 comptime VARIANT_DEQUANT_F16_BIG = "dequant_f16_big"
 comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
+comptime VARIANT_ATTN_GQA = "attn_gqa"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -82,6 +83,7 @@ comptime SITE_DECODE_GEMV = "decode.gemv"
 comptime SITE_DECODE_FFN_PAIR = "decode.ffn_pair"
 comptime SITE_DECODE_QKV = "decode.qkv"
 comptime SITE_PREFILL_GEMM = "prefill.gemm"
+comptime SITE_PREFILL_ATTENTION = "prefill.attention"
 comptime SITE_SPEC_VERIFY = "spec.verify"
 
 # Shape classes.
@@ -817,7 +819,9 @@ struct EffectiveFlags(Copyable, Movable):
     prefill_dequant_f16_fast, added by Beat-It Wave 3
     for its vectorized dequant rows, plus
     prefill_dequant_f16_dbuf, added by Beat-It Wave 4
-    for its double-buffered big-tile variant rows), plus
+    for its double-buffered big-tile variant rows, plus
+    prefill_attn_gqa, added by Beat-It Wave 5 for
+    its GQA-grouped attention variant rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -832,6 +836,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_dequant_f16_big: Bool
     var prefill_dequant_f16_fast: Bool
     var prefill_dequant_f16_dbuf: Bool
+    var prefill_attn_gqa: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -847,6 +852,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_dequant_f16_big: Bool,
         prefill_dequant_f16_fast: Bool,
         prefill_dequant_f16_dbuf: Bool,
+        prefill_attn_gqa: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -860,6 +866,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_dequant_f16_big = prefill_dequant_f16_big
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
+        self.prefill_attn_gqa = prefill_attn_gqa
         self.decisions = decisions^
 
 
@@ -882,6 +889,8 @@ def apply_dispatch(
     prefill_dequant_f16_fast_set: Bool = False,
     prefill_dequant_f16_dbuf: Bool = False,
     prefill_dequant_f16_dbuf_set: Bool = False,
+    prefill_attn_gqa: Bool = False,
+    prefill_attn_gqa_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -988,6 +997,14 @@ def apply_dispatch(
       and fast compose: both flags can stand together
       (the fast pass fills the scratch, the dbuf kernel
       consumes it).
+    - Beat-It Wave 5: the GQA-grouped attention
+      variant asks at (prefill.attention, model
+      type, shape, arch, "b12p") for both bench
+      shapes unless the operator opted out of it.
+      It composes with every projection route (the
+      grouped kernel consumes the same Q rows and
+      cache layout). An operator-set attn_gqa flag
+      stands as set.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -1004,6 +1021,7 @@ def apply_dispatch(
     var out_dequant_f16_big = prefill_dequant_f16_big
     var out_dequant_f16_fast = prefill_dequant_f16_fast
     var out_dequant_f16_dbuf = prefill_dequant_f16_dbuf
+    var out_attn_gqa = prefill_attn_gqa
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1073,6 +1091,9 @@ def apply_dispatch(
     var dbuf_opt_out = (
         prefill_dequant_f16_dbuf_set and not prefill_dequant_f16_dbuf
     )
+    var attn_gqa_opt_out = (
+        prefill_attn_gqa_set and not prefill_attn_gqa
+    )
     if dequant_opt_out:
         # The route opt-out vetoes the variants outright:
         # big and fast never engage without their route,
@@ -1105,6 +1126,18 @@ def apply_dispatch(
             if du.loser:
                 _ = log_debug("dispatch", du.alarm)
             decisions.append(du^)
+        if not attn_gqa_opt_out:
+            var da = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_ATTENTION, "any", shape, arch, "b12p"
+                ),
+                VARIANT_ATTN_GQA,
+            )
+            if da.hit:
+                out_attn_gqa = True
+            if da.loser:
+                _ = log_debug("dispatch", da.alarm)
+            decisions.append(da^)
         if not dequant_opt_out and not fast_opt_out:
             var df = table.variant_decision(
                 DispatchKey(
@@ -1221,6 +1254,7 @@ def apply_dispatch(
         out_dequant_f16_big,
         out_dequant_f16_fast,
         out_dequant_f16_dbuf,
+        out_attn_gqa,
         decisions^,
     )
 
@@ -1252,6 +1286,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.dequant_f16_big,
             config.prefill.dequant_f16_fast,
             config.prefill.dequant_f16_dbuf,
+            config.prefill.attn_gqa,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1278,6 +1313,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.dequant_f16_fast_set,
         config.prefill.dequant_f16_dbuf,
         config.prefill.dequant_f16_dbuf_set,
+        config.prefill.attn_gqa,
+        config.prefill.attn_gqa_set,
     )
 
 

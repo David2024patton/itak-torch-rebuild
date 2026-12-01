@@ -200,6 +200,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # the wave-2 big kernel is the fallback when it
     # is off.
     var prefill_dequant_f16_dbuf: Bool
+    # Beat-It Wave 5: the GQA-grouped prefill
+    # attention knob (default off; same plumbing and
+    # promotion law). Routes the batched prefill
+    # attention through the grouped tiled kernel in
+    # model/gpu_layer_batch.mojo.
+    var prefill_attn_gqa: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -229,6 +235,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_dequant_f16_big: Bool = False,
         prefill_dequant_f16_fast: Bool = False,
         prefill_dequant_f16_dbuf: Bool = False,
+        prefill_attn_gqa: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -284,6 +291,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16_big = prefill_dequant_f16_big
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
+        self.prefill_attn_gqa = prefill_attn_gqa
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -660,6 +668,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16_big,
                 self.prefill_dequant_f16_fast,
                 self.prefill_dequant_f16_dbuf,
+                self.prefill_attn_gqa,
             )
         _ = log_debug(
             "model",

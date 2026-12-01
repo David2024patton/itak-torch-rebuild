@@ -2234,13 +2234,19 @@ def _attention_batch_tiled_buf(
     tile: Int,
     max_splits: Int,
     split_span: Int,
+    attn_gqa: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Batched tiled split-KV attention over the layer's
     visible rows, Q resident: one tiled launch and one
     merge launch for the whole batch. The K/V sources are
     DeviceKvCache.gather_visible buffers (the raw buffers
     when their order already is the visible order), and
-    element i reads only its causal prefix of them."""
+    element i reads only its causal prefix of them.
+    attn_gqa (Beat-It Wave 5) routes the partials
+    launch through the GQA-grouped kernel, which
+    stages each K/V tile once per KV head instead of
+    once per Q head; the partials and the merge are
+    unchanged."""
     var stored_total = kv.stored_len(layer)
     if stored_total <= 0:
         raise Error(
@@ -2269,6 +2275,8 @@ def _attention_batch_tiled_buf(
             + String(stored_total)
         )
     attn_validate_tile(tile)
+    if attn_gqa:
+        gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     var splits = attn_split_count(stored_max, split_span, max_splits)
     var y_dev = create_zero_f32(rt, batch * q_heads * head_dim)
     var k_vis = kv.gather_visible(rt, layer, False)
@@ -2283,23 +2291,42 @@ def _attention_batch_tiled_buf(
         splits * batch * q_heads
     )
     var scale = Float32(1.0) / sqrt(Float32(head_dim))
-    _launch_batch_tiled(
-        rt,
-        tile,
-        q_buf,
-        k_vis,
-        v_vis,
-        p_out,
-        p_max,
-        p_sum,
-        start_position + 1,
-        kv_heads,
-        q_heads,
-        head_dim,
-        scale,
-        splits,
-        batch,
-    )
+    if attn_gqa:
+        _launch_batch_tiled_gqa(
+            rt,
+            tile,
+            q_buf,
+            k_vis,
+            v_vis,
+            p_out,
+            p_max,
+            p_sum,
+            start_position + 1,
+            kv_heads,
+            q_heads,
+            head_dim,
+            scale,
+            splits,
+            batch,
+        )
+    else:
+        _launch_batch_tiled(
+            rt,
+            tile,
+            q_buf,
+            k_vis,
+            v_vis,
+            p_out,
+            p_max,
+            p_sum,
+            start_position + 1,
+            kv_heads,
+            q_heads,
+            head_dim,
+            scale,
+            splits,
+            batch,
+        )
     rt.ctx.enqueue_function[attention_batch_merge_kernel](
         p_out,
         p_max,
@@ -2320,7 +2347,8 @@ def _attention_batch_tiled_buf(
         + " tile="
         + String(tile)
         + " splits="
-        + String(splits),
+        + String(splits)
+        + (" gqa=1" if attn_gqa else ""),
     )
     return y_dev^
 
@@ -2411,6 +2439,7 @@ def gpu_layer_step_batch_cfg(
     prefill_dequant_f16_big: Bool = False,
     prefill_dequant_f16_fast: Bool = False,
     prefill_dequant_f16_dbuf: Bool = False,
+    prefill_attn_gqa: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -2545,6 +2574,7 @@ def gpu_layer_step_batch_cfg(
         attn_tile,
         attn_max_splits,
         attn_split_span,
+        prefill_attn_gqa,
     )
     var gate = _proj_layer_buf_batch(
         rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16, prefill_dequant_f16_big, prefill_dequant_f16_fast, prefill_dequant_f16_dbuf

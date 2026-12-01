@@ -835,6 +835,66 @@ def seeded_table() -> DispatchTable:
             " 228.43 in the same window), golden PASS",
         )
     )
+    # Beat-It Wave 6: the device-resident prefill route.
+    # The wave-5 re-price (sync-bracket profile, re-run
+    # on the wave-5 tree in the wave-6 diagnosis window)
+    # put the host crossings at 5.760 ms per layer at
+    # 512 tokens (upload 2.597 + download 3.163, 19.7
+    # percent of the layer) and 10.503 ms per layer at
+    # 1,022, plus the per-token embedding loop (61.5 us
+    # per token at 512 in wave 5's pricing): the largest
+    # removable block at 512 and the second at 1,022.
+    # The resident route runs the same stages with the
+    # batch on device end to end; the identity claim is
+    # the wave's proof (device proof legs A/B exact,
+    # leg C identical, whole-prefill fingerprint
+    # identical across arms).
+    entries.append(
+        _entry(
+            SITE_PREFILL_RESIDENCY,
+            "any",
+            SHAPE_PREFILL_512,
+            "b12p",
+            VARIANT_PREFILL_RESIDENT,
+            True,
+            True,
+            "bit-identical to the host-chained route:"
+            " every stage is the host route's own kernel"
+            " over the same values and Float32 copies are"
+            " exact (device proof legs A/B exact, leg C"
+            " last row identical in sum and bit hash,"
+            " tests/server_proof_prefill_resident.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill6-2026-12-01.md",
+            "device-resident prefill 412.57 tok/s at 512"
+            " tokens (1.24x the host-chained arm's 333.12"
+            " in the same window), golden PASS",
+        )
+    )
+    entries.append(
+        _entry(
+            SITE_PREFILL_RESIDENCY,
+            "any",
+            SHAPE_PREFILL_1022,
+            "b12p",
+            VARIANT_PREFILL_RESIDENT,
+            True,
+            True,
+            "bit-identical to the host-chained route:"
+            " every stage is the host route's own kernel"
+            " over the same values and Float32 copies are"
+            " exact (device proof legs A/B exact, leg C"
+            " last row identical in sum and bit hash,"
+            " tests/server_proof_prefill_resident.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill6-2026-12-01.md",
+            "device-resident prefill 366.70 tok/s at"
+            " 1,022 tokens (1.21x the host-chained arm's"
+            " 303.26 in the same window), golden PASS",
+        )
+    )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

@@ -34,6 +34,13 @@
 #     and the device proof
 #     (tests/server_proof_attention_gqa.mojo), so the
 #     walker asserts the identity claim is stated.
+#   - prefill_resident entries (identity=True, added
+#     by Beat-It Wave 6): the resident route's output
+#     is bit-identical to the host-chained route's;
+#     the claim is proven by the device proof
+#     (tests/server_proof_prefill_resident.mojo: legs
+#     A/B exact, leg C identical), so the walker
+#     asserts the identity claim is stated.
 #   - verify_gemv entries (identity=True): the Q4_K host
 #     twin must be BYTE-IDENTICAL to running the reference
 #     decode GEMV per row; the Q5_K/Q6_K rows carry the
@@ -69,6 +76,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
     VARIANT_ATTN_GQA,
+    VARIANT_PREFILL_RESIDENT,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -472,6 +480,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var fast_checked = List[String]()
     var dbuf_checked = List[String]()
     var gqa_checked = 0
+    var resident_checked = 0
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -545,6 +554,12 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "attn_gqa entries claim bit identity",
             )
+        elif e.variant == VARIANT_PREFILL_RESIDENT:
+            resident_checked += 1
+            assert_true(
+                e.identity,
+                "prefill_resident entries claim bit identity",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -571,6 +586,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(len(fast_checked), 3)
     assert_equal(len(dbuf_checked), 3)
     assert_equal(gqa_checked, 2)
+    assert_equal(resident_checked, 2)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

@@ -978,29 +978,20 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # part of the proven set too - the variant
     # resolves by name at both shapes.
     assert_true(eff.prefill_attn_gqa)
-    # Beat-It Wave 6 pre-promotion: the resident rows
-    # are NOT in the seeded table yet (they land with
-    # the wave's card proof), so the flag stays off
-    # here and the two resident asks stand as loud
-    # misses below.
-    assert_false(eff.prefill_resident)
+    # Beat-It Wave 6 promotion: the resident rows are
+    # part of the proven set too - the variant resolves
+    # by name at both shapes, with its route.
+    assert_true(eff.prefill_resident)
     # 3 GEMV + 1 FFN pair + 2 QKV + 14 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # resident variant ask, the fast variant ask, the
     # big variant ask, the dequant variant ask, and
     # the wide/F2 ask per shape).
     assert_equal(len(eff.decisions), 20)
-    var resident_misses = 0
     for i in range(len(eff.decisions)):
-        if eff.decisions[i].alarm.find("variant=prefill_resident") != -1:
-            assert_false(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            resident_misses += 1
-        else:
-            assert_true(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            assert_equal(eff.decisions[i].alarm, String(""))
-    assert_equal(resident_misses, 2)
+        assert_true(eff.decisions[i].hit)
+        assert_false(eff.decisions[i].loser)
+        assert_equal(eff.decisions[i].alarm, String(""))
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1336,12 +1327,12 @@ def test_apply_dispatch_resident_opt_out() raises:
         )
 
 
-def test_apply_dispatch_resident_seeded_misses() raises:
-    # Beat-It Wave 6 pre-promotion: the seeded table
-    # does NOT carry the resident rows yet (they land
-    # with the wave's card proof), so the asks at both
-    # shapes MISS loudly and the flag stays off. (The
-    # promotion flips this test to seeded resolves.)
+def test_apply_dispatch_resident_seeded_resolves() raises:
+    # Beat-It Wave 6 promotion: the seeded table now
+    # carries the prefill_resident rows (they landed
+    # with the wave's card proof), so the default
+    # resolution on the seeded table stands the flag
+    # with two recorded hits and no misses.
     var table = seeded_table()
     var eff = apply_dispatch(
         table,
@@ -1355,14 +1346,17 @@ def test_apply_dispatch_resident_seeded_misses() raises:
         False,
         False,
     )
-    assert_false(eff.prefill_resident)
-    var misses = 0
+    assert_true(eff.prefill_resident)
+    var hits = 0
     for i in range(len(eff.decisions)):
-        if eff.decisions[i].alarm.find("variant=prefill_resident") != -1:
-            assert_false(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            misses += 1
-    assert_equal(misses, 2)
+        if eff.decisions[i].variant == VARIANT_PREFILL_RESIDENT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+        assert_true(
+            eff.decisions[i].alarm.find("variant=prefill_resident")
+            == -1
+        )
+    assert_equal(hits, 2)
 
 
 def test_apply_dispatch_resident_operator_set_stands() raises:

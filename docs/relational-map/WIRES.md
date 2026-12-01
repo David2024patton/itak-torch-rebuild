@@ -142,9 +142,11 @@ runs today.
 | W106 | MJ-SERVE | PL-PREFIX | extends (PLANNED wiring: the serve layer builds the pool, places requests by slot affinity, and records / substitutes tool-call bytes; the H5 modules are landed and proven, the serve adoption is the follow-up) | PL-PREFIX speeds up MJ-SERVE multi-turn traffic |
 | W107 | MJ-KERNELS | PL-W1 | extends | PL-W1 widens the WMMA prefill tiles of PL-F2 inside MJ-KERNELS |
 | W108 | MJ-RUNNER | PL-H3 | resolves through (landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH, default ON since the 2026-11-30 promotion: both runners pass their kernel-variant flags, the wide-tile flag included, through dispatched_flags before model construction; explicitly off returns the config flags untouched with zero resolutions) | PL-H3 tunes MJ-RUNNER |
+| W109 | MJ-KERNELS | PL-BEAT1 | extends | PL-BEAT1 adds the dequantize-once F16 prefill route inside MJ-KERNELS: kernels/dequant_f16.mojo stages F16 operands through the F2 element helpers, kernels/gemm_f16_wmma.mojo multiplies them with the wide-tile WMMA shape |
+| W110 | PL-H3 | PL-BEAT1 | promotes | The seeded dispatch table resolves the dequant_f16 variant ahead of the wide/F2 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 1); MOJO_ENGINE_PREFILL_DEQUANT_F16=0 is the named opt-out |
 
 ## Totals
 
-108 wires: 91 live wires between LIVE nodes, 13 planned wires,
+110 wires: 93 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.
 4 absent wires.

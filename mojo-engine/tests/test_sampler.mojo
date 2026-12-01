@@ -13,6 +13,7 @@ from std.testing import TestSuite, assert_equal, assert_true
 from config import (
     EngineConfig,
     ModelKnobs,
+    parse_sample_min_p,
     parse_sample_seed,
     parse_sample_temperature,
     parse_sample_top_k,
@@ -24,6 +25,7 @@ from sampler.sampler import (
     SamplerConfig,
     sampler_distribution,
     sampler_kept_topk,
+    sampler_minp_filter,
     sampler_topk_indices,
 )
 
@@ -67,9 +69,7 @@ def test_greedy_pick_is_greedy_argmax() raises:
     rows.append(_row([Float32(1.0), Float32(3.0), Float32(3.0), Float32(2.0)]))
     rows.append(_row([Float32(-5.0), Float32(-9.0), Float32(-5.0)]))
     rows.append(_row([Float32(0.0)]))
-    rows.append(
-        _row([Float32(2.5), Float32(-1.0), Float32(2.5), Float32(2.4)])
-    )
+    rows.append(_row([Float32(2.5), Float32(-1.0), Float32(2.5), Float32(2.4)]))
     for r in range(len(rows)):
         var expected = greedy_argmax(rows[r])
         var got = sampler.pick(rows[r])
@@ -158,9 +158,7 @@ def test_topp_keeps_smallest_reaching_set() raises:
     # Logits [2, 1, 0, -1] at T=1: full softmax masses are
     # [0.643914, 0.236883, 0.087144, 0.032059] (e^2, e^1, e^0,
     # e^-1 over their sum 11.475217).
-    var logits = _row(
-        [Float32(2.0), Float32(1.0), Float32(0.0), Float32(-1.0)]
-    )
+    var logits = _row([Float32(2.0), Float32(1.0), Float32(0.0), Float32(-1.0)])
     # p = 0.7: 0.643914 < 0.7, + 0.236883 = 0.880797 >= 0.7,
     # so the nucleus is exactly {0, 1}, renormalized to
     # [0.731059, 0.268941].
@@ -236,9 +234,7 @@ def test_seeded_determinism() raises:
     # A different seed over a uniform row gives a different
     # stream (64 uniform 8-way draws; an identical stream
     # from a different draw sequence is not a real risk).
-    var c = Sampler(
-        SamplerConfig(temperature=Float32(1.0), seed=UInt64(999))
-    )
+    var c = Sampler(SamplerConfig(temperature=Float32(1.0), seed=UInt64(999)))
     var differs = False
     for i in range(64):
         if c.pick(row) != stream_a[i]:
@@ -247,9 +243,7 @@ def test_seeded_determinism() raises:
 
 
 def test_sampled_picks_stay_in_the_kept_set() raises:
-    var cfg = SamplerConfig(
-        temperature=Float32(1.0), top_k=2, seed=UInt64(7)
-    )
+    var cfg = SamplerConfig(temperature=Float32(1.0), top_k=2, seed=UInt64(7))
     var sampler = Sampler(cfg)
     var row = _row(
         [
@@ -263,9 +257,7 @@ def test_sampled_picks_stay_in_the_kept_set() raises:
     )
     for _ in range(32):
         var token = sampler.pick(row)
-        assert_true(
-            token == 0 or token == 1, "pick inside the top-2 kept set"
-        )
+        assert_true(token == 0 or token == 1, "pick inside the top-2 kept set")
         assert_true(not sampler.last.greedy, "stats: sampled mode")
         assert_equal(sampler.last.kept_topk, 2, "stats: kept_k")
         assert_equal(sampler.last.kept_final, 2, "stats: kept_final")
@@ -334,6 +326,150 @@ def test_empty_row_refuses_by_name() raises:
     assert_true(refused, "empty pick refuses by name")
 
 
+def test_minp_defaults_off_and_config() raises:
+    # Adoption lane (2026-12-01): min_p defaults to 0
+    # (filter off) everywhere, so today's behavior is
+    # unchanged unless the knob is set.
+    var cfg = SamplerConfig()
+    assert_equal(cfg.min_p, Float32(0.0), "default min_p is off")
+    var cfg2 = SamplerConfig(temperature=Float32(1.0), min_p=Float32(0.1))
+    assert_equal(cfg2.min_p, Float32(0.1), "min_p is carried")
+    var refused = False
+    try:
+        _ = SamplerConfig(min_p=Float32(-0.1))
+    except e:
+        refused = String(e).find("sampler_bad_min_p") != -1
+    assert_true(refused, "negative min_p refuses by name")
+    refused = False
+    try:
+        _ = SamplerConfig(min_p=Float32(1.5))
+    except e:
+        refused = String(e).find("sampler_bad_min_p") != -1
+    assert_true(refused, "min_p past 1 refuses by name")
+    refused = False
+    try:
+        _ = sampler_minp_filter(
+            _row([Float32(0.5), Float32(0.5)]), Float32(2.0)
+        )
+    except e:
+        refused = String(e).find("sampler_bad_min_p") != -1
+    assert_true(refused, "min-p filter refuses a bad threshold by name")
+
+
+def test_minp_filter_exact() raises:
+    # Probs [0.5, 0.3, 0.15, 0.05], min_p 0.4: threshold is
+    # 0.4 * 0.5 = 0.2, so {0, 1} survive and renormalize by
+    # their kept mass 0.8 to [0.625, 0.375].
+    var out = sampler_minp_filter(
+        _row([Float32(0.5), Float32(0.3), Float32(0.15), Float32(0.05)]),
+        Float32(0.4),
+    )
+    assert_true(_close(out[0], Float32(0.625), Float32(0.001)), "minp p0")
+    assert_true(_close(out[1], Float32(0.375), Float32(0.001)), "minp p1")
+    assert_equal(out[2], Float32(0.0), "minp drops below threshold")
+    assert_equal(out[3], Float32(0.0), "minp drops below threshold")
+    # min_p 0 is the identity.
+    var same = sampler_minp_filter(
+        _row([Float32(0.5), Float32(0.3), Float32(0.2)]), Float32(0.0)
+    )
+    assert_true(_close(same[1], Float32(0.3), Float32(1e-6)), "minp 0 identity")
+
+
+def test_minp_distribution_corpus_shapes() raises:
+    # Distribution agreement against the upstream fuzz
+    # corpus shapes (max/kernels/test/gpu/fuzz/corpus/
+    # topk_topp_sampling_dist/): the corpus pins (d, k,
+    # top_p, temperature, min_p) tuples; the expected rows
+    # below are worked from the softmax definition at
+    # those exact parameters.
+    #
+    # Corpus shape 1: d=3, k=0, temp_milli=500,
+    # min_p_milli=149, top_p_milli=951. Logits [2, 1, 0]
+    # at T=0.5: softmax over [4, 2, 0] is
+    # [0.866813, 0.117310, 0.015876]. Min-p threshold
+    # 0.149 * 0.866813 = 0.129155 drops both tail entries,
+    # so the row collapses to the one-hot at 0.
+    var cfg1 = SamplerConfig(
+        temperature=Float32(0.5),
+        top_p=Float32(0.951),
+        min_p=Float32(0.149),
+    )
+    var p1 = sampler_distribution(
+        _row([Float32(2.0), Float32(1.0), Float32(0.0)]), cfg1
+    )
+    assert_equal(_nonzero(p1), 1, "corpus shape 1 support")
+    assert_equal(p1[0], Float32(1.0), "corpus shape 1 collapses to argmax")
+    # Corpus shape 2 (the min-p/top-p interaction the
+    # upstream fuzz target caught): temp 1.0, min_p 0.2,
+    # top_p 0.9 over logits [2, 1, 0]. Softmax is
+    # [0.665241, 0.244728, 0.090031]; min-p threshold
+    # 0.2 * 0.665241 = 0.133048 keeps {0, 1}, renormalized
+    # by the masked kept mass 0.909969 to
+    # [0.731059, 0.268941]; top_p 0.9 then keeps both
+    # (0.731059 < 0.9, cumulative reaches 1.0).
+    var cfg2 = SamplerConfig(
+        temperature=Float32(1.0),
+        top_p=Float32(0.9),
+        min_p=Float32(0.2),
+    )
+    var p2 = sampler_distribution(
+        _row([Float32(2.0), Float32(1.0), Float32(0.0)]), cfg2
+    )
+    assert_equal(_nonzero(p2), 2, "corpus shape 2 support")
+    assert_true(_close(p2[0], Float32(0.731059), Float32(0.001)), "cs2 p0")
+    assert_true(_close(p2[1], Float32(0.268941), Float32(0.001)), "cs2 p1")
+    assert_equal(p2[2], Float32(0.0), "cs2 tail masked by min-p")
+    # Corpus shape 3: temp 1.0, min_p 0.1, top_p 1.0 over
+    # logits [2, 1, 0, -1]: softmax
+    # [0.643914, 0.236883, 0.087144, 0.032059]; threshold
+    # 0.064391 keeps {0, 1, 2}, renormalized by 0.967941 to
+    # [0.665241, 0.244728, 0.090031].
+    var cfg3 = SamplerConfig(temperature=Float32(1.0), min_p=Float32(0.1))
+    var p3 = sampler_distribution(
+        _row([Float32(2.0), Float32(1.0), Float32(0.0), Float32(-1.0)]),
+        cfg3,
+    )
+    assert_equal(_nonzero(p3), 3, "corpus shape 3 support")
+    assert_true(_close(p3[0], Float32(0.665241), Float32(0.001)), "cs3 p0")
+    assert_true(_close(p3[1], Float32(0.244728), Float32(0.001)), "cs3 p1")
+    assert_true(_close(p3[2], Float32(0.090031), Float32(0.001)), "cs3 p2")
+    assert_equal(p3[3], Float32(0.0), "cs3 tail masked by min-p")
+    # Min-p composes with top-k: k=2 over [3, 2, 1, 0] at
+    # T=1 gives the two-way softmax [0.731059, 0.268941];
+    # min_p 0.5 threshold 0.365530 drops the second, so
+    # the row is the one-hot at 0.
+    var cfg4 = SamplerConfig(
+        temperature=Float32(1.0), top_k=2, min_p=Float32(0.5)
+    )
+    var p4 = sampler_distribution(
+        _row([Float32(3.0), Float32(2.0), Float32(1.0), Float32(0.0)]),
+        cfg4,
+    )
+    assert_equal(_nonzero(p4), 1, "min-p after top-k support")
+    assert_equal(p4[0], Float32(1.0), "min-p after top-k collapses")
+
+
+def test_minp_config_parser() raises:
+    assert_true(
+        _close(parse_sample_min_p("0.1"), Float32(0.1), Float32(1e-6)),
+        "min_p parses",
+    )
+    assert_equal(parse_sample_min_p("0"), Float32(0.0), "min_p 0 is legal")
+    assert_equal(parse_sample_min_p("1"), Float32(1.0), "min_p 1 is legal")
+    var refused = False
+    try:
+        _ = parse_sample_min_p("1.5")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_MIN_P") != -1
+    assert_true(refused, "min_p past 1 refuses naming the env var")
+    refused = False
+    try:
+        _ = parse_sample_min_p("-0.1")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_MIN_P") != -1
+    assert_true(refused, "negative min_p refuses naming the env var")
+
+
 def test_engine_config_sampler_defaults() raises:
     # The EngineConfig fields default to the greedy point, so
     # a launch that sets no sampler env var is the pre-S1
@@ -344,6 +480,7 @@ def test_engine_config_sampler_defaults() raises:
     assert_equal(cfg.sampler.top_k, 0, "cfg top_k")
     assert_equal(cfg.sampler.top_p, Float32(1.0), "cfg top_p")
     assert_equal(cfg.sampler.seed, UInt64(0), "cfg seed")
+    assert_equal(cfg.sampler.min_p, Float32(0.0), "cfg min_p")
 
 
 def test_config_parsers_accept_and_refuse() raises:

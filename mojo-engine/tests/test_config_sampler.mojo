@@ -12,6 +12,7 @@
 from std.testing import TestSuite, assert_equal
 
 from config import (
+    DEFAULT_SAMPLE_MIN_P,
     DEFAULT_SAMPLE_SEED,
     DEFAULT_SAMPLE_TEMPERATURE,
     DEFAULT_SAMPLE_TOP_K,
@@ -26,6 +27,7 @@ def test_sampler_knob_defaults_are_the_recorded_ones() raises:
     assert_equal(cfg.sampler.top_k, DEFAULT_SAMPLE_TOP_K)
     assert_equal(cfg.sampler.top_p, DEFAULT_SAMPLE_TOP_P)
     assert_equal(cfg.sampler.seed, DEFAULT_SAMPLE_SEED)
+    assert_equal(cfg.sampler.min_p, DEFAULT_SAMPLE_MIN_P)
 
 
 def main() raises:

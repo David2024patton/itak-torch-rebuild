@@ -24,6 +24,7 @@ of it as if present and it is not in the tree.
 | EXT-LLAMA | llama.cpp | external | LIVE |
 | EXT-ORIG | Original Torch repos | external | LIVE |
 | EXT-GOAGENT | GOAgent repo | external | LIVE |
+| UPSTREAM-NN-SAMPLING | Upstream MAX nn.sampling package (compiled, MAX 26.7 install) | external | LIVE |
 
 ## Rust workspace (paused)
 

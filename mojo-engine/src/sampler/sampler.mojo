@@ -59,7 +59,10 @@ from spec.sampler_walk import SpecRng, spec_distribution, spec_sample_from
 
 
 def validate_sampler_values(
-    temperature: Float32, top_k: Int, top_p: Float32
+    temperature: Float32,
+    top_k: Int,
+    top_p: Float32,
+    min_p: Float32 = Float32(0.0),
 ) raises:
     """The sampler family's value rules, shared by
     SamplerConfig's constructor so every construction path
@@ -90,8 +93,17 @@ def validate_sampler_values(
         )
     if top_p <= Float32(0.0) or top_p > Float32(1.0):
         raise Error(
-            "sampler_bad_top_p: top_p must be in (0, 1], got "
-            + String(top_p)
+            "sampler_bad_top_p: top_p must be in (0, 1], got " + String(top_p)
+        )
+    if isnan(Float64(min_p)) or isinf(Float64(min_p)):
+        raise Error(
+            "sampler_bad_min_p: min_p must be finite, got " + String(min_p)
+        )
+    if min_p < Float32(0.0) or min_p > Float32(1.0):
+        raise Error(
+            "sampler_bad_min_p: min_p must be in [0, 1] (0 disables"
+            " the filter), got "
+            + String(min_p)
         )
 
 
@@ -108,6 +120,14 @@ struct SamplerConfig(Copyable, Movable):
     var top_k: Int
     var top_p: Float32
     var seed: UInt64
+    var min_p: Float32
+    """The min-p threshold in [0, 1] (adoption lane,
+    2026-12-01): 0 disables the filter; a positive value
+    keeps only tokens whose probability is at least
+    min_p times the row's maximum probability (the
+    upstream MAX sampler's semantics). Appended after
+    seed so existing positional constructions are
+    unchanged."""
 
     def __init__(
         out self,
@@ -115,12 +135,14 @@ struct SamplerConfig(Copyable, Movable):
         top_k: Int = 0,
         top_p: Float32 = Float32(1.0),
         seed: UInt64 = UInt64(0),
+        min_p: Float32 = Float32(0.0),
     ) raises:
-        validate_sampler_values(temperature, top_k, top_p)
+        validate_sampler_values(temperature, top_k, top_p, min_p)
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
         self.seed = seed
+        self.min_p = min_p
 
     def is_greedy(self) -> Bool:
         """Temperature at or below zero is greedy (the Rust
@@ -169,9 +191,7 @@ def _sort_indices_by_logit(
     return out^
 
 
-def sampler_topk_indices(
-    logits: List[Float32], top_k: Int
-) raises -> List[Int]:
+def sampler_topk_indices(logits: List[Float32], top_k: Int) raises -> List[Int]:
     """The indices the top-k filter keeps, best first.
 
     top_k 0 (or any top_k at or past the row width) disables
@@ -207,6 +227,123 @@ def sampler_kept_topk(width: Int, top_k: Int) -> Int:
     return top_k
 
 
+def _sort_indices_by_prob(
+    probs: List[Float32], var order: List[Int]
+) -> List[Int]:
+    """Merge sort of token indices by probability
+    descending, ties by lower id first (the nucleus order,
+    keyed on probabilities for the min-p path's own nucleus
+    stage)."""
+    if len(order) <= 1:
+        return order^
+    var mid = len(order) // 2
+    var left = List[Int]()
+    var right = List[Int]()
+    for i in range(mid):
+        left.append(order[i])
+    for i in range(mid, len(order)):
+        right.append(order[i])
+    var l = _sort_indices_by_prob(probs, left^)
+    var r = _sort_indices_by_prob(probs, right^)
+    var out = List[Int](capacity=len(order))
+    var i = 0
+    var j = 0
+    while i < len(l) and j < len(r):
+        var a = l[i]
+        var b = r[j]
+        if probs[a] > probs[b] or (probs[a] == probs[b] and a < b):
+            out.append(a)
+            i += 1
+        else:
+            out.append(b)
+            j += 1
+    while i < len(l):
+        out.append(l[i])
+        i += 1
+    while j < len(r):
+        out.append(r[j])
+        j += 1
+    return out^
+
+
+def sampler_minp_filter(
+    probs: List[Float32], min_p: Float32
+) raises -> List[Float32]:
+    """The min-p stage (adoption lane, 2026-12-01), with
+    the upstream MAX sampler's semantics (nn.sampling:
+    apply_min_p_mask): the threshold is min_p times the
+    row's maximum probability; entries below it are zeroed
+    and the survivors renormalize by their own kept mass.
+    min_p 0 returns the row unchanged. The maximum entry
+    always survives (its probability is the threshold's
+    base), so the kept mass is positive on any row with
+    positive mass."""
+    if min_p < Float32(0.0) or min_p > Float32(1.0):
+        raise Error(
+            "sampler_bad_min_p: min_p must be in [0, 1] (0 disables"
+            " the filter), got "
+            + String(min_p)
+        )
+    var out = List[Float32](capacity=len(probs))
+    for i in range(len(probs)):
+        out.append(probs[i])
+    if min_p <= Float32(0.0) or len(probs) == 0:
+        return out^
+    var max_prob = Float32(0.0)
+    for i in range(len(probs)):
+        if probs[i] > max_prob:
+            max_prob = probs[i]
+    var threshold = min_p * max_prob
+    var kept_sum = Float64(0.0)
+    for i in range(len(out)):
+        if out[i] < threshold:
+            out[i] = Float32(0.0)
+        else:
+            kept_sum += Float64(out[i])
+    if kept_sum > 0.0:
+        for i in range(len(out)):
+            out[i] = Float32(Float64(out[i]) / kept_sum)
+    return out^
+
+
+def _nucleus_filter(probs: List[Float32], top_p: Float32) -> List[Float32]:
+    """The nucleus stage over an already-built probability
+    row: keep the smallest probability-descending set whose
+    mass reaches top_p (ties by lower id), zero the rest,
+    renormalize by the kept mass. The spec walk's nucleus
+    rule, applied to a finished row for the min-p path
+    (upstream applies min-p first, then the top-p cutoff,
+    renormalizing by the masked kept mass)."""
+    var out = List[Float32](capacity=len(probs))
+    for i in range(len(probs)):
+        out.append(probs[i])
+    if top_p <= Float32(0.0) or top_p >= Float32(1.0):
+        return out^
+    var order = List[Int](capacity=len(probs))
+    for i in range(len(probs)):
+        order.append(i)
+    var sorted_order = _sort_indices_by_prob(probs, order^)
+    var cumulative = Float64(0.0)
+    var keep = List[Bool](capacity=len(probs))
+    keep.resize(len(probs), False)
+    for oi in range(len(sorted_order)):
+        var idx = sorted_order[oi]
+        keep[idx] = True
+        cumulative += Float64(probs[idx])
+        if cumulative >= Float64(top_p):
+            break
+    var kept_sum = Float64(0.0)
+    for i in range(len(out)):
+        if keep[i]:
+            kept_sum += Float64(out[i])
+        else:
+            out[i] = Float32(0.0)
+    if kept_sum > 0.0:
+        for i in range(len(out)):
+            out[i] = Float32(Float64(out[i]) / kept_sum)
+    return out^
+
+
 def sampler_distribution(
     logits: List[Float32], cfg: SamplerConfig
 ) raises -> List[Float32]:
@@ -218,8 +355,7 @@ def sampler_distribution(
     outside the kept set."""
     if len(logits) == 0:
         raise Error(
-            "sampler_empty_logits: a distribution needs at least"
-            " one logit"
+            "sampler_empty_logits: a distribution needs at least one logit"
         )
     var n = len(logits)
     if cfg.is_greedy():
@@ -228,19 +364,57 @@ def sampler_distribution(
         one_hot[greedy_argmax(logits)] = Float32(1.0)
         return one_hot^
     var kept = sampler_topk_indices(logits, cfg.top_k)
+    if cfg.min_p <= Float32(0.0):
+        if len(kept) == n:
+            return spec_distribution(logits, 0, n, cfg.temperature, cfg.top_p)
+        var compact = List[Float32](capacity=len(kept))
+        for j in range(len(kept)):
+            compact.append(logits[kept[j]])
+        var sub = spec_distribution(
+            compact, 0, len(compact), cfg.temperature, cfg.top_p
+        )
+        var out = List[Float32](capacity=n)
+        out.resize(n, Float32(0.0))
+        for j in range(len(kept)):
+            out[kept[j]] = sub[j]
+        return out^
+    # Min-p path (adoption lane): temperature softmax over
+    # the top-k kept set first, then the min-p mask, then
+    # the nucleus cutoff, each stage renormalizing by its
+    # own kept mass. This is the upstream MAX sampler's
+    # stage order (its fuzz corpus pins the min-p/top-p
+    # interaction: renormalize by the masked kept mass, not
+    # the unmasked budget).
+    var base: List[Float32]
     if len(kept) == n:
-        return spec_distribution(logits, 0, n, cfg.temperature, cfg.top_p)
-    var compact = List[Float32](capacity=len(kept))
-    for j in range(len(kept)):
-        compact.append(logits[kept[j]])
-    var sub = spec_distribution(
-        compact, 0, len(compact), cfg.temperature, cfg.top_p
+        base = spec_distribution(logits, 0, n, cfg.temperature, Float32(1.0))
+    else:
+        var compact2 = List[Float32](capacity=len(kept))
+        for j in range(len(kept)):
+            compact2.append(logits[kept[j]])
+        var sub2 = spec_distribution(
+            compact2, 0, len(compact2), cfg.temperature, Float32(1.0)
+        )
+        var scattered = List[Float32](capacity=n)
+        scattered.resize(n, Float32(0.0))
+        for j in range(len(kept)):
+            scattered[kept[j]] = sub2[j]
+        base = scattered^
+    var masked = sampler_minp_filter(base, cfg.min_p)
+    var final = _nucleus_filter(masked, cfg.top_p)
+    _ = log_debug(
+        "sampler.sample",
+        "min_p "
+        + String(cfg.min_p)
+        + " distribution built (temperature "
+        + String(cfg.temperature)
+        + ", top_k "
+        + String(cfg.top_k)
+        + ", top_p "
+        + String(cfg.top_p)
+        + ")",
     )
-    var out = List[Float32](capacity=n)
-    out.resize(n, Float32(0.0))
-    for j in range(len(kept)):
-        out[kept[j]] = sub[j]
-    return out^
+    return final^
 
 
 struct SampleStats(Copyable, Movable):
@@ -290,9 +464,7 @@ struct Sampler(Copyable, Movable):
     def pick(mut self, logits: List[Float32]) raises -> Int:
         """Pick one token from one logits row."""
         if len(logits) == 0:
-            raise Error(
-                "sampler_empty_logits: a pick needs at least one logit"
-            )
+            raise Error("sampler_empty_logits: a pick needs at least one logit")
         if self.cfg.is_greedy():
             var token = greedy_argmax(logits)
             self.last.greedy = True

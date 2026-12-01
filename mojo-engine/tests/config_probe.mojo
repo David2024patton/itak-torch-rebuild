@@ -74,6 +74,7 @@ def main():
         print("sample_top_k", cfg.sampler.top_k)
         print("sample_top_p", cfg.sampler.top_p)
         print("sample_seed", cfg.sampler.seed)
+        print("sample_min_p", cfg.sampler.min_p)
         # Wave H3 knobs (off / seeded by default).
         print("tuned_dispatch", cfg.dispatch.tuned_dispatch)
         print("dispatch_arch", cfg.dispatch.arch)

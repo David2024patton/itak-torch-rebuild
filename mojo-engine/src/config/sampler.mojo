@@ -22,6 +22,11 @@ comptime DEFAULT_SAMPLE_TEMPERATURE = Float32(0.0)
 comptime DEFAULT_SAMPLE_TOP_K = 0
 comptime DEFAULT_SAMPLE_TOP_P = Float32(1.0)
 comptime DEFAULT_SAMPLE_SEED = UInt64(0)
+# Adoption lane (2026-12-01): min_p joins the family with
+# the upstream MAX sampler (nn.sampling). 0.0 disables the
+# min-p filter, so a launch that sets nothing keeps the
+# exact pre-adoption distribution.
+comptime DEFAULT_SAMPLE_MIN_P = Float32(0.0)
 
 
 struct SamplerKnobs(Copyable, Movable):
@@ -31,6 +36,7 @@ struct SamplerKnobs(Copyable, Movable):
     var top_k: Int
     var top_p: Float32
     var seed: UInt64
+    var min_p: Float32
 
     def __init__(
         out self,
@@ -38,11 +44,13 @@ struct SamplerKnobs(Copyable, Movable):
         top_k: Int = DEFAULT_SAMPLE_TOP_K,
         top_p: Float32 = DEFAULT_SAMPLE_TOP_P,
         seed: UInt64 = DEFAULT_SAMPLE_SEED,
+        min_p: Float32 = DEFAULT_SAMPLE_MIN_P,
     ):
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
         self.seed = seed
+        self.min_p = min_p
 
 
 def _parse_nonnegative_sampler(raw: String, env_name: String) raises -> Int:
@@ -110,6 +118,22 @@ def parse_sample_seed(raw: String) raises -> UInt64:
     return UInt64(_parse_nonnegative_sampler(raw, "MOJO_ENGINE_SAMPLE_SEED"))
 
 
+def parse_sample_min_p(raw: String) raises -> Float32:
+    """MOJO_ENGINE_SAMPLE_MIN_P: the min-p threshold in
+    [0, 1]; 0.0 disables the filter (the upstream MAX
+    sampler's semantics: a token survives when its
+    probability is at least min_p times the row's maximum
+    probability)."""
+    var v = _parse_float(raw, "MOJO_ENGINE_SAMPLE_MIN_P")
+    if v < Float32(0.0) or v > Float32(1.0):
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_SAMPLE_MIN_P must be"
+            " in [0, 1] (0 disables the filter), got "
+            + String(v)
+        )
+    return v
+
+
 def load_sampler(view: EnvView) raises -> SamplerKnobs:
     """The sampler module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -127,4 +151,7 @@ def load_sampler(view: EnvView) raises -> SamplerKnobs:
     var raw_sample_seed = view.get("MOJO_ENGINE_SAMPLE_SEED")
     if raw_sample_seed:
         knobs.seed = parse_sample_seed(raw_sample_seed.value())
+    var raw_sample_min_p = view.get("MOJO_ENGINE_SAMPLE_MIN_P")
+    if raw_sample_min_p:
+        knobs.min_p = parse_sample_min_p(raw_sample_min_p.value())
     return knobs^

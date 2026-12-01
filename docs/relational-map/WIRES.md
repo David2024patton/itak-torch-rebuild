@@ -148,9 +148,10 @@ runs today.
 | W112 | PL-H3 | PL-BEAT2 | promotes | The seeded dispatch table resolves the dequant_f16_big variant ahead of the dequant_f16 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 2); MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 is the named opt-out back to the wave-1 kernel, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
 | W113 | MJ-KERNELS | PL-BEAT3 | extends | PL-BEAT3 adds the vectorized fast dequant kernels inside MJ-KERNELS: kernels/dequant_f16.mojo gains the fast kernel family (32 threads per super-block, 8 elements per thread inside one scale group, vec4 loads and F16 stores) filling the same F16 scratch PL-BEAT1 stages, bit-identical operands |
 | W114 | PL-H3 | PL-BEAT3 | promotes | The seeded dispatch table resolves the dequant_f16_fast variant ahead of the dequant_f16_big rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 3); MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 is the named opt-out back to the wave-2 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
+| W115 | PL-SAMPLER | UPSTREAM-NN-SAMPLING | delegates (landed 2026-12-01, adoption lane 1: src/sampler/upstream_gpu.mojo calls the compiled nn.sampling package from the pinned MAX 26.7 install, Apache 2.0 with LLVM exceptions, imported not copied: topk_topp_masked_probs for the device distribution and topk_topp_sampling_from_prob[from_logits] for device picks with temperature / top-k / top-p / min-p fused; greedy delegates as top_k 1, upstream's first-argmax rule) | PL-SAMPLER gains the maintained upstream device sampler beside its host path |
 
 ## Totals
 
-114 wires: 97 live wires between LIVE nodes, 13 planned wires,
+115 wires: 98 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.
 4 absent wires.

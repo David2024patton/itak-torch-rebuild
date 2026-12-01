@@ -822,6 +822,7 @@ def run() raises:
         config.sampler.top_k,
         config.sampler.top_p,
         config.sampler.seed,
+        config.sampler.min_p,
     )
     if config.lookup.enabled:
         # Wave L1 + L1-GPU: the lookup arms, chosen by the

@@ -93,8 +93,16 @@ def run() raises:
     )
 
     # Free run: feed the delegated picks back, compare
-    # the first 8 against the golden stream.
-    var hidden2 = model.forward_rows(prompt.copy())
+    # the first 8 against the golden stream. A fresh
+    # model instance: the teacher walk already advanced
+    # the first instance's KV to position 13, and a
+    # second prefill on it refuses by name
+    # (gpu_kv_out_of_order_position, caught in the first
+    # adoption window).
+    var model2 = GpuGlimmerModel.open(
+        path, PROOF_CONTEXT_LEN, config.model.gpu_budget_bytes
+    )
+    var hidden2 = model2.forward_rows(prompt.copy())
     var got = List[Int]()
     var t_free = perf_counter_ns()
     for gi in range(len(expected)):
@@ -102,7 +110,7 @@ def run() raises:
         var pred2 = upstream_sample_token(ctx, logits2, gcfg, UInt64(gi))
         got.append(pred2)
         if gi < len(expected) - 1:
-            hidden2 = model.step(pred2, len(prompt) + gi)
+            hidden2 = model2.step(pred2, len(prompt) + gi)
     var free_ms = (perf_counter_ns() - t_free) // 1_000_000
     var gmatch = golden_first_match(got, expected)
     var ids = String("[")

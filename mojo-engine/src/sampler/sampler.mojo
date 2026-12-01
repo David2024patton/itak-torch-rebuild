@@ -10,12 +10,17 @@
 #     zero seed remapped to the golden-ratio constant. A seed
 #     therefore means the same draw stream here as in the
 #     speculative session and in the Rust loop.
-#   - The distribution construction is the spec wave's
-#     spec_distribution: temperature <= 0 is the one-hot at
-#     the argmax; positive temperatures apply a numerically
-#     stable softmax over (z - max) / T computed in Float64;
-#     top_p in (0, 1) nucleus-truncates (probability
-#     descending, ties by lower id) and renormalizes.
+#   - The distribution construction WAS the spec wave's
+#     spec_distribution until the adoption lane
+#     (2026-12-01): sampler_distribution now follows the
+#     upstream MAX sampler's reference semantics directly
+#     (see its docstring: conjunctive top-k / top-p /
+#     min-p predicates over the full row, one
+#     renormalization by the kept mass). The spec walk
+#     keeps spec_distribution for its own contract. What
+#     carries over unchanged: temperature <= 0 is the
+#     one-hot at the argmax, and the softmax is the
+#     numerically stable (z - max) / T in Float64.
 #   - The draw itself is spec_sample_from (inverse-CDF over
 #     the row's actual mass).
 #   - The greedy pick is generate.sampler's greedy_argmax
@@ -51,11 +56,11 @@
 # (outside (0, 1] or non-finite), sampler_empty_logits (an
 # empty row has no distribution and no argmax).
 
-from std.math import isinf, isnan
+from std.math import exp, isinf, isnan
 
 from diag import log_debug
 from generate.sampler import greedy_argmax
-from spec.sampler_walk import SpecRng, spec_distribution, spec_sample_from
+from spec.sampler_walk import SpecRng, spec_sample_from
 
 
 def validate_sampler_values(
@@ -227,13 +232,13 @@ def sampler_kept_topk(width: Int, top_k: Int) -> Int:
     return top_k
 
 
-def _sort_indices_by_prob(
-    probs: List[Float32], var order: List[Int]
+def _sort_indices_by_weight(
+    weights: List[Float64], var order: List[Int]
 ) -> List[Int]:
-    """Merge sort of token indices by probability
-    descending, ties by lower id first (the nucleus order,
-    keyed on probabilities for the min-p path's own nucleus
-    stage)."""
+    """Merge sort of token indices by softmax weight
+    descending, ties by lower id first (the upstream
+    cutoff predicate's order: strictly-greater counts and
+    masses are computed per tie group in this order)."""
     if len(order) <= 1:
         return order^
     var mid = len(order) // 2
@@ -243,15 +248,15 @@ def _sort_indices_by_prob(
         left.append(order[i])
     for i in range(mid, len(order)):
         right.append(order[i])
-    var l = _sort_indices_by_prob(probs, left^)
-    var r = _sort_indices_by_prob(probs, right^)
+    var l = _sort_indices_by_weight(weights, left^)
+    var r = _sort_indices_by_weight(weights, right^)
     var out = List[Int](capacity=len(order))
     var i = 0
     var j = 0
     while i < len(l) and j < len(r):
         var a = l[i]
         var b = r[j]
-        if probs[a] > probs[b] or (probs[a] == probs[b] and a < b):
+        if weights[a] > weights[b] or (weights[a] == weights[b] and a < b):
             out.append(a)
             i += 1
         else:
@@ -306,53 +311,41 @@ def sampler_minp_filter(
     return out^
 
 
-def _nucleus_filter(probs: List[Float32], top_p: Float32) -> List[Float32]:
-    """The nucleus stage over an already-built probability
-    row: keep the smallest probability-descending set whose
-    mass reaches top_p (ties by lower id), zero the rest,
-    renormalize by the kept mass. The spec walk's nucleus
-    rule, applied to a finished row for the min-p path
-    (upstream applies min-p first, then the top-p cutoff,
-    renormalizing by the masked kept mass)."""
-    var out = List[Float32](capacity=len(probs))
-    for i in range(len(probs)):
-        out.append(probs[i])
-    if top_p <= Float32(0.0) or top_p >= Float32(1.0):
-        return out^
-    var order = List[Int](capacity=len(probs))
-    for i in range(len(probs)):
-        order.append(i)
-    var sorted_order = _sort_indices_by_prob(probs, order^)
-    var cumulative = Float64(0.0)
-    var keep = List[Bool](capacity=len(probs))
-    keep.resize(len(probs), False)
-    for oi in range(len(sorted_order)):
-        var idx = sorted_order[oi]
-        keep[idx] = True
-        cumulative += Float64(probs[idx])
-        if cumulative >= Float64(top_p):
-            break
-    var kept_sum = Float64(0.0)
-    for i in range(len(out)):
-        if keep[i]:
-            kept_sum += Float64(out[i])
-        else:
-            out[i] = Float32(0.0)
-    if kept_sum > 0.0:
-        for i in range(len(out)):
-            out[i] = Float32(Float64(out[i]) / kept_sum)
-    return out^
-
-
 def sampler_distribution(
     logits: List[Float32], cfg: SamplerConfig
 ) raises -> List[Float32]:
     """One full-width probability row from one logits row
-    under cfg: greedy is the one-hot at greedy_argmax;
-    otherwise top-k first (over the kept set, see the module
-    header), then the spec wave's temperature + nucleus
-    construction, scattered back to full width with zeros
-    outside the kept set."""
+    under cfg: greedy is the one-hot at greedy_argmax.
+
+    The sampled construction follows the upstream MAX
+    sampler's reference semantics (adoption lane,
+    2026-12-01; the semantics its fuzz corpus pins and
+    its device kernel implements), stated once here:
+      - weights e_i = exp((z_i - max) / T) in Float64,
+        total = sum of the UNMASKED weights;
+      - min-p mask: a weight below min_p (the max weight
+        is 1 after the max shift, so this is exactly
+        prob_i < min_p * max_prob) is zeroed;
+      - a token survives iff BOTH predicates hold on the
+        full row: fewer than top_k weights are strictly
+        greater than its weight (top_k 0 or past the row
+        keeps the whole row), AND the strictly-greater
+        weights' mass is at most top_p * total;
+      - survivors renormalize by their own kept mass.
+    The predicates are conjunctive over the full row: no
+    stage renormalizes before the next, which is the
+    point the upstream fuzz corpus caught (renormalize
+    by the masked kept mass, not the unmasked budget).
+    Ties are decided per tie group: a group survives or
+    fails together, so a tie straddling top_k keeps the
+    whole group (upstream's cutoff rule). This replaces
+    the pre-adoption composition (top-k compacting, then
+    the spec walk's nucleus over the compacted row),
+    whose combined top-k + top-p masses disagreed with
+    the upstream kernel by up to 0.0154 at d=200064 in
+    the adoption window's first leg; the spec walk keeps
+    its own spec_distribution for the speculative
+    contract, untouched."""
     if len(logits) == 0:
         raise Error(
             "sampler_empty_logits: a distribution needs at least one logit"
@@ -363,58 +356,85 @@ def sampler_distribution(
         one_hot.resize(n, Float32(0.0))
         one_hot[greedy_argmax(logits)] = Float32(1.0)
         return one_hot^
-    var kept = sampler_topk_indices(logits, cfg.top_k)
-    if cfg.min_p <= Float32(0.0):
-        if len(kept) == n:
-            return spec_distribution(logits, 0, n, cfg.temperature, cfg.top_p)
-        var compact = List[Float32](capacity=len(kept))
-        for j in range(len(kept)):
-            compact.append(logits[kept[j]])
-        var sub = spec_distribution(
-            compact, 0, len(compact), cfg.temperature, cfg.top_p
-        )
-        var out = List[Float32](capacity=n)
-        out.resize(n, Float32(0.0))
-        for j in range(len(kept)):
-            out[kept[j]] = sub[j]
-        return out^
-    # Min-p path (adoption lane): temperature softmax over
-    # the top-k kept set first, then the min-p mask, then
-    # the nucleus cutoff, each stage renormalizing by its
-    # own kept mass. This is the upstream MAX sampler's
-    # stage order (its fuzz corpus pins the min-p/top-p
-    # interaction: renormalize by the masked kept mass, not
-    # the unmasked budget).
-    var base: List[Float32]
-    if len(kept) == n:
-        base = spec_distribution(logits, 0, n, cfg.temperature, Float32(1.0))
-    else:
-        var compact2 = List[Float32](capacity=len(kept))
-        for j in range(len(kept)):
-            compact2.append(logits[kept[j]])
-        var sub2 = spec_distribution(
-            compact2, 0, len(compact2), cfg.temperature, Float32(1.0)
-        )
-        var scattered = List[Float32](capacity=n)
-        scattered.resize(n, Float32(0.0))
-        for j in range(len(kept)):
-            scattered[kept[j]] = sub2[j]
-        base = scattered^
-    var masked = sampler_minp_filter(base, cfg.min_p)
-    var final = _nucleus_filter(masked, cfg.top_p)
+    var t = Float64(cfg.temperature)
+    var maxv = Float64(logits[0])
+    for i in range(1, n):
+        if Float64(logits[i]) > maxv:
+            maxv = Float64(logits[i])
+    var weights = List[Float64](capacity=n)
+    weights.resize(n, Float64(0.0))
+    var total = Float64(0.0)
+    for i in range(n):
+        var e = exp((Float64(logits[i]) - maxv) / t)
+        weights[i] = e
+        total += e
+    if cfg.min_p > Float32(0.0):
+        var mp = Float64(cfg.min_p)
+        for i in range(n):
+            if weights[i] < mp:
+                weights[i] = Float64(0.0)
+    var order = List[Int](capacity=n)
+    for i in range(n):
+        order.append(i)
+    var sorted_order = _sort_indices_by_weight(weights, order^)
+    var k_eff = n
+    if cfg.top_k > 0 and cfg.top_k < n:
+        k_eff = cfg.top_k
+    var p_budget = Float64(cfg.top_p) * total
+    var keep = List[Bool](capacity=n)
+    keep.resize(n, False)
+    var kept_mass = Float64(0.0)
+    var kept_count = 0
+    var pos = 0
+    while pos < len(sorted_order):
+        var group_end = pos + 1
+        while (
+            group_end < len(sorted_order)
+            and weights[sorted_order[group_end]] == weights[sorted_order[pos]]
+        ):
+            group_end += 1
+        # count_above is the group start (every earlier
+        # entry is strictly greater); mass_above is the
+        # kept prefix mass, which equals the
+        # strictly-greater mass because groups are
+        # processed in descending order and a failing
+        # group ends the walk (both predicates are
+        # monotone along the order).
+        var count_above = pos
+        var mass_above = kept_mass
+        var w = weights[sorted_order[pos]]
+        if w <= Float64(0.0):
+            break
+        if count_above >= k_eff or mass_above > p_budget:
+            break
+        for gi in range(pos, group_end):
+            keep[sorted_order[gi]] = True
+            kept_mass += weights[sorted_order[gi]]
+            kept_count += 1
+        pos = group_end
+    var out = List[Float32](capacity=n)
+    out.resize(n, Float32(0.0))
+    if kept_mass > 0.0:
+        for i in range(n):
+            if keep[i]:
+                out[i] = Float32(weights[i] / kept_mass)
     _ = log_debug(
         "sampler.sample",
-        "min_p "
-        + String(cfg.min_p)
-        + " distribution built (temperature "
+        "distribution kept "
+        + String(kept_count)
+        + " of "
+        + String(n)
+        + " (temperature "
         + String(cfg.temperature)
         + ", top_k "
         + String(cfg.top_k)
         + ", top_p "
         + String(cfg.top_p)
+        + ", min_p "
+        + String(cfg.min_p)
         + ")",
     )
-    return final^
+    return out^
 
 
 struct SampleStats(Copyable, Movable):
@@ -425,8 +445,12 @@ struct SampleStats(Copyable, Movable):
     var greedy: Bool
     """True when the pick was the temperature-0 argmax."""
     var kept_topk: Int
-    """Entries surviving the top-k stage (the full row width
-    when greedy or when the filter is off)."""
+    """The top-k stage's arithmetic count: min(top_k, width),
+    or the full row width when greedy or when the filter is
+    off. Under the upstream cutoff semantics a tie group
+    straddling top_k survives whole, so kept_final can
+    exceed this count on exact ties; kept_final is the
+    measured support."""
     var kept_final: Int
     """Entries with nonzero probability after every filter
     (1 when greedy)."""

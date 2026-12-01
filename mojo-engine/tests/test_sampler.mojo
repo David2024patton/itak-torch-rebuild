@@ -449,6 +449,56 @@ def test_minp_distribution_corpus_shapes() raises:
     assert_equal(p4[0], Float32(1.0), "min-p after top-k collapses")
 
 
+def test_combined_topk_topp_is_conjunctive() raises:
+    # Adoption lane: the upstream cutoff semantics are
+    # conjunctive over the full row (no renormalization
+    # between stages). Logits are ln of
+    # [0.5, 0.3, 0.15, 0.05], so the T=1 weights are those
+    # masses over a total of 1. With k=3 and p=0.8: the
+    # third token's strictly-greater mass is exactly 0.8,
+    # which passes (at most top_p * total), so the support
+    # is {0, 1, 2} renormalized by 0.95. The pre-adoption
+    # composition (top-k compact, then nucleus over the
+    # compacted row) gave {0, 1} at [0.625, 0.375] here;
+    # this test pins the upstream answer.
+    var cfg = SamplerConfig(
+        temperature=Float32(1.0), top_k=3, top_p=Float32(0.8)
+    )
+    var probs = sampler_distribution(
+        _row(
+            [
+                Float32(-0.693147),
+                Float32(-1.203973),
+                Float32(-1.897120),
+                Float32(-2.995732),
+            ]
+        ),
+        cfg,
+    )
+    assert_equal(_nonzero(probs), 3, "conjunctive support keeps 3")
+    assert_true(_close(probs[0], Float32(0.526316), Float32(0.002)), "cc p0")
+    assert_true(_close(probs[1], Float32(0.315789), Float32(0.002)), "cc p1")
+    assert_true(_close(probs[2], Float32(0.157895), Float32(0.002)), "cc p2")
+    assert_equal(probs[3], Float32(0.0), "cc tail dropped by top-k")
+
+
+def test_topk_tie_group_survives_whole() raises:
+    # Upstream cutoff rule: ties are decided per tie
+    # group. Three equal logits at k=2 all survive
+    # (no weight is strictly greater than another), each
+    # with mass 1/3.
+    var cfg = SamplerConfig(temperature=Float32(1.0), top_k=2)
+    var probs = sampler_distribution(
+        _row([Float32(1.0), Float32(1.0), Float32(1.0)]), cfg
+    )
+    assert_equal(_nonzero(probs), 3, "tie group survives whole")
+    for i in range(3):
+        assert_true(
+            _close(probs[i], Float32(1.0 / 3.0), Float32(0.001)),
+            "tie group mass at " + String(i),
+        )
+
+
 def test_minp_config_parser() raises:
     assert_true(
         _close(parse_sample_min_p("0.1"), Float32(0.1), Float32(1e-6)),

@@ -134,6 +134,37 @@ comptime DEFAULT_PREFILL_DEQUANT_F16_BIG = False
 # earned only with card proof filed in this repo.
 comptime DEFAULT_PREFILL_DEQUANT_F16_FAST = False
 
+# Beat-It Wave 4 experiment flag (2026-12-01): the
+# double-buffered variant of the wave-2 big-tile GEMM
+# kernel (src/kernels/gemm_f16_wmma.mojo,
+# f16_gemm_wmma_big_dbuf_kernel): same 128x64 tile,
+# same vec4 staging values, but two LDS buffer sets in
+# a ping-pong - the next K step's global loads are
+# issued into registers before the current step's WMMA
+# block and stored into the alternate set after it, so
+# the staging latency hides behind the math and the
+# kernel crosses one barrier per K step instead of
+# two. The wave-2 diagnosis convicted the staging path
+# (~74 percent of the big kernel's time at the FFN
+# gate shape even after the tile grew), and wave 3
+# left the GEMM staging as the largest single block in
+# the layer (bench/mojo-engine-beat-it-prefill4-2026-
+# 12-01.md). The flag is a VARIANT of the big-tile
+# kernel, not a path of its own: it composes with
+# either dequant pass of the route (the wave-1 pass or
+# the wave-3 fast pass fills the same scratch), it is
+# reachable only while neither the dequant route nor
+# the big variant is opted out of
+# (MOJO_ENGINE_PREFILL_DEQUANT_F16=0 and
+# MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 both block it
+# in the dispatch precedence), and the wave-2 big
+# kernel is the named fallback
+# (MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF=0). Same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_PREFILL_DEQUANT_F16_DBUF = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -152,6 +183,9 @@ struct PrefillKnobs(Copyable, Movable):
     dequant_f16_fast_set is the same record for
     MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST (Beat-It
     Wave 3).
+    dequant_f16_dbuf_set is the same record for
+    MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF (Beat-It
+    Wave 4).
     """
 
     var gemm_min_batch: Int
@@ -166,6 +200,8 @@ struct PrefillKnobs(Copyable, Movable):
     var dequant_f16_big_set: Bool
     var dequant_f16_fast: Bool
     var dequant_f16_fast_set: Bool
+    var dequant_f16_dbuf: Bool
+    var dequant_f16_dbuf_set: Bool
 
     def __init__(
         out self,
@@ -181,6 +217,8 @@ struct PrefillKnobs(Copyable, Movable):
         dequant_f16_big_set: Bool = False,
         dequant_f16_fast: Bool = DEFAULT_PREFILL_DEQUANT_F16_FAST,
         dequant_f16_fast_set: Bool = False,
+        dequant_f16_dbuf: Bool = DEFAULT_PREFILL_DEQUANT_F16_DBUF,
+        dequant_f16_dbuf_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -194,6 +232,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.dequant_f16_big_set = dequant_f16_big_set
         self.dequant_f16_fast = dequant_f16_fast
         self.dequant_f16_fast_set = dequant_f16_fast_set
+        self.dequant_f16_dbuf = dequant_f16_dbuf
+        self.dequant_f16_dbuf_set = dequant_f16_dbuf_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -273,6 +313,15 @@ def parse_prefill_dequant_f16_fast(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST")
 
 
+def parse_prefill_dequant_f16_dbuf(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF: run the
+    dequantize-once prefill projections through the
+    double-buffered big-tile (128x64, two LDS buffer
+    sets) F16 WMMA kernel instead of the wave-2 big
+    kernel (Beat-It Wave 4)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -323,6 +372,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.dequant_f16_fast_set = True
         knobs.dequant_f16_fast = parse_prefill_dequant_f16_fast(
             raw_prefill_dequant_f16_fast.value()
+        )
+    var raw_prefill_dequant_f16_dbuf = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF"
+    )
+    if raw_prefill_dequant_f16_dbuf:
+        knobs.dequant_f16_dbuf_set = True
+        knobs.dequant_f16_dbuf = parse_prefill_dequant_f16_dbuf(
+            raw_prefill_dequant_f16_dbuf.value()
         )
     return knobs^
 

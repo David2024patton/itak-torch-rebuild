@@ -124,6 +124,7 @@ from config.prefill import (
     DEFAULT_PREFILL_DEQUANT_F16,
     DEFAULT_PREFILL_DEQUANT_F16_BIG,
     DEFAULT_PREFILL_DEQUANT_F16_FAST,
+    DEFAULT_PREFILL_DEQUANT_F16_DBUF,
     PrefillKnobs,
     load_prefill,
     parse_gemm_tiled_min_batch,
@@ -134,6 +135,7 @@ from config.prefill import (
     parse_prefill_dequant_f16,
     parse_prefill_dequant_f16_big,
     parse_prefill_dequant_f16_fast,
+    parse_prefill_dequant_f16_dbuf,
     prefill_uses_batch,
     validate_prefill,
 )

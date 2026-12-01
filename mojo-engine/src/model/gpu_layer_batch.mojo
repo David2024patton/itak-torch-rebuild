@@ -109,6 +109,20 @@
 # coverage is refused by name as
 # gpu_layer_attention_gqa_unsupported.
 #
+# Beat-It Wave 6 (2026-12-01) adds the resident
+# boundary form of the batch step,
+# gpu_layer_step_batch_buf_cfg: the step's own body
+# with a device buffer in and a device buffer out,
+# where gpu_layer_step_batch_cfg uploads a host list
+# at the layer's start and downloads one (with a
+# synchronize) at its end. The wave-5 price table put
+# those two crossings at 17.3 percent of the layer at
+# 512 tokens, and the wave-6 diagnosis (bench/
+# mojo-engine-beat-it-prefill6-2026-12-01.md) made
+# them the largest single stage at 512. The cfg form
+# is now the buf form's host wrapper, so the two can
+# never drift apart.
+#
 # Diag seam: phase `gpu.layer`, as gpu_layer.mojo.
 
 from std.math import sqrt, exp
@@ -2420,12 +2434,12 @@ def _batch_ffn_width(cpu_model: GlimmerModel, layer: Int) -> Int:
 # ---- public surface ------------------------------------------
 
 
-def gpu_layer_step_batch_cfg(
+def gpu_layer_step_batch_buf_cfg(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
     mut kv: DeviceKvCache,
     cpu_model: GlimmerModel,
-    x: List[Float32],
+    var x_buf: DeviceBuffer[DType.float32],
     batch: Int,
     layer: Int,
     start_position: Int,
@@ -2440,13 +2454,23 @@ def gpu_layer_step_batch_cfg(
     prefill_dequant_f16_fast: Bool = False,
     prefill_dequant_f16_dbuf: Bool = False,
     prefill_attn_gqa: Bool = False,
-) raises -> List[Float32]:
-    """A batch of prompt rows through one layer on device,
-    activations RESIDENT across the layer's ops and the
-    batched tiled split-KV attention (see the module
-    header). Positions are start_position ..
-    start_position + batch - 1. Statement for statement
-    gpu_layer_step_cfg per element."""
+) raises -> DeviceBuffer[DType.float32]:
+    """A batch of prompt rows through one layer, RESIDENT
+    at both boundaries (Beat-It Wave 6): the input batch
+    arrives as a device buffer and the output batch
+    leaves as one, where gpu_layer_step_batch_cfg
+    uploads a host list in and downloads a host list out
+    at every layer. The body is the cfg step's own,
+    statement for statement - the same launches in the
+    same order over the same values (an upload/download
+    round trip copies Float32 exactly), so the two
+    forms' outputs are bit-identical; the wave-6 device
+    proof holds them to exactly that. The caller owns
+    the returned buffer and guarantees x_buf holds
+    batch*hidden elements (the cfg form's host-length
+    check has no device twin; every other validation
+    below is the cfg form's own). Positions are
+    start_position .. start_position + batch - 1."""
     var cfg = cpu_model.cfg.copy()
     if layer < 0 or layer >= cfg.layers:
         raise Error(
@@ -2455,12 +2479,11 @@ def gpu_layer_step_batch_cfg(
             + " outside 0.."
             + String(cfg.layers)
         )
-    if batch <= 0 or len(x) != batch * cfg.hidden:
+    if batch <= 0:
         raise Error(
-            "gpu_layer_bad_shape: layer batch input has "
-            + String(len(x))
-            + " elements, expected batch*hidden "
-            + String(batch * cfg.hidden)
+            "gpu_layer_bad_shape: layer batch must be"
+            " positive, got "
+            + String(batch)
         )
     if start_position < 0:
         raise Error(
@@ -2504,7 +2527,7 @@ def gpu_layer_step_batch_cfg(
     var qkv_w = cfg.kv_heads * cfg.head_dim
     var q_w = cfg.q_heads * cfg.head_dim
     var ffn_w = _batch_ffn_width(cpu_model, layer)
-    var residual = upload_f32(rt, x)
+    var residual = x_buf^
     var h = _rms_norm_buf_batch(
         rt,
         residual,
@@ -2621,6 +2644,106 @@ def gpu_layer_step_batch_cfg(
         POST_NORM_EPS,
     )
     var result = _residual_add_buf_batch(rt, residual2, ffn, batch * cfg.hidden)
+    return result^
+
+
+def gpu_layer_step_batch_cfg(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    mut kv: DeviceKvCache,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    layer: Int,
+    start_position: Int,
+    tiled_min_batch: Int,
+    attn_tile: Int,
+    attn_max_splits: Int,
+    attn_split_span: Int,
+    prefill_wmma: Bool = False,
+    prefill_wmma_wide: Bool = False,
+    prefill_dequant_f16: Bool = False,
+    prefill_dequant_f16_big: Bool = False,
+    prefill_dequant_f16_fast: Bool = False,
+    prefill_dequant_f16_dbuf: Bool = False,
+    prefill_attn_gqa: Bool = False,
+) raises -> List[Float32]:
+    """A batch of prompt rows through one layer on device,
+    activations RESIDENT across the layer's ops and the
+    batched tiled split-KV attention (see the module
+    header). Positions are start_position ..
+    start_position + batch - 1. Statement for statement
+    gpu_layer_step_cfg per element. Beat-It Wave 6: the
+    body lives in gpu_layer_step_batch_buf_cfg; this form
+    is its host wrapper (upload, resident step, download),
+    exactly as gpu_embed_token wraps
+    gpu_embed_token_device."""
+    var cfg = cpu_model.cfg.copy()
+    if layer < 0 or layer >= cfg.layers:
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " outside 0.."
+            + String(cfg.layers)
+        )
+    if batch <= 0 or len(x) != batch * cfg.hidden:
+        raise Error(
+            "gpu_layer_bad_shape: layer batch input has "
+            + String(len(x))
+            + " elements, expected batch*hidden "
+            + String(batch * cfg.hidden)
+        )
+    if start_position < 0:
+        raise Error(
+            "gpu_layer_bad_shape: start position must be >= 0, got "
+            + String(start_position)
+        )
+    var kind = cfg.kinds[layer].copy()
+    var sliding = not kind.is_global
+    if sliding and start_position + batch - 1 >= kind.window:
+        raise Error(
+            "gpu_kv_window_wrapped: layer "
+            + String(layer)
+            + " batch positions "
+            + String(start_position)
+            + ".."
+            + String(start_position + batch - 1)
+            + " would wrap its window "
+            + String(kind.window)
+            + "; the CPU path is the fallback beyond the window (Wave C limit)"
+        )
+    # The attention knobs gate BEFORE any KV append, so a
+    # bad knob refuses without mutating the cache (the
+    # resident step validates inside its attention launch,
+    # after its single append; a batch appends batch rows,
+    # so the batch step checks up front instead).
+    attn_validate_tile(attn_tile)
+    _ = attn_split_count(
+        batch_attention_stored(start_position, batch - 1),
+        attn_split_span,
+        attn_max_splits,
+    )
+    var result = gpu_layer_step_batch_buf_cfg(
+        rt,
+        weights,
+        kv,
+        cpu_model,
+        upload_f32(rt, x),
+        batch,
+        layer,
+        start_position,
+        tiled_min_batch,
+        attn_tile,
+        attn_max_splits,
+        attn_split_span,
+        prefill_wmma,
+        prefill_wmma_wide,
+        prefill_dequant_f16,
+        prefill_dequant_f16_big,
+        prefill_dequant_f16_fast,
+        prefill_dequant_f16_dbuf,
+        prefill_attn_gqa,
+    )
     return download_f32(rt, result, batch * cfg.hidden)
 
 

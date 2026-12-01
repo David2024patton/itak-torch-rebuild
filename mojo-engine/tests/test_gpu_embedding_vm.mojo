@@ -16,6 +16,8 @@ from std.testing import TestSuite, assert_true, assert_equal
 from ops.gpu_embedding import (
     embedding_sb_bytes,
     embedding_row_bytes,
+    embed_batch_launch,
+    EMB_THREADS,
     DT_Q4_K,
     DT_Q5_K,
     DT_Q6_K,
@@ -56,6 +58,34 @@ def test_refusals_by_name() raises:
     except e:
         refused = String(e).find("gpu_embedding_bad_shape") != -1
     assert_true(refused, "zero hidden must refuse by name")
+
+
+def test_embed_batch_launch_plan() raises:
+    # Beat-It Wave 6: the batched gather's launch plan -
+    # total elements and grid blocks at EMB_THREADS per
+    # block, ceiling division at the seam.
+    var plan = embed_batch_launch(512, 6656)
+    assert_equal(plan[0], 512 * 6656, "512-row gather total")
+    assert_equal(
+        plan[1], (512 * 6656 + EMB_THREADS - 1) // EMB_THREADS, "grid"
+    )
+    var one = embed_batch_launch(1, 6656)
+    assert_equal(one[0], 6656)
+    assert_equal(one[1], (6656 + EMB_THREADS - 1) // EMB_THREADS)
+    var exact = embed_batch_launch(1, EMB_THREADS)
+    assert_equal(exact[1], 1, "an exact block stays one block")
+    var over = embed_batch_launch(1, EMB_THREADS + 1)
+    assert_equal(over[1], 2, "one element over spills to two blocks")
+
+
+def test_embed_batch_launch_refusals() raises:
+    for bad in [Tuple[Int, Int](0, 6656), Tuple[Int, Int](512, 0), Tuple[Int, Int](-1, 8)]:
+        var refused = False
+        try:
+            _ = embed_batch_launch(bad[0], bad[1])
+        except e:
+            refused = String(e).find("gpu_embedding_bad_shape") != -1
+        assert_true(refused, "non-positive batch/hidden must refuse by name")
 
 
 def main() raises:

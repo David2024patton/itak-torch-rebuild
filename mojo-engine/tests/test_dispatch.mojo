@@ -983,11 +983,10 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # part of the proven set too - the variant resolves
     # by name at both shapes, with its route.
     assert_true(eff.prefill_resident)
-    # Beat-It Wave 7, pre-promotion: the batched KV
-    # append rows are NOT in the seeded table yet, so
-    # the flag stays off and its two asks are loud
-    # misses (the promotion flips exactly this block).
-    assert_false(eff.prefill_kv_append_batch)
+    # Beat-It Wave 7 promotion: the batched KV
+    # append rows are part of the proven set too -
+    # the variant resolves by name at both shapes.
+    assert_true(eff.prefill_kv_append_batch)
     # 3 GEMV + 1 FFN pair + 2 QKV + 16 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # resident variant ask, the kv_append_batch variant
@@ -995,26 +994,10 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # the dequant variant ask, and the wide/F2 ask per
     # shape).
     assert_equal(len(eff.decisions), 22)
-    var kv_append_misses = 0
     for i in range(len(eff.decisions)):
-        if (
-            eff.decisions[i].alarm.find(
-                "variant=prefill_kv_append_batch"
-            )
-            != -1
-        ):
-            # A miss decision carries the fallback
-            # variant; the ask is named in its alarm.
-            kv_append_misses += 1
-            assert_false(eff.decisions[i].hit)
-            assert_true(
-                eff.decisions[i].alarm.startswith("dispatch_miss:")
-            )
-        else:
-            assert_true(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            assert_equal(eff.decisions[i].alarm, String(""))
-    assert_equal(kv_append_misses, 2)
+        assert_true(eff.decisions[i].hit)
+        assert_false(eff.decisions[i].loser)
+        assert_equal(eff.decisions[i].alarm, String(""))
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1377,6 +1360,40 @@ def test_apply_dispatch_resident_seeded_resolves() raises:
             hits += 1
         assert_true(
             eff.decisions[i].alarm.find("variant=prefill_resident")
+            == -1
+        )
+    assert_equal(hits, 2)
+
+
+def test_apply_dispatch_kv_append_batch_seeded_resolves() raises:
+    # Beat-It Wave 7 promotion: the seeded table now
+    # carries the prefill_kv_append_batch rows (they
+    # landed with the wave's card proof), so the
+    # default resolution on the seeded table stands
+    # the flag with two recorded hits and no misses.
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_kv_append_batch)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_PREFILL_KV_APPEND_BATCH:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+        assert_true(
+            eff.decisions[i].alarm.find(
+                "variant=prefill_kv_append_batch"
+            )
             == -1
         )
     assert_equal(hits, 2)

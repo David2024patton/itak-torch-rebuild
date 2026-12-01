@@ -897,6 +897,68 @@ def seeded_table() -> DispatchTable:
             " 303.26 in the same window), golden PASS",
         )
     )
+    # Beat-It Wave 7: the batched KV append. The wave-7
+    # re-price (sync-bracket profile on the wave-6 tree,
+    # resident route) put the per-row append at 3.071 ms
+    # per layer at 512 tokens and 5.832 ms at 1,022: two
+    # launches per row, launch-bound, the largest
+    # non-math stage at 512. The batched route plans the
+    # whole append through the cache's own slot
+    # validation and commit (identical host state), then
+    # scatters every row in one launch per K/V when the
+    # planned slots are consecutive, which the batch
+    # step's no-wrap guarantee makes the prefill case;
+    # the identity claim is the wave's proof (device
+    # proof legs A/B/C exact against the per-row route,
+    # whole-prefill fingerprint identical across arms).
+    entries.append(
+        _entry(
+            SITE_PREFILL_KV_APPEND,
+            "any",
+            SHAPE_PREFILL_512,
+            "b12p",
+            VARIANT_PREFILL_KV_APPEND_BATCH,
+            True,
+            True,
+            "bit-identical to the per-row append: the"
+            " plan runs the cache's own _append_slot and"
+            " _append_commit in append order and the"
+            " batched kernel writes each row's elements"
+            " to the same slot offsets the per-row kernel"
+            " writes (device proof legs A/B/C exact,"
+            " tests/server_proof_kv_append_batch.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill7-2026-12-01.md",
+            "batched KV append prefill 464.19 tok/s at"
+            " 512 tokens (1.12x the per-row arm's 413.90"
+            " in the same window), golden PASS",
+        )
+    )
+    entries.append(
+        _entry(
+            SITE_PREFILL_KV_APPEND,
+            "any",
+            SHAPE_PREFILL_1022,
+            "b12p",
+            VARIANT_PREFILL_KV_APPEND_BATCH,
+            True,
+            True,
+            "bit-identical to the per-row append: the"
+            " plan runs the cache's own _append_slot and"
+            " _append_commit in append order and the"
+            " batched kernel writes each row's elements"
+            " to the same slot offsets the per-row kernel"
+            " writes (device proof legs A/B/C exact,"
+            " tests/server_proof_kv_append_batch.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill7-2026-12-01.md",
+            "batched KV append prefill 407.17 tok/s at"
+            " 1,022 tokens (1.11x the per-row arm's 366.83"
+            " in the same window), golden PASS",
+        )
+    )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

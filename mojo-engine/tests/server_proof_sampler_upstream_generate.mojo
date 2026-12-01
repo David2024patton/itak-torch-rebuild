@@ -20,11 +20,19 @@
 # is bit-identical to the pre-swap engine's pick on the
 # real model path, or this proof fails by name.
 #
-# Decode timing: the teacher-forced walk's step times
-# and the free run's per-token times are printed as
-# DELEGATED_DECODE_MS lines for the before/after spot
-# comparison in the bench note (the pre-swap numbers
-# come from the same gate on the base tree).
+# Each walk lives in its own function scope and opens
+# its own model instance: two resident GpuGlimmerModel
+# instances do not fit the card (the second open failed
+# with hipErrorOutOfMemory in the adoption window's
+# second run), and a second prefill on the walked
+# instance refuses by name (gpu_kv_out_of_order_
+# position, the first run). Scope exit frees the first
+# model before the second opens.
+#
+# Decode timing: each walk's total time is printed for
+# the before/after spot comparison in the bench note
+# (the pre-swap numbers come from the same gate on the
+# base tree: TEACHER_FORCED_GPU total_ms).
 #
 # Exits nonzero on any mismatch. On a GPU-less host the
 # GPU model construction refuses by name (gpu_no_device)
@@ -44,27 +52,28 @@ from sampler.upstream_gpu import upstream_sample_token
 comptime PROOF_CONTEXT_LEN = 4096
 
 
-def run() raises:
-    var config = EngineConfig.load()
-    var path = config.model.model_path
-    print("UPSTREAM_GENERATE_PROOF model_path", path)
-
-    var t0 = perf_counter_ns()
-    var model = GpuGlimmerModel.open(
-        path, PROOF_CONTEXT_LEN, config.model.gpu_budget_bytes
-    )
-    print("LOAD_MS", String((perf_counter_ns() - t0) // 1_000_000))
-    var ctx = DeviceContext()
-    var gcfg = SamplerConfig()
-
+def _prompt() -> List[Int]:
     var prompt = List[Int]()
     for t in [200000, 954, 7963, 323, 11698, 373]:
         prompt.append(t)
+    return prompt^
+
+
+def _expected() -> List[Int]:
     var expected = List[Int]()
     for t in [13796, 26, 1573, 373, 290, 2167, 26899, 1212]:
         expected.append(t)
+    return expected^
 
-    # Teacher-forced walk with delegated picks.
+
+def teacher_walk(path: String, budget: Int) raises -> Int:
+    """Teacher-forced walk with delegated picks; returns
+    the pass count. Own model instance, freed on return."""
+    var model = GpuGlimmerModel.open(path, PROOF_CONTEXT_LEN, budget)
+    var ctx = DeviceContext()
+    var gcfg = SamplerConfig()
+    var prompt = _prompt()
+    var expected = _expected()
     var hidden = model.forward_rows(prompt.copy())
     var passed = 0
     var t_walk = perf_counter_ns()
@@ -91,26 +100,27 @@ def run() raises:
         + "/8 total_ms="
         + String((perf_counter_ns() - t_walk) // 1_000_000)
     )
+    return passed
 
-    # Free run: feed the delegated picks back, compare
-    # the first 8 against the golden stream. A fresh
-    # model instance: the teacher walk already advanced
-    # the first instance's KV to position 13, and a
-    # second prefill on it refuses by name
-    # (gpu_kv_out_of_order_position, caught in the first
-    # adoption window).
-    var model2 = GpuGlimmerModel.open(
-        path, PROOF_CONTEXT_LEN, config.model.gpu_budget_bytes
-    )
-    var hidden2 = model2.forward_rows(prompt.copy())
+
+def free_run(path: String, budget: Int) raises -> Bool:
+    """Free run feeding the delegated picks back; True
+    when the first 8 match the golden stream. Own model
+    instance, freed on return."""
+    var model = GpuGlimmerModel.open(path, PROOF_CONTEXT_LEN, budget)
+    var ctx = DeviceContext()
+    var gcfg = SamplerConfig()
+    var prompt = _prompt()
+    var expected = _expected()
+    var hidden = model.forward_rows(prompt.copy())
     var got = List[Int]()
     var t_free = perf_counter_ns()
     for gi in range(len(expected)):
-        var logits2 = model.logits(hidden2)
-        var pred2 = upstream_sample_token(ctx, logits2, gcfg, UInt64(gi))
-        got.append(pred2)
+        var logits = model.logits(hidden)
+        var pred = upstream_sample_token(ctx, logits, gcfg, UInt64(gi))
+        got.append(pred)
         if gi < len(expected) - 1:
-            hidden2 = model2.step(pred2, len(prompt) + gi)
+            hidden = model.step(pred, len(prompt) + gi)
     var free_ms = (perf_counter_ns() - t_free) // 1_000_000
     var gmatch = golden_first_match(got, expected)
     var ids = String("[")
@@ -122,8 +132,17 @@ def run() raises:
     print("DELEGATED_TOKENS", ids)
     print("GOLDEN_FIRST8_MATCH", "1" if gmatch else "0")
     print("DELEGATED_DECODE_MS total=" + String(free_ms))
+    return gmatch
 
-    if passed != len(expected) or not gmatch:
+
+def run() raises:
+    var config = EngineConfig.load()
+    var path = config.model.model_path
+    print("UPSTREAM_GENERATE_PROOF model_path", path)
+    var budget = config.model.gpu_budget_bytes
+    var passed = teacher_walk(path, budget)
+    var gmatch = free_run(path, budget)
+    if passed != 8 or not gmatch:
         exit(1)
 
 

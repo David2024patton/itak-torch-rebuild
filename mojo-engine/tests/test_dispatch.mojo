@@ -973,28 +973,20 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # of the proven set too - the variant resolves by
     # name at both shapes, with its kernel and route.
     assert_true(eff.prefill_dequant_f16_dbuf)
+    # Beat-It Wave 5 promotion: the attn_gqa rows are
+    # part of the proven set too - the variant
+    # resolves by name at both shapes.
+    assert_true(eff.prefill_attn_gqa)
     # 3 GEMV + 1 FFN pair + 2 QKV + 12 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # fast variant ask, the big variant ask, the
     # dequant variant ask, and the wide/F2 ask per
     # shape).
     assert_equal(len(eff.decisions), 18)
-    # Beat-It Wave 5 pre-promotion: the two attn_gqa
-    # asks stand as loud misses (their alarms name the
-    # variant) until the C5 seeded rows land; every
-    # other decision is a clean hit.
-    assert_false(eff.prefill_attn_gqa)
-    var attn_misses = 0
     for i in range(len(eff.decisions)):
-        if eff.decisions[i].alarm.find("variant=attn_gqa") != -1:
-            assert_false(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            attn_misses += 1
-            continue
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
         assert_equal(eff.decisions[i].alarm, String(""))
-    assert_equal(attn_misses, 2)
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1191,12 +1183,12 @@ def test_apply_dispatch_attn_gqa_opt_out() raises:
         )
 
 
-def test_apply_dispatch_attn_gqa_seeded_miss_is_loud() raises:
-    # Pre-promotion (Beat-It Wave 5, dispatch C3): the
-    # seeded table carries no attn_gqa rows yet, so the
-    # asks at both shapes stand as recorded MISSES and
-    # the flag stays off. The promotion (C5) flips this
-    # test to hits when the card proof lands.
+def test_apply_dispatch_attn_gqa_seeded_resolves() raises:
+    # Beat-It Wave 5 promotion (dispatch C5): the
+    # seeded table carries the attn_gqa rows, so the
+    # asks at both shapes HIT by name and the flag
+    # stands. (At C3 this test pinned the same asks
+    # as loud misses; the card proof flipped it.)
     var table = seeded_table()
     var eff = apply_dispatch(
         table,
@@ -1210,14 +1202,13 @@ def test_apply_dispatch_attn_gqa_seeded_miss_is_loud() raises:
         False,
         False,
     )
-    assert_false(eff.prefill_attn_gqa)
-    var misses = 0
+    assert_true(eff.prefill_attn_gqa)
+    var hits = 0
     for i in range(len(eff.decisions)):
-        if eff.decisions[i].alarm.find("variant=attn_gqa") != -1:
-            assert_false(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            misses += 1
-    assert_equal(misses, 2)
+        if eff.decisions[i].variant == VARIANT_ATTN_GQA:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
 
 
 def test_apply_dispatch_attn_gqa_operator_set_stands() raises:

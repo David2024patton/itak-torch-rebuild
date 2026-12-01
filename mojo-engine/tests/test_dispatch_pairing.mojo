@@ -27,6 +27,13 @@
 #     changes no arithmetic, so the composed path must
 #     again equal the F2 WMMA mirror EXACTLY, with the
 #     same fp16 bar against the f32 twins.
+#   - attn_gqa entries (identity=True): the grouped
+#     kernel's merged output is bit-identical to the
+#     per-head path's; the claim is proven by the CPU
+#     mirror pair (tests/test_attention_gqa_cpu.mojo)
+#     and the device proof
+#     (tests/server_proof_attention_gqa.mojo), so the
+#     walker asserts the identity claim is stated.
 #   - verify_gemv entries (identity=True): the Q4_K host
 #     twin must be BYTE-IDENTICAL to running the reference
 #     decode GEMV per row; the Q5_K/Q6_K rows carry the
@@ -61,6 +68,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_BIG,
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
+    VARIANT_ATTN_GQA,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -463,6 +471,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var big_checked = List[String]()
     var fast_checked = List[String]()
     var dbuf_checked = List[String]()
+    var gqa_checked = 0
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -530,6 +539,12 @@ def test_pairing_walks_every_seeded_entry() raises:
             if not seen_u:
                 _pair_dequant_f16_dbuf(e.key.tensor_type)
                 dbuf_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_ATTN_GQA:
+            gqa_checked += 1
+            assert_true(
+                e.identity,
+                "attn_gqa entries claim bit identity",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -555,6 +570,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(len(big_checked), 3)
     assert_equal(len(fast_checked), 3)
     assert_equal(len(dbuf_checked), 3)
+    assert_equal(gqa_checked, 2)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

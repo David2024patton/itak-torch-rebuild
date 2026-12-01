@@ -776,6 +776,63 @@ def seeded_table() -> DispatchTable:
                 " window), golden PASS",
             )
         )
+    # Beat-It Wave 5: the GQA-grouped attention variant
+    # at both prefill shapes. The key's tensor type is
+    # "any": the grouped kernel consumes the same Q rows
+    # and cache layout whatever the projection types
+    # are, so the row is not per-type. The identity
+    # claim is byte identity, and it is a design
+    # guarantee, not a tolerance: the grouped kernel
+    # preserves the per-head float path operation for
+    # operation.
+    entries.append(
+        _entry(
+            SITE_PREFILL_ATTENTION,
+            "any",
+            SHAPE_PREFILL_512,
+            "b12p",
+            VARIANT_ATTN_GQA,
+            True,
+            True,
+            "bit-identical to the Wave E per-head path:"
+            " the grouped kernel preserves the per-head"
+            " float path operation for operation; grouped"
+            " CPU mirror partials exactly equal the"
+            " per-head partials (host proof); device"
+            " launches bit-identical on card"
+            " (tests/server_proof_attention_gqa.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill5-2026-12-01.md",
+            "GQA-grouped attention prefill 337.06 tok/s"
+            " at 512 tokens (1.13x the per-head arm's"
+            " 297.50 in the same window), golden PASS",
+        )
+    )
+    entries.append(
+        _entry(
+            SITE_PREFILL_ATTENTION,
+            "any",
+            SHAPE_PREFILL_1022,
+            "b12p",
+            VARIANT_ATTN_GQA,
+            True,
+            True,
+            "bit-identical to the Wave E per-head path:"
+            " the grouped kernel preserves the per-head"
+            " float path operation for operation; grouped"
+            " CPU mirror partials exactly equal the"
+            " per-head partials (host proof); device"
+            " launches bit-identical on card"
+            " (tests/server_proof_attention_gqa.mojo);"
+            " whole-prefill hidden fingerprint identical"
+            " across arms on card",
+            "bench/mojo-engine-beat-it-prefill5-2026-12-01.md",
+            "GQA-grouped attention prefill 303.44 tok/s"
+            " at 1,022 tokens (1.33x the per-head arm's"
+            " 228.43 in the same window), golden PASS",
+        )
+    )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

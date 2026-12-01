@@ -724,6 +724,56 @@ def seeded_table() -> DispatchTable:
                 " 187.08 in the same window), golden PASS",
             )
         )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_DEQUANT_F16_DBUF,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the fast kernels fill the same F16"
+                " buffer); device dequant buffer bit-exact vs"
+                " the CPU mirrors (Gate D, all three types);"
+                " dbuf GEMM rel <= 1e-4 vs its mirror,"
+                " fp16-class vs the f32 twins; whole-prefill"
+                " hidden fingerprint identical to the wave-3"
+                " default arm on card; batch-vs-step route"
+                " proof PASS on card",
+                "bench/mojo-engine-beat-it-prefill4-2026-12-01.md",
+                "double-buffered big-tile dequant F16 prefill"
+                " 293.41 tok/s at 512 tokens (1.24x the"
+                " wave-3 fast arm's 237.26 in the same"
+                " window), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_DEQUANT_F16_DBUF,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the fast kernels fill the same F16"
+                " buffer); device dequant buffer bit-exact vs"
+                " the CPU mirrors (Gate D, all three types);"
+                " dbuf GEMM rel <= 1e-4 vs its mirror,"
+                " fp16-class vs the f32 twins; whole-prefill"
+                " hidden fingerprint identical to the wave-3"
+                " default arm on card; batch-vs-step route"
+                " proof PASS on card",
+                "bench/mojo-engine-beat-it-prefill4-2026-12-01.md",
+                "double-buffered big-tile dequant F16 prefill"
+                " 226.81 tok/s at 1,022 tokens (1.14x the"
+                " wave-3 fast arm's 198.29 in the same"
+                " window), golden PASS",
+            )
+        )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

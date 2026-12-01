@@ -60,6 +60,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16,
     VARIANT_DEQUANT_F16_BIG,
     VARIANT_DEQUANT_F16_FAST,
+    VARIANT_DEQUANT_F16_DBUF,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -80,7 +81,11 @@ from kernels.dequant_f16 import (
     q5k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
 )
-from kernels.gemm_f16_wmma import f16_gemm_wmma_cpu, f16_gemm_wmma_big_cpu
+from kernels.gemm_f16_wmma import (
+    f16_gemm_wmma_cpu,
+    f16_gemm_wmma_big_cpu,
+    f16_gemm_wmma_big_dbuf_cpu,
+)
 
 
 def _lcg(state: UInt32) -> UInt32:
@@ -394,6 +399,62 @@ def _pair_dequant_f16_fast(tensor_type: String) raises:
     )
 
 
+def _pair_dequant_f16_dbuf(tensor_type: String) raises:
+    # The dbuf rows' host pairing (Beat-It Wave 4): the
+    # dbuf mirror delegates to the shared accumulation
+    # (the schedule changes no arithmetic), so the
+    # composed path the rows select is the dequant
+    # mirror feeding the dbuf mirror, walked here on
+    # independent fixtures: EXACTLY the F2 WMMA mirror
+    # (the composition's arithmetic is the wave-1
+    # identity through the big tiling), and the f32
+    # GEMM twins at the fp16 bar with the KL check, as
+    # the wave-1/2/3 pairings.
+    comptime ROWS = 32
+    comptime COLS = 512
+    comptime BATCH = 17
+    var x = _make_x(BATCH, COLS, UInt32(9400))
+    var got: List[Float32]
+    var f2: List[Float32]
+    var want: List[Float32]
+    if tensor_type == "Q4_K":
+        var w = _fixture(ROWS, COLS, 144, UInt32(68), 12)
+        got = f16_gemm_wmma_big_dbuf_cpu(
+            q4k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q4k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q4k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    elif tensor_type == "Q6_K":
+        var w = _fixture(ROWS, COLS, 210, UInt32(69), 14)
+        got = f16_gemm_wmma_big_dbuf_cpu(
+            q6k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q6k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q6k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    else:
+        var w = _fixture(ROWS, COLS, 176, UInt32(70), 13)
+        got = f16_gemm_wmma_big_dbuf_cpu(
+            q5k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q5k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q5k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    assert_equal(len(got), len(f2))
+    for i in range(len(f2)):
+        assert_true(
+            got[i] == f2[i],
+            "dbuf pairing broke the F2 identity for " + tensor_type,
+        )
+    var rel = _rel_err(got, want)
+    assert_true(
+        rel <= 5.0e-3,
+        "dbuf pairing outside the fp16 bar for " + tensor_type,
+    )
+    var kl = _kl_rows(got, want, BATCH, ROWS)
+    assert_true(
+        kl <= 1.0e-2, "dbuf pairing KL too large for " + tensor_type
+    )
+
+
 def test_pairing_walks_every_seeded_entry() raises:
     var table = seeded_table()
     var wmma_checked = List[String]()
@@ -401,6 +462,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var dequant_checked = List[String]()
     var big_checked = List[String]()
     var fast_checked = List[String]()
+    var dbuf_checked = List[String]()
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -459,6 +521,15 @@ def test_pairing_walks_every_seeded_entry() raises:
             if not seen_f:
                 _pair_dequant_f16_fast(e.key.tensor_type)
                 fast_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_DEQUANT_F16_DBUF:
+            assert_true(not e.identity)
+            var seen_u = False
+            for j in range(len(dbuf_checked)):
+                if dbuf_checked[j] == e.key.tensor_type:
+                    seen_u = True
+            if not seen_u:
+                _pair_dequant_f16_dbuf(e.key.tensor_type)
+                dbuf_checked.append(e.key.tensor_type)
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -483,6 +554,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(len(dequant_checked), 3)
     assert_equal(len(big_checked), 3)
     assert_equal(len(fast_checked), 3)
+    assert_equal(len(dbuf_checked), 3)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

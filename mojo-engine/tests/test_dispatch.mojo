@@ -846,12 +846,12 @@ def test_apply_dispatch_dbuf_operator_set_stands() raises:
     assert_true(eff.prefill_dequant_f16)
 
 
-def test_apply_dispatch_seeded_has_no_dbuf_rows_yet() raises:
-    # Pre-promotion state: the seeded table carries no
-    # dequant_f16_dbuf rows, so the seeded resolution
-    # leaves the dbuf flag at the operator's value
-    # (False here). The promotion commit flips this
-    # test when the seeded rows land.
+def test_apply_dispatch_seeded_dbuf_resolves() raises:
+    # Beat-It Wave 4 promotion: the seeded table
+    # carries the dequant_f16_dbuf rows, so the seeded
+    # resolution stands the dbuf variant (with the big
+    # variant, the fast variant, and the route) at both
+    # prefill shapes.
     var table = seeded_table()
     var eff = apply_dispatch(
         table,
@@ -865,7 +865,7 @@ def test_apply_dispatch_seeded_has_no_dbuf_rows_yet() raises:
         False,
         False,
     )
-    assert_false(eff.prefill_dequant_f16_dbuf)
+    assert_true(eff.prefill_dequant_f16_dbuf)
     assert_true(eff.prefill_dequant_f16_fast)
     assert_true(eff.prefill_dequant_f16_big)
 
@@ -968,35 +968,19 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # of the proven set too - the variant resolves by
     # name at both shapes, with its route.
     assert_true(eff.prefill_dequant_f16_fast)
-    # Beat-It Wave 4, pre-promotion: the dbuf variant is
-    # asked by name at both shapes but the seeded table
-    # carries no dbuf rows yet, so it does not resolve
-    # and the two asks stand as loud misses. The
-    # promotion commit flips these assertions when the
-    # seeded rows land.
-    assert_false(eff.prefill_dequant_f16_dbuf)
+    # Beat-It Wave 4 promotion: the dbuf rows are part
+    # of the proven set too - the variant resolves by
+    # name at both shapes, with its kernel and route.
+    assert_true(eff.prefill_dequant_f16_dbuf)
     # 3 GEMV + 1 FFN pair + 2 QKV + 10 prefill asks (the
     # dbuf variant ask, the fast variant ask, the big
     # variant ask, the dequant variant ask, and the
     # wide/F2 ask per shape).
     assert_equal(len(eff.decisions), 16)
-    var hits = 0
-    var misses = 0
     for i in range(len(eff.decisions)):
+        assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
-        if eff.decisions[i].hit:
-            hits += 1
-            assert_equal(eff.decisions[i].alarm, String(""))
-        else:
-            misses += 1
-            assert_true(
-                eff.decisions[i].alarm.find("dispatch_miss") != -1
-            )
-            assert_true(
-                eff.decisions[i].alarm.find("dequant_f16_dbuf") != -1
-            )
-    assert_equal(hits, 14)
-    assert_equal(misses, 2)
+        assert_equal(eff.decisions[i].alarm, String(""))
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.

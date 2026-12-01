@@ -679,6 +679,50 @@ def seeded_table() -> DispatchTable:
                 " 116.72 in the same window), golden PASS",
             )
         )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_DEQUANT_F16_FAST,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the fast kernels fill the same F16"
+                " buffer); device dequant buffer bit-exact vs"
+                " the CPU mirrors (Gate D fast arms, all"
+                " three types); whole-prefill hidden"
+                " fingerprint identical to the wave-2 default"
+                " arm on card",
+                "bench/mojo-engine-beat-it-prefill3-2026-12-01.md",
+                "vectorized dequant F16 prefill 235.08 tok/s"
+                " at 512 tokens (1.13x the big-tile arm's"
+                " 208.81 in the same window), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_DEQUANT_F16_FAST,
+                True,
+                False,
+                "operands bit-identical to the wave-1 dequant"
+                " path (the fast kernels fill the same F16"
+                " buffer); device dequant buffer bit-exact vs"
+                " the CPU mirrors (Gate D fast arms, all"
+                " three types); whole-prefill hidden"
+                " fingerprint identical to the wave-2 default"
+                " arm on card",
+                "bench/mojo-engine-beat-it-prefill3-2026-12-01.md",
+                "vectorized dequant F16 prefill 198.79 tok/s"
+                " at 1,022 tokens (1.06x the big-tile arm's"
+                " 187.08 in the same window), golden PASS",
+            )
+        )
     # The speculative verify band: the small-T verify GEMV
     # class serves T in 2..8 (config band), batch class
     # b2_11. Its host twin delegates per row to the decode

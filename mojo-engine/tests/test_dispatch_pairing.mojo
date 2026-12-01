@@ -59,6 +59,7 @@ from dispatch.table import (
     VARIANT_WMMA_WIDE,
     VARIANT_DEQUANT_F16,
     VARIANT_DEQUANT_F16_BIG,
+    VARIANT_DEQUANT_F16_FAST,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -336,12 +337,70 @@ def _pair_dequant_f16_big(tensor_type: String) raises:
     )
 
 
+def _pair_dequant_f16_fast(tensor_type: String) raises:
+    # The fast rows' host pairing (Beat-It Wave 3): the
+    # fast kernels have no CPU mirror of their own
+    # because they produce the wave-1 mirror's buffer
+    # bit for bit (Gate D fast arms hold that on the
+    # device); the composed path the rows select is
+    # therefore the dequant mirror feeding the big
+    # GEMM mirror, walked here on independent fixtures:
+    # EXACTLY the F2 WMMA mirror (the composition's
+    # arithmetic is the wave-1 identity through the
+    # big tiling), and the f32 GEMM twins at the fp16
+    # bar with the KL check, as the wave-1/2 pairings.
+    comptime ROWS = 32
+    comptime COLS = 512
+    comptime BATCH = 17
+    var x = _make_x(BATCH, COLS, UInt32(9300))
+    var got: List[Float32]
+    var f2: List[Float32]
+    var want: List[Float32]
+    if tensor_type == "Q4_K":
+        var w = _fixture(ROWS, COLS, 144, UInt32(65), 12)
+        got = f16_gemm_wmma_big_cpu(
+            q4k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q4k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q4k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    elif tensor_type == "Q6_K":
+        var w = _fixture(ROWS, COLS, 210, UInt32(66), 14)
+        got = f16_gemm_wmma_big_cpu(
+            q6k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q6k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q6k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    else:
+        var w = _fixture(ROWS, COLS, 176, UInt32(67), 13)
+        got = f16_gemm_wmma_big_cpu(
+            q5k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q5k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q5k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    assert_equal(len(got), len(f2))
+    for i in range(len(f2)):
+        assert_true(
+            got[i] == f2[i],
+            "fast pairing broke the F2 identity for " + tensor_type,
+        )
+    var rel = _rel_err(got, want)
+    assert_true(
+        rel <= 5.0e-3,
+        "fast pairing outside the fp16 bar for " + tensor_type,
+    )
+    var kl = _kl_rows(got, want, BATCH, ROWS)
+    assert_true(
+        kl <= 1.0e-2, "fast pairing KL too large for " + tensor_type
+    )
+
+
 def test_pairing_walks_every_seeded_entry() raises:
     var table = seeded_table()
     var wmma_checked = List[String]()
     var wide_checked = List[String]()
     var dequant_checked = List[String]()
     var big_checked = List[String]()
+    var fast_checked = List[String]()
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -391,6 +450,15 @@ def test_pairing_walks_every_seeded_entry() raises:
             if not seen_b:
                 _pair_dequant_f16_big(e.key.tensor_type)
                 big_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_DEQUANT_F16_FAST:
+            assert_true(not e.identity)
+            var seen_f = False
+            for j in range(len(fast_checked)):
+                if fast_checked[j] == e.key.tensor_type:
+                    seen_f = True
+            if not seen_f:
+                _pair_dequant_f16_fast(e.key.tensor_type)
+                fast_checked.append(e.key.tensor_type)
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -414,6 +482,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(len(wide_checked), 3)
     assert_equal(len(dequant_checked), 3)
     assert_equal(len(big_checked), 3)
+    assert_equal(len(fast_checked), 3)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

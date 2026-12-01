@@ -5,3 +5,4 @@ test_gpu_prefill_vm.mojo
 test_wave_e_batch_vm.mojo
 test_batch_invariance.mojo
 test_attention_gqa_cpu.mojo
+test_kv_append_batch_cpu.mojo

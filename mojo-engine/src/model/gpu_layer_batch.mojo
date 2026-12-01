@@ -1405,6 +1405,72 @@ def kv_batch_scatter_kernel(
         i += _KV_SCATTER_BLOCK
 
 
+def kv_batch_scatter_rows_kernel(
+    dst: Pointer[Float32, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    base_slot: Int32,
+):
+    """Every row of a resident batch buffer into
+    consecutive slots of a resident KV buffer in ONE
+    launch (Beat-It Wave 7): block b carries row b to
+    slot base_slot + b, its threads striding the row
+    exactly as kv_batch_scatter_kernel strides one row.
+    Pure copies: each destination element is written
+    once, from exactly one source element, so the
+    result is bit-identical to the per-row launches it
+    replaces whenever the batch's slots are the
+    consecutive run base_slot .. base_slot + grid - 1.
+    The host plan (kv_append_slots_consecutive over
+    the cache's own _append_slot results) guarantees
+    that shape before this launch is ever chosen; a
+    plan of any other shape takes the per-row launches
+    instead."""
+    var b = Int(block_idx.x)
+    var row = Int(row_len)
+    var dst_offset = (Int(base_slot) + b) * row
+    var src_offset = b * row
+    var i = Int(thread_idx.x)
+    while i < row:
+        dst[unsafe_offset=dst_offset + i] = src[
+            unsafe_offset=src_offset + i
+        ]
+        i += _KV_SCATTER_BLOCK
+
+
+def kv_append_slots_consecutive(slots: List[Int]) -> Bool:
+    """True when a planned batch's storage slots form
+    one consecutive ascending run (slots[i] ==
+    slots[0] + i for every i): the only shape the
+    one-launch rows scatter may carry. Pure; the
+    batched append checks its authoritative
+    _append_slot plan against this before choosing
+    the launch shape. An empty plan is not a run."""
+    if len(slots) == 0:
+        return False
+    for i in range(len(slots)):
+        if slots[i] != slots[0] + i:
+            return False
+    return True
+
+
+def kv_scatter_rows_cpu(
+    mut dst: List[Float32],
+    src: List[Float32],
+    row_len: Int,
+    base_slot: Int,
+    rows: Int,
+):
+    """Host mirror of kv_batch_scatter_rows_kernel:
+    row b lands at slot base_slot + b, element for
+    element, nothing else in dst touched. The tests
+    hold it exactly equal to the per-row scatter's
+    semantics over the same plan."""
+    for b in range(rows):
+        for j in range(row_len):
+            dst[(base_slot + b) * row_len + j] = src[b * row_len + j]
+
+
 # ---- device-resident launch helpers --------------------------
 #
 # The Wave D batch step's launches, chained on DeviceBuffers:
@@ -2067,28 +2133,26 @@ def _rope_buf_batch(
     return y_dev^
 
 
-def _kv_append_one_device(
+def _kv_scatter_row_at_slot(
     mut rt: GpuRuntime,
     mut kv: DeviceKvCache,
     layer: Int,
     k_buf: DeviceBuffer[DType.float32],
     v_buf: DeviceBuffer[DType.float32],
     src_row: Int,
-    position: Int,
+    slot: Int,
 ) raises:
-    """Append ONE row (row `src_row` of the resident batch
-    buffers) at `position`: the per-element body of
-    _kv_append_batch_device, factored out so the verify
-    forward's wrap interleave (spec/gpu_verify.mojo) can
-    append a single row between two attention launches
-    with the identical slot validation, scatter launches,
-    and commit. The key/value buffer handles are fetched
-    per call; they are host-side accessors and change no
-    launch."""
+    """The two scatter launches of one append at a KNOWN
+    slot (the caller has already validated the append
+    with _append_slot and owns the commit): the launch
+    body of _kv_append_one_device, factored out so the
+    batched append's non-consecutive fallback issues
+    the identical launches from its plan. The key/value
+    buffer handles are fetched per call; they are
+    host-side accessors and change no launch."""
     var row = kv.row_len()
     var k_dst = kv.key_buffer(layer)
     var v_dst = kv.value_buffer(layer)
-    var slot = kv._append_slot(layer, position, row, row)
     var dst_offset = slot * row
     var src_offset = src_row * row
     rt.ctx.enqueue_function[kv_batch_scatter_kernel](
@@ -2109,6 +2173,27 @@ def _kv_append_one_device(
         grid_dim=1,
         block_dim=_KV_SCATTER_BLOCK,
     )
+
+
+def _kv_append_one_device(
+    mut rt: GpuRuntime,
+    mut kv: DeviceKvCache,
+    layer: Int,
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    src_row: Int,
+    position: Int,
+) raises:
+    """Append ONE row (row `src_row` of the resident batch
+    buffers) at `position`: the per-element body of
+    _kv_append_batch_device, factored out so the verify
+    forward's wrap interleave (spec/gpu_verify.mojo) can
+    append a single row between two attention launches
+    with the identical slot validation, scatter launches,
+    and commit."""
+    var row = kv.row_len()
+    var slot = kv._append_slot(layer, position, row, row)
+    _kv_scatter_row_at_slot(rt, kv, layer, k_buf, v_buf, src_row, slot)
     kv._append_commit(layer, slot, position)
 
 
@@ -2120,6 +2205,7 @@ def _kv_append_batch_device(
     v_buf: DeviceBuffer[DType.float32],
     batch: Int,
     start_position: Int,
+    batched: Bool = False,
 ) raises:
     """Append the whole batch's K/V rows from the RESIDENT
     batch buffers into the layer's KV buffers, device to
@@ -2131,10 +2217,74 @@ def _kv_append_batch_device(
     queue orders the scatters and the host-side commits
     mirror append order. The per-element body is
     _kv_append_one_device; this loop is launch for launch
-    what it was before the factor-out."""
+    what it was before the factor-out.
+
+    batched (Beat-It Wave 7): when set, the batch is
+    planned first - every row validated by _append_slot
+    and committed by _append_commit in append order,
+    exactly the per-row route's host state transitions
+    and refusals - and the launches are chosen from the
+    plan: one consecutive slot run moves in ONE launch
+    per K/V (kv_batch_scatter_rows_kernel); any other
+    shape (a windowed batch crossing its ring wrap)
+    issues the per-row launches from the same plan, in
+    row order. The copies are exact under either shape,
+    so the device result is bit-identical to the
+    per-row route's. With batched unset the loop below
+    is the original, launch for launch."""
+    if not batched:
+        for i in range(batch):
+            _kv_append_one_device(
+                rt, kv, layer, k_buf, v_buf, i, start_position + i
+            )
+        return
+    var row = kv.row_len()
+    var slots = List[Int](capacity=batch)
     for i in range(batch):
-        _kv_append_one_device(
-            rt, kv, layer, k_buf, v_buf, i, start_position + i
+        var slot = kv._append_slot(layer, start_position + i, row, row)
+        kv._append_commit(layer, slot, start_position + i)
+        slots.append(slot)
+    if kv_append_slots_consecutive(slots):
+        var k_dst = kv.key_buffer(layer)
+        var v_dst = kv.value_buffer(layer)
+        rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
+            k_dst,
+            k_buf,
+            Int32(row),
+            Int32(slots[0]),
+            grid_dim=batch,
+            block_dim=_KV_SCATTER_BLOCK,
+        )
+        rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
+            v_dst,
+            v_buf,
+            Int32(row),
+            Int32(slots[0]),
+            grid_dim=batch,
+            block_dim=_KV_SCATTER_BLOCK,
+        )
+        _ = log_debug(
+            "gpu.layer",
+            "kv append batched layer="
+            + String(layer)
+            + " rows="
+            + String(batch)
+            + " base_slot="
+            + String(slots[0])
+            + " launches=2",
+        )
+    else:
+        for i in range(batch):
+            _kv_scatter_row_at_slot(
+                rt, kv, layer, k_buf, v_buf, i, slots[i]
+            )
+        _ = log_debug(
+            "gpu.layer",
+            "kv append batched fallback per-row layer="
+            + String(layer)
+            + " rows="
+            + String(batch)
+            + " (slots not one consecutive run)",
         )
 
 

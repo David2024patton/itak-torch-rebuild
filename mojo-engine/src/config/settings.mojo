@@ -155,6 +155,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_RESIDENT", "prefill", False)
     )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFILL_KV_APPEND_BATCH", "prefill", False)
+    )
     # spec: the draft's loading is restart-only; the
     # session knobs steer future rounds.
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_DFLASH", "spec", True))
@@ -591,6 +594,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.prefill.attn_gqa)
     if env_name == "MOJO_ENGINE_PREFILL_RESIDENT":
         return String(cfg.prefill.resident)
+    if env_name == "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH":
+        return String(cfg.prefill.kv_append_batch)
     # spec
     if env_name == "MOJO_ENGINE_SPEC_DFLASH":
         return String(cfg.spec.dflash)

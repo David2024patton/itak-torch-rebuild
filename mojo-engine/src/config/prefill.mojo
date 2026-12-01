@@ -220,6 +220,29 @@ comptime DEFAULT_PREFILL_ATTN_GQA = False
 # earned only with card proof filed in this repo.
 comptime DEFAULT_PREFILL_RESIDENT = False
 
+# MOJO_ENGINE_PREFILL_KV_APPEND_BATCH (Beat-It Wave 7):
+# move the batched prefill's KV append in ONE launch
+# per K/V instead of two launches per row. The wave-6
+# re-price (bench/mojo-engine-beat-it-prefill6-2026-
+# 12-01.md) put the append at 2.880 ms per layer at
+# 512 tokens and 5.740 at 1,022 on the wave-5 tree -
+# two kv_batch_scatter_kernel launches per row, about
+# 5.64 us per row, launch-bound, not bandwidth-bound -
+# and on the resident route it is the largest single
+# non-math stage at 512 after the FFN projections. The
+# flag changes only the launch shape: the batch is
+# planned through the cache's own slot validation and
+# commit in append order, and one consecutive slot run
+# is carried by kv_batch_scatter_rows_kernel; the
+# copies are exact, so the device result is
+# bit-identical to the per-row route's. The per-row
+# route is the named fallback
+# (MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0). Same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_PREFILL_KV_APPEND_BATCH = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -245,6 +268,9 @@ struct PrefillKnobs(Copyable, Movable):
     MOJO_ENGINE_PREFILL_ATTN_GQA (Beat-It Wave 5).
     resident_set is the same record for
     MOJO_ENGINE_PREFILL_RESIDENT (Beat-It Wave 6).
+    kv_append_batch_set is the same record for
+    MOJO_ENGINE_PREFILL_KV_APPEND_BATCH (Beat-It
+    Wave 7).
     """
 
     var gemm_min_batch: Int
@@ -265,6 +291,8 @@ struct PrefillKnobs(Copyable, Movable):
     var attn_gqa_set: Bool
     var resident: Bool
     var resident_set: Bool
+    var kv_append_batch: Bool
+    var kv_append_batch_set: Bool
 
     def __init__(
         out self,
@@ -286,6 +314,8 @@ struct PrefillKnobs(Copyable, Movable):
         attn_gqa_set: Bool = False,
         resident: Bool = DEFAULT_PREFILL_RESIDENT,
         resident_set: Bool = False,
+        kv_append_batch: Bool = DEFAULT_PREFILL_KV_APPEND_BATCH,
+        kv_append_batch_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -305,6 +335,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.attn_gqa_set = attn_gqa_set
         self.resident = resident
         self.resident_set = resident_set
+        self.kv_append_batch = kv_append_batch
+        self.kv_append_batch_set = kv_append_batch_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -415,6 +447,15 @@ def parse_prefill_resident(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_RESIDENT")
 
 
+def parse_prefill_kv_append_batch(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_KV_APPEND_BATCH: move the
+    batched prefill's KV append in one launch per K/V
+    (kv_batch_scatter_rows_kernel over the planned
+    consecutive slot run) instead of two launches per
+    row (Beat-It Wave 7)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -489,6 +530,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.resident_set = True
         knobs.resident = parse_prefill_resident(
             raw_prefill_resident.value()
+        )
+    var raw_prefill_kv_append_batch = view.get(
+        "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH"
+    )
+    if raw_prefill_kv_append_batch:
+        knobs.kv_append_batch_set = True
+        knobs.kv_append_batch = parse_prefill_kv_append_batch(
+            raw_prefill_kv_append_batch.value()
         )
     return knobs^
 

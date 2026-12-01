@@ -24,6 +24,7 @@ from config import (
     DEFAULT_PREFILL_DEQUANT_F16_DBUF,
     DEFAULT_PREFILL_ATTN_GQA,
     DEFAULT_PREFILL_RESIDENT,
+    DEFAULT_PREFILL_KV_APPEND_BATCH,
     EngineConfig,
     parse_gemm_tiled_min_batch,
     parse_prefill_gemm_min_batch,
@@ -35,6 +36,7 @@ from config import (
     parse_prefill_dequant_f16_dbuf,
     parse_prefill_attn_gqa,
     parse_prefill_resident,
+    parse_prefill_kv_append_batch,
 )
 
 
@@ -296,6 +298,35 @@ def test_parse_beat_it_resident_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_RESIDENT") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_RESIDENT",
+            )
+
+
+def test_beat_it_kv_append_batch_flag_default_is_off() raises:
+    # The Beat-It Wave 7 batched KV append ships
+    # off (same earning-a-default rule: card proof
+    # first, filed in this repo; the dispatch table
+    # is the only road to default-on).
+    assert_equal(DEFAULT_PREFILL_KV_APPEND_BATCH, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.kv_append_batch, False)
+    assert_equal(cfg.prefill.kv_append_batch_set, False)
+
+
+def test_parse_beat_it_kv_append_batch_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_kv_append_batch(String("1")), True)
+    assert_equal(parse_prefill_kv_append_batch(String("0")), False)
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_kv_append_batch(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_KV_APPEND_BATCH") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_KV_APPEND_BATCH",
             )
 
 

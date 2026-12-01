@@ -128,6 +128,7 @@ from config.prefill import (
     DEFAULT_PREFILL_ATTN_GQA,
     DEFAULT_PREFILL_RESIDENT,
     DEFAULT_PREFILL_KV_APPEND_BATCH,
+    DEFAULT_PREFILL_DEQUANT_F16_ARENA,
     PrefillKnobs,
     load_prefill,
     parse_gemm_tiled_min_batch,
@@ -142,6 +143,7 @@ from config.prefill import (
     parse_prefill_attn_gqa,
     parse_prefill_resident,
     parse_prefill_kv_append_batch,
+    parse_prefill_dequant_f16_arena,
     prefill_uses_batch,
     validate_prefill,
 )

@@ -243,6 +243,39 @@ comptime DEFAULT_PREFILL_RESIDENT = False
 # earned only with card proof filed in this repo.
 comptime DEFAULT_PREFILL_KV_APPEND_BATCH = False
 
+# MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA (Beat-It
+# Wave 8): provision the dequantize-once route's
+# buffers from the runtime's one grow-only F16 arena
+# instead of a fresh driver allocation per GEMM call,
+# and skip the output buffer's zero-fill. The wave-7
+# re-price (bench/mojo-engine-beat-it-prefill7-2026-
+# 12-01.md) counted 416 fresh F16 scratch allocations
+# plus zero-fill launches per prefill in the GEMM
+# stage, the zero-fills priced at about 26 ms per
+# prefill at 512 tokens in aggregate, and the deeper
+# GEMM pipelining priced ahead of it in the same
+# re-ranking measured out in wave 8's diagnosis (the
+# two candidate schedules net to a wash across the FFN
+# shapes; bench/mojo-engine-beat-it-prefill8-2026-
+# 12-01.md). The flag changes no operand, kernel, or
+# launch: the scratch is dead once its GEMM is
+# enqueued (queue order makes one shared buffer safe),
+# and the route's three WMMA kernels write every
+# output element before any read (the full-write audit
+# is on _gemm_u8_buf_batch in src/model/
+# gpu_layer_batch.mojo), so the product is
+# bit-identical with the flag on or off. The flag is a
+# provisioning variant OF the dequant route: it is
+# reachable only while the route itself is not opted
+# out of (MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks it
+# in the dispatch precedence), and the per-call route
+# is the named fallback
+# (MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0). Same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_PREFILL_DEQUANT_F16_ARENA = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -271,6 +304,9 @@ struct PrefillKnobs(Copyable, Movable):
     kv_append_batch_set is the same record for
     MOJO_ENGINE_PREFILL_KV_APPEND_BATCH (Beat-It
     Wave 7).
+    dequant_f16_arena_set is the same record for
+    MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA (Beat-It
+    Wave 8).
     """
 
     var gemm_min_batch: Int
@@ -293,6 +329,8 @@ struct PrefillKnobs(Copyable, Movable):
     var resident_set: Bool
     var kv_append_batch: Bool
     var kv_append_batch_set: Bool
+    var dequant_f16_arena: Bool
+    var dequant_f16_arena_set: Bool
 
     def __init__(
         out self,
@@ -316,6 +354,8 @@ struct PrefillKnobs(Copyable, Movable):
         resident_set: Bool = False,
         kv_append_batch: Bool = DEFAULT_PREFILL_KV_APPEND_BATCH,
         kv_append_batch_set: Bool = False,
+        dequant_f16_arena: Bool = DEFAULT_PREFILL_DEQUANT_F16_ARENA,
+        dequant_f16_arena_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -337,6 +377,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.resident_set = resident_set
         self.kv_append_batch = kv_append_batch
         self.kv_append_batch_set = kv_append_batch_set
+        self.dequant_f16_arena = dequant_f16_arena
+        self.dequant_f16_arena_set = dequant_f16_arena_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -456,6 +498,15 @@ def parse_prefill_kv_append_batch(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH")
 
 
+def parse_prefill_dequant_f16_arena(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA: provision
+    the dequantize-once route's F16 scratch from the
+    runtime's grow-only arena and skip the output
+    zero-fill, instead of a per-call allocation and a
+    zero-filled output (Beat-It Wave 8)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -538,6 +589,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.kv_append_batch_set = True
         knobs.kv_append_batch = parse_prefill_kv_append_batch(
             raw_prefill_kv_append_batch.value()
+        )
+    var raw_prefill_dequant_f16_arena = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA"
+    )
+    if raw_prefill_dequant_f16_arena:
+        knobs.dequant_f16_arena_set = True
+        knobs.dequant_f16_arena = parse_prefill_dequant_f16_arena(
+            raw_prefill_dequant_f16_arena.value()
         )
     return knobs^
 

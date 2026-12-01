@@ -50,7 +50,7 @@ from config.prefill import PrefillKnobs, load_prefill, validate_prefill
 from config.prefix import PrefixKnobs, load_prefix
 from config.sampler import SamplerKnobs, load_sampler
 from config.serve import ServeKnobs, load_serve, validate_serve
-from config.settings import load_env_view
+from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 
 # The new engine line starts at 1.1 under the repo's versioning
@@ -285,13 +285,17 @@ struct EngineConfig(Copyable, Movable):
     def load() raises -> EngineConfig:
         """Load over the defaults from the production
         view: the settings file layered under the
-        environment (config/settings.mojo). Raises a named
-        error on any bad value from either source, or on a
-        malformed settings file; the caller decides how to
-        present the refusal.
+        environment (config/settings.mojo). Emits the
+        effective-settings record through the diag seam
+        before returning. Raises a named error on any bad
+        value from either source, or on a malformed
+        settings file; the caller decides how to present
+        the refusal.
         """
         var view = load_env_view()
-        return Self.load_from(view)
+        var cfg = Self.load_from(view)
+        _ = emit_effective(cfg, view)
+        return cfg^
 
     @staticmethod
     def load_from(view: EnvView) raises -> EngineConfig:

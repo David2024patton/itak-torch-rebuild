@@ -71,6 +71,10 @@ bash tests/probes/probe_config_lookup.sh || fail "config probe sections: lookup"
 bash tests/probes/probe_config_prefill.sh || fail "config probe sections: prefill"
 bash tests/probes/probe_config_sampler.sh || fail "config probe sections: sampler"
 bash tests/probes/probe_config_dispatch.sh || fail "config probe sections: dispatch"
+# Settings file probe (settings lane, 2026-11-30): the
+# file layer's process legs (file values, source lines,
+# env precedence, file refusals, absent-file identity).
+bash tests/probes/probe_config_settings.sh || fail "config probe sections: settings"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

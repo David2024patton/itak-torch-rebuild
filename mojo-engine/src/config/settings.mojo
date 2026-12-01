@@ -502,4 +502,208 @@ def load_env_view() raises -> EnvView:
     var sf = load_settings_file(path)
     return EnvView.with_file_layer(sf.values.copy(), sf.path, sf.present)
 
+def knob_value(cfg: EngineConfig, env_name: String) -> String:
+    """A knob's value in a loaded config, spelled exactly
+    as the config probe prints it (the same String()
+    conversion of the same typed field). This is the one
+    spelling the effective record and the reload lines
+    share, so what the operator reads is what was
+    compared. An unregistered name returns "" (the
+    registry test proves every knob name is registered).
+    """
+    # model
+    if env_name == "MOJO_ENGINE_MODEL_PATH":
+        return cfg.model.model_path
+    if env_name == "MOJO_ENGINE_CONTEXT_LEN":
+        return String(cfg.model.context_len)
+    if env_name == "MOJO_ENGINE_GPU_BUDGET_BYTES":
+        return String(cfg.model.gpu_budget_bytes)
+    if env_name == "MOJO_ENGINE_RMS_EPS":
+        return String(cfg.model.rms_eps)
+    if env_name == "MOJO_ENGINE_ROPE_BASE":
+        return String(cfg.model.rope_base)
+    if env_name == "MOJO_ENGINE_LOGIT_SCALE":
+        return String(cfg.model.logit_scale)
+    if env_name == "MOJO_ENGINE_LOGIT_SOFTCAP":
+        return String(cfg.model.logit_softcap)
+    if env_name == "MOJO_ENGINE_HEAD_DIM":
+        return String(cfg.model.head_dim)
+    if env_name == "MOJO_ENGINE_HIDDEN":
+        return String(cfg.model.hidden)
+    if env_name == "MOJO_ENGINE_VOCAB":
+        return String(cfg.model.vocab)
+    # attention
+    if env_name == "MOJO_ENGINE_ATTN_TILE_POSITIONS":
+        return String(cfg.attention.tile_positions)
+    if env_name == "MOJO_ENGINE_ATTN_MAX_SPLITS":
+        return String(cfg.attention.max_splits)
+    if env_name == "MOJO_ENGINE_ATTN_SPLIT_SPAN_POSITIONS":
+        return String(cfg.attention.split_span_positions)
+    # kernels
+    if env_name == "MOJO_ENGINE_GEMV_WAVE32":
+        return String(cfg.kernels.gemv_wave32)
+    if env_name == "MOJO_ENGINE_FUSE_QKV":
+        return String(cfg.kernels.fuse_qkv)
+    if env_name == "MOJO_ENGINE_FUSE_GATE_UP":
+        return String(cfg.kernels.fuse_gate_up)
+    if env_name == "MOJO_ENGINE_FUSE_QKV_MIXED_V":
+        return String(cfg.kernels.fuse_qkv_mixed_v)
+    if env_name == "MOJO_ENGINE_GEMV_VDR":
+        return String(cfg.kernels.gemv_vdr)
+    # prefill
+    if env_name == "MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH":
+        return String(cfg.prefill.gemm_min_batch)
+    if env_name == "MOJO_ENGINE_GEMM_TILED_MIN_BATCH":
+        return String(cfg.prefill.gemm_tiled_min_batch)
+    if env_name == "MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS":
+        return String(cfg.prefill.batch_min_tokens)
+    if env_name == "MOJO_ENGINE_PREFILL_WMMA":
+        return String(cfg.prefill.wmma)
+    if env_name == "MOJO_ENGINE_PREFILL_WMMA_WIDE":
+        return String(cfg.prefill.wmma_wide)
+    # spec
+    if env_name == "MOJO_ENGINE_SPEC_DFLASH":
+        return String(cfg.spec.dflash)
+    if env_name == "MOJO_ENGINE_SPEC_DRAFT_PATH":
+        return cfg.spec.draft_path
+    if env_name == "MOJO_ENGINE_SPEC_DEPTH":
+        return String(cfg.spec.depth)
+    if env_name == "MOJO_ENGINE_SPEC_BURST_MIN":
+        return String(cfg.spec.burst_min)
+    if env_name == "MOJO_ENGINE_SPEC_BURST_MAX":
+        return String(cfg.spec.burst_max)
+    if env_name == "MOJO_ENGINE_SPEC_VERIFY_MIN_T":
+        return String(cfg.spec.verify_min_t)
+    if env_name == "MOJO_ENGINE_SPEC_VERIFY_MAX_T":
+        return String(cfg.spec.verify_max_t)
+    # lookup
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP":
+        return String(cfg.lookup.enabled)
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH":
+        return String(cfg.lookup.max_match)
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH":
+        return String(cfg.lookup.min_match)
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP_MAX_PROPOSALS":
+        return String(cfg.lookup.max_proposals)
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP_WINDOW":
+        return String(cfg.lookup.window)
+    if env_name == "MOJO_ENGINE_SPEC_LOOKUP_HISTORY":
+        return String(cfg.lookup.history)
+    # load_plan
+    if env_name == "MOJO_ENGINE_LOAD_PLAN":
+        return String(cfg.load_plan.enabled)
+    if env_name == "MOJO_ENGINE_PREFIX_POOL_BYTES":
+        return String(cfg.load_plan.prefix_pool_bytes)
+    if env_name == "MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN":
+        return String(cfg.load_plan.min_context_len)
+    if env_name == "MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS":
+        return String(cfg.load_plan.min_draft_cache_positions)
+    # prefix
+    if env_name == "MOJO_ENGINE_PREFIX_CACHE":
+        return String(cfg.prefix.enabled)
+    if env_name == "MOJO_ENGINE_PREFIX_BLOCK_TOKENS":
+        return String(cfg.prefix.block_tokens)
+    if env_name == "MOJO_ENGINE_PREFIX_MAX_BLOCKS":
+        return String(cfg.prefix.max_blocks)
+    if env_name == "MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX":
+        return String(cfg.prefix.tool_cache_max)
+    # sampler
+    if env_name == "MOJO_ENGINE_SAMPLE_TEMPERATURE":
+        return String(cfg.sampler.temperature)
+    if env_name == "MOJO_ENGINE_SAMPLE_TOP_K":
+        return String(cfg.sampler.top_k)
+    if env_name == "MOJO_ENGINE_SAMPLE_TOP_P":
+        return String(cfg.sampler.top_p)
+    if env_name == "MOJO_ENGINE_SAMPLE_SEED":
+        return String(cfg.sampler.seed)
+    # dispatch
+    if env_name == "MOJO_ENGINE_TUNED_DISPATCH":
+        return String(cfg.dispatch.tuned_dispatch)
+    if env_name == "MOJO_ENGINE_DISPATCH_TABLE":
+        return cfg.dispatch.table_spec
+    if env_name == "MOJO_ENGINE_DISPATCH_ARCH":
+        return cfg.dispatch.arch
+    # serve
+    if env_name == "MOJO_ENGINE_SERVE_HOST":
+        return cfg.serve.host
+    if env_name == "MOJO_ENGINE_SERVE_PORT":
+        return String(cfg.serve.port)
+    if env_name == "MOJO_ENGINE_SERVE_MAX_BODY_BYTES":
+        return String(cfg.serve.max_body_bytes)
+    if env_name == "MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS":
+        return String(cfg.serve.default_max_tokens)
+    if env_name == "MOJO_ENGINE_SERVE_MAX_TOKENS":
+        return String(cfg.serve.max_tokens)
+    if env_name == "MOJO_ENGINE_SERVE_DEBUG_RING_LINES":
+        return String(cfg.serve.debug_ring_lines)
+    if env_name == "MOJO_ENGINE_SERVE_MAX_CONTEXT_BYTES":
+        return String(cfg.serve.max_context_bytes)
+    if env_name == "MOJO_ENGINE_SERVE_HISTORY_DIR":
+        return cfg.serve.history_dir
+    if env_name == "MOJO_ENGINE_SERVE_MODELS_DIR":
+        return cfg.serve.models_dir
+    if env_name == "MOJO_ENGINE_SERVE_BACKEND_TARGET":
+        return cfg.serve.backend_target
+    if env_name == "MOJO_ENGINE_SERVE_ATTACH_WARN_TOKENS":
+        return String(cfg.serve.attach_warn_tokens)
+    if env_name == "MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS":
+        return String(cfg.serve.gpu_peak_bandwidth_gbps)
+    return String("")
+
+
+def effective_lines(cfg: EngineConfig, view: EnvView) -> List[String]:
+    """The effective-settings record: one line per knob
+    with its value and the source that supplied it
+    (default / file / env), in registry order, plus the
+    summary line. Pure formatting: emit_effective puts
+    the same lines on the diag seam, and the tests assert
+    on the same strings the operator sees."""
+    var lines = List[String]()
+    var specs = knob_specs()
+    var from_default = 0
+    var from_file = 0
+    var from_env = 0
+    for i in range(len(specs)):
+        var source = view.source(specs[i].env_name)
+        if source == "file":
+            from_file += 1
+        elif source == "env":
+            from_env += 1
+        else:
+            from_default += 1
+        lines.append(
+            "config.effective knob="
+            + specs[i].key
+            + " value="
+            + knob_value(cfg, specs[i].env_name)
+            + " source="
+            + source
+        )
+    var file_part = String("none")
+    if view.settings_present:
+        file_part = view.settings_path
+    lines.append(
+        "config.effective summary file="
+        + file_part
+        + " knobs="
+        + String(len(specs))
+        + " from_default="
+        + String(from_default)
+        + " from_file="
+        + String(from_file)
+        + " from_env="
+        + String(from_env)
+    )
+    return lines^
+
+
+def emit_effective(cfg: EngineConfig, view: EnvView) -> List[String]:
+    """Emit the effective record through the diag seam
+    (phase `config`), emit_plan's shape: returns the
+    lines whether or not the seam is on, so tests assert
+    on the same value the operator sees."""
+    var lines = effective_lines(cfg, view)
+    for i in range(len(lines)):
+        _ = log_debug("config", lines[i])
+    return lines^
 

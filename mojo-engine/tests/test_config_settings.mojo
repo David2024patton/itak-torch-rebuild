@@ -18,6 +18,7 @@ from std.testing import TestSuite, assert_true, assert_equal, assert_false
 from config import (
     EngineConfig,
     EnvView,
+    effective_lines,
     knob_specs,
     load_settings_file,
     parse_sample_top_p,
@@ -135,6 +136,32 @@ def test_bad_value_string_matches_env_path() raises:
     except e:
         file_refusal = String(e)
     assert_equal(file_refusal, env_refusal)
+
+
+def test_effective_lines_values_and_sources() raises:
+    var view = _view_from(
+        "[sampler]\nSAMPLE_TEMPERATURE = 0.7\nSAMPLE_TOP_K = 40\n"
+    )
+    var cfg = EngineConfig.load_from(view)
+    var lines = effective_lines(cfg, view)
+    assert_equal(len(lines), 64)
+    var saw_temp = False
+    var saw_top_p = False
+    for i in range(len(lines)):
+        if lines[i].find("knob=SAMPLE_TEMPERATURE") != -1:
+            saw_temp = True
+            assert_true(lines[i].find("value=0.7") != -1)
+            assert_true(lines[i].find("source=file") != -1)
+        if lines[i].find("knob=SAMPLE_TOP_P") != -1:
+            saw_top_p = True
+            assert_true(lines[i].find("source=default") != -1)
+    assert_true(saw_temp)
+    assert_true(saw_top_p)
+    var summary = lines[len(lines) - 1]
+    assert_true(summary.find("knobs=63") != -1)
+    assert_true(summary.find("from_file=2") != -1)
+    assert_true(summary.find("from_default=61") != -1)
+    assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:

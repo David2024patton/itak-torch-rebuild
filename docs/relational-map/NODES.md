@@ -99,6 +99,7 @@ of it as if present and it is not in the tree.
 | PL-W1 | Wave W1 wide-tile WMMA prefill | module | LIVE |
 | PL-BEAT1 | Beat-It Wave 1 dequantize-once F16 prefill | module | LIVE |
 | PL-BEAT2 | Beat-It Wave 2 big-tile F16 prefill variant | module | LIVE |
+| PL-BEAT3 | Beat-It Wave 3 vectorized dequant pass variant | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
@@ -129,5 +130,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-79 nodes: 63 LIVE (39 on the live Mojo and support lines, 24 on
+80 nodes: 64 LIVE (40 on the live Mojo and support lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT.

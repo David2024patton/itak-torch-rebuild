@@ -146,9 +146,11 @@ runs today.
 | W110 | PL-H3 | PL-BEAT1 | promotes | The seeded dispatch table resolves the dequant_f16 variant ahead of the wide/F2 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 1); MOJO_ENGINE_PREFILL_DEQUANT_F16=0 is the named opt-out |
 | W111 | MJ-KERNELS | PL-BEAT2 | extends | PL-BEAT2 adds the big-tile F16 WMMA kernel inside MJ-KERNELS: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_kernel, a 128x64 output tile with vec4 staging loads over the same dequantized F16 operands PL-BEAT1 stages |
 | W112 | PL-H3 | PL-BEAT2 | promotes | The seeded dispatch table resolves the dequant_f16_big variant ahead of the dequant_f16 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 2); MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 is the named opt-out back to the wave-1 kernel, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
+| W113 | MJ-KERNELS | PL-BEAT3 | extends | PL-BEAT3 adds the vectorized fast dequant kernels inside MJ-KERNELS: kernels/dequant_f16.mojo gains the fast kernel family (32 threads per super-block, 8 elements per thread inside one scale group, vec4 loads and F16 stores) filling the same F16 scratch PL-BEAT1 stages, bit-identical operands |
+| W114 | PL-H3 | PL-BEAT3 | promotes | The seeded dispatch table resolves the dequant_f16_fast variant ahead of the dequant_f16_big rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 3); MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 is the named opt-out back to the wave-2 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
 
 ## Totals
 
-112 wires: 95 live wires between LIVE nodes, 13 planned wires,
+114 wires: 97 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.
 4 absent wires.

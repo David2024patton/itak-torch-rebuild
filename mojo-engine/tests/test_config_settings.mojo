@@ -145,7 +145,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 68)
+    assert_equal(len(lines), 69)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -159,15 +159,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=67") != -1)
+    assert_true(summary.find("knobs=68") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=65") != -1)
+    assert_true(summary.find("from_default=66") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 67)
+    assert_equal(len(specs), 68)
     var sections = settings_sections()
     assert_equal(len(sections), 12)
     var memory = 0
@@ -185,8 +185,8 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 43 behavior knobs, 24 memory knobs.
-    assert_equal(behavior, 43)
+    # 44 behavior knobs, 24 memory knobs.
+    assert_equal(behavior, 44)
     assert_equal(memory, 24)
 
 

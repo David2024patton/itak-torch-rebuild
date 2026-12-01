@@ -165,6 +165,32 @@ comptime DEFAULT_PREFILL_DEQUANT_F16_FAST = False
 # earned only with card proof filed in this repo.
 comptime DEFAULT_PREFILL_DEQUANT_F16_DBUF = False
 
+# Beat-It Wave 5 experiment flag (2026-12-01): the
+# GQA-grouped variant of the batched tiled prefill
+# attention (src/model/gpu_layer_batch.mojo,
+# attention_batch_tiled_gqa_kernel): one block per
+# (batch element, KV head, split) stages each K/V
+# tile once and runs every Q head of the group
+# against it, where the Wave E kernel's block per
+# (element, Q head, split) re-reads the span once
+# per head. The wave-5 diagnosis priced the
+# per-head shape (attention 9.14 ms of the 33.44
+# ms layer at 512 tokens, 39.23 of 85.78 ms at
+# 1,022; bench/mojo-engine-beat-it-prefill5-2026-
+# 12-01.md). The flag is a VARIANT of the batched
+# attention launch, not a path of its own: the
+# per-head float path is unchanged operation for
+# operation (the partials are bit-identical, the
+# merge kernel untouched), coverage is refused by
+# name (gpu_layer_attention_gqa_unsupported), and
+# the Wave E kernel is the named fallback
+# (MOJO_ENGINE_PREFILL_ATTN_GQA=0). Same law as
+# every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default
+# is earned only with card proof filed in this
+# repo.
+comptime DEFAULT_PREFILL_ATTN_GQA = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -186,6 +212,8 @@ struct PrefillKnobs(Copyable, Movable):
     dequant_f16_dbuf_set is the same record for
     MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF (Beat-It
     Wave 4).
+    attn_gqa_set is the same record for
+    MOJO_ENGINE_PREFILL_ATTN_GQA (Beat-It Wave 5).
     """
 
     var gemm_min_batch: Int
@@ -202,6 +230,8 @@ struct PrefillKnobs(Copyable, Movable):
     var dequant_f16_fast_set: Bool
     var dequant_f16_dbuf: Bool
     var dequant_f16_dbuf_set: Bool
+    var attn_gqa: Bool
+    var attn_gqa_set: Bool
 
     def __init__(
         out self,
@@ -219,6 +249,8 @@ struct PrefillKnobs(Copyable, Movable):
         dequant_f16_fast_set: Bool = False,
         dequant_f16_dbuf: Bool = DEFAULT_PREFILL_DEQUANT_F16_DBUF,
         dequant_f16_dbuf_set: Bool = False,
+        attn_gqa: Bool = DEFAULT_PREFILL_ATTN_GQA,
+        attn_gqa_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -234,6 +266,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.dequant_f16_fast_set = dequant_f16_fast_set
         self.dequant_f16_dbuf = dequant_f16_dbuf
         self.dequant_f16_dbuf_set = dequant_f16_dbuf_set
+        self.attn_gqa = attn_gqa
+        self.attn_gqa_set = attn_gqa_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -322,6 +356,16 @@ def parse_prefill_dequant_f16_dbuf(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF")
 
 
+def parse_prefill_attn_gqa(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_ATTN_GQA: run the batched
+    prefill attention through the GQA-grouped tiled
+    kernel (one block per (batch element, KV head,
+    split), each K/V tile staged once for the whole
+    Q-head group) instead of the Wave E per-head
+    kernel (Beat-It Wave 5)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -380,6 +424,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.dequant_f16_dbuf_set = True
         knobs.dequant_f16_dbuf = parse_prefill_dequant_f16_dbuf(
             raw_prefill_dequant_f16_dbuf.value()
+        )
+    var raw_prefill_attn_gqa = view.get(
+        "MOJO_ENGINE_PREFILL_ATTN_GQA"
+    )
+    if raw_prefill_attn_gqa:
+        knobs.attn_gqa_set = True
+        knobs.attn_gqa = parse_prefill_attn_gqa(
+            raw_prefill_attn_gqa.value()
         )
     return knobs^
 

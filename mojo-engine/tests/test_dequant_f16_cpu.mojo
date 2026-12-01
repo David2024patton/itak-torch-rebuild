@@ -30,6 +30,10 @@ from kernels.dequant_f16 import (
     check_dequant_f16_dims,
     dequant_f16_grid,
     DEQUANT_F16_THREADS,
+    DEQUANT_F16_FAST_THREADS,
+    q4k_fast_within,
+    q5k_fast_within,
+    q6k_fast_within,
 )
 
 
@@ -171,6 +175,46 @@ def test_dequant_refusals() raises:
     except e:
         refused = String(e).find("dequant_f16_bad_shape") != -1
     assert_true(refused, "an off-by-one byte list must refuse by name")
+
+
+def _assert_fast_coverage(kind: String) raises:
+    """Every element of the 256-element super-block is
+    owned by exactly one (thread, group, lane) of the
+    fast kernel's map for `kind`."""
+    var seen = List[Int](capacity=256)
+    seen.resize(256, 0)
+    for t in range(DEQUANT_F16_FAST_THREADS):
+        for grp in range(2):
+            var first: Int
+            if kind == "q6k":
+                first = q6k_fast_within(t, grp)
+            elif kind == "q5k":
+                first = q5k_fast_within(t, grp)
+            else:
+                first = q4k_fast_within(t, grp)
+            for j in range(4):
+                var w = first + j
+                assert_true(
+                    0 <= w and w < 256,
+                    kind + " fast map leaves the super-block",
+                )
+                seen[w] += 1
+    for i in range(256):
+        assert_equal(
+            seen[i], 1, kind + " fast map must own each element once"
+        )
+
+
+def test_fast_map_coverage_q4k() raises:
+    _assert_fast_coverage("q4k")
+
+
+def test_fast_map_coverage_q6k() raises:
+    _assert_fast_coverage("q6k")
+
+
+def test_fast_map_coverage_q5k() raises:
+    _assert_fast_coverage("q5k")
 
 
 def main() raises:

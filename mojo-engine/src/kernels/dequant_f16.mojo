@@ -50,7 +50,11 @@ from kernels.dequant import (
     q6k_element_list,
     q5k_element_ptr,
     q5k_element_list,
+    read_f16_ptr,
+    scale_min_k4_ptr,
+    signed_byte,
 )
+from kernels.k1_gemv import scale_min_k4
 from kernels.gemm_wmma import (
     SB_ELEMS,
     Q4_SB_BYTES,
@@ -257,3 +261,172 @@ def q5k_dequant_f16_kernel(
     dst[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
         DType.float16
     ]()
+
+
+# ---- fast kernels (Beat-It Wave 3) ------------------------------
+#
+# The wave-3 diagnosis (bench/mojo-engine-beat-it-
+# prefill3-2026-12-01.md) priced the kernels above at
+# 143-197 GB/s against an 820 GB/s streaming copy on
+# the same card: the pass is bound by per-element
+# header work (each of the 256 threads re-reads d and
+# dmin through the software f16 conversion and
+# recomputes its scale pair) and by one-element loads
+# and stores. The fast kernels below restructure the
+# same math: 32 threads per super-block, each thread
+# owns 8 elements inside ONE scale group and computes
+# the group's (d*scale, dmin*min) pair once, loads the
+# packed quants four bytes at a time, and stores four
+# F16 values at a time.
+#
+# OPERAND IDENTITY, the hard bar: the value written
+# for element (r, c) is still _round_f16(element(r,
+# c)) - the pair (a, b) = (d*scale, dmin*min) is the
+# head of the element helper's own expression
+# (d * scale * q - dmin * min) computed once instead
+# of 32 times, with the same f32 multiplies in the
+# same order, and the tail (a * q - b) is the same
+# expression shape. The diagnosis microbench verified
+# the restructured kernels bit-exact against the
+# kernels above over the full 177M-element gate slot
+# (identical FNV hash, all three types), and the
+# device proof (tests/server_proof_wmma_f16.mojo,
+# Gate D fast arms) holds them bit-exact against the
+# CPU mirrors on the card. Launch shape: the same
+# grid as the base kernels (dequant_f16_grid, one
+# workgroup per super-block) at
+# DEQUANT_F16_FAST_THREADS threads.
+#
+# The per-thread element maps are pure functions so
+# the host tests can hold the coverage (every element
+# of the super-block owned exactly once) without a
+# device: thread t, vec4 group grp (0..1), lane j
+# (0..3) covers element fast_within(t, grp) + j.
+
+comptime DEQUANT_F16_FAST_THREADS = 32
+
+
+def q4k_fast_within(t: Int, grp: Int) -> Int:
+    """First element of thread t's vec4 group grp in
+    a Q4_K super-block: thread t owns half h = t >> 2
+    (32 elements, one scale pair) and the groups at
+    offsets (t & 3) * 4 and (t & 3) * 4 + 16."""
+    return (t >> 2) * 32 + (t & 3) * 4 + grp * 16
+
+
+def q5k_fast_within(t: Int, grp: Int) -> Int:
+    """Q5_K shares the Q4_K grouping exactly."""
+    return (t >> 2) * 32 + (t & 3) * 4 + grp * 16
+
+
+def q6k_fast_within(t: Int, grp: Int) -> Int:
+    """First element of thread t's vec4 group grp in
+    a Q6_K super-block: thread t owns half
+    h = t >> 4, stream s = (t >> 2) & 3 (32 elements,
+    one signed scale) and the groups at l-offsets
+    (t & 3) * 8 and (t & 3) * 8 + 4."""
+    return (t >> 4) * 128 + ((t >> 2) & 3) * 32 + (t & 3) * 8 + grp * 4
+
+
+def q4k_dequant_f16_fast_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
+    cols: Int32,
+):
+    var idx = Int(block_idx.x)
+    var t = Int(thread_idx.x)
+    var sbs_per_row = Int(cols) // SB_ELEMS
+    var row = idx // sbs_per_row
+    var sb = idx % sbs_per_row
+    var sb_off = row * sbs_per_row * Q4_SB_BYTES + sb * Q4_SB_BYTES
+    var h = t >> 2
+    var o0 = (t & 3) * 4
+    var d = read_f16_ptr(w, sb_off)
+    var dmin = read_f16_ptr(w, sb_off + 2)
+    var sm = scale_min_k4(h, w, sb_off)
+    var a = d * sm[0]
+    var b = dmin * sm[1]
+    var g = h >> 1
+    var hi = h & 1 == 1
+    for grp in range(2):
+        var o = o0 + grp * 16
+        var qb = w.unsafe_load[width=4](sb_off + 16 + g * 32 + o)
+        var vals = SIMD[DType.float32, 4](0.0)
+        for j in range(4):
+            var q = (Int(qb[j]) >> 4) if hi else (Int(qb[j]) & 0xF)
+            vals[j] = a * Float32(q) - b
+        dst.unsafe_store[width=4](
+            row * Int(cols) + sb * SB_ELEMS + h * 32 + o,
+            vals.cast[DType.float16](),
+        )
+
+
+def q6k_dequant_f16_fast_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
+    cols: Int32,
+):
+    var idx = Int(block_idx.x)
+    var t = Int(thread_idx.x)
+    var sbs_per_row = Int(cols) // SB_ELEMS
+    var row = idx // sbs_per_row
+    var sb = idx % sbs_per_row
+    var sb_off = row * sbs_per_row * Q6_SB_BYTES + sb * Q6_SB_BYTES
+    var half = t >> 4
+    var stream = (t >> 2) & 3
+    var l8 = (t & 3) * 8
+    var sc_idx = half * 8 + stream * 2 + (l8 >> 4)
+    var d = read_f16_ptr(w, sb_off + 208)
+    var a = d * Float32(signed_byte(w[unsafe_offset=sb_off + 192 + sc_idx]))
+    var ql_base = sb_off + half * 64 + (stream & 1) * 32
+    var qh_base = sb_off + 128 + half * 32
+    var shift = stream * 2
+    var hi = stream >= 2
+    for grp in range(2):
+        var l = l8 + grp * 4
+        var vals = SIMD[DType.float32, 4](0.0)
+        for j in range(4):
+            var ql_byte = Int(w[unsafe_offset=ql_base + l + j])
+            var hq = (Int(w[unsafe_offset=qh_base + l + j]) >> shift) & 3
+            var nib = (ql_byte >> 4) if hi else (ql_byte & 0xF)
+            vals[j] = a * Float32((nib | (hq << 4)) - 32)
+        dst.unsafe_store[width=4](
+            row * Int(cols) + sb * SB_ELEMS + half * 128 + stream * 32 + l,
+            vals.cast[DType.float16](),
+        )
+
+
+def q5k_dequant_f16_fast_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
+    cols: Int32,
+):
+    var idx = Int(block_idx.x)
+    var t = Int(thread_idx.x)
+    var sbs_per_row = Int(cols) // SB_ELEMS
+    var row = idx // sbs_per_row
+    var sb = idx % sbs_per_row
+    var sb_off = row * sbs_per_row * Q5_SB_BYTES + sb * Q5_SB_BYTES
+    var h = t >> 2
+    var o0 = (t & 3) * 4
+    var d = read_f16_ptr(w, sb_off)
+    var dmin = read_f16_ptr(w, sb_off + 2)
+    var sm = scale_min_k4_ptr(h, w, sb_off)
+    var a = d * sm[0]
+    var b = dmin * sm[1]
+    var g = h >> 1
+    var u = 1 << h
+    var hi = h & 1 == 1
+    for grp in range(2):
+        var o = o0 + grp * 16
+        var qb = w.unsafe_load[width=4](sb_off + 48 + g * 32 + o)
+        var vals = SIMD[DType.float32, 4](0.0)
+        for j in range(4):
+            var nib = (Int(qb[j]) >> 4) if hi else (Int(qb[j]) & 0xF)
+            var qh = Int(w[unsafe_offset=sb_off + 16 + o + j])
+            var q = nib + (16 if qh & u != 0 else 0)
+            vals[j] = a * Float32(q) - b
+        dst.unsafe_store[width=4](
+            row * Int(cols) + sb * SB_ELEMS + h * 32 + o,
+            vals.cast[DType.float16](),
+        )

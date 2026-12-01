@@ -109,6 +109,31 @@ comptime DEFAULT_PREFILL_DEQUANT_F16 = False
 # this repo.
 comptime DEFAULT_PREFILL_DEQUANT_F16_BIG = False
 
+# Beat-It Wave 3 experiment flag (2026-12-01): the
+# vectorized variant of the dequantize-once pass itself
+# (src/kernels/dequant_f16.mojo, the fast kernels): 32
+# threads per super-block own 8 elements each inside
+# one scale group, so the (d*scale, dmin*min) pair is
+# computed once per group instead of per element, the
+# packed quants load four bytes at a time, and the F16
+# stores go four wide. The wave-3 diagnosis priced the
+# wave-1 pass at 143-197 GB/s against an 820 GB/s
+# streaming copy and the restructure at 307-525 GB/s
+# with bit-identical output (bench/mojo-engine-beat-
+# it-prefill3-2026-12-01.md). The flag is a VARIANT of
+# the dequant pass, not a path of its own: it composes
+# with either GEMM kernel of the route (the wave-1
+# wide kernel or the wave-2 big kernel), it is
+# reachable only while the dequant route itself is not
+# opted out of (MOJO_ENGINE_PREFILL_DEQUANT_F16=0
+# blocks it in the dispatch precedence), and the
+# wave-1 pass is the named fallback
+# (MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0). Same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_PREFILL_DEQUANT_F16_FAST = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -124,6 +149,9 @@ struct PrefillKnobs(Copyable, Movable):
     dequant_f16_big_set is the same record for
     MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG (Beat-It
     Wave 2).
+    dequant_f16_fast_set is the same record for
+    MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST (Beat-It
+    Wave 3).
     """
 
     var gemm_min_batch: Int
@@ -136,6 +164,8 @@ struct PrefillKnobs(Copyable, Movable):
     var dequant_f16_set: Bool
     var dequant_f16_big: Bool
     var dequant_f16_big_set: Bool
+    var dequant_f16_fast: Bool
+    var dequant_f16_fast_set: Bool
 
     def __init__(
         out self,
@@ -149,6 +179,8 @@ struct PrefillKnobs(Copyable, Movable):
         dequant_f16_set: Bool = False,
         dequant_f16_big: Bool = DEFAULT_PREFILL_DEQUANT_F16_BIG,
         dequant_f16_big_set: Bool = False,
+        dequant_f16_fast: Bool = DEFAULT_PREFILL_DEQUANT_F16_FAST,
+        dequant_f16_fast_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -160,6 +192,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.dequant_f16_set = dequant_f16_set
         self.dequant_f16_big = dequant_f16_big
         self.dequant_f16_big_set = dequant_f16_big_set
+        self.dequant_f16_fast = dequant_f16_fast
+        self.dequant_f16_fast_set = dequant_f16_fast_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -230,6 +264,15 @@ def parse_prefill_dequant_f16_big(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG")
 
 
+def parse_prefill_dequant_f16_fast(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST: run the
+    dequantize-once pass through the vectorized fast
+    kernels (32 threads per super-block, 8 elements
+    per thread inside one scale group) instead of the
+    wave-1 per-element kernels (Beat-It Wave 3)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -272,6 +315,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.dequant_f16_big_set = True
         knobs.dequant_f16_big = parse_prefill_dequant_f16_big(
             raw_prefill_dequant_f16_big.value()
+        )
+    var raw_prefill_dequant_f16_fast = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST"
+    )
+    if raw_prefill_dequant_f16_fast:
+        knobs.dequant_f16_fast_set = True
+        knobs.dequant_f16_fast = parse_prefill_dequant_f16_fast(
+            raw_prefill_dequant_f16_fast.value()
         )
     return knobs^
 

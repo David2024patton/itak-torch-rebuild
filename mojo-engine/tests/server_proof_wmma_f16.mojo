@@ -30,6 +30,14 @@
 # On a GPU-less host DeviceContext creation fails
 # loudly; that is a host fact, not a pass.
 #
+# Beat-It Wave 3 extends Gate D to the vectorized
+# fast dequant kernels: in both check functions the
+# fast kernel fills its own scratch from the same
+# fixture bytes and the readback must equal the same
+# CPU mirror EXACTLY (Gate D fast) - the operands the
+# fast pass feeds either GEMM kernel are bit-identical
+# to the wave-1 pass's, or the proof fails.
+#
 # Beat-It Wave 2 extends the proof to the big-tile
 # kernel (f16_gemm_wmma_big_kernel): Gate D is shared
 # (the same dequant pass feeds both kernels), and
@@ -58,11 +66,15 @@ from kernels.dequant_f16 import (
     q4k_dequant_f16_kernel,
     q6k_dequant_f16_kernel,
     q5k_dequant_f16_kernel,
+    q4k_dequant_f16_fast_kernel,
+    q6k_dequant_f16_fast_kernel,
+    q5k_dequant_f16_fast_kernel,
     q4k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
     q5k_dequant_f16_cpu,
     dequant_f16_grid,
     DEQUANT_F16_THREADS,
+    DEQUANT_F16_FAST_THREADS,
 )
 from kernels.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
@@ -157,6 +169,44 @@ def download_f16_as_f32(
     return out^
 
 
+def fast_dequant_exact(
+    mut rt: GpuRuntime,
+    w_dev: DeviceBuffer[DType.uint8],
+    w16_mirror: List[Float32],
+    rows: Int,
+    cols: Int,
+    dq_kind: Int,
+) raises -> Bool:
+    """Gate D, fast arm (Beat-It Wave 3): the vectorized
+    fast kernel fills its own scratch from the same
+    fixture bytes; the readback must equal the CPU
+    mirror element for element, exactly."""
+    var scratch = rt.ctx.enqueue_create_buffer[DType.float16](rows * cols)
+    var grid = dequant_f16_grid(rows, cols)
+    if dq_kind == 0:
+        rt.ctx.enqueue_function[q4k_dequant_f16_fast_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_FAST_THREADS,
+        )
+    elif dq_kind == 1:
+        rt.ctx.enqueue_function[q6k_dequant_f16_fast_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_FAST_THREADS,
+        )
+    else:
+        rt.ctx.enqueue_function[q5k_dequant_f16_fast_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_FAST_THREADS,
+        )
+    var got = download_f16_as_f32(rt, scratch, rows * cols)
+    if len(got) != len(w16_mirror):
+        return False
+    for i in range(len(w16_mirror)):
+        if got[i] != w16_mirror[i]:
+            return False
+    return True
+
+
 def check_shape(
     mut rt: GpuRuntime,
     name: String,
@@ -194,6 +244,9 @@ def check_shape(
         for i in range(len(w16_mirror)):
             if dq_got[i] != w16_mirror[i]:
                 dq_exact = False
+    var fast_exact = fast_dequant_exact(
+        rt, w_dev, w16_mirror, rows, cols, dq_kind
+    )
     var y_dev = create_zero_f32(rt, batch * rows)
     rt.ctx.enqueue_function[f16_gemm_wmma_wide_kernel](
         scratch,
@@ -216,6 +269,8 @@ def check_shape(
         batch,
         "dequant_exact",
         dq_exact,
+        "fast_dequant_exact",
+        fast_exact,
         "mirror rel",
         m[0],
         "cos",
@@ -225,7 +280,7 @@ def check_shape(
         "cos",
         f[1],
     )
-    return dq_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
+    return dq_exact and fast_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
 
 
 def check_shape_big(
@@ -269,6 +324,9 @@ def check_shape_big(
         for i in range(len(w16_mirror)):
             if dq_got[i] != w16_mirror[i]:
                 dq_exact = False
+    var fast_exact = fast_dequant_exact(
+        rt, w_dev, w16_mirror, rows, cols, dq_kind
+    )
     var y_dev = create_zero_f32(rt, batch * rows)
     rt.ctx.enqueue_function[f16_gemm_wmma_big_kernel](
         scratch,
@@ -294,6 +352,8 @@ def check_shape_big(
         rows,
         "dequant_exact",
         dq_exact,
+        "fast_dequant_exact",
+        fast_exact,
         "mirror rel",
         m[0],
         "cos",
@@ -303,7 +363,7 @@ def check_shape_big(
         "cos",
         f[1],
     )
-    return dq_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
+    return dq_exact and fast_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
 
 
 def main() raises:

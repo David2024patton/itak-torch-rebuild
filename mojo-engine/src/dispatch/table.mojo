@@ -71,6 +71,7 @@ comptime VARIANT_FUSE_QKV = "fuse_qkv"
 comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
 comptime VARIANT_WMMA = "wmma"
 comptime VARIANT_WMMA_WIDE = "wmma_wide"
+comptime VARIANT_DEQUANT_F16 = "dequant_f16"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -514,12 +515,17 @@ def seeded_table() -> DispatchTable:
     # Prefill GEMM through the WMMA kernels, per measured
     # shape: the gain is shape-dependent, so the shape
     # class carries the token count class that was timed.
-    # Each key carries TWO selectable rows: the wide tile
+    # Each key carries THREE selectable rows: the wide tile
     # first (it beat the F2 tile at both shapes in the
     # 2026-11-30 card window, so plain resolution selects
-    # it) and the F2 row second (the fallback the flag
-    # seam asks for by name when an operator explicitly
-    # opts out of wide; see apply_dispatch).
+    # it), the F2 row second (the fallback the flag seam
+    # asks for by name when an operator explicitly opts
+    # out of wide; see apply_dispatch), and the Beat-It
+    # dequantize-once F16 row third (added 2026-12-01; it
+    # beat wide at both shapes in its card window and is
+    # resolved by name ahead of the wide/F2 story, so its
+    # position never disturbs plain resolution; see
+    # apply_dispatch for the precedence).
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
         entries.append(
             _entry(
@@ -587,6 +593,46 @@ def seeded_table() -> DispatchTable:
                 "bench/mojo-engine-wave-f2-2026-11-29.md",
                 "WMMA prefill 31.85 tok/s vs 29.41 baseline"
                 " at 1,022 tokens (+8.3 percent), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_DEQUANT_F16,
+                True,
+                False,
+                "operands bit-identical to the wide WMMA path"
+                " (the dequant identity); device dequant"
+                " buffer bit-exact vs the CPU mirrors; GEMM"
+                " rel <= 1e-4 vs its mirror, fp16-class vs"
+                " the f32 twins; argmax identical on card",
+                "bench/mojo-engine-beat-it-prefill-2026-12-01.md",
+                "dequantize-once F16 prefill 134.91 tok/s at"
+                " 512 tokens (2.07x the wide arm's 65.28 in"
+                " the same window), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_DEQUANT_F16,
+                True,
+                False,
+                "operands bit-identical to the wide WMMA path"
+                " (the dequant identity); device dequant"
+                " buffer bit-exact vs the CPU mirrors; GEMM"
+                " rel <= 1e-4 vs its mirror, fp16-class vs"
+                " the f32 twins; argmax identical on card",
+                "bench/mojo-engine-beat-it-prefill-2026-12-01.md",
+                "dequantize-once F16 prefill 116.76 tok/s at"
+                " 1,022 tokens (1.89x the wide arm's 61.73 in"
+                " the same window), golden PASS",
             )
         )
     # The speculative verify band: the small-T verify GEMV
@@ -715,6 +761,21 @@ def apply_dispatch(
       requires). A table with no wide rows (an operator
       table) resolves prefill to its F2 row exactly as
       before this wave.
+    - Prefill dequantize-once (Beat-It Wave 1,
+      2026-12-01): at each prefill shape the table is
+      asked BY NAME for the dequant_f16 variant before
+      the wide/F2 story; a hit sets prefill_dequant_f16,
+      and the layer then takes that route for byte slots
+      (it supersedes the WMMA flags there). An operator
+      who explicitly set MOJO_ENGINE_PREFILL_DEQUANT_F16
+      =0 (prefill_dequant_f16_set and not the flag) has
+      opted out by name: the variant is never asked and
+      prefill resolves exactly as before this wave (the
+      wide rows, or the F2 fallback under a wide
+      opt-out). An operator-set dequant_f16=True stands
+      as set. A table with no dequant rows resolves
+      nothing here and the operator's value is the floor,
+      as with every variant.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -780,9 +841,27 @@ def apply_dispatch(
 
     # Prefill, under the precedence rule in the docstring:
     # both measured shapes are asked, so the decisions
-    # record the full prefill story.
+    # record the full prefill story. The Beat-It
+    # dequantize-once variant is asked BY NAME first at
+    # each shape (it leads the precedence when it hits;
+    # the wide/F2 resolution below still runs and is
+    # recorded, and the layer takes the dequant route
+    # whenever the flag stands).
     var wide_opt_out = prefill_wmma_wide_set and not prefill_wmma_wide
+    var dequant_opt_out = prefill_dequant_f16_set and not prefill_dequant_f16
     for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
+        if not dequant_opt_out:
+            var dd = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
+                ),
+                VARIANT_DEQUANT_F16,
+            )
+            if dd.hit:
+                out_dequant_f16 = True
+            if dd.loser:
+                _ = log_debug("dispatch", dd.alarm)
+            decisions.append(dd^)
         if wide_opt_out:
             var d = table.variant_decision(
                 DispatchKey(
@@ -813,6 +892,11 @@ def apply_dispatch(
         # path, never a path of its own.
         out_wide = True
         out_wmma = True
+    if prefill_dequant_f16:
+        # An operator-set dequantize-once flag stands as
+        # set (it is a full route of its own at the GEMM
+        # seam, not a variant of another path).
+        out_dequant_f16 = True
 
     return EffectiveFlags(
         out_wave32,

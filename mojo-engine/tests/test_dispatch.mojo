@@ -50,6 +50,7 @@ from dispatch.table import (
     VARIANT_WAVE32,
     VARIANT_WMMA,
     VARIANT_WMMA_WIDE,
+    VARIANT_DEQUANT_F16,
     DispatchKey,
     apply_dispatch,
     dispatched_flags,
@@ -250,6 +251,9 @@ def test_apply_dispatch_seeded() raises:
     # Wide was never set by the operator, so the table's
     # wide rows resolve: prefill runs the wide tile.
     assert_true(eff.prefill_wmma_wide)
+    # Beat-It Wave 1: the dequantize-once rows resolve by
+    # name ahead of the wide story (never opted out here).
+    assert_true(eff.prefill_dequant_f16)
     # The operator asked for wave32; the table's loser
     # verdict forces it back off, with the decision kept.
     assert_false(eff.gemv_wave32)
@@ -308,14 +312,39 @@ def test_apply_dispatch_operator_wide_stands() raises:
     assert_true(eff.prefill_wmma)
 
 
-def test_apply_dispatch_dequant_f16_passes_through() raises:
-    # Beat-It Wave 1, pre-promotion: the dequantize-once
-    # flag is threaded through dispatch untouched (the
-    # table carries no rows for it until its card proof
-    # lands), so the operator's value is the effective
-    # value in both directions.
+def test_apply_dispatch_dequant_opt_out_restores_wide() raises:
+    # Beat-It Wave 1 precedence: an explicit
+    # MOJO_ENGINE_PREFILL_DEQUANT_F16=0 (set, value False)
+    # opts out of the dequantize-once rows by name; the
+    # variant is never asked and prefill resolves to the
+    # wide rows exactly as before the promotion.
     var table = seeded_table()
-    var eff_on = apply_dispatch(
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16)
+    assert_true(eff.prefill_wmma)
+    assert_true(eff.prefill_wmma_wide)
+    for i in range(len(eff.decisions)):
+        assert_true(eff.decisions[i].variant != VARIANT_DEQUANT_F16)
+
+
+def test_apply_dispatch_dequant_operator_set_stands() raises:
+    # An operator-set dequantize-once flag stands even
+    # against a table with no rows for it (the floor rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
         table,
         ARCH_GFX1100,
         False,
@@ -329,8 +358,8 @@ def test_apply_dispatch_dequant_f16_passes_through() raises:
         True,
         True,
     )
-    assert_true(eff_on.prefill_dequant_f16)
-    var eff_off = apply_dispatch(
+    assert_true(eff.prefill_dequant_f16)
+    var eff_unset = apply_dispatch(
         table,
         ARCH_GFX1100,
         False,
@@ -344,7 +373,7 @@ def test_apply_dispatch_dequant_f16_passes_through() raises:
         False,
         False,
     )
-    assert_false(eff_off.prefill_dequant_f16)
+    assert_false(eff_unset.prefill_dequant_f16)
 
 
 def test_apply_dispatch_empty_table_changes_nothing() raises:
@@ -433,9 +462,13 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)
     assert_true(eff.prefill_wmma_wide)
+    # Beat-It Wave 1 promotion: the dequantize-once rows
+    # are part of the proven set a default config resolves.
+    assert_true(eff.prefill_dequant_f16)
     assert_false(eff.gemv_wave32)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 2 prefill asks.
-    assert_equal(len(eff.decisions), 8)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 4 prefill asks (the
+    # dequant variant ask and the wide/F2 ask per shape).
+    assert_equal(len(eff.decisions), 10)
     for i in range(len(eff.decisions)):
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)

@@ -191,6 +191,35 @@ comptime DEFAULT_PREFILL_DEQUANT_F16_DBUF = False
 # repo.
 comptime DEFAULT_PREFILL_ATTN_GQA = False
 
+# Beat-It Wave 6 experiment flag (2026-12-01): run the
+# batched prefill FULLY DEVICE-RESIDENT - the embedding
+# gather fills the [batch][hidden] buffer with one
+# launch (ops/gpu_embedding.mojo's gpu_embed_batch_
+# device), the embedding norm runs on device, the layer
+# chain runs buffer to buffer
+# (model/gpu_layer_batch.mojo's gpu_layer_step_batch_
+# buf_cfg), and the finished batch downloads once at
+# the end, where the pre-wave-6 chain round-trips the
+# batch through the host at every layer (an upload and
+# a synchronizing download per layer) and loops the
+# embedding per token. The wave-5 price table put the
+# crossings at 17.3 percent of the layer at 512 tokens
+# and the embed loop at 61.5 us per token (bench/
+# mojo-engine-beat-it-prefill5-2026-12-01.md); the
+# wave-6 diagnosis (bench/mojo-engine-beat-it-
+# prefill6-2026-12-01.md) made them the largest single
+# stage at 512. The flag is a ROUTE of its own at the
+# prefill seam: it changes where the batch lives,
+# never the arithmetic (every stage is the same kernel
+# over the same values; copies of Float32 are exact),
+# so its outputs are bit-identical to the host-chained
+# route's. The host-chained route is the named
+# fallback (MOJO_ENGINE_PREFILL_RESIDENT=0). Same law
+# as every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_PREFILL_RESIDENT = False
+
 
 struct PrefillKnobs(Copyable, Movable):
     """The prefill module's values.
@@ -214,6 +243,8 @@ struct PrefillKnobs(Copyable, Movable):
     Wave 4).
     attn_gqa_set is the same record for
     MOJO_ENGINE_PREFILL_ATTN_GQA (Beat-It Wave 5).
+    resident_set is the same record for
+    MOJO_ENGINE_PREFILL_RESIDENT (Beat-It Wave 6).
     """
 
     var gemm_min_batch: Int
@@ -232,6 +263,8 @@ struct PrefillKnobs(Copyable, Movable):
     var dequant_f16_dbuf_set: Bool
     var attn_gqa: Bool
     var attn_gqa_set: Bool
+    var resident: Bool
+    var resident_set: Bool
 
     def __init__(
         out self,
@@ -251,6 +284,8 @@ struct PrefillKnobs(Copyable, Movable):
         dequant_f16_dbuf_set: Bool = False,
         attn_gqa: Bool = DEFAULT_PREFILL_ATTN_GQA,
         attn_gqa_set: Bool = False,
+        resident: Bool = DEFAULT_PREFILL_RESIDENT,
+        resident_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -268,6 +303,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.dequant_f16_dbuf_set = dequant_f16_dbuf_set
         self.attn_gqa = attn_gqa
         self.attn_gqa_set = attn_gqa_set
+        self.resident = resident
+        self.resident_set = resident_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -366,6 +403,18 @@ def parse_prefill_attn_gqa(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA")
 
 
+def parse_prefill_resident(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_RESIDENT: run the batched
+    prefill fully device-resident (one embedding gather
+    launch, the embedding norm on device, the layer
+    chain buffer to buffer, one download of the
+    finished batch) instead of the host-chained route
+    (a per-token embedding loop, a host round trip for
+    the norm, and an upload plus a synchronizing
+    download at every layer) (Beat-It Wave 6)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_RESIDENT")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -432,6 +481,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.attn_gqa_set = True
         knobs.attn_gqa = parse_prefill_attn_gqa(
             raw_prefill_attn_gqa.value()
+        )
+    var raw_prefill_resident = view.get(
+        "MOJO_ENGINE_PREFILL_RESIDENT"
+    )
+    if raw_prefill_resident:
+        knobs.resident_set = True
+        knobs.resident = parse_prefill_resident(
+            raw_prefill_resident.value()
         )
     return knobs^
 

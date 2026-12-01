@@ -23,6 +23,7 @@ from config import (
     DEFAULT_PREFILL_DEQUANT_F16_FAST,
     DEFAULT_PREFILL_DEQUANT_F16_DBUF,
     DEFAULT_PREFILL_ATTN_GQA,
+    DEFAULT_PREFILL_RESIDENT,
     EngineConfig,
     parse_gemm_tiled_min_batch,
     parse_prefill_gemm_min_batch,
@@ -33,6 +34,7 @@ from config import (
     parse_prefill_dequant_f16_fast,
     parse_prefill_dequant_f16_dbuf,
     parse_prefill_attn_gqa,
+    parse_prefill_resident,
 )
 
 
@@ -265,6 +267,35 @@ def test_parse_beat_it_attn_gqa_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_ATTN_GQA") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_ATTN_GQA",
+            )
+
+
+def test_beat_it_resident_flag_default_is_off() raises:
+    # The Beat-It Wave 6 device-resident prefill
+    # route ships off (same earning-a-default rule:
+    # card proof first, filed in this repo; the
+    # dispatch table is the only road to default-on).
+    assert_equal(DEFAULT_PREFILL_RESIDENT, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.resident, False)
+    assert_equal(cfg.prefill.resident_set, False)
+
+
+def test_parse_beat_it_resident_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_resident(String("1")), True)
+    assert_equal(parse_prefill_resident(String("0")), False)
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_resident(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_RESIDENT") != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_RESIDENT",
             )
 
 

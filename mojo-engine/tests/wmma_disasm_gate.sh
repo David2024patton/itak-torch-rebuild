@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # wmma_disasm_gate.sh - the Wave F2 Trap 2 gate
-# (extended by Wave W1 to the wide-tile kernels and by
-# Beat-It Wave 1 to the F16 wide kernel).
+# (extended by Wave W1 to the wide-tile kernels, by
+# Beat-It Wave 1 to the F16 wide kernel, and by
+# Beat-It Wave 2 to the F16 big-tile kernel).
 #
 # Law: no WMMA claim stands until the disassembly gate
 # counts the instructions. This script compiles the launch
 # probe (tests/wmma_gate_probe.mojo, which enqueues all
-# seven WMMA prefill kernels: the three F2 kernels, the
-# three W1 wide-tile kernels, and the Beat-It F16 wide
-# kernel) for gfx1100 with --emit asm,
+# eight WMMA prefill kernels: the three F2 kernels, the
+# three W1 wide-tile kernels, the Beat-It F16 wide
+# kernel, and the Beat-It Wave 2 F16 big-tile kernel)
+# for gfx1100 with --emit asm,
 # then counts v_wmma_* opcodes in the per-kernel .amdgcn
 # sidecar files the compiler emits. The gate FAILS when:
 #   - the compile fails,
-#   - any of the seven WMMA kernels has no sidecar, or
+#   - any of the eight WMMA kernels has no sidecar, or
 #   - the total v_wmma_* count is zero, or any single
 #     kernel's sidecar contains zero.
 # On success it prints one WMMA_GATE line per kernel plus
@@ -51,11 +53,21 @@ for shape in q4k q6k q5k; do
     [ "$count" -ge 1 ] || fail "${shape} wide WMMA kernel emitted zero v_wmma instructions"
     total=$((total + count))
 done
-sidecar=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null | head -1)
-[ -n "$sidecar" ] || fail "no .amdgcn sidecar for f16 wide WMMA kernel"
-count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
-echo "WMMA_GATE kernel f16_gemm_wmma_wide_kernel v_wmma count ${count} artifact $(basename "$sidecar")"
-[ "$count" -ge 1 ] || fail "f16 wide WMMA kernel emitted zero v_wmma instructions"
-total=$((total + count))
+# The two F16 kernels (wide and big) live in one module
+# and their mangled sidecar names share a truncated
+# prefix, so they cannot be told apart by filename.
+# The gate therefore requires EXACTLY TWO sidecars
+# under the module prefix and at least one v_wmma in
+# EACH: the probe enqueues exactly those two kernels
+# from that module, so a zero in either sidecar fails.
+f16_sidecars=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null)
+f16_count=$(printf '%s\n' "$f16_sidecars" | grep -c amdgcn)
+[ "$f16_count" -eq 2 ] || fail "expected 2 f16 WMMA kernel sidecars, found $f16_count"
+for sidecar in $f16_sidecars; do
+    count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
+    echo "WMMA_GATE kernel f16_gemm_wmma (wide/big pair) v_wmma count ${count} artifact $(basename "$sidecar")"
+    [ "$count" -ge 1 ] || fail "an f16 WMMA kernel emitted zero v_wmma instructions"
+    total=$((total + count))
+done
 [ "$total" -ge 1 ] || fail "zero v_wmma instructions in the compiled artifact"
-echo "WMMA_GATE PASS total v_wmma count ${total} target gfx1100 artifact probe.s + 7 kernel sidecars"
+echo "WMMA_GATE PASS total v_wmma count ${total} target gfx1100 artifact probe.s + 8 kernel sidecars"

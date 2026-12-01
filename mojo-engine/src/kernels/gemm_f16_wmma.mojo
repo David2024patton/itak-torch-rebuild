@@ -56,6 +56,23 @@
 # (gpu_layer_prefill_dequant_f16_unsupported, src/model/
 # gpu_layer_batch.mojo).
 # Diag seam: phase `gemm.f16.wmma`, via src/diag.mojo.
+#
+# Beat-It Wave 2 (2026-12-01) adds the BIG-tile sibling
+# below (f16_gemm_wmma_big_kernel): a 128x64 output
+# tile with vec4 staging loads. The wave-1 kernel's
+# diagnosis (bench/mojo-engine-beat-it-prefill2-2026-
+# 12-01.md) convicted the staging path, not the tensor
+# math: with staging hoisted out of the K loop the wide
+# kernel's WMMA work runs at ~118 TFLOP/s, while the
+# full kernel reads 8.8 - so ~92 percent of its time is
+# staging rounds. The big kernel stages each operand
+# element once per 128-row batch tile (half the wide
+# kernel's re-reads), feeds each staged element to 8
+# WMMA per K step in its wavefront (vs 1), and loads
+# global memory 4 elements at a time. It computes the
+# same product: same f16 operands, same K-order f32
+# accumulation, so the CPU mirror below serves both
+# kernels unchanged.
 
 from max.gpu import thread_idx, block_idx, barrier
 from max.gpu.memory import AddressSpace
@@ -265,3 +282,290 @@ def f16_gemm_wmma_wide_kernel(
             var brow = b0 + wm * WMMA_TILE + wmma_c_row(ele, lane_tid)
             if brow < Int(batch):
                 y[unsafe_offset=brow * Int(rows) + out_row] = acc[ele]
+
+
+# ---- Beat-It Wave 2: the big-tile F16 WMMA GEMM ----------------
+#
+# One 128-thread workgroup per 128x64 output tile (128
+# batch rows x 64 output rows), K-tile 16. Each of the
+# four wavefronts owns a 64x32 quadrant (4 row sub-tiles
+# x 2 col sub-tiles = 8 WMMA per K step) over the staged
+# 128x16 activation block and 16x64 weight block (eight
+# + four 16x16 F16 LDS tiles, 6 KB total).
+#
+# Staging is vec4: A groups of 4 consecutive K columns
+# in one batch row load as one f32x4; B groups of 4
+# consecutive K columns in one output row load as one
+# f16x4. Element offsets are multiples of 4 by
+# construction (cols and the K offset are multiples of
+# the 16-wide K tile), so the vector loads are aligned.
+# The LDS layouts are the wide kernel's ([row][k] for
+# A, [k][out] for B), one 16x16 tile per sub-block.
+#
+# Partial tiles: out-of-range batch rows / output rows
+# stage zeros and their stores are suppressed, so any
+# positive batch/rows works (cols must be a multiple
+# of the K tile, checked host-side by the same
+# check_gemm_f16_dims the wide kernel uses).
+
+comptime WMMA_BIG_TILE_M = 128
+comptime WMMA_BIG_TILE_N = 64
+comptime WMMA_BIG_THREADS = 128
+
+
+def wmma_big_tiles(n: Int, tile: Int) raises -> Int:
+    """Tiles of `tile` needed to cover n elements
+    (partial final tiles are zero-filled by the
+    kernel)."""
+    if n <= 0:
+        raise Error(
+            "gemm_f16_wmma_bad_shape: tile count needs a positive"
+            " length, got "
+            + String(n)
+        )
+    return (n + tile - 1) // tile
+
+
+def wmma_big_grid(rows: Int, batch: Int) raises -> Int:
+    """Workgroups for a big-tile WMMA launch: one
+    4-wavefront workgroup per (64 output rows) x (128
+    batch rows) tile pair."""
+    return wmma_big_tiles(rows, WMMA_BIG_TILE_N) * wmma_big_tiles(
+        batch, WMMA_BIG_TILE_M
+    )
+
+
+def wmma_big_lds_bytes() -> Int:
+    """Shared-memory bytes staged per workgroup per
+    K-step: twelve 16x16 f16 tiles (eight A row blocks,
+    four B column blocks)."""
+    return 12 * WMMA_TILE * WMMA_TILE * 2
+
+
+def f16_gemm_wmma_big_cpu(
+    w16: List[Float32], x: List[Float32], batch: Int, rows: Int, cols: Int
+) raises -> List[Float32]:
+    """Big-tile F16 WMMA mirror on the host: the tiling
+    changes no arithmetic (same f16 operands, same
+    K-order f32 accumulation as the wide kernel), so
+    this validates the big shape rules and runs the
+    shared mirror, exactly the wide mirrors' pattern
+    over the F2 mirrors."""
+    check_gemm_f16_dims("f16_gemm_wmma_big", batch, rows, cols)
+    _ = log_debug(
+        "gemm.f16.wmma",
+        "big mirror batch=" + String(batch) + " rows=" + String(rows),
+    )
+    return f16_gemm_wmma_cpu(w16, x, batch, rows, cols)
+
+
+def f16_gemm_wmma_big_kernel(
+    w16: Pointer[Float16, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var batch_tiles = (Int(batch) + WMMA_BIG_TILE_M - 1) // WMMA_BIG_TILE_M
+    var idx = Int(block_idx.x)
+    var row0 = (idx // batch_tiles) * WMMA_BIG_TILE_N
+    var b0 = (idx % batch_tiles) * WMMA_BIG_TILE_M
+    var tid = Int(thread_idx.x)
+    var wave = tid // WMMA_THREADS
+    var lane_tid = tid % WMMA_THREADS
+    var wm = wave // 2
+    var wn = wave % 2
+    var cols_i = Int(cols)
+    var batch_i = Int(batch)
+    var rows_i = Int(rows)
+    var lds_a0 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a1 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a2 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a3 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a4 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a5 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a6 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_a7 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b0 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b1 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b2 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b3 = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var a_p0 = lds_a0
+    var a_p1 = lds_a1
+    var a_p2 = lds_a2
+    var a_p3 = lds_a3
+    if wm == 1:
+        a_p0 = lds_a4
+        a_p1 = lds_a5
+        a_p2 = lds_a6
+        a_p3 = lds_a7
+    var b_p0 = lds_b0
+    var b_p1 = lds_b1
+    if wn == 1:
+        b_p0 = lds_b2
+        b_p1 = lds_b3
+    var acc00 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc01 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc10 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc11 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc20 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc21 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc30 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var acc31 = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var k_steps = cols_i // WMMA_TILE
+    for ks in range(k_steps):
+        var k0 = ks * WMMA_TILE
+        # A staging: 512 vec4 groups over the 128x16
+        # activation block (4 consecutive K columns of
+        # one batch row per group).
+        for g in range(tid, 512, WMMA_BIG_THREADS):
+            var a_row = g // 4
+            var kbase = (g % 4) * 4
+            var dst_a = lds_a0
+            var aq = a_row // WMMA_TILE
+            if aq == 1:
+                dst_a = lds_a1
+            elif aq == 2:
+                dst_a = lds_a2
+            elif aq == 3:
+                dst_a = lds_a3
+            elif aq == 4:
+                dst_a = lds_a4
+            elif aq == 5:
+                dst_a = lds_a5
+            elif aq == 6:
+                dst_a = lds_a6
+            elif aq == 7:
+                dst_a = lds_a7
+            var grow = b0 + a_row
+            var v4 = SIMD[DType.float32, 4](0.0)
+            if grow < batch_i:
+                v4 = x.unsafe_load[width=4](grow * cols_i + k0 + kbase)
+            var h4 = v4.cast[DType.float16]()
+            var slot = (a_row % WMMA_TILE) * WMMA_TILE + kbase
+            for j in range(4):
+                dst_a[unsafe_offset=slot + j] = h4[j]
+        # B staging: 256 vec4 groups over the 16x64
+        # weight block (4 consecutive K columns of one
+        # output row per group); the LDS slot is [k][out]
+        # as in the wide kernel.
+        for g in range(tid, 256, WMMA_BIG_THREADS):
+            var b_out = g // 4
+            var kbase = (g % 4) * 4
+            var dst_b = lds_b0
+            var bq = b_out // WMMA_TILE
+            if bq == 1:
+                dst_b = lds_b1
+            elif bq == 2:
+                dst_b = lds_b2
+            elif bq == 3:
+                dst_b = lds_b3
+            var orow = row0 + b_out
+            var w4 = SIMD[DType.float16, 4](0.0)
+            if orow < rows_i:
+                w4 = w16.unsafe_load[width=4](orow * cols_i + k0 + kbase)
+            var out_in_tile = b_out % WMMA_TILE
+            for j in range(4):
+                dst_b[unsafe_offset=(kbase + j) * WMMA_TILE + out_in_tile] = w4[
+                    j
+                ]
+        barrier()
+        var af0 = load_matrix_a_amd_rdna16x16x16(
+            a_p0.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var af1 = load_matrix_a_amd_rdna16x16x16(
+            a_p1.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var af2 = load_matrix_a_amd_rdna16x16x16(
+            a_p2.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var af3 = load_matrix_a_amd_rdna16x16x16(
+            a_p3.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var bf0 = load_matrix_b_amd_rdna16x16x16(
+            b_p0.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var bf1 = load_matrix_b_amd_rdna16x16x16(
+            b_p1.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        mma(acc00, af0, bf0, acc00)
+        mma(acc01, af0, bf1, acc01)
+        mma(acc10, af1, bf0, acc10)
+        mma(acc11, af1, bf1, acc11)
+        mma(acc20, af2, bf0, acc20)
+        mma(acc21, af2, bf1, acc21)
+        mma(acc30, af3, bf0, acc30)
+        mma(acc31, af3, bf1, acc31)
+        barrier()
+    var lane = wmma_c_col(lane_tid)
+    for j in range(2):
+        var out_row = row0 + wn * 32 + j * WMMA_TILE + lane
+        if out_row < rows_i:
+            for i in range(4):
+                for ele in range(WMMA_ACC_ELEMS):
+                    var brow = (
+                        b0
+                        + wm * 64
+                        + i * WMMA_TILE
+                        + wmma_c_row(ele, lane_tid)
+                    )
+                    if brow < batch_i:
+                        var val = acc00[ele]
+                        if i == 0 and j == 1:
+                            val = acc01[ele]
+                        elif i == 1 and j == 0:
+                            val = acc10[ele]
+                        elif i == 1 and j == 1:
+                            val = acc11[ele]
+                        elif i == 2 and j == 0:
+                            val = acc20[ele]
+                        elif i == 2 and j == 1:
+                            val = acc21[ele]
+                        elif i == 3 and j == 0:
+                            val = acc30[ele]
+                        elif i == 3 and j == 1:
+                            val = acc31[ele]
+                        y[unsafe_offset=brow * rows_i + out_row] = val

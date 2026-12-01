@@ -17,6 +17,10 @@
 #     twins at the fp16-class bar (rel <= 5e-3), the
 #     standing bar for f16-operand paths;
 #   - the named shape refusals (gemm_f16_wmma_bad_shape).
+# Beat-It Wave 2 adds: the big-tile mirror
+# (f16_gemm_wmma_big_cpu) held EXACTLY against the F2
+# mirrors at shapes crossing its 128x64 tile, and the
+# big grid / LDS shape rules.
 # The device kernel is proven on the card by tests/
 # server_proof_wmma_f16.mojo, and the WMMA instruction
 # claim itself by tests/wmma_disasm_gate.sh (Trap 2).
@@ -30,7 +34,15 @@ from kernels.dequant_f16 import (
     q6k_dequant_f16_cpu,
     q5k_dequant_f16_cpu,
 )
-from kernels.gemm_f16_wmma import f16_gemm_wmma_cpu, check_gemm_f16_dims
+from kernels.gemm_f16_wmma import (
+    f16_gemm_wmma_cpu,
+    check_gemm_f16_dims,
+    f16_gemm_wmma_big_cpu,
+    wmma_big_grid,
+    wmma_big_lds_bytes,
+    WMMA_BIG_TILE_M,
+    WMMA_BIG_TILE_N,
+)
 
 
 def lcg_next(state: UInt32) -> UInt32:
@@ -186,6 +198,56 @@ def test_gemm_f16_refusals() raises:
     except e:
         refused = String(e).find("gemm_f16_wmma_bad_shape") != -1
     assert_true(refused, "a short weight buffer must refuse by name")
+
+
+def test_big_mirror_matches_f2_exactly() raises:
+    # Beat-It Wave 2: the big-tile mirror is the shared
+    # mirror under the big shape rules (the tiling
+    # changes no arithmetic), so the composed path
+    # through it equals the F2 mirrors EXACTLY, at batch
+    # counts crossing the 128-row batch tile and rows
+    # crossing the 64-row output tile.
+    comptime ROWS = 96
+    comptime COLS = 512
+    comptime ROW_BYTES = (COLS // 256) * 144
+    var w = make_bytes(ROWS * ROW_BYTES, UInt32(45))
+    for row in range(ROWS):
+        for sb in range(COLS // 256):
+            var off = row * ROW_BYTES + sb * 144
+            w[off] = 0x00
+            w[off + 1] = 0x1C
+            w[off + 2] = 0x00
+            w[off + 3] = 0x18
+    var w16 = q4k_dequant_f16_cpu(w, ROWS, COLS)
+    for batch in [1, 64, 127, 128, 129]:
+        var x = make_x(batch, COLS, UInt32(8000 + batch))
+        var got = f16_gemm_wmma_big_cpu(w16, x, batch, ROWS, COLS)
+        var want = q4k_gemm_wmma_cpu(w, x, batch, ROWS, COLS)
+        assert_exact(got, want, "q4k big composed path vs F2 mirror")
+
+
+def test_big_grid_and_shape_rules() raises:
+    assert_equal(WMMA_BIG_TILE_M, 128)
+    assert_equal(WMMA_BIG_TILE_N, 64)
+    assert_equal(wmma_big_grid(64, 128), 1)
+    assert_equal(wmma_big_grid(96, 129), 2 * 2)
+    assert_equal(wmma_big_grid(26624, 512), 416 * 4)
+    assert_equal(wmma_big_lds_bytes(), 12 * 16 * 16 * 2)
+    var refused = False
+    try:
+        _ = wmma_big_grid(0, 128)
+    except e:
+        refused = String(e).find("gemm_f16_wmma_bad_shape") != -1
+    assert_true(refused, "zero rows must refuse the grid by name")
+    refused = False
+    try:
+        var w16 = List[Float32](capacity=16)
+        w16.resize(16, Float32(0.0))
+        var x = make_x(2, 512, UInt32(1))
+        _ = f16_gemm_wmma_big_cpu(w16, x, 2, 32, 520)
+    except e:
+        refused = String(e).find("gemm_f16_wmma_bad_shape") != -1
+    assert_true(refused, "big mirror must refuse cols off the K tile")
 
 
 def main() raises:

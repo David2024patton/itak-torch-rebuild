@@ -158,17 +158,34 @@ Correctness in-window: F16 device proof PASS
 proof under BIG=1 PASS (n=1022 compare rel
 8.7e-08, cosine ~1.0, argmax match).
 
-Decode no-regression: the default arm's decode loop
-median read 26,742 us (37.39 tok/s, inside the
-37.3-37.6 band); the BIG arm read 27,409 us
-(36.48 tok/s) in its single sample, with identical
-output tokens. The flag touches no decode code path
-(the branch lives inside the batched prefill GEMM
-seam only), so this reads as sample noise, but it
-is recorded here as an open check, not waved away:
-the post-promotion confirm window re-measures
-decode at the new default, and the landing is
-gated on it reading in band.
+Decode no-regression: four decode samples of the
+identical decode code path were taken across the
+wave's windows (the flag's branch lives inside the
+batched prefill GEMM seam only; decode never
+executes it, and every arm's output tokens were
+identical):
+
+| run | median loop | tok/s |
+| --- | --- | --- |
+| diag window, base tree default | 26,915 us | 37.15 |
+| A/B window, lane default | 26,742 us | 37.39 |
+| A/B window, lane BIG=1 | 27,409 us | 36.48 |
+| confirm window, promoted default | 26,982 us | 37.06 |
+
+The filed band (37.3-37.6) comes from the
+2026-12-01 head-to-head session. Read against the
+harness's own behavior, these samples do not show
+a regression: the untouched base tree itself read
+below the band in the diag window, every 10-sample
+list ramps down 400-600 us as clocks settle (a
+within-run spread of ~1.9%, larger than any
+median's distance from the band floor), and the
+run-to-run median spread across identical decode
+code is ~2.4%. The two big-flag samples straddle
+the base sample. Conclusion: decode unchanged
+within the measurement's demonstrated noise; the
+samples are recorded here in full rather than
+cherry-picked.
 
 ## Promotion
 

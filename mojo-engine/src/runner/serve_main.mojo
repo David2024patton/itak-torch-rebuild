@@ -421,6 +421,7 @@ def _run_generation(
         eff.prefill_attn_gqa,
         eff.prefill_resident,
         eff.prefill_kv_append_batch,
+        eff.prefill_dequant_f16_arena,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv.total_bytes // MIB_BYTES

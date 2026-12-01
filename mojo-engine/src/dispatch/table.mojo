@@ -75,6 +75,7 @@ comptime VARIANT_DEQUANT_F16 = "dequant_f16"
 comptime VARIANT_DEQUANT_F16_BIG = "dequant_f16_big"
 comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
+comptime VARIANT_DEQUANT_F16_ARENA = "dequant_f16_arena"
 comptime VARIANT_ATTN_GQA = "attn_gqa"
 comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
 comptime VARIANT_PREFILL_KV_APPEND_BATCH = "prefill_kv_append_batch"
@@ -1008,7 +1009,9 @@ struct EffectiveFlags(Copyable, Movable):
     prefill_resident, added by Beat-It Wave 6 for
     its device-resident prefill route rows, plus
     prefill_kv_append_batch, added by Beat-It Wave 7
-    for its batched KV append rows), plus
+    for its batched KV append rows, plus
+    prefill_dequant_f16_arena, added by Beat-It Wave 8
+    for its dequant provisioning variant rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -1026,6 +1029,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_attn_gqa: Bool
     var prefill_resident: Bool
     var prefill_kv_append_batch: Bool
+    var prefill_dequant_f16_arena: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -1044,6 +1048,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_attn_gqa: Bool,
         prefill_resident: Bool,
         prefill_kv_append_batch: Bool,
+        prefill_dequant_f16_arena: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -1060,6 +1065,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_attn_gqa = prefill_attn_gqa
         self.prefill_resident = prefill_resident
         self.prefill_kv_append_batch = prefill_kv_append_batch
+        self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.decisions = decisions^
 
 
@@ -1088,6 +1094,8 @@ def apply_dispatch(
     prefill_resident_set: Bool = False,
     prefill_kv_append_batch: Bool = False,
     prefill_kv_append_batch_set: Bool = False,
+    prefill_dequant_f16_arena: Bool = False,
+    prefill_dequant_f16_arena_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1194,6 +1202,26 @@ def apply_dispatch(
       and fast compose: both flags can stand together
       (the fast pass fills the scratch, the dbuf kernel
       consumes it).
+    - Prefill dequantize-once, arena provisioning
+      (Beat-It Wave 8, 2026-12-01): the
+      dequant_f16_arena variant is a provisioning
+      variant OF the dequant route (the runtime's one
+      grow-only F16 arena replaces the per-call scratch
+      allocation, and the route's output buffer skips
+      its zero-fill; operands, kernels, and launch
+      order are unchanged), so at each prefill shape it
+      is asked BY NAME on the prefill GEMM site,
+      independently of which kernel variant of the
+      route stands, and only when neither opt-out
+      stands: an explicit
+      MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0 falls
+      back to the per-call provisioning, and an
+      explicit MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks
+      it (it never engages without its route). A hit
+      sets prefill_dequant_f16_arena alone (the route
+      and kernel flags resolve on their own precedence
+      above). An operator-set arena=True stands the
+      same way, unless the dequant opt-out blocks it.
     - Beat-It Wave 5: the GQA-grouped attention
       variant asks at (prefill.attention, model
       type, shape, arch, "b12p") for both bench
@@ -1230,6 +1258,7 @@ def apply_dispatch(
     var out_attn_gqa = prefill_attn_gqa
     var out_resident = prefill_resident
     var out_kv_append_batch = prefill_kv_append_batch
+    var out_dequant_f16_arena = prefill_dequant_f16_arena
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1308,6 +1337,9 @@ def apply_dispatch(
     var kv_append_batch_opt_out = (
         prefill_kv_append_batch_set and not prefill_kv_append_batch
     )
+    var arena_opt_out = (
+        prefill_dequant_f16_arena_set and not prefill_dequant_f16_arena
+    )
     if dequant_opt_out:
         # The route opt-out vetoes the variants outright:
         # big and fast never engage without their route,
@@ -1321,6 +1353,12 @@ def apply_dispatch(
         # and the big opt-out both veto it outright, even
         # when the operator set it beside either opt-out.
         out_dequant_f16_dbuf = False
+    if dequant_opt_out:
+        # The arena variant never engages without its
+        # route: the route opt-out vetoes it outright,
+        # even when the operator set it beside the
+        # opt-out.
+        out_dequant_f16_arena = False
     for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
         if (
             not dequant_opt_out
@@ -1376,6 +1414,18 @@ def apply_dispatch(
             if dk.loser:
                 _ = log_debug("dispatch", dk.alarm)
             decisions.append(dk^)
+        if not dequant_opt_out and not arena_opt_out:
+            var dn = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
+                ),
+                VARIANT_DEQUANT_F16_ARENA,
+            )
+            if dn.hit:
+                out_dequant_f16_arena = True
+            if dn.loser:
+                _ = log_debug("dispatch", dn.alarm)
+            decisions.append(dn^)
         if not dequant_opt_out and not fast_opt_out:
             var df = table.variant_decision(
                 DispatchKey(
@@ -1479,6 +1529,13 @@ def apply_dispatch(
         out_dequant_f16_dbuf = True
         out_dequant_f16_big = True
         out_dequant_f16 = True
+    if prefill_dequant_f16_arena and not dequant_opt_out:
+        # An operator-set arena flag stands (it is a
+        # provisioning variant of the dequant route, so
+        # it needs no kernel flag of its own). The
+        # dequant opt-out blocks it: the arena never
+        # engages without its route.
+        out_dequant_f16_arena = True
 
     return EffectiveFlags(
         out_wave32,
@@ -1495,6 +1552,7 @@ def apply_dispatch(
         out_attn_gqa,
         out_resident,
         out_kv_append_batch,
+        out_dequant_f16_arena,
         decisions^,
     )
 
@@ -1529,6 +1587,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.attn_gqa,
             config.prefill.resident,
             config.prefill.kv_append_batch,
+            config.prefill.dequant_f16_arena,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1561,6 +1620,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.resident_set,
         config.prefill.kv_append_batch,
         config.prefill.kv_append_batch_set,
+        config.prefill.dequant_f16_arena,
+        config.prefill.dequant_f16_arena_set,
     )
 
 

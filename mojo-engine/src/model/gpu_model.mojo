@@ -238,6 +238,14 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # then plans the batch and moves it in one launch
     # per K/V when the planned slots are consecutive.
     var prefill_kv_append_batch: Bool
+    # Beat-It Wave 8: the dequant route's arena
+    # provisioning knob (default off; same plumbing
+    # and promotion law). Provisions the route's F16
+    # scratch from the runtime's grow-only arena and
+    # skips the output zero-fill in model/
+    # gpu_layer_batch.mojo; operands and kernels are
+    # unchanged.
+    var prefill_dequant_f16_arena: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -270,6 +278,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_attn_gqa: Bool = False,
         prefill_resident: Bool = False,
         prefill_kv_append_batch: Bool = False,
+        prefill_dequant_f16_arena: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -328,6 +337,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_attn_gqa = prefill_attn_gqa
         self.prefill_resident = prefill_resident
         self.prefill_kv_append_batch = prefill_kv_append_batch
+        self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -755,6 +765,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16_dbuf,
                 self.prefill_attn_gqa,
                 self.prefill_kv_append_batch,
+                self.prefill_dequant_f16_arena,
             )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -832,6 +843,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16_dbuf,
                 self.prefill_attn_gqa,
                 self.prefill_kv_append_batch,
+                self.prefill_dequant_f16_arena,
             )
         _ = log_debug(
             "model",

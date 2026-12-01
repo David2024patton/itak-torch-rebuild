@@ -55,6 +55,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
     VARIANT_ATTN_GQA,
+    VARIANT_PREFILL_RESIDENT,
     DispatchKey,
     DispatchTable,
     apply_dispatch,
@@ -977,16 +978,29 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # part of the proven set too - the variant
     # resolves by name at both shapes.
     assert_true(eff.prefill_attn_gqa)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 12 prefill asks (the
+    # Beat-It Wave 6 pre-promotion: the resident rows
+    # are NOT in the seeded table yet (they land with
+    # the wave's card proof), so the flag stays off
+    # here and the two resident asks stand as loud
+    # misses below.
+    assert_false(eff.prefill_resident)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 14 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
-    # fast variant ask, the big variant ask, the
-    # dequant variant ask, and the wide/F2 ask per
-    # shape).
-    assert_equal(len(eff.decisions), 18)
+    # resident variant ask, the fast variant ask, the
+    # big variant ask, the dequant variant ask, and
+    # the wide/F2 ask per shape).
+    assert_equal(len(eff.decisions), 20)
+    var resident_misses = 0
     for i in range(len(eff.decisions)):
-        assert_true(eff.decisions[i].hit)
-        assert_false(eff.decisions[i].loser)
-        assert_equal(eff.decisions[i].alarm, String(""))
+        if eff.decisions[i].alarm.find("variant=prefill_resident") != -1:
+            assert_false(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            resident_misses += 1
+        else:
+            assert_true(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            assert_equal(eff.decisions[i].alarm, String(""))
+    assert_equal(resident_misses, 2)
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1238,6 +1252,148 @@ def test_apply_dispatch_attn_gqa_operator_set_stands() raises:
         True,
     )
     assert_true(eff.prefill_attn_gqa)
+
+
+def _resident_operator_table() raises -> DispatchTable:
+    # An operator table carrying the prefill_resident
+    # variant at both prefill shapes: the shape an
+    # operator spec takes once the variant exists (the
+    # seeded rows land with the promotion).
+    var spec = String(
+        "prefill.residency|any|tokens_512|gfx1100|b12p"
+        "|prefill_resident|1|0\n"
+        "prefill.residency|any|tokens_1022plus|gfx1100|b12p"
+        "|prefill_resident|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_resident_resolves() raises:
+    # Beat-It Wave 6: the prefill_resident variant is
+    # asked by name at both prefill shapes; a hit
+    # stands the flag, and the decisions record both
+    # hits.
+    var table = _resident_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_resident)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_PREFILL_RESIDENT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
+
+
+def test_apply_dispatch_resident_opt_out() raises:
+    # An explicit MOJO_ENGINE_PREFILL_RESIDENT=0 (set,
+    # value False) opts out of the resident rows by
+    # name: the flag stays off and no resident decision
+    # is recorded at all.
+    var table = _resident_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_resident)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_PREFILL_RESIDENT
+        )
+        assert_true(
+            eff.decisions[i].alarm.find("variant=prefill_resident")
+            == -1
+        )
+
+
+def test_apply_dispatch_resident_seeded_misses() raises:
+    # Beat-It Wave 6 pre-promotion: the seeded table
+    # does NOT carry the resident rows yet (they land
+    # with the wave's card proof), so the asks at both
+    # shapes MISS loudly and the flag stays off. (The
+    # promotion flips this test to seeded resolves.)
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff.prefill_resident)
+    var misses = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].alarm.find("variant=prefill_resident") != -1:
+            assert_false(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            misses += 1
+    assert_equal(misses, 2)
+
+
+def test_apply_dispatch_resident_operator_set_stands() raises:
+    # An operator-set resident flag stands against a
+    # table with no rows for it (the floor rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_resident)
 
 
 def main() raises:

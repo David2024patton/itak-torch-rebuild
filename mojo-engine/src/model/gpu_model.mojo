@@ -55,6 +55,17 @@
 # step() and logits() - the decode path - are untouched, and
 # prefill returns the same last hidden row step() would.
 #
+# Beat-It Wave 6 (2026-12-01): prefill_batch_resident()
+# is prefill_batch with the batch resident on device end
+# to end (one embedding gather launch, the embedding
+# norm on device, gpu_layer_step_batch_buf_cfg per
+# layer, one download at the end), selected by the
+# prefill_resident knob. The stages are the host route's
+# own kernels over the same values, so the last row is
+# bit-identical; the verify forward below keeps the
+# host-chained embedding stage, exactly as Wave 5 kept
+# the spec path on the per-head attention kernel.
+#
 # Wave F (Lane F1-A, item 1): step-level activation
 # residency. step_device() runs one whole decode step with
 # the hidden row ON DEVICE from the embedding to the last
@@ -104,9 +115,17 @@ from model.gpu_layer import (
     gpu_logits_buf,
 )
 from kernels.verify_gemv import verify_check_t
-from model.gpu_layer_batch import gpu_layer_step_batch_cfg, batch_row_slice
+from model.gpu_layer_batch import (
+    gpu_layer_step_batch_cfg,
+    gpu_layer_step_batch_buf_cfg,
+    batch_row_slice,
+)
 from model.model import GlimmerModel
-from ops.gpu_embedding import gpu_embed_token, gpu_embed_token_device
+from ops.gpu_embedding import (
+    gpu_embed_token,
+    gpu_embed_token_device,
+    gpu_embed_batch_device,
+)
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 from spec.gpu_verify import (
     gpu_layer_step_verify,
@@ -206,6 +225,13 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # attention through the grouped tiled kernel in
     # model/gpu_layer_batch.mojo.
     var prefill_attn_gqa: Bool
+    # Beat-It Wave 6: the device-resident prefill
+    # knob (default off; same plumbing and promotion
+    # law). Routes prefill_batch through
+    # prefill_batch_resident: one embedding gather
+    # launch, the embedding norm on device, the layer
+    # chain buffer to buffer, one download at the end.
+    var prefill_resident: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -236,6 +262,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_dequant_f16_fast: Bool = False,
         prefill_dequant_f16_dbuf: Bool = False,
         prefill_attn_gqa: Bool = False,
+        prefill_resident: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -292,6 +319,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.prefill_attn_gqa = prefill_attn_gqa
+        self.prefill_resident = prefill_resident
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -609,6 +637,126 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.rt.ctx.synchronize()
         return download_f32(self.rt, y_dev, len(x))
 
+    def _plain_rms_norm_batch_device(
+        mut self,
+        x_buf: DeviceBuffer[DType.float32],
+        batch: Int,
+        eps: Float32,
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The embedding norm over a RESIDENT flat batch
+        (Beat-It Wave 6): _plain_rms_norm_batch's own
+        launch - rms_norm_kernel, grid = batch rows, the
+        ones weight row - over a device buffer, with the
+        resident ones row (_embed_ones) standing in for
+        the host version's per-call upload of the same
+        ones. Same kernel, same grid, same values: the
+        outputs are bit-identical. No synchronize: the
+        queue orders the launch against the chain that
+        consumes the result."""
+        var cfg = self.cpu.cfg.copy()
+        var n = cfg.hidden
+        if batch <= 0:
+            raise Error(
+                "gpu_model_bad_shape: embedding norm batch must be"
+                " positive, got "
+                + String(batch)
+            )
+        var y_dev = self.rt.ctx.enqueue_create_buffer[DType.float32](
+            batch * n
+        )
+        self.rt.ctx.enqueue_function[rms_norm_kernel](
+            x_buf,
+            self._embed_ones(),
+            y_dev,
+            Int32(n),
+            eps,
+            grid_dim=batch,
+            block_dim=RMS_THREADS,
+        )
+        return y_dev^
+
+    def prefill_batch_resident(
+        mut self, tokens: List[Int], start_position: Int
+    ) raises -> List[Float32]:
+        """Batched prefill, FULLY DEVICE-RESIDENT
+        (Beat-It Wave 6): prefill_batch's stages with the
+        batch living on device end to end - one embedding
+        gather launch (gpu_embed_batch_device) instead of
+        the per-token loop, the plain embedding norm on
+        device, one gpu_layer_step_batch_buf_cfg per
+        layer instead of the host-chained step, and ONE
+        download of the finished batch, where
+        prefill_batch's chain crosses to the host at
+        every stage boundary (52 synchronizing downloads
+        in the layer loop alone). Every stage is the
+        host route's own kernel over the same values, and
+        Float32 copies are exact, so the returned last
+        row is bit-identical to prefill_batch's; the
+        wave-6 device proof holds the two routes to
+        exactly that. Validation matches prefill_batch's
+        refusals, checked for the whole batch before any
+        device work. With captures enabled the post-norm
+        batch downloads once for the capture point, as in
+        prefill_batch; the capture is the only extra
+        crossing, and only in capture mode."""
+        var cfg = self.cpu.cfg.copy()
+        var batch = len(tokens)
+        if batch == 0:
+            raise Error("gpu_model_bad_shape: prefill batch is empty")
+        if start_position < 0:
+            raise Error(
+                "gpu_model_bad_shape: negative start position "
+                + String(start_position)
+            )
+        for i in range(batch):
+            if tokens[i] < 0 or tokens[i] >= cfg.vocab:
+                raise Error(
+                    "gpu_model_bad_token: token id "
+                    + String(tokens[i])
+                    + " outside vocab "
+                    + String(cfg.vocab)
+                )
+        var x = gpu_embed_batch_device(self.rt, self.weights, tokens)
+        x = self._plain_rms_norm_batch_device(x, batch, cfg.rms_eps)
+        if self.cpu.capture_enabled:
+            var host_batch = download_f32(
+                self.rt, x, batch * cfg.hidden
+            )
+            self.cpu.capture_embed = batch_row_slice(
+                host_batch, batch - 1, cfg.hidden
+            )
+        for layer in range(cfg.layers):
+            x = gpu_layer_step_batch_buf_cfg(
+                self.rt,
+                self.weights,
+                self.kv,
+                self.cpu,
+                x^,
+                batch,
+                layer,
+                start_position,
+                self.gemm_tiled_min_batch,
+                self.attn_tile_positions,
+                self.attn_max_splits,
+                self.attn_split_span_positions,
+                self.prefill_wmma,
+                self.prefill_wmma_wide,
+                self.prefill_dequant_f16,
+                self.prefill_dequant_f16_big,
+                self.prefill_dequant_f16_fast,
+                self.prefill_dequant_f16_dbuf,
+                self.prefill_attn_gqa,
+            )
+        var out = download_f32(self.rt, x, batch * cfg.hidden)
+        _ = log_debug(
+            "model",
+            "gpu prefill_batch resident tokens="
+            + String(batch)
+            + " start="
+            + String(start_position),
+        )
+        return batch_row_slice(out, batch - 1, cfg.hidden)
+
     def prefill_batch(
         mut self, tokens: List[Int], start_position: Int
     ) raises -> List[Float32]:
@@ -639,6 +787,11 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     + " outside vocab "
                     + String(cfg.vocab)
                 )
+        if self.prefill_resident:
+            # Beat-It Wave 6: the device-resident route -
+            # same stages, same values, the batch never
+            # leaves the device between them.
+            return self.prefill_batch_resident(tokens, start_position)
         var x = List[Float32](capacity=batch * cfg.hidden)
         x.resize(batch * cfg.hidden, Float32(0.0))
         for i in range(batch):

@@ -76,6 +76,7 @@ comptime VARIANT_DEQUANT_F16_BIG = "dequant_f16_big"
 comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
 comptime VARIANT_ATTN_GQA = "attn_gqa"
+comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -84,6 +85,7 @@ comptime SITE_DECODE_FFN_PAIR = "decode.ffn_pair"
 comptime SITE_DECODE_QKV = "decode.qkv"
 comptime SITE_PREFILL_GEMM = "prefill.gemm"
 comptime SITE_PREFILL_ATTENTION = "prefill.attention"
+comptime SITE_PREFILL_RESIDENCY = "prefill.residency"
 comptime SITE_SPEC_VERIFY = "spec.verify"
 
 # Shape classes.
@@ -878,7 +880,9 @@ struct EffectiveFlags(Copyable, Movable):
     prefill_dequant_f16_dbuf, added by Beat-It Wave 4
     for its double-buffered big-tile variant rows, plus
     prefill_attn_gqa, added by Beat-It Wave 5 for
-    its GQA-grouped attention variant rows), plus
+    its GQA-grouped attention variant rows, plus
+    prefill_resident, added by Beat-It Wave 6 for
+    its device-resident prefill route rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -894,6 +898,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_dequant_f16_fast: Bool
     var prefill_dequant_f16_dbuf: Bool
     var prefill_attn_gqa: Bool
+    var prefill_resident: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -910,6 +915,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_dequant_f16_fast: Bool,
         prefill_dequant_f16_dbuf: Bool,
         prefill_attn_gqa: Bool,
+        prefill_resident: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -924,6 +930,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.prefill_attn_gqa = prefill_attn_gqa
+        self.prefill_resident = prefill_resident
         self.decisions = decisions^
 
 
@@ -948,6 +955,8 @@ def apply_dispatch(
     prefill_dequant_f16_dbuf_set: Bool = False,
     prefill_attn_gqa: Bool = False,
     prefill_attn_gqa_set: Bool = False,
+    prefill_resident: Bool = False,
+    prefill_resident_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1062,6 +1071,15 @@ def apply_dispatch(
       grouped kernel consumes the same Q rows and
       cache layout). An operator-set attn_gqa flag
       stands as set.
+    - Beat-It Wave 6: the device-resident prefill
+      route asks at (prefill.residency, model type,
+      shape, arch, "b12p") for both bench shapes
+      unless the operator opted out of it. It
+      composes with every projection and attention
+      variant (the resident chain runs the same
+      kernels over the same values; only the batch's
+      host crossings change). An operator-set
+      resident flag stands as set.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -1079,6 +1097,7 @@ def apply_dispatch(
     var out_dequant_f16_fast = prefill_dequant_f16_fast
     var out_dequant_f16_dbuf = prefill_dequant_f16_dbuf
     var out_attn_gqa = prefill_attn_gqa
+    var out_resident = prefill_resident
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1151,6 +1170,9 @@ def apply_dispatch(
     var attn_gqa_opt_out = (
         prefill_attn_gqa_set and not prefill_attn_gqa
     )
+    var resident_opt_out = (
+        prefill_resident_set and not prefill_resident
+    )
     if dequant_opt_out:
         # The route opt-out vetoes the variants outright:
         # big and fast never engage without their route,
@@ -1195,6 +1217,18 @@ def apply_dispatch(
             if da.loser:
                 _ = log_debug("dispatch", da.alarm)
             decisions.append(da^)
+        if not resident_opt_out:
+            var dr = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_RESIDENCY, "any", shape, arch, "b12p"
+                ),
+                VARIANT_PREFILL_RESIDENT,
+            )
+            if dr.hit:
+                out_resident = True
+            if dr.loser:
+                _ = log_debug("dispatch", dr.alarm)
+            decisions.append(dr^)
         if not dequant_opt_out and not fast_opt_out:
             var df = table.variant_decision(
                 DispatchKey(
@@ -1312,6 +1346,7 @@ def apply_dispatch(
         out_dequant_f16_fast,
         out_dequant_f16_dbuf,
         out_attn_gqa,
+        out_resident,
         decisions^,
     )
 
@@ -1344,6 +1379,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.dequant_f16_fast,
             config.prefill.dequant_f16_dbuf,
             config.prefill.attn_gqa,
+            config.prefill.resident,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1372,6 +1408,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.dequant_f16_dbuf_set,
         config.prefill.attn_gqa,
         config.prefill.attn_gqa_set,
+        config.prefill.resident,
+        config.prefill.resident_set,
     )
 
 

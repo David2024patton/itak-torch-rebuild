@@ -51,7 +51,9 @@ from dispatch.table import (
     VARIANT_WMMA,
     VARIANT_WMMA_WIDE,
     VARIANT_DEQUANT_F16,
+    VARIANT_DEQUANT_F16_BIG,
     DispatchKey,
+    DispatchTable,
     apply_dispatch,
     dispatched_flags,
     batch_class_of,
@@ -376,6 +378,128 @@ def test_apply_dispatch_dequant_operator_set_stands() raises:
     assert_false(eff_unset.prefill_dequant_f16)
 
 
+def _big_operator_table() raises -> DispatchTable:
+    # An operator table carrying the big-tile variant at
+    # both prefill shapes plus its dequant route rows:
+    # the shape an operator spec takes once the variant
+    # exists (the seeded rows land with the promotion).
+    var spec = String(
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16|1|0\n"
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_big|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_big|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_big_resolves_with_its_route() raises:
+    # Beat-It Wave 2 precedence: the big variant is asked
+    # by name ahead of dequant_f16; a hit stands BOTH the
+    # variant and its route flag.
+    var table = _big_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_big_opt_out_falls_back_to_dequant() raises:
+    # An explicit MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0
+    # (set, value False) opts out of the big rows by
+    # name; the wave-1 dequant resolution still stands.
+    var table = _big_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_DEQUANT_F16_BIG
+        )
+
+
+def test_apply_dispatch_big_blocked_by_dequant_opt_out() raises:
+    # The dequant opt-out blocks the big variant too,
+    # even when the operator set big=True by hand: big
+    # never engages without its route.
+    var table = _big_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+        True,
+    )
+    assert_false(eff.prefill_dequant_f16_big)
+    assert_false(eff.prefill_dequant_f16)
+
+
+def test_apply_dispatch_big_operator_set_stands() raises:
+    # An operator-set big flag stands against a table
+    # with no rows for it (the floor rule), with its
+    # route flag standing beside it.
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_dequant_f16_big)
+    assert_true(eff.prefill_dequant_f16)
+
+
 def test_apply_dispatch_empty_table_changes_nothing() raises:
     var table = empty_table()
     var eff = apply_dispatch(
@@ -466,10 +590,21 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # are part of the proven set a default config resolves.
     assert_true(eff.prefill_dequant_f16)
     assert_false(eff.gemv_wave32)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 4 prefill asks (the
-    # dequant variant ask and the wide/F2 ask per shape).
-    assert_equal(len(eff.decisions), 10)
+    # Beat-It Wave 2, pre-promotion: the big-tile variant
+    # is asked by name at both shapes but has no seeded
+    # rows yet, so it does not resolve and its two asks
+    # stand as named misses in the record. The promotion
+    # commit restores the exact-proven-set form below.
+    assert_false(eff.prefill_dequant_f16_big)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 6 prefill asks (the
+    # big variant ask, the dequant variant ask, and the
+    # wide/F2 ask per shape).
+    assert_equal(len(eff.decisions), 12)
     for i in range(len(eff.decisions)):
+        if eff.decisions[i].alarm.find("variant=dequant_f16_big") != -1:
+            assert_false(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            continue
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
         assert_equal(eff.decisions[i].alarm, String(""))

@@ -203,6 +203,7 @@ def _gpu_generate_phase(
     load_plan_min_context_len: Int,
     prefill_wmma_wide: Bool,
     prefill_dequant_f16: Bool,
+    prefill_dequant_f16_big: Bool,
     sampler_cfg: SamplerConfig,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
@@ -252,6 +253,7 @@ def _gpu_generate_phase(
         prefill_wmma,
         prefill_wmma_wide,
         prefill_dequant_f16,
+        prefill_dequant_f16_big,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -290,6 +292,7 @@ def _gpu_prefill_phase(
     load_plan_min_context_len: Int,
     prefill_wmma_wide: Bool,
     prefill_dequant_f16: Bool,
+    prefill_dequant_f16_big: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -331,6 +334,7 @@ def _gpu_prefill_phase(
         prefill_wmma,
         prefill_wmma_wide,
         prefill_dequant_f16,
+        prefill_dequant_f16_big,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -510,6 +514,7 @@ def _run_gpu_lookup(
         eff.prefill_wmma,
         eff.prefill_wmma_wide,
         eff.prefill_dequant_f16,
+        eff.prefill_dequant_f16_big,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -634,6 +639,7 @@ def _run_gpu_spec(
         eff.prefill_wmma,
         eff.prefill_wmma_wide,
         eff.prefill_dequant_f16,
+        eff.prefill_dequant_f16_big,
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -696,6 +702,7 @@ def _run_gpu(
     load_plan_min_context_len: Int,
     prefill_wmma_wide: Bool,
     prefill_dequant_f16: Bool,
+    prefill_dequant_f16_big: Bool,
     sampler_cfg: SamplerConfig,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
@@ -726,6 +733,7 @@ def _run_gpu(
         load_plan_min_context_len,
         prefill_wmma_wide,
         prefill_dequant_f16,
+        prefill_dequant_f16_big,
         sampler_cfg,
     )
     var out = phase[0].copy()
@@ -754,6 +762,7 @@ def _run_gpu(
         load_plan_min_context_len,
         prefill_wmma_wide,
         prefill_dequant_f16,
+        prefill_dequant_f16_big,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -891,6 +900,7 @@ def run() raises:
             config.load_plan.min_context_len,
             eff.prefill_wmma_wide,
             eff.prefill_dequant_f16,
+            eff.prefill_dequant_f16_big,
             sampler_cfg,
         )
         return

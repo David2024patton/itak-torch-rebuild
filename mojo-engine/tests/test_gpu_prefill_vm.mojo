@@ -18,6 +18,7 @@ from model.gpu_layer_batch import (
     gpu_layer_check_proj_batch,
     gpu_layer_check_prefill_wmma,
     gpu_layer_check_prefill_wmma_wide,
+    gpu_layer_check_prefill_dequant_f16,
     batch_row_slice,
     batch_row_place,
 )
@@ -146,6 +147,39 @@ def test_check_prefill_wmma_wide_coverage() raises:
         assert_true(
             names[i].find("gpu_layer_prefill_wmma_unsupported") != -1,
             "wide wmma refusal misnamed at case " + String(i),
+        )
+
+
+def test_check_prefill_dequant_f16_coverage() raises:
+    # Covered (Beat-It Wave 1): the three quantized shapes
+    # at super-block cols, any positive batch - the F16
+    # kernel serves partial tiles, so there is no wide-
+    # style minimum-batch rule (batch 16 and 17 stand).
+    gpu_layer_check_prefill_dequant_f16("attn_q", DT_Q4_K, 4096, 6656, 1022)
+    gpu_layer_check_prefill_dequant_f16("ffn_down", DT_Q6_K, 6656, 19968, 16)
+    gpu_layer_check_prefill_dequant_f16("output", DT_Q5_K, 202048, 6656, 17)
+    gpu_layer_check_prefill_dequant_f16("odd_rows", DT_Q4_K, 4095, 6656, 6)
+    # Refused by name: F32 slots, off-step cols, zero batch.
+    var names = List[String]()
+    try:
+        gpu_layer_check_prefill_dequant_f16("x", DT_F32, 4096, 6656, 6)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_dequant_f16("x", DT_Q4_K, 4096, 6657, 6)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    try:
+        gpu_layer_check_prefill_dequant_f16("x", DT_Q6_K, 4096, 6656, 0)
+        names.append("none")
+    except e:
+        names.append(String(e))
+    for i in range(3):
+        assert_true(
+            names[i].find("gpu_layer_prefill_dequant_f16_unsupported") != -1,
+            "dequant f16 refusal misnamed at case " + String(i),
         )
 
 

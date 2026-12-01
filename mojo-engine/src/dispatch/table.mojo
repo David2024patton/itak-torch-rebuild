@@ -625,9 +625,10 @@ struct EffectiveFlags(Copyable, Movable):
     the same bools the runners thread into the model (the
     six H3 knobs plus prefill_wmma_wide, added by the
     dispatch-default wave so the table's wide rows have
-    somewhere to land), plus every decision that produced
-    them (so the caller can log or record the full
-    story)."""
+    somewhere to land, plus prefill_dequant_f16, added by
+    Beat-It Wave 1 for its dequantize-once rows), plus
+    every decision that produced them (so the caller can
+    log or record the full story)."""
 
     var gemv_wave32: Bool
     var fuse_gate_up: Bool
@@ -636,6 +637,7 @@ struct EffectiveFlags(Copyable, Movable):
     var gemv_vdr: Bool
     var prefill_wmma: Bool
     var prefill_wmma_wide: Bool
+    var prefill_dequant_f16: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -647,6 +649,7 @@ struct EffectiveFlags(Copyable, Movable):
         gemv_vdr: Bool,
         prefill_wmma: Bool,
         prefill_wmma_wide: Bool,
+        prefill_dequant_f16: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -656,6 +659,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.gemv_vdr = gemv_vdr
         self.prefill_wmma = prefill_wmma
         self.prefill_wmma_wide = prefill_wmma_wide
+        self.prefill_dequant_f16 = prefill_dequant_f16
         self.decisions = decisions^
 
 
@@ -670,6 +674,8 @@ def apply_dispatch(
     prefill_wmma: Bool,
     prefill_wmma_wide: Bool,
     prefill_wmma_wide_set: Bool,
+    prefill_dequant_f16: Bool = False,
+    prefill_dequant_f16_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -721,6 +727,7 @@ def apply_dispatch(
     var out_vdr = gemv_vdr
     var out_wmma = prefill_wmma
     var out_wide = prefill_wmma_wide
+    var out_dequant_f16 = prefill_dequant_f16
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -815,6 +822,7 @@ def apply_dispatch(
         out_vdr,
         out_wmma,
         out_wide,
+        out_dequant_f16,
         decisions^,
     )
 
@@ -842,6 +850,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.kernels.gemv_vdr,
             config.prefill.wmma,
             config.prefill.wmma_wide,
+            config.prefill.dequant_f16,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -860,6 +869,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.wmma,
         config.prefill.wmma_wide,
         config.prefill.wmma_wide_set,
+        config.prefill.dequant_f16,
+        config.prefill.dequant_f16_set,
     )
 
 

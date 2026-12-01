@@ -207,7 +207,7 @@ def q5k_dequant_f16_cpu(
 
 def q4k_dequant_f16_kernel(
     w: Pointer[UInt8, MutAnyOrigin],
-    out: Pointer[Float16, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
     cols: Int32,
 ):
     var idx = Int(block_idx.x)
@@ -218,14 +218,14 @@ def q4k_dequant_f16_kernel(
     var row_bytes = sbs_per_row * Q4_SB_BYTES
     var sb_off = row * row_bytes + sb * Q4_SB_BYTES
     var v = q4k_element_ptr(w, sb_off, within)
-    out[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
+    dst[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
         DType.float16
     ]()
 
 
 def q6k_dequant_f16_kernel(
     w: Pointer[UInt8, MutAnyOrigin],
-    out: Pointer[Float16, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
     cols: Int32,
 ):
     var idx = Int(block_idx.x)
@@ -236,14 +236,14 @@ def q6k_dequant_f16_kernel(
     var row_bytes = sbs_per_row * Q6_SB_BYTES
     var sb_off = row * row_bytes + sb * Q6_SB_BYTES
     var v = q6k_element_ptr(w, sb_off, within)
-    out[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
+    dst[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
         DType.float16
     ]()
 
 
 def q5k_dequant_f16_kernel(
     w: Pointer[UInt8, MutAnyOrigin],
-    out: Pointer[Float16, MutAnyOrigin],
+    dst: Pointer[Float16, MutAnyOrigin],
     cols: Int32,
 ):
     var idx = Int(block_idx.x)
@@ -254,6 +254,6 @@ def q5k_dequant_f16_kernel(
     var row_bytes = sbs_per_row * Q5_SB_BYTES
     var sb_off = row * row_bytes + sb * Q5_SB_BYTES
     var v = q5k_element_ptr(w, sb_off, within)
-    out[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
+    dst[unsafe_offset=row * Int(cols) + sb * SB_ELEMS + within] = v.cast[
         DType.float16
     ]()

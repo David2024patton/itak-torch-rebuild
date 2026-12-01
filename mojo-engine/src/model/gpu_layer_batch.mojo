@@ -68,6 +68,21 @@
 # F32); an F16 projection slot in a batch refuses by
 # name here while single rows keep the GEMV path.
 #
+# Beat-It Wave 1 (2026-12-01) adds a third WMMA route
+# beside F2 and W1: with prefill_dequant_f16 set, each
+# byte slot is dequantized ONCE per projection into an
+# F16 scratch buffer (kernels/dequant_f16.mojo) and the
+# wide-tile F16 WMMA kernel (kernels/gemm_f16_wmma.mojo)
+# runs over it, replacing the F2/W1 kernels' in-kernel
+# per-batch-tile dequant - the structure the 2026-12-01
+# diagnosis convicted (prefill GEMMs at ~5.2 TFLOP/s
+# effective; bench/mojo-engine-beat-it-prefill-2026-
+# 12-01.md). The staged values are bit-identical to the
+# WMMA paths' operands, so the route changes where the
+# dequant runs, never what it produces. Coverage is the
+# F2 coverage, refused by name as
+# gpu_layer_prefill_dequant_f16_unsupported.
+#
 # Diag seam: phase `gpu.layer`, as gpu_layer.mojo.
 
 from std.math import sqrt, exp
@@ -126,6 +141,14 @@ from kernels.gemm_wmma_wide import (
     WMMA_WIDE_THREADS,
     WMMA_WIDE_MIN_BATCH,
 )
+from kernels.dequant_f16 import (
+    q4k_dequant_f16_kernel,
+    q6k_dequant_f16_kernel,
+    q5k_dequant_f16_kernel,
+    dequant_f16_grid,
+    DEQUANT_F16_THREADS,
+)
+from kernels.gemm_f16_wmma import f16_gemm_wmma_wide_kernel
 from kernels.k1_gemv import THREADS as K1_THREADS, ROWS_PER_WG as K1_RPW
 from kernels.q6k_gemv import THREADS as Q6_THREADS
 from kernels.f32_gemv import THREADS as F_THREADS
@@ -276,6 +299,51 @@ def gpu_layer_check_prefill_wmma_wide(
             + " batch rows; the wide variant serves full wide"
             + " tiles only (MOJO_ENGINE_PREFILL_WMMA without"
             + " MOJO_ENGINE_PREFILL_WMMA_WIDE covers small batches)"
+        )
+
+
+def gpu_layer_check_prefill_dequant_f16(
+    name: String, type_id: Int, rows: Int, cols: Int, batch: Int
+) raises:
+    """Validate one projection against the Beat-It
+    Wave 1 dequantize-once F16 WMMA path's coverage,
+    BY NAME: the same coverage as the F2 WMMA check
+    (Q4_K / Q6_K / Q5_K at super-block cols, positive
+    shapes) - the dequant kernels walk whole
+    256-element super-blocks and the F16 GEMM consumes
+    the buffer they fill. Anything else refuses as
+    gpu_layer_prefill_dequant_f16_unsupported; the
+    path never silently falls back to another GEMM.
+    Unlike the wide variant there is no minimum-batch
+    rule: the F16 kernel serves partial tiles, so any
+    positive batch the batch route admits runs."""
+    if batch <= 0 or rows <= 0 or cols <= 0:
+        raise Error(
+            "gpu_layer_prefill_dequant_f16_unsupported: "
+            + name
+            + " has non-positive batch/shape "
+            + String(batch)
+            + "/"
+            + String(rows)
+            + "x"
+            + String(cols)
+        )
+    if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
+        raise Error(
+            "gpu_layer_prefill_dequant_f16_unsupported: "
+            + name
+            + " has ggml type id "
+            + String(type_id)
+            + "; the dequantize-once F16 prefill path covers"
+            + " Q4_K/Q6_K/Q5_K only"
+        )
+    if cols % 256 != 0:
+        raise Error(
+            "gpu_layer_prefill_dequant_f16_unsupported: "
+            + name
+            + " cols "
+            + String(cols)
+            + " is not a multiple of the 256-element super-block step"
         )
 
 
@@ -641,6 +709,7 @@ def _gemm_u8_buf_batch(
     tiled_min_batch: Int,
     wmma: Bool = False,
     wmma_wide: Bool = False,
+    dequant_f16: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One GEMM launch for a byte-stored slot over the whole
     resident batch; tiled structure at or above
@@ -652,13 +721,72 @@ def _gemm_u8_buf_batch(
     MOJO_ENGINE_PREFILL_WMMA_WIDE) it is the wide-tile
     WMMA kernel, validated by the wide validator (which
     includes the F2 checks plus the full-wide-tile batch
-    rule). Both defaults False are launch-for-launch the
-    pre-F2 tree.
+    rule). With dequant_f16=True (Beat-It Wave 1, config
+    MOJO_ENGINE_PREFILL_DEQUANT_F16) the slot is first
+    dequantized ONCE into an F16 scratch buffer (kernels/
+    dequant_f16.mojo) and the wide-tile F16 WMMA kernel
+    (kernels/gemm_f16_wmma.mojo) runs over it; the route
+    supersedes the wmma flags for byte slots and is
+    validated by gpu_layer_check_prefill_dequant_f16.
+    The scratch buffer is per call: rows*cols F16,
+    allocated on the context and released with the call.
+    All defaults False are launch-for-launch the pre-F2
+    tree.
     """
     gpu_layer_check_proj_batch(
         view.name, view.type_id, view.rows, view.cols, batch, batch * view.cols
     )
     var y_dev = create_zero_f32(rt, batch * view.rows)
+    if dequant_f16:
+        gpu_layer_check_prefill_dequant_f16(
+            view.name, view.type_id, view.rows, view.cols, batch
+        )
+        var scratch = rt.ctx.enqueue_create_buffer[DType.float16](
+            view.rows * view.cols
+        )
+        var dq_grid = dequant_f16_grid(view.rows, view.cols)
+        if view.type_id == DT_Q4_K:
+            rt.ctx.enqueue_function[q4k_dequant_f16_kernel](
+                view.buffer,
+                scratch,
+                Int32(view.cols),
+                grid_dim=dq_grid,
+                block_dim=DEQUANT_F16_THREADS,
+            )
+        elif view.type_id == DT_Q6_K:
+            rt.ctx.enqueue_function[q6k_dequant_f16_kernel](
+                view.buffer,
+                scratch,
+                Int32(view.cols),
+                grid_dim=dq_grid,
+                block_dim=DEQUANT_F16_THREADS,
+            )
+        else:
+            rt.ctx.enqueue_function[q5k_dequant_f16_kernel](
+                view.buffer,
+                scratch,
+                Int32(view.cols),
+                grid_dim=dq_grid,
+                block_dim=DEQUANT_F16_THREADS,
+            )
+        rt.ctx.enqueue_function[f16_gemm_wmma_wide_kernel](
+            scratch,
+            x_buf,
+            y_dev,
+            Int32(view.cols),
+            Int32(batch),
+            Int32(view.rows),
+            grid_dim=wmma_wide_grid(view.rows, batch),
+            block_dim=WMMA_WIDE_THREADS,
+        )
+        _ = log_debug(
+            "gpu.layer",
+            "gemm resident dequant f16 wmma "
+            + view.name
+            + " batch="
+            + String(batch),
+        )
+        return y_dev^
     if wmma and wmma_wide:
         gpu_layer_check_prefill_wmma_wide(
             view.name, view.type_id, view.rows, view.cols, batch
@@ -958,13 +1086,17 @@ def _proj_layer_buf_batch(
     tiled_min_batch: Int,
     wmma: Bool = False,
     wmma_wide: Bool = False,
+    dequant_f16: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One per-layer projection over the whole resident
     batch against the resident weight buffer, cross-checked
     like _proj_layer_batch. wmma (Wave F2) routes byte
     slots to the WMMA GEMM; wmma_wide (Wave W1) selects
-    its wide-tile variant; an F32 slot under wmma refuses
-    by name (gpu_layer_prefill_wmma_unsupported)."""
+    its wide-tile variant; dequant_f16 (Beat-It Wave 1)
+    routes byte slots to the dequantize-once F16 WMMA
+    GEMM; an F32 slot under wmma or dequant_f16 refuses
+    by name (gpu_layer_prefill_wmma_unsupported /
+    gpu_layer_prefill_dequant_f16_unsupported)."""
     var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
     if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
         raise Error(
@@ -993,13 +1125,17 @@ def _proj_layer_buf_batch(
             gpu_layer_check_prefill_wmma(
                 name, fview.type_id, fview.rows, fview.cols, batch
             )
+        if dequant_f16:
+            gpu_layer_check_prefill_dequant_f16(
+                name, fview.type_id, fview.rows, fview.cols, batch
+            )
         return _gemm_f32_buf_batch(rt, fview, x_buf, batch, tiled_min_batch)
     var view = weights.slot_u8(layer, suffix_index)
     _check_view_batch(
         name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
     )
     return _gemm_u8_buf_batch(
-        rt, view, x_buf, batch, tiled_min_batch, wmma, wmma_wide
+        rt, view, x_buf, batch, tiled_min_batch, wmma, wmma_wide, dequant_f16
     )
 
 
@@ -1413,6 +1549,7 @@ def gpu_layer_step_batch_cfg(
     attn_split_span: Int,
     prefill_wmma: Bool = False,
     prefill_wmma_wide: Bool = False,
+    prefill_dequant_f16: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -1487,13 +1624,13 @@ def gpu_layer_step_batch_cfg(
         cfg.rms_eps,
     )
     var q = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 1, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 1, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     var k = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 2, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 2, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     var v = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 3, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 3, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     q = _rms_norm_buf_batch(
         rt,
@@ -1549,11 +1686,11 @@ def gpu_layer_step_batch_cfg(
         attn_split_span,
     )
     var gate = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     var gated = _attn_gate_buf_batch(rt, attn, gate, batch * q_w)
     var out = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 6, gated, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 6, gated, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     out = _rms_norm_buf_batch(
         rt,
@@ -1575,14 +1712,14 @@ def gpu_layer_step_batch_cfg(
         cfg.rms_eps,
     )
     var gate_ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 10, h2, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 10, h2, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     var up_ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 11, h2, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 11, h2, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     var act = _swiglu_buf_batch(rt, gate_ffn, up_ffn, batch * ffn_w)
     var ffn = _proj_layer_buf_batch(
-        rt, weights, cpu_model, layer, 12, act, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide
+        rt, weights, cpu_model, layer, 12, act, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16
     )
     ffn = _rms_norm_buf_batch(
         rt,

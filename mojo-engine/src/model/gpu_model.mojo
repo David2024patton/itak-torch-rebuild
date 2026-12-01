@@ -172,6 +172,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # off; same plumbing and promotion law). Selects
     # kernels/gemm_wmma_wide.mojo when prefill_wmma is on.
     var prefill_wmma_wide: Bool
+    # Beat-It Wave 1: the dequantize-once F16 WMMA knob
+    # (default off; same plumbing and promotion law).
+    # Routes the batched prefill projections through
+    # kernels/dequant_f16.mojo + kernels/gemm_f16_wmma.mojo,
+    # superseding the F2/W1 routes for byte slots.
+    var prefill_dequant_f16: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -197,6 +203,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         gemv_vdr: Bool = False,
         prefill_wmma: Bool = False,
         prefill_wmma_wide: Bool = False,
+        prefill_dequant_f16: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -248,6 +255,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.gemv_vdr = gemv_vdr
         self.prefill_wmma = prefill_wmma
         self.prefill_wmma_wide = prefill_wmma_wide
+        self.prefill_dequant_f16 = prefill_dequant_f16
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -620,6 +628,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.attn_split_span_positions,
                 self.prefill_wmma,
                 self.prefill_wmma_wide,
+                self.prefill_dequant_f16,
             )
         _ = log_debug(
             "model",

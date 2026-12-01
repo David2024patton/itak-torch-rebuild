@@ -308,6 +308,45 @@ def test_apply_dispatch_operator_wide_stands() raises:
     assert_true(eff.prefill_wmma)
 
 
+def test_apply_dispatch_dequant_f16_passes_through() raises:
+    # Beat-It Wave 1, pre-promotion: the dequantize-once
+    # flag is threaded through dispatch untouched (the
+    # table carries no rows for it until its card proof
+    # lands), so the operator's value is the effective
+    # value in both directions.
+    var table = seeded_table()
+    var eff_on = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff_on.prefill_dequant_f16)
+    var eff_off = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff_off.prefill_dequant_f16)
+
+
 def test_apply_dispatch_empty_table_changes_nothing() raises:
     var table = empty_table()
     var eff = apply_dispatch(

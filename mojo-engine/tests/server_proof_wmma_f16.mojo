@@ -29,6 +29,16 @@
 # timing runs, not this file.
 # On a GPU-less host DeviceContext creation fails
 # loudly; that is a host fact, not a pass.
+#
+# Beat-It Wave 2 extends the proof to the big-tile
+# kernel (f16_gemm_wmma_big_kernel): Gate D is shared
+# (the same dequant pass feeds both kernels), and
+# Gate M runs against the big mirror at batch counts
+# {32, 33, 64, 128, 129} (partial tiles, the full
+# 128-row batch tile, tile plus one) plus one shape
+# crossing the 64-row output tile as well (rows 96,
+# batch 130, Q4_K). Same bars: mirror rel <= 1e-4,
+# cosine >= 0.999999, f32-twin rel <= 5e-3.
 
 from std.math import sqrt
 from std.sys import exit
@@ -57,6 +67,10 @@ from kernels.dequant_f16 import (
 from kernels.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
     f16_gemm_wmma_wide_kernel,
+    f16_gemm_wmma_big_kernel,
+    f16_gemm_wmma_big_cpu,
+    wmma_big_grid,
+    WMMA_BIG_THREADS,
 )
 from kernels.gemm_wmma_wide import wmma_wide_grid, WMMA_WIDE_THREADS
 
@@ -214,6 +228,84 @@ def check_shape(
     return dq_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
 
 
+def check_shape_big(
+    mut rt: GpuRuntime,
+    name: String,
+    w: List[UInt8],
+    w16_mirror: List[Float32],
+    x: List[Float32],
+    batch: Int,
+    rows: Int,
+    cols: Int,
+    twin: List[Float32],
+    dq_kind: Int,
+) raises -> Bool:
+    # Beat-It Wave 2: check_shape with the big-tile
+    # kernel and the big mirror. Gate D is the same
+    # dequant pass (shared with the wave-1 kernel), so
+    # it is re-proven here on the same fixtures.
+    var x_dev = upload_f32(rt, x)
+    var w_dev = upload_u8(rt, w)
+    var scratch = rt.ctx.enqueue_create_buffer[DType.float16](rows * cols)
+    var grid = dequant_f16_grid(rows, cols)
+    if dq_kind == 0:
+        rt.ctx.enqueue_function[q4k_dequant_f16_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_THREADS,
+        )
+    elif dq_kind == 1:
+        rt.ctx.enqueue_function[q6k_dequant_f16_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_THREADS,
+        )
+    else:
+        rt.ctx.enqueue_function[q5k_dequant_f16_kernel](
+            w_dev, scratch, Int32(cols), grid_dim=grid,
+            block_dim=DEQUANT_F16_THREADS,
+        )
+    var dq_got = download_f16_as_f32(rt, scratch, rows * cols)
+    var dq_exact = len(dq_got) == len(w16_mirror)
+    if dq_exact:
+        for i in range(len(w16_mirror)):
+            if dq_got[i] != w16_mirror[i]:
+                dq_exact = False
+    var y_dev = create_zero_f32(rt, batch * rows)
+    rt.ctx.enqueue_function[f16_gemm_wmma_big_kernel](
+        scratch,
+        x_dev,
+        y_dev,
+        Int32(cols),
+        Int32(batch),
+        Int32(rows),
+        grid_dim=wmma_big_grid(rows, batch),
+        block_dim=WMMA_BIG_THREADS,
+    )
+    var got = download_f32(rt, y_dev, batch * rows)
+    var mir = f16_gemm_wmma_big_cpu(w16_mirror, x, batch, rows, cols)
+    var m = rel_and_cos(got, mir)
+    var f = rel_and_cos(got, twin)
+    print(
+        "WMMA_F16_PROOF",
+        "big",
+        name,
+        "batch",
+        batch,
+        "rows",
+        rows,
+        "dequant_exact",
+        dq_exact,
+        "mirror rel",
+        m[0],
+        "cos",
+        m[1],
+        "f32twin rel",
+        f[0],
+        "cos",
+        f[1],
+    )
+    return dq_exact and m[0] <= 1.0e-4 and m[1] >= 0.999999 and f[0] <= 5.0e-3
+
+
 def main() raises:
     comptime ROWS = 32
     comptime COLS = 512
@@ -242,6 +334,42 @@ def main() raises:
             rt, "q5k", w5, w5_16, x, batch, ROWS, COLS, ref5, 2
         ):
             ok = False
+    # Beat-It Wave 2: the big-tile kernel over the same
+    # fixtures, at batch counts crossing its 128-row
+    # batch tile, plus one shape crossing the 64-row
+    # output tile too.
+    for batch in [32, 33, 64, 128, 129]:
+        var x = make_x(batch, COLS, UInt32(5000 + batch))
+        var w4 = make_w(ROWS, COLS, 144, UInt32(42), False)
+        var w4_16 = q4k_dequant_f16_cpu(w4, ROWS, COLS)
+        var ref4 = q4k_gemm_cpu(w4, x, batch, ROWS, COLS)
+        if not check_shape_big(
+            rt, "q4k", w4, w4_16, x, batch, ROWS, COLS, ref4, 0
+        ):
+            ok = False
+        var w6 = make_w(ROWS, COLS, 210, UInt32(43), True)
+        var w6_16 = q6k_dequant_f16_cpu(w6, ROWS, COLS)
+        var ref6 = q6k_gemm_cpu(w6, x, batch, ROWS, COLS)
+        if not check_shape_big(
+            rt, "q6k", w6, w6_16, x, batch, ROWS, COLS, ref6, 1
+        ):
+            ok = False
+        var w5 = make_w(ROWS, COLS, 176, UInt32(44), False)
+        var w5_16 = q5k_dequant_f16_cpu(w5, ROWS, COLS)
+        var ref5 = q5k_gemm_cpu(w5, x, batch, ROWS, COLS)
+        if not check_shape_big(
+            rt, "q5k", w5, w5_16, x, batch, ROWS, COLS, ref5, 2
+        ):
+            ok = False
+    comptime BIG_ROWS = 96
+    var xb = make_x(130, COLS, UInt32(5130))
+    var wb4 = make_w(BIG_ROWS, COLS, 144, UInt32(42), False)
+    var wb4_16 = q4k_dequant_f16_cpu(wb4, BIG_ROWS, COLS)
+    var refb4 = q4k_gemm_cpu(wb4, xb, 130, BIG_ROWS, COLS)
+    if not check_shape_big(
+        rt, "q4k", wb4, wb4_16, xb, 130, BIG_ROWS, COLS, refb4, 0
+    ):
+        ok = False
     if ok:
         print("WMMA_F16_PROOF PASS")
     else:

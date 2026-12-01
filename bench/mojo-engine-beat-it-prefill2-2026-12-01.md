@@ -203,14 +203,22 @@ fp16 bar vs the f32 twins, KL check), and the
 proven-set dispatch test resolves big by default
 with all 12 decisions hitting.
 
-Suite: base tree 520/520 test files green (the
-run's config-probe section was cut short by the
-VM's 512 MB /tmp tmpfs filling mid-run; the same
-probe passes standalone with space available, an
-environment failure, not a code one). Per-commit
-targeted gates green at every commit; the full
-suite on the final tree runs before the landing
-and its count is reported with it.
+Suite: base tree 520/520 test files green; the
+final tree runs 528/528 (the wave's eight new
+tests included). The suite's config-probe settings
+section needs one environment note, root-caused
+during this wave: the probe script picks bare
+`mojo` when pixi is not on the launching shell's
+PATH, and its `env -i` legs then strip the
+toolchain activation vars, so the probe compile
+cannot resolve the stdlib (`print` unknown) and
+the leg reports a refusal. With pixi on PATH (the
+shape the harness expects; the script then takes
+its nested `pixi run mojo` path) the same section
+passes on this tree, as do the other nine probe
+sections and the engine-hello leg. The defect is
+in the harness's launch shape, pre-existing at the
+base commit, not in any code this wave touched.
 
 ## What remains of the gap
 

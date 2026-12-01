@@ -152,8 +152,10 @@ runs today.
 
 | W116 | MJ-KERNELS | PL-BEAT4 | extends | PL-BEAT4 adds the double-buffered big-tile GEMM kernel inside MJ-KERNELS: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_dbuf_kernel, the PL-BEAT2 big kernel's staging schedule rebuilt as a two-set LDS ping-pong over the same operands and the same K-order accumulation |
 | W117 | PL-H3 | PL-BEAT4 | promotes | The seeded dispatch table resolves the dequant_f16_dbuf variant ahead of the dequant_f16_fast rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 4); MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF=0 is the named opt-out back to the wave-3 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 block the variant with its kernel and its route |
+| W118 | MJ-ATTN | PL-BEAT5 | extends | PL-BEAT5 adds the GQA-grouped tiled attention kernel inside the batched layer (model/gpu_layer_batch.mojo gains attention_batch_tiled_gqa_kernel): one block per (batch element, KV head, split) stages each K/V tile once into shared memory and runs every Q head of the group against it, where the Wave E kernel's block per (element, Q head, split) re-reads the span once per head; the per-head float path is preserved operation for operation, so the partials are bit-identical and the merge kernel is untouched |
+| W119 | PL-H3 | PL-BEAT5 | promotes | The seeded dispatch table resolves the attn_gqa variant at the prefill.attention site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 5); MOJO_ENGINE_PREFILL_ATTN_GQA=0 is the named opt-out back to the Wave E per-head kernel |
 
 ## Totals
 
-117 wires: 100 live wires between LIVE nodes, 13 planned wires,
+119 wires: 102 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

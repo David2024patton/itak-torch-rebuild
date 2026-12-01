@@ -150,8 +150,10 @@ runs today.
 | W114 | PL-H3 | PL-BEAT3 | promotes | The seeded dispatch table resolves the dequant_f16_fast variant ahead of the dequant_f16_big rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 3); MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 is the named opt-out back to the wave-2 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
 | W115 | PL-SAMPLER | UPSTREAM-NN-SAMPLING | delegates (landed 2026-12-01, adoption lane 1: src/sampler/upstream_gpu.mojo calls the compiled nn.sampling package from the pinned MAX 26.7 install, Apache 2.0 with LLVM exceptions, imported not copied: topk_topp_masked_probs for the device distribution and topk_topp_sampling_from_prob[from_logits] for device picks with temperature / top-k / top-p / min-p fused; greedy delegates as top_k 1, upstream's first-argmax rule) | PL-SAMPLER gains the maintained upstream device sampler beside its host path |
 
+| W116 | MJ-KERNELS | PL-BEAT4 | extends | PL-BEAT4 adds the double-buffered big-tile GEMM kernel inside MJ-KERNELS: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_dbuf_kernel, the PL-BEAT2 big kernel's staging schedule rebuilt as a two-set LDS ping-pong over the same operands and the same K-order accumulation |
+| W117 | PL-H3 | PL-BEAT4 | promotes | The seeded dispatch table resolves the dequant_f16_dbuf variant ahead of the dequant_f16_fast rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 4); MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF=0 is the named opt-out back to the wave-3 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 block the variant with its kernel and its route |
+
 ## Totals
 
-115 wires: 98 live wires between LIVE nodes, 13 planned wires,
-4 absent wires.
+117 wires: 100 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

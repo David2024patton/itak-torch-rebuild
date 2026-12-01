@@ -250,9 +250,22 @@ struct GpuRuntime(Movable):
     var rope_pos_dev: List[DeviceBuffer[DType.int32]]
     var rope_pos_capacity: Int
     var rope_pos_position: Int
-    # The decode step's scratch pool (Wave F, item 3); LAST
-    # field and LAST __init__ parameter, the positional law.
+    # The decode step's scratch pool (Wave F, item 3).
     var scratch: ScratchPool
+    # The prefill dequant route's F16 scratch arena
+    # (Beat-It Wave 8): one grow-only cached buffer in a
+    # one-element list (empty = not built yet), the
+    # rope_pos_dev pattern beside it. The batched GEMM's
+    # dequant scratch is dead the moment its GEMM launch
+    # is enqueued, and the context's queue is in-order,
+    # so one buffer serves every GEMM call in sequence;
+    # the arena replaces the per-call driver allocation
+    # (416 per prefill at the bench shapes).
+    # dequant_scratch_capacity is its element count, 0
+    # before the first acquire. LAST fields and LAST
+    # __init__ parameters, the positional law.
+    var dequant_scratch: List[DeviceBuffer[DType.float16]]
+    var dequant_scratch_capacity: Int
 
     def __init__(
         out self,
@@ -266,6 +279,8 @@ struct GpuRuntime(Movable):
         rope_pos_capacity: Int,
         rope_pos_position: Int,
         var scratch: ScratchPool,
+        var dequant_scratch: List[DeviceBuffer[DType.float16]],
+        dequant_scratch_capacity: Int,
     ):
         self.ctx = ctx^
         self.budget_cap_bytes = budget_cap_bytes
@@ -277,6 +292,8 @@ struct GpuRuntime(Movable):
         self.rope_pos_capacity = rope_pos_capacity
         self.rope_pos_position = rope_pos_position
         self.scratch = scratch^
+        self.dequant_scratch = dequant_scratch^
+        self.dequant_scratch_capacity = dequant_scratch_capacity
 
     @staticmethod
     def _make_context() raises -> DeviceContext:
@@ -317,6 +334,8 @@ struct GpuRuntime(Movable):
             0,
             -1,
             ScratchPool(),
+            List[DeviceBuffer[DType.float16]](),
+            0,
         )
 
     def total_reserved(self) raises -> Int:
@@ -507,6 +526,51 @@ struct GpuRuntime(Movable):
             + String(vectors_per_batch),
         )
         return pos_dev^
+
+    def dequant_f16_scratch(
+        mut self, n: Int
+    ) raises -> DeviceBuffer[DType.float16]:
+        """The prefill dequant route's shared F16 scratch
+        (Beat-It Wave 8): a handle to the runtime's one
+        arena buffer, grown (never shrunk) to at least n
+        elements on first need. Contents are UNDEFINED;
+        the only consumer is the dequant pass, which
+        writes every element the GEMM then reads, in
+        queue order, before that GEMM launches.
+
+        Why one buffer is safe: the batched GEMM chain
+        enqueues strictly in order on this context's
+        single queue, and each call's scratch is dead
+        once its GEMM launch is enqueued (the next
+        call's dequant writes land after that GEMM in
+        the same queue). The arena therefore changes
+        only WHEN the buffer is created, never what any
+        launch reads. Its bytes are the per-call
+        allocations' bytes, held for the runtime's
+        lifetime instead of freed between calls: at the
+        Glimmer shapes the peak is the largest slot's
+        rows*cols, the same peak the per-call route
+        reaches inside every large GEMM.
+
+        Named refusal: gpu_scratch_bad_size (a
+        non-positive length is a caller bug, the
+        scratch pool's refusal beside it)."""
+        if n <= 0:
+            raise Error(
+                "gpu_scratch_bad_size: dequant arena length must be"
+                " positive, got "
+                + String(n)
+            )
+        if self.dequant_scratch_capacity < n:
+            var fresh = self.ctx.enqueue_create_buffer[DType.float16](n)
+            self.dequant_scratch.clear()
+            self.dequant_scratch.append(fresh^)
+            self.dequant_scratch_capacity = n
+            _ = log_debug(
+                "gpu",
+                "dequant arena grow capacity=" + String(n),
+            )
+        return self.dequant_scratch[0].copy()
 
     def acquire_f32(
         mut self, n: Int

@@ -14,6 +14,13 @@
 #     distribution-level check, not just a max-error one.
 #     The wide-tile rows (added by the dispatch-default
 #     wave) pair the same way through the wide mirrors.
+#   - dequant_f16 entries (identity=False, fp16-class;
+#     added by Beat-It Wave 1): the composed host path
+#     (dequant mirror -> F16 GEMM mirror) must equal the
+#     F2 WMMA mirror EXACTLY (the dequant identity its
+#     tolerance claims: bit-identical operands, same K
+#     order), and sit inside the fp16 bar against the
+#     f32 GEMM twins, distribution included.
 #   - verify_gemv entries (identity=True): the Q4_K host
 #     twin must be BYTE-IDENTICAL to running the reference
 #     decode GEMV per row; the Q5_K/Q6_K rows carry the
@@ -44,6 +51,7 @@ from dispatch.table import (
     VARIANT_WAVE32,
     VARIANT_WMMA,
     VARIANT_WMMA_WIDE,
+    VARIANT_DEQUANT_F16,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -59,6 +67,12 @@ from kernels.gemm_wmma_wide import (
 )
 from kernels.k1_gemv import k1_gemv_cpu
 from kernels.verify_gemv import verify_gemv_cpu
+from kernels.dequant_f16 import (
+    q4k_dequant_f16_cpu,
+    q5k_dequant_f16_cpu,
+    q6k_dequant_f16_cpu,
+)
+from kernels.gemm_f16_wmma import f16_gemm_wmma_cpu
 
 
 def _lcg(state: UInt32) -> UInt32:
@@ -213,10 +227,62 @@ def _pair_wmma_wide(tensor_type: String) raises:
     )
 
 
+def _pair_dequant_f16(tensor_type: String) raises:
+    # The dequantize-once rows' host pairing: the composed
+    # path (dequant mirror feeding the F16 GEMM mirror)
+    # against the F2 WMMA mirror EXACTLY (the identity the
+    # rows claim), and against the f32 GEMM twins at the
+    # fp16 bar with the KL check, like the WMMA pairings.
+    comptime ROWS = 32
+    comptime COLS = 512
+    comptime BATCH = 17
+    var x = _make_x(BATCH, COLS, UInt32(9300))
+    var got: List[Float32]
+    var f2: List[Float32]
+    var want: List[Float32]
+    if tensor_type == "Q4_K":
+        var w = _fixture(ROWS, COLS, 144, UInt32(62), 12)
+        got = f16_gemm_wmma_cpu(
+            q4k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q4k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q4k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    elif tensor_type == "Q6_K":
+        var w = _fixture(ROWS, COLS, 210, UInt32(63), 14)
+        got = f16_gemm_wmma_cpu(
+            q6k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q6k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q6k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    else:
+        var w = _fixture(ROWS, COLS, 176, UInt32(64), 13)
+        got = f16_gemm_wmma_cpu(
+            q5k_dequant_f16_cpu(w, ROWS, COLS), x, BATCH, ROWS, COLS
+        )
+        f2 = q5k_gemm_wmma_cpu(w, x, BATCH, ROWS, COLS)
+        want = q5k_gemm_cpu(w, x, BATCH, ROWS, COLS)
+    assert_equal(len(got), len(f2))
+    for i in range(len(f2)):
+        assert_true(
+            got[i] == f2[i],
+            "dequant pairing broke the F2 identity for " + tensor_type,
+        )
+    var rel = _rel_err(got, want)
+    assert_true(
+        rel <= 5.0e-3,
+        "dequant pairing outside the fp16 bar for " + tensor_type,
+    )
+    var kl = _kl_rows(got, want, BATCH, ROWS)
+    assert_true(
+        kl <= 1.0e-2, "dequant pairing KL too large for " + tensor_type
+    )
+
+
 def test_pairing_walks_every_seeded_entry() raises:
     var table = seeded_table()
     var wmma_checked = List[String]()
     var wide_checked = List[String]()
+    var dequant_checked = List[String]()
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -248,6 +314,15 @@ def test_pairing_walks_every_seeded_entry() raises:
             if not seen:
                 _pair_wmma(e.key.tensor_type)
                 wmma_checked.append(e.key.tensor_type)
+        elif e.variant == VARIANT_DEQUANT_F16:
+            assert_true(not e.identity)
+            var seen_d = False
+            for j in range(len(dequant_checked)):
+                if dequant_checked[j] == e.key.tensor_type:
+                    seen_d = True
+            if not seen_d:
+                _pair_dequant_f16(e.key.tensor_type)
+                dequant_checked.append(e.key.tensor_type)
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -269,6 +344,7 @@ def test_pairing_walks_every_seeded_entry() raises:
             assert_true(False, "unknown seeded variant: " + e.variant)
     assert_equal(len(wmma_checked), 3)
     assert_equal(len(wide_checked), 3)
+    assert_equal(len(dequant_checked), 3)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

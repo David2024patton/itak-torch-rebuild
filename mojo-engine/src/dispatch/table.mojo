@@ -77,6 +77,7 @@ comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
 comptime VARIANT_ATTN_GQA = "attn_gqa"
 comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
+comptime VARIANT_PREFILL_KV_APPEND_BATCH = "prefill_kv_append_batch"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
 
 # Call sites (the layer-kind dimension of the key).
@@ -86,6 +87,7 @@ comptime SITE_DECODE_QKV = "decode.qkv"
 comptime SITE_PREFILL_GEMM = "prefill.gemm"
 comptime SITE_PREFILL_ATTENTION = "prefill.attention"
 comptime SITE_PREFILL_RESIDENCY = "prefill.residency"
+comptime SITE_PREFILL_KV_APPEND = "prefill.kv_append"
 comptime SITE_SPEC_VERIFY = "spec.verify"
 
 # Shape classes.
@@ -942,7 +944,9 @@ struct EffectiveFlags(Copyable, Movable):
     prefill_attn_gqa, added by Beat-It Wave 5 for
     its GQA-grouped attention variant rows, plus
     prefill_resident, added by Beat-It Wave 6 for
-    its device-resident prefill route rows), plus
+    its device-resident prefill route rows, plus
+    prefill_kv_append_batch, added by Beat-It Wave 7
+    for its batched KV append rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -959,6 +963,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_dequant_f16_dbuf: Bool
     var prefill_attn_gqa: Bool
     var prefill_resident: Bool
+    var prefill_kv_append_batch: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -976,6 +981,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_dequant_f16_dbuf: Bool,
         prefill_attn_gqa: Bool,
         prefill_resident: Bool,
+        prefill_kv_append_batch: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -991,6 +997,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.prefill_attn_gqa = prefill_attn_gqa
         self.prefill_resident = prefill_resident
+        self.prefill_kv_append_batch = prefill_kv_append_batch
         self.decisions = decisions^
 
 
@@ -1017,6 +1024,8 @@ def apply_dispatch(
     prefill_attn_gqa_set: Bool = False,
     prefill_resident: Bool = False,
     prefill_resident_set: Bool = False,
+    prefill_kv_append_batch: Bool = False,
+    prefill_kv_append_batch_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1158,6 +1167,7 @@ def apply_dispatch(
     var out_dequant_f16_dbuf = prefill_dequant_f16_dbuf
     var out_attn_gqa = prefill_attn_gqa
     var out_resident = prefill_resident
+    var out_kv_append_batch = prefill_kv_append_batch
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1233,6 +1243,9 @@ def apply_dispatch(
     var resident_opt_out = (
         prefill_resident_set and not prefill_resident
     )
+    var kv_append_batch_opt_out = (
+        prefill_kv_append_batch_set and not prefill_kv_append_batch
+    )
     if dequant_opt_out:
         # The route opt-out vetoes the variants outright:
         # big and fast never engage without their route,
@@ -1289,6 +1302,18 @@ def apply_dispatch(
             if dr.loser:
                 _ = log_debug("dispatch", dr.alarm)
             decisions.append(dr^)
+        if not kv_append_batch_opt_out:
+            var dk = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_KV_APPEND, "any", shape, arch, "b12p"
+                ),
+                VARIANT_PREFILL_KV_APPEND_BATCH,
+            )
+            if dk.hit:
+                out_kv_append_batch = True
+            if dk.loser:
+                _ = log_debug("dispatch", dk.alarm)
+            decisions.append(dk^)
         if not dequant_opt_out and not fast_opt_out:
             var df = table.variant_decision(
                 DispatchKey(
@@ -1407,6 +1432,7 @@ def apply_dispatch(
         out_dequant_f16_dbuf,
         out_attn_gqa,
         out_resident,
+        out_kv_append_batch,
         decisions^,
     )
 
@@ -1440,6 +1466,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.dequant_f16_dbuf,
             config.prefill.attn_gqa,
             config.prefill.resident,
+            config.prefill.kv_append_batch,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1470,6 +1497,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.attn_gqa_set,
         config.prefill.resident,
         config.prefill.resident_set,
+        config.prefill.kv_append_batch,
+        config.prefill.kv_append_batch_set,
     )
 
 

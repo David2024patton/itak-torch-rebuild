@@ -232,6 +232,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # launch, the embedding norm on device, the layer
     # chain buffer to buffer, one download at the end.
     var prefill_resident: Bool
+    # Beat-It Wave 7: the batched KV append knob
+    # (default off; same plumbing and promotion law).
+    # Threads into the batch layer step, whose append
+    # then plans the batch and moves it in one launch
+    # per K/V when the planned slots are consecutive.
+    var prefill_kv_append_batch: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -263,6 +269,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_dequant_f16_dbuf: Bool = False,
         prefill_attn_gqa: Bool = False,
         prefill_resident: Bool = False,
+        prefill_kv_append_batch: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -320,6 +327,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.prefill_attn_gqa = prefill_attn_gqa
         self.prefill_resident = prefill_resident
+        self.prefill_kv_append_batch = prefill_kv_append_batch
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -746,6 +754,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16_fast,
                 self.prefill_dequant_f16_dbuf,
                 self.prefill_attn_gqa,
+                self.prefill_kv_append_batch,
             )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -822,6 +831,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_dequant_f16_fast,
                 self.prefill_dequant_f16_dbuf,
                 self.prefill_attn_gqa,
+                self.prefill_kv_append_batch,
             )
         _ = log_debug(
             "model",

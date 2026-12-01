@@ -56,6 +56,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_DBUF,
     VARIANT_ATTN_GQA,
     VARIANT_PREFILL_RESIDENT,
+    VARIANT_PREFILL_KV_APPEND_BATCH,
     DispatchKey,
     DispatchTable,
     apply_dispatch,
@@ -982,16 +983,38 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # part of the proven set too - the variant resolves
     # by name at both shapes, with its route.
     assert_true(eff.prefill_resident)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 14 prefill asks (the
+    # Beat-It Wave 7, pre-promotion: the batched KV
+    # append rows are NOT in the seeded table yet, so
+    # the flag stays off and its two asks are loud
+    # misses (the promotion flips exactly this block).
+    assert_false(eff.prefill_kv_append_batch)
+    # 3 GEMV + 1 FFN pair + 2 QKV + 16 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
-    # resident variant ask, the fast variant ask, the
-    # big variant ask, the dequant variant ask, and
-    # the wide/F2 ask per shape).
-    assert_equal(len(eff.decisions), 20)
+    # resident variant ask, the kv_append_batch variant
+    # ask, the fast variant ask, the big variant ask,
+    # the dequant variant ask, and the wide/F2 ask per
+    # shape).
+    assert_equal(len(eff.decisions), 22)
+    var kv_append_misses = 0
     for i in range(len(eff.decisions)):
-        assert_true(eff.decisions[i].hit)
-        assert_false(eff.decisions[i].loser)
-        assert_equal(eff.decisions[i].alarm, String(""))
+        if (
+            eff.decisions[i].alarm.find(
+                "variant=prefill_kv_append_batch"
+            )
+            != -1
+        ):
+            # A miss decision carries the fallback
+            # variant; the ask is named in its alarm.
+            kv_append_misses += 1
+            assert_false(eff.decisions[i].hit)
+            assert_true(
+                eff.decisions[i].alarm.startswith("dispatch_miss:")
+            )
+        else:
+            assert_true(eff.decisions[i].hit)
+            assert_false(eff.decisions[i].loser)
+            assert_equal(eff.decisions[i].alarm, String(""))
+    assert_equal(kv_append_misses, 2)
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1388,6 +1411,128 @@ def test_apply_dispatch_resident_operator_set_stands() raises:
         True,
     )
     assert_true(eff.prefill_resident)
+
+
+def _kv_append_batch_operator_table() raises -> DispatchTable:
+    # An operator table carrying the
+    # prefill_kv_append_batch variant at both prefill
+    # shapes: the shape an operator spec takes once the
+    # variant exists (the seeded rows land with the
+    # promotion).
+    var spec = String(
+        "prefill.kv_append|any|tokens_512|gfx1100|b12p"
+        "|prefill_kv_append_batch|1|0\n"
+        "prefill.kv_append|any|tokens_1022plus|gfx1100|b12p"
+        "|prefill_kv_append_batch|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_kv_append_batch_resolves() raises:
+    # Beat-It Wave 7: the prefill_kv_append_batch
+    # variant is asked by name at both prefill shapes;
+    # a hit stands the flag, and the decisions record
+    # both hits.
+    var table = _kv_append_batch_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_kv_append_batch)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_PREFILL_KV_APPEND_BATCH:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
+
+
+def test_apply_dispatch_kv_append_batch_opt_out() raises:
+    # An explicit MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0
+    # (set, value False) opts out of the batched append
+    # rows by name: the flag stays off and no
+    # kv_append_batch decision is recorded at all.
+    var table = _kv_append_batch_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    )
+    assert_false(eff.prefill_kv_append_batch)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant
+            != VARIANT_PREFILL_KV_APPEND_BATCH
+        )
+        assert_true(
+            eff.decisions[i].alarm.find(
+                "variant=prefill_kv_append_batch"
+            )
+            == -1
+        )
+
+
+def test_apply_dispatch_kv_append_batch_operator_set_stands() raises:
+    # An operator-set batched append flag stands
+    # against a table with no rows for it (the floor
+    # rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    )
+    assert_true(eff.prefill_kv_append_batch)
 
 
 def main() raises:

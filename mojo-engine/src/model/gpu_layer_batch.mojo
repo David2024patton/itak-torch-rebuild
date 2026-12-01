@@ -2604,6 +2604,7 @@ def gpu_layer_step_batch_buf_cfg(
     prefill_dequant_f16_fast: Bool = False,
     prefill_dequant_f16_dbuf: Bool = False,
     prefill_attn_gqa: Bool = False,
+    prefill_kv_append_batch: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """A batch of prompt rows through one layer, RESIDENT
     at both boundaries (Beat-It Wave 6): the input batch
@@ -2733,7 +2734,9 @@ def gpu_layer_step_batch_buf_cfg(
             start_position,
             cfg.rope_base_swa,
         )
-    _kv_append_batch_device(rt, kv, layer, k, v, batch, start_position)
+    _kv_append_batch_device(
+        rt, kv, layer, k, v, batch, start_position, prefill_kv_append_batch
+    )
     var attn = _attention_batch_tiled_buf(
         rt,
         kv,
@@ -2817,6 +2820,7 @@ def gpu_layer_step_batch_cfg(
     prefill_dequant_f16_fast: Bool = False,
     prefill_dequant_f16_dbuf: Bool = False,
     prefill_attn_gqa: Bool = False,
+    prefill_kv_append_batch: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -2893,6 +2897,7 @@ def gpu_layer_step_batch_cfg(
         prefill_dequant_f16_fast,
         prefill_dequant_f16_dbuf,
         prefill_attn_gqa,
+        prefill_kv_append_batch,
     )
     return download_f32(rt, result, batch * cfg.hidden)
 

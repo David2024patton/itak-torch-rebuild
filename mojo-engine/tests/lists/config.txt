@@ -13,3 +13,4 @@ test_config_prefix.mojo
 test_config_sampler.mojo
 test_config_dispatch.mojo
 test_config_serve.mojo
+test_config_settings.mojo

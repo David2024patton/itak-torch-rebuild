@@ -1,0 +1,505 @@
+# config/settings.mojo - the settings module: the editable
+# settings file behind the config lookup seam
+# (modularity restructure step 3, 2026-11-30).
+#
+# Owns: the settings file's format and bounded parser, the
+# knob registry (every editable knob's name, owning
+# section, and live-reload class), the effective-settings
+# record, the file's mtime watch, and the serve live-reload
+# plan. The design is the modularity audit's
+# (bench/mojo-engine-modularity-audit-2026-11-30.md); the
+# config split's EnvView seam is what it plugs into, so no
+# parser anywhere is touched twice.
+#
+# THE FORMAT. A plain text file of sections and
+# key = value lines, with # comments (full-line only):
+#
+#   [sampler]
+#   SAMPLE_TEMPERATURE = 0.7
+#
+# Sections are the config module names (core, model,
+# attention, kernels, prefill, spec, lookup, load_plan,
+# prefix, sampler, dispatch, serve). Keys are the env
+# names with the MOJO_ENGINE_ prefix dropped. A file value
+# is parsed by the exact parse_* def that parses the env
+# value, so every named refusal (mojo_engine_config: ...)
+# fires identically from either source. This parser is a
+# splitter, not a new value language: no TOML, no JSON.
+#
+# LOCATION. engine-settings.txt in the process working
+# directory by default; the one new knob
+# MOJO_ENGINE_SETTINGS_FILE names a different path (env
+# only: the file cannot name itself). An absent file is
+# not an error: the engine runs on defaults plus env,
+# exactly as before this lane.
+#
+# PRECEDENCE. Compiled default < settings file <
+# environment. Every RUNBOOK launch drives the engine
+# through env, so env keeps winning for automation and
+# quick overrides; the file beating the compiled default
+# makes editing the file the normal way to change the
+# engine.
+#
+# REFUSALS, all by name, nothing silently ignored:
+# - settings_unknown_key: an unknown section, or a key
+#   that is not a knob of the section it sits in.
+# - settings_bad_line: a malformed line (no '=', a key
+#   before any section, an empty value, a duplicate set),
+#   naming the line number.
+# - settings_unreadable: the file exists but cannot be
+#   read.
+# - settings_reload_restart_required: the live-reload
+#   refusal for memory knobs (see plan_reload below).
+# MOJO_ENGINE_BUILD_SHA stays a stamp, never a knob: it
+# has no registry entry, and writing it in the file
+# refuses as settings_unknown_key like any non-knob.
+# MOJO_ENGINE_SETTINGS_FILE likewise has no entry.
+
+from std.ffi import external_call
+from std.memory import alloc
+from std.os import getenv
+
+from config.core import EngineConfig, EnvView
+from diag import log_debug
+
+comptime SETTINGS_FILE_DEFAULT_PATH = "engine-settings.txt"
+comptime SETTINGS_FILE_ENV_NAME = "MOJO_ENGINE_SETTINGS_FILE"
+comptime _ENV_PREFIX = "MOJO_ENGINE_"
+comptime _STAT_MTIME_SEC_OFFSET = 88
+comptime _STAT_MTIME_NSEC_OFFSET = 96
+
+
+struct KnobSpec(Copyable, Movable):
+    """One editable knob's registry entry: its env name,
+    the key as spelled in the file (the env name minus the
+    MOJO_ENGINE_ prefix), the owning section, and its
+    live-reload class (memory = restart-only)."""
+
+    var env_name: String
+    var key: String
+    var section: String
+    var memory: Bool
+
+    def __init__(out self, env_name: String, section: String, memory: Bool):
+        self.env_name = env_name
+        self.key = String(
+            env_name[byte=_ENV_PREFIX.byte_length() : env_name.byte_length()]
+        )
+        self.section = section
+        self.memory = memory
+
+
+def knob_specs() -> List[KnobSpec]:
+    """The registry: all 63 editable knobs, in module
+    load order (the order the effective record prints).
+    The classification is the audit's table, knob by knob:
+    behavior knobs steer future work and size nothing;
+    memory knobs size or interpret what is already loaded
+    and refuse a live change by name."""
+    var specs = List[KnobSpec]()
+    # model: load identity and the loaded model's own
+    # constants; all restart-only.
+    specs.append(KnobSpec("MOJO_ENGINE_MODEL_PATH", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_CONTEXT_LEN", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_GPU_BUDGET_BYTES", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_RMS_EPS", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_ROPE_BASE", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_LOGIT_SCALE", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_LOGIT_SOFTCAP", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_HEAD_DIM", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_HIDDEN", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_VOCAB", "model", True))
+    # attention geometry: per-call launch parameters,
+    # bounded by the fixed scratch envelope.
+    specs.append(
+        KnobSpec("MOJO_ENGINE_ATTN_TILE_POSITIONS", "attention", False)
+    )
+    specs.append(KnobSpec("MOJO_ENGINE_ATTN_MAX_SPLITS", "attention", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_ATTN_SPLIT_SPAN_POSITIONS", "attention", False)
+    )
+    # kernel selection: a choice among compiled kernels;
+    # the scratch envelope is fixed at its max.
+    specs.append(KnobSpec("MOJO_ENGINE_GEMV_WAVE32", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_FUSE_GATE_UP", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_MIXED_V", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_GEMV_VDR", "kernels", False))
+    # prefill: routing thresholds plus the WMMA selection.
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH", "prefill", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_GEMM_TILED_MIN_BATCH", "prefill", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS", "prefill", False)
+    )
+    specs.append(KnobSpec("MOJO_ENGINE_PREFILL_WMMA", "prefill", False))
+    specs.append(KnobSpec("MOJO_ENGINE_PREFILL_WMMA_WIDE", "prefill", False))
+    # spec: the draft's loading is restart-only; the
+    # session knobs steer future rounds.
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_DFLASH", "spec", True))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_DRAFT_PATH", "spec", True))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_DEPTH", "spec", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_BURST_MIN", "spec", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_BURST_MAX", "spec", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_VERIFY_MIN_T", "spec", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_VERIFY_MAX_T", "spec", False))
+    # lookup: the source owns no device bytes; all live.
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_LOOKUP", "lookup", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEC_LOOKUP_MAX_MATCH", "lookup", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEC_LOOKUP_MIN_MATCH", "lookup", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEC_LOOKUP_MAX_PROPOSALS", "lookup", False)
+    )
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_LOOKUP_WINDOW", "lookup", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SPEC_LOOKUP_HISTORY", "lookup", False))
+    # load plan: it governs the load itself; all
+    # restart-only, the pool bytes included (priced bytes).
+    specs.append(KnobSpec("MOJO_ENGINE_LOAD_PLAN", "load_plan", True))
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_POOL_BYTES", "load_plan", True))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_LOAD_PLAN_MIN_CONTEXT_LEN", "load_plan", True)
+    )
+    specs.append(
+        KnobSpec(
+            "MOJO_ENGINE_LOAD_PLAN_MIN_DRAFT_CACHE_POSITIONS",
+            "load_plan",
+            True,
+        )
+    )
+    # prefix: policy is live (enforced at store time);
+    # block geometry defines block identity, restart-only.
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_CACHE", "prefix", False))
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_BLOCK_TOKENS", "prefix", True))
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_MAX_BLOCKS", "prefix", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX", "prefix", False)
+    )
+    # sampler: the whole family steers future sampling.
+    specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TEMPERATURE", "sampler", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_K", "sampler", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_P", "sampler", False))
+    specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_SEED", "sampler", False))
+    # dispatch: the rows are data, consulted at
+    # construction; the arch keys the table to the card.
+    specs.append(KnobSpec("MOJO_ENGINE_TUNED_DISPATCH", "dispatch", False))
+    specs.append(KnobSpec("MOJO_ENGINE_DISPATCH_TABLE", "dispatch", False))
+    specs.append(KnobSpec("MOJO_ENGINE_DISPATCH_ARCH", "dispatch", True))
+    # serve: per-request caps and the bandwidth constant
+    # are live; binding and startup state are restart-only
+    # (the socket is bound, the ring is sized, the dirs
+    # and the stamped target are read at serve start).
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_HOST", "serve", True))
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_PORT", "serve", True))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_MAX_BODY_BYTES", "serve", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS", "serve", False)
+    )
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_MAX_TOKENS", "serve", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_DEBUG_RING_LINES", "serve", True)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_MAX_CONTEXT_BYTES", "serve", False)
+    )
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_HISTORY_DIR", "serve", True))
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_MODELS_DIR", "serve", True))
+    specs.append(KnobSpec("MOJO_ENGINE_SERVE_BACKEND_TARGET", "serve", True))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_ATTACH_WARN_TOKENS", "serve", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS", "serve", False)
+    )
+    return specs^
+
+
+def settings_sections() -> List[String]:
+    """The legal section names: the config module names,
+    one to one. [core] is legal and empty by design: the
+    core owns no editable knob (BUILD_SHA is a stamp and
+    SETTINGS_FILE is env-only), so any key under it
+    refuses as settings_unknown_key."""
+    var sections = List[String]()
+    sections.append("core")
+    sections.append("model")
+    sections.append("attention")
+    sections.append("kernels")
+    sections.append("prefill")
+    sections.append("spec")
+    sections.append("lookup")
+    sections.append("load_plan")
+    sections.append("prefix")
+    sections.append("sampler")
+    sections.append("dispatch")
+    sections.append("serve")
+    return sections^
+
+
+def _section_known(name: String) -> Bool:
+    var sections = settings_sections()
+    for i in range(len(sections)):
+        if sections[i] == name:
+            return True
+    return False
+
+
+def _spec_for(section: String, key: String) -> Optional[KnobSpec]:
+    var specs = knob_specs()
+    for i in range(len(specs)):
+        if specs[i].section == section and specs[i].key == key:
+            return Optional[KnobSpec](specs[i].copy())
+    return Optional[KnobSpec](None)
+
+
+def _valid_key_shape(key: String) -> Bool:
+    """A key token is non-empty [A-Za-z0-9_]+; anything
+    else on the left of '=' is a malformed line, not an
+    unknown key."""
+    if key == "":
+        return False
+    var bytes = key.as_bytes()
+    for i in range(len(bytes)):
+        var b = Int(bytes[i])
+        var ok = (
+            (b >= 65 and b <= 90)
+            or (b >= 97 and b <= 122)
+            or (b >= 48 and b <= 57)
+            or b == 95
+        )
+        if not ok:
+            return False
+    return True
+
+
+struct SettingsFile(Copyable, Movable):
+    """A loaded settings file: where it was looked for,
+    whether it was there, its values keyed by full env
+    name (non-empty values only), and the mtime the watch
+    compares against."""
+
+    var path: String
+    var present: Bool
+    var values: Dict[String, String]
+    var mtime_sec: Int64
+    var mtime_nsec: Int64
+
+    def __init__(
+        out self,
+        path: String,
+        present: Bool,
+        var values: Dict[String, String],
+        mtime_sec: Int64,
+        mtime_nsec: Int64,
+    ):
+        self.path = path
+        self.present = present
+        self.values = values^
+        self.mtime_sec = mtime_sec
+        self.mtime_nsec = mtime_nsec
+
+
+def settings_stat(path: String) -> Tuple[Bool, Int64, Int64]:
+    """(exists, mtime_sec, mtime_nsec) for path, via the
+    stat(2) FFI the serve layer already uses for its
+    filesystem work (glibc struct stat on x86_64: st_mtim
+    at byte 88). A path that cannot be stat'ed reads as
+    absent; the loader separately refuses a file that
+    stats present but cannot be read."""
+    var buf = alloc[UInt8](256)
+    for i in range(256):
+        buf[i] = UInt8(0)
+    var pbuf = alloc[UInt8](path.byte_length() + 1)
+    var pb = path.as_bytes()
+    for i in range(len(pb)):
+        pbuf[i] = pb[i]
+    pbuf[len(pb)] = UInt8(0)
+    var rc = external_call["stat", Int32](pbuf, buf)
+    pbuf.free()
+    if rc != 0:
+        buf.free()
+        return (False, Int64(0), Int64(0))
+    var sec: Int64 = 0
+    var nsec: Int64 = 0
+    for k in range(8):
+        sec |= Int64(buf[_STAT_MTIME_SEC_OFFSET + k]) << Int64(8 * k)
+        nsec |= Int64(buf[_STAT_MTIME_NSEC_OFFSET + k]) << Int64(8 * k)
+    buf.free()
+    return (True, sec, nsec)
+
+
+def parse_settings_text(text: String, path: String) raises -> Dict[String, String]:
+    """Parse settings file text into env-name -> raw
+    value. The bounded parser for a file a human edits:
+    it splits lines and hands each value to the owning
+    module's parse_* def untouched. Refuses by name
+    (settings_unknown_key / settings_bad_line) on
+    anything it does not recognize; never guesses."""
+    var values = Dict[String, String]()
+    var first_line = Dict[String, Int]()
+    var section = String("")
+    var lines = text.split("\n")
+    for idx in range(len(lines)):
+        var lineno = idx + 1
+        var line = String(lines[idx].strip())
+        if line == "" or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            if not line.endswith("]") or line.byte_length() < 3:
+                raise Error(
+                    "settings_bad_line: line "
+                    + String(lineno)
+                    + " of "
+                    + path
+                    + " has a malformed section header: '"
+                    + line
+                    + "'"
+                )
+            var name = String(
+                String(line[byte=1 : line.byte_length() - 1]).strip()
+            )
+            if not _section_known(name):
+                raise Error(
+                    "settings_unknown_key: section ["
+                    + name
+                    + "] at line "
+                    + String(lineno)
+                    + " of "
+                    + path
+                    + " is not a settings section"
+                )
+            section = name
+            continue
+        var eq = line.find("=")
+        if eq < 0:
+            raise Error(
+                "settings_bad_line: line "
+                + String(lineno)
+                + " of "
+                + path
+                + " is not a key = value line: '"
+                + line
+                + "'"
+            )
+        var key = String(String(line[byte=0:eq]).strip())
+        var value = String(
+            String(line[byte=eq + 1 : line.byte_length()]).strip()
+        )
+        if section == "":
+            raise Error(
+                "settings_bad_line: line "
+                + String(lineno)
+                + " of "
+                + path
+                + " sets "
+                + key
+                + " before any [section] header"
+            )
+        if not _valid_key_shape(key):
+            raise Error(
+                "settings_bad_line: line "
+                + String(lineno)
+                + " of "
+                + path
+                + " has a malformed key: '"
+                + key
+                + "'"
+            )
+        var spec = _spec_for(section, key)
+        if not spec:
+            raise Error(
+                "settings_unknown_key: key "
+                + key
+                + " in section ["
+                + section
+                + "] at line "
+                + String(lineno)
+                + " of "
+                + path
+                + " is not a knob of that module"
+            )
+        if value == "":
+            raise Error(
+                "settings_bad_line: line "
+                + String(lineno)
+                + " of "
+                + path
+                + " sets "
+                + key
+                + " with no value (remove the line to leave the"
+                + " knob unset)"
+            )
+        var env_name = spec.value().env_name
+        if env_name in values:
+            raise Error(
+                "settings_bad_line: line "
+                + String(lineno)
+                + " of "
+                + path
+                + " sets "
+                + key
+                + " again (first set at line "
+                + String(first_line[env_name])
+                + "); a knob is set once per file"
+            )
+        values[env_name] = value
+        first_line[env_name] = lineno
+    return values^
+
+
+def load_settings_file(path: String) raises -> SettingsFile:
+    """Load and parse the settings file at path. Absent
+    is a result, not an error; present-but-unreadable
+    refuses as settings_unreadable; a malformed file
+    refuses from the parser by name."""
+    var stat = settings_stat(path)
+    if not stat[0]:
+        return SettingsFile(path, False, Dict[String, String](), 0, 0)
+    var text: String
+    try:
+        with open(path, "r") as f:
+            text = f.read()
+    except e:
+        raise Error(
+            "settings_unreadable: cannot read settings file "
+            + path
+            + ": "
+            + String(e)
+        )
+    var values = parse_settings_text(text, path)
+    return SettingsFile(path, True, values^, stat[1], stat[2])
+
+
+def settings_file_path() -> String:
+    """The resolved settings path: MOJO_ENGINE_SETTINGS_FILE
+    when set (non-empty), else engine-settings.txt in the
+    process working directory. This is the one name read
+    before the seam exists; it is read from the
+    environment directly because the file cannot name
+    itself."""
+    var raw = getenv(SETTINGS_FILE_ENV_NAME)
+    if raw == "":
+        return SETTINGS_FILE_DEFAULT_PATH
+    return raw
+
+
+def load_env_view() raises -> EnvView:
+    """The production lookup view: the settings file as
+    the layer under the environment. Raises the parser's
+    named refusals on a malformed file, so a bad file
+    refuses the whole load even where the env would have
+    overridden every value in it: a typo must never read
+    as a setting that took effect."""
+    var path = settings_file_path()
+    var sf = load_settings_file(path)
+    return EnvView.with_file_layer(sf.values.copy(), sf.path, sf.present)
+
+

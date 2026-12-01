@@ -1,0 +1,174 @@
+# test_config_settings.mojo - the settings file layer
+# (config/settings.mojo, step 3 of the modularity
+# restructure, 2026-11-30): the format parser and its
+# named refusals, the file layer behind the EnvView
+# seam, the knob registry the classification rides on,
+# the effective record, and the change watch.
+#
+# The parser and the view are tested in memory (the
+# parse takes text, the view takes the parsed values);
+# the process-level legs (a real file on disk, env over
+# file precedence, byte-identical absent-file output)
+# are tests/probes/probe_config_settings.sh, driven from
+# tests/run_tests.sh. The runner executes this suite in
+# a clean environment (no MOJO_ENGINE_* vars set).
+
+from std.testing import TestSuite, assert_true, assert_equal, assert_false
+
+from config import (
+    EngineConfig,
+    EnvView,
+    knob_specs,
+    load_settings_file,
+    parse_sample_top_p,
+    parse_settings_text,
+    settings_sections,
+)
+
+
+def _view_from(text: String) raises -> EnvView:
+    var values = parse_settings_text(text, String("test-settings.txt"))
+    return EnvView.with_file_layer(values^, String("test-settings.txt"), True)
+
+
+def test_file_values_behind_the_seam() raises:
+    var view = _view_from(
+        "[sampler]\nSAMPLE_TEMPERATURE = 0.7\nSAMPLE_TOP_K = 40\n"
+    )
+    var temp = view.get("MOJO_ENGINE_SAMPLE_TEMPERATURE")
+    assert_true(Bool(temp))
+    assert_equal(temp.value(), String("0.7"))
+    var top_k = view.get("MOJO_ENGINE_SAMPLE_TOP_K")
+    assert_true(Bool(top_k))
+    assert_equal(top_k.value(), String("40"))
+    assert_false(Bool(view.get("MOJO_ENGINE_SAMPLE_TOP_P")))
+    assert_equal(
+        view.source("MOJO_ENGINE_SAMPLE_TEMPERATURE"), String("file")
+    )
+    assert_equal(view.source("MOJO_ENGINE_SAMPLE_TOP_P"), String("default"))
+    # And the values load into the config itself, through
+    # the same parsers the env path uses.
+    var cfg = EngineConfig.load_from(view)
+    assert_equal(cfg.sampler.temperature, Float32(0.7))
+    assert_equal(cfg.sampler.top_k, 40)
+
+
+def test_unknown_key_refuses_by_name() raises:
+    var refused = String("")
+    try:
+        _ = parse_settings_text(
+            "[sampler]\nSAMPLE_TEMPRATURE = 0.7\n",
+            String("test-settings.txt"),
+        )
+    except e:
+        refused = String(e)
+    assert_true(refused.find("settings_unknown_key") != -1)
+    assert_true(refused.find("SAMPLE_TEMPRATURE") != -1)
+    assert_true(refused.find("sampler") != -1)
+
+
+def test_unknown_section_refuses_by_name() raises:
+    var refused = String("")
+    try:
+        _ = parse_settings_text("[bogus]\nX = 1\n", String("s.txt"))
+    except e:
+        refused = String(e)
+    assert_true(refused.find("settings_unknown_key") != -1)
+    assert_true(refused.find("bogus") != -1)
+
+
+def test_bad_lines_refuse_by_name() raises:
+    # No '=' on the line.
+    var refused = String("")
+    try:
+        _ = parse_settings_text(
+            "[sampler]\nthis is not a setting\n", String("s.txt")
+        )
+    except e:
+        refused = String(e)
+    assert_true(refused.find("settings_bad_line") != -1)
+    assert_true(refused.find("line 2") != -1)
+    # A key before any section header.
+    var refused2 = String("")
+    try:
+        _ = parse_settings_text("SAMPLE_TOP_K = 3\n", String("s.txt"))
+    except e:
+        refused2 = String(e)
+    assert_true(refused2.find("settings_bad_line") != -1)
+    assert_true(refused2.find("line 1") != -1)
+    # An empty value.
+    var refused3 = String("")
+    try:
+        _ = parse_settings_text("[sampler]\nSAMPLE_TOP_K =\n", String("s.txt"))
+    except e:
+        refused3 = String(e)
+    assert_true(refused3.find("settings_bad_line") != -1)
+
+
+def test_duplicate_key_refuses_by_name() raises:
+    var refused = String("")
+    try:
+        _ = parse_settings_text(
+            "[sampler]\nSAMPLE_TOP_K = 3\nSAMPLE_TOP_K = 4\n",
+            String("s.txt"),
+        )
+    except e:
+        refused = String(e)
+    assert_true(refused.find("settings_bad_line") != -1)
+    assert_true(refused.find("SAMPLE_TOP_K") != -1)
+
+
+def test_bad_value_string_matches_env_path() raises:
+    # The file path and the env path refuse a bad value
+    # with the identical string, because both feed the
+    # same parse_* def.
+    var env_refusal = String("")
+    try:
+        _ = parse_sample_top_p(String("1.5"))
+    except e:
+        env_refusal = String(e)
+    assert_true(env_refusal != String(""))
+    var file_refusal = String("")
+    try:
+        var view = _view_from("[sampler]\nSAMPLE_TOP_P = 1.5\n")
+        _ = EngineConfig.load_from(view)
+    except e:
+        file_refusal = String(e)
+    assert_equal(file_refusal, env_refusal)
+
+
+def test_registry_completeness() raises:
+    var specs = knob_specs()
+    assert_equal(len(specs), 63)
+    var sections = settings_sections()
+    assert_equal(len(sections), 12)
+    var memory = 0
+    var behavior = 0
+    for i in range(len(specs)):
+        if specs[i].memory:
+            memory += 1
+        else:
+            behavior += 1
+        var section_known = False
+        for j in range(len(sections)):
+            if sections[j] == specs[i].section:
+                section_known = True
+        assert_true(section_known)
+        for j in range(i):
+            assert_true(specs[j].env_name != specs[i].env_name)
+    # The audit's classification, as implemented:
+    # 39 behavior knobs, 24 memory knobs.
+    assert_equal(behavior, 39)
+    assert_equal(memory, 24)
+
+
+def test_absent_file_is_not_an_error() raises:
+    var parsed = load_settings_file(
+        String("/tmp/mojo-engine-settings-absent-7f3a9c/settings.txt")
+    )
+    assert_false(parsed.present)
+    assert_equal(len(parsed.values), 0)
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

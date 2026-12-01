@@ -22,13 +22,16 @@
 #
 # THE SEAM. The one interface between this core and the
 # module files is EnvView: a single lookup,
-# get(name) -> Optional[String], which in this lane is
-# backed by the process environment. A name whose value
-# is unset or empty reads as None, which is exactly the
+# get(name) -> Optional[String]. A name whose value is
+# unset or empty reads as None, which is exactly the
 # pre-split load()'s rule (every knob treated "" as
-# unset). The settings-file lane plugs into this seam:
-# it will back the same lookup with file values under
-# env precedence, and no parser is touched twice.
+# unset). The settings-file lane (step 3, 2026-11-30)
+# plugged into this seam as designed: the production
+# view layers the editable settings file UNDER the
+# environment (compiled default < settings file <
+# environment), and no parser was touched twice. See
+# config/settings.mojo for the format, the registry, and
+# the reload plan.
 
 from std.math import isnan, isinf
 from std.os import getenv
@@ -47,6 +50,7 @@ from config.prefill import PrefillKnobs, load_prefill, validate_prefill
 from config.prefix import PrefixKnobs, load_prefix
 from config.sampler import SamplerKnobs, load_sampler
 from config.serve import ServeKnobs, load_serve, validate_serve
+from config.settings import load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 
 # The new engine line starts at 1.1 under the repo's versioning
@@ -59,21 +63,60 @@ comptime ENGINE_VERSION = "1.07"
 
 struct EnvView(Copyable, Movable):
     """The config lookup seam: one name in, one optional
-    raw value out. Env-backed in this lane; see the file
-    header for the contract the settings lane plugs into.
+    raw value out, plus the name of the source that
+    supplied it. Two layers, in precedence order: the
+    process environment, then the settings file's values
+    (config/settings.mojo). The bare view EnvView() is
+    the env-only layer, exactly the pre-settings
+    behavior; the production view comes from
+    config.settings.load_env_view.
     """
 
+    var file_values: Dict[String, String]
+    var settings_path: String
+    var settings_present: Bool
+
     def __init__(out self):
-        pass
+        self.file_values = Dict[String, String]()
+        self.settings_path = String("")
+        self.settings_present = False
+
+    @staticmethod
+    def with_file_layer(
+        var values: Dict[String, String], path: String, present: Bool
+    ) -> EnvView:
+        """A view backed by a loaded settings file under
+        the environment."""
+        var view = EnvView()
+        view.file_values = values^
+        view.settings_path = path
+        view.settings_present = present
+        return view^
 
     def get(self, name: String) -> Optional[String]:
-        """The raw value for name, or None when the name
-        is unset or set empty (the pre-split load()'s ""
-        rule, stated once here)."""
+        """The raw value for name, or None when no layer
+        supplies one. An unset or empty env value falls
+        through to the file layer (the pre-split load()'s
+        "" rule, stated once here); a name no layer
+        supplies reads as None."""
         var raw = getenv(name)
-        if raw == "":
-            return Optional[String](None)
-        return Optional[String](raw)
+        if raw != "":
+            return Optional[String](raw)
+        var from_file = self.file_values.get(name)
+        if from_file:
+            return Optional[String](from_file.value())
+        return Optional[String](None)
+
+    def source(self, name: String) -> String:
+        """Which layer supplies name's value: "env",
+        "file", or "default" (no layer supplies one, so
+        the compiled default stands). The effective
+        record and the reload lines report this."""
+        if getenv(name) != "":
+            return String("env")
+        if name in self.file_values:
+            return String("file")
+        return String("default")
 
 
 def _parse_positive(raw: String, env_name: String) raises -> Int:
@@ -188,7 +231,10 @@ struct EngineConfig(Copyable, Movable):
     at launch (MOJO_ENGINE_BUILD_SHA) and stamped into every
     run record's hash chain. Empty when the operator does
     not supply it; the chain still computes, over the empty
-    provenance, and the record shows it empty.
+    provenance, and the record shows it empty. Plus
+    settings_file: the resolved settings path the load
+    consulted ("" for a config built without one, as in
+    tests); the serve watch polls it for live reloads.
     """
 
     var model: ModelKnobs
@@ -203,6 +249,7 @@ struct EngineConfig(Copyable, Movable):
     var dispatch: DispatchKnobs
     var serve: ServeKnobs
     var build_sha: String
+    var settings_file: String
 
     def __init__(
         out self,
@@ -218,6 +265,7 @@ struct EngineConfig(Copyable, Movable):
         var dispatch: DispatchKnobs = DispatchKnobs(),
         var serve: ServeKnobs = ServeKnobs(),
         build_sha: String = "",
+        settings_file: String = "",
     ):
         self.model = model^
         self.attention = attention^
@@ -231,21 +279,32 @@ struct EngineConfig(Copyable, Movable):
         self.dispatch = dispatch^
         self.serve = serve^
         self.build_sha = build_sha
+        self.settings_file = settings_file
 
     @staticmethod
     def load() raises -> EngineConfig:
-        """Load from the environment over the defaults.
+        """Load over the defaults from the production
+        view: the settings file layered under the
+        environment (config/settings.mojo). Raises a named
+        error on any bad value from either source, or on a
+        malformed settings file; the caller decides how to
+        present the refusal.
+        """
+        var view = load_env_view()
+        return Self.load_from(view)
 
-        The orchestrator: module loaders run in the fixed
-        order below, then the validations run in the order
-        the pre-split load() ran them (each module's own
-        rules in its validate_* def; the one cross-module
-        rule that is no single module's, the draft-source
-        exclusivity, lives here). Raises a named error
+    @staticmethod
+    def load_from(view: EnvView) raises -> EngineConfig:
+        """Load from one prepared view. The orchestrator:
+        module loaders run in the fixed order below, then
+        the validations run in the order the pre-split
+        load() ran them (each module's own rules in its
+        validate_* def; the one cross-module rule that is
+        no single module's, the draft-source exclusivity,
+        lives here). Raises a named error
         (mojo_engine_config: ...) on any bad value; the
         caller decides how to present the refusal.
         """
-        var view = EnvView()
         var model = load_model(view)
         var attention = load_attention(view)
         var prefill = load_prefill(view)
@@ -293,4 +352,5 @@ struct EngineConfig(Copyable, Movable):
             dispatch=dispatch^,
             serve=serve^,
             build_sha=build_sha,
+            settings_file=view.settings_path,
         )

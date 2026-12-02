@@ -217,37 +217,117 @@ finding); the fourth is the proof window of record:
   fingerprints bit-identical at both shapes (369.1010090652853
   at 512, 99.85849310085177 at 1,022) on both trees.
 
-## Session timing: the owed leg, named
+## Session timing: the A/B, measured in the follow-up window
 
 The brief for this wave asked for the draft path's effective
 rate before and after, resident against opt-out, on the proof
-shape. That A/B is NOT in this filing, and the reason is filed
-here rather than smoothed over. The first timing overlay drove
-one session with repeated generate() calls; the first call
-completed (lane tree, history 20: 16 tokens in 209,563 us, 12
-proposed and 12 accepted), and the second call opened a round
-whose draft proposed nothing, whose verify block is therefore
-one token, and which the session refused BY NAME
-(spec_verify_t_out_of_range: verify T 1 is outside the
-configured range [2, 8]). The refusal is the session's own
-contract working as designed; the proven drive pattern, in the
-lookup proof, the resident proof, and the serve runner, is one
-generate() per session. The rewritten overlay (a fresh session
-per rep, rep 1 warmup and rep 2 timed under the Wave C timing
-protocol, arms resolved exactly as production resolves them) is
-written and compile-verified against both trees, and its window
-was staged and ready when the Tailscale tunnel to the server
-went down (connection timeouts on every attempt from about
-05:15 UTC onward; the server itself had been verified healthy,
-tenants restored, minutes earlier at the fourth window's
-restore). The one figure in hand, 76.4 tok/s effective for that
-single warmup-tainted first call at history 20, is recorded as
-an anecdote, not a result: no base arm, no opt-out arm, no
-median. This filing will be amended with the session A/B when
-the follow-up window runs; the wave's correctness landing does
-not depend on it, and its price table above already bounds what
-residency alone can give the draft path (about 3 percent of the
-verify round at this shape).
+shape. The first window could not run it: the first timing
+overlay drove one session with repeated generate() calls; the
+first call completed (lane tree, history 20: 16 tokens in
+209,563 us, 12 proposed and 12 accepted), and the second call
+opened a round whose draft proposed nothing, whose verify
+block is therefore one token, and which the session refused
+BY NAME (spec_verify_t_out_of_range: verify T 1 is outside
+the configured range [2, 8]). The refusal is the session's
+own contract working as designed; the proven drive pattern,
+in the lookup proof, the resident proof, and the serve
+runner, is one generate() per session. The rewritten overlay
+(a fresh session per rep, rep 1 warmup and rep 2 timed under
+the Wave C timing protocol, arms resolved exactly as
+production resolves them) was written and compile-verified
+against both trees, and the follow-up window below ran it.
+The one figure the first window left, 76.4 tok/s effective
+for a single warmup-tainted call at history 20, was recorded
+as an anecdote, not a result; it is replaced by this section.
+
+Follow-up window 2026-12-02 (server window dir
+gpu-beatit10-spec-2026-12-01; evidence copied to the lane's
+window dir as spec-window-out/). Staged by git archive at
+the wave-9 head 192cafa (base) and the landed wave-10 head
+bd2d3c2 (lane), every staged file sha256-verified in the
+window before any build. Golden gate PASS on both trees
+(TEACHER_FORCED_GPU 8/8, from the tree's own
+server_proof_gpu_generate.mojo, the same harness the first
+window gated with). Three arms: base tree default, lane tree
+default (its resolved-flag line reads verify_resident=1),
+and the lane tree with the named opt-out
+MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0 (reads 0; the base tree
+reads 0, it predates the route). Each arm ran three
+independent processes; each process ran both history shapes
+(20 and 2,100 tokens, the resident proof's own session
+shapes) with two fresh sessions per shape, the first the
+warmup and the second the timed figure (the harness's
+printed rep=1), each generating 64 tokens in one generate()
+call on the cycle prompt. Figures are the timed reps:
+median of three, with the full spread.
+
+Effective draft rate, tok/s (median of 3 timed reps, spread):
+
+  history 20:     base 73.18 (73.06 to 73.19)
+                  lane resident 77.32 (77.19 to 77.32)
+                  lane opt-out 73.04 (73.00 to 73.20)
+  history 2,100:  base 29.97 (29.89 to 29.98)
+                  lane resident 30.53 (30.53 to 30.56)
+                  lane opt-out 29.94 (29.92 to 29.99)
+
+Resident against base: +5.7 percent at history 20, +1.9
+percent at history 2,100. Resident against its own opt-out:
++5.9 and +2.0 percent. The opt-out arm and the base arm read
+the same rate inside their spreads at both shapes, which is
+the control working: the lane tree with residency off is the
+base tree's session, and the whole measured difference is
+the route. The warmup reps sit inside the same bands, so no
+warmup taint is hiding in the timed figures. Token identity:
+every one of the 36 rep lines across all arms reads
+produced=64, proposed=53, accepted=53; the acceptance stream
+is identical arm to arm (the harness prints counts, not the
+token list; token-level identity of the two verify routes is
+the resident proof's bit-identical verdict from the first
+window). The 76.4 anecdote sits just under the measured
+resident band at history 20; it pointed the right way and is
+superseded.
+
+Verdict against this filing's price table: CONFIRMS, does
+not contradict. The whole-round price put residency's saving
+at about 3.3 percent of one T=5 verify round at a 1,024 base
+(102,631 us base, 99,249 resident, 102,510 opt-out). The
+session A/B lands in the same few-percent size and moves the
+way the priced mechanism says it should: the crossing saving
+is a fixed cost per layer (about 55 us), so it is worth more
+at history 20 (+5.7 percent), where the round is short, and
+less at history 2,100 (+1.9 percent), where the verify
+attention at depth, priced in the follow-ons below and not
+touched by this wave, takes the larger share. The DECISIONS
+entry for this wave said the promotion would be revisited if
+this A/B contradicted the price table; it does not, and the
+entry stands unrevised.
+
+Process notes for this window, disclosed like the first
+window's: the follow-up staging pair (stage10b.sh with
+run_window_beatit10_spec.sh) had never run end to end, and
+two latent defects in it stopped the window twice before any
+leg was trusted. First, stage10b.sh writes its per-file
+sha256 lines in sha256sum's two-space format and the
+driver's verification loop split on the first space only, so
+it refused all 534 staged files as mismatches while the
+content was byte-identical (spot-checked by hand, then the
+full count once the split was fixed); the fix is one line in
+the window-local driver variant (strip the separator's
+second space). Second, the driver's build list names a
+tests/server_proof_windows_teacher.mojo that exists in
+neither tree; the golden gate was pointed at the tree's own
+server_proof_gpu_generate.mojo, the harness the first window
+gated with, unchanged. Both fixes live in the window-local
+variant run_window_beatit10_spec_x3.sh, which also ran each
+arm three times instead of once so the figures above carry
+medians and spreads; the staged trees and the timing overlay
+are untouched, and the originally staged driver is preserved
+as written. Each aborted attempt restored and verified
+cleanly (tenants 200, 8080 down, lock free) before the
+successful run, and the successful run's restore verified
+the same way in steady state (8091, 18098, and the glimmer
+container's 8095 all 200; restart policy unless-stopped;
+8080 down as found; phase lock free).
 
 ## Follow-ons named by this wave's pricing
 

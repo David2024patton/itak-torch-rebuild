@@ -87,6 +87,7 @@ comptime VARIANT_ATTN_GQA = "attn_gqa"
 comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
 comptime VARIANT_PREFILL_KV_APPEND_BATCH = "prefill_kv_append_batch"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
+comptime VARIANT_VERIFY_RESIDENT = "verify_resident"
 
 # Call sites (the layer-kind dimension of the key).
 comptime SITE_DECODE_GEMV = "decode.gemv"
@@ -97,6 +98,7 @@ comptime SITE_PREFILL_ATTENTION = "prefill.attention"
 comptime SITE_PREFILL_RESIDENCY = "prefill.residency"
 comptime SITE_PREFILL_KV_APPEND = "prefill.kv_append"
 comptime SITE_SPEC_VERIFY = "spec.verify"
+comptime SITE_SPEC_VERIFY_RESIDENCY = "spec.verify_residency"
 
 # Shape classes.
 comptime SHAPE_ROW = "row"
@@ -1076,6 +1078,42 @@ def seeded_table() -> DispatchTable:
                 " bit-identical to per-row decode GEMV",
             )
         )
+    # Beat-It Wave 10: the device-resident verify route.
+    # The wave-10 re-price (verify-round pricing on the
+    # wave-9 tree, bench/mojo-engine-beat-it-verify10-
+    # 2026-12-01.md) priced the host crossings of the
+    # host-chained verify forward: an upload and a
+    # synchronizing download at every one of the 52
+    # layers, the per-token host embedding loop, and the
+    # host round-trip of the embedding norm, around a
+    # forward whose device stages are the verify GEMV
+    # class and the batch layer machinery. The resident
+    # route runs the same stages with the block on
+    # device end to end; the identity claim is the
+    # wave's proof (device proof legs A/B exact, the
+    # session legs token-identical at 2,100 and 4,300
+    # history tokens past the window wraps).
+    entries.append(
+        _entry(
+            SITE_SPEC_VERIFY_RESIDENCY,
+            "any",
+            SHAPE_ANY,
+            "b2_11",
+            VARIANT_VERIFY_RESIDENT,
+            True,
+            True,
+            "bit-identical to the host-chained route:"
+            " every stage is the host route's own kernel"
+            " over the same values and Float32 copies are"
+            " exact (device proof legs A/B exact,"
+            " tests/server_proof_verify_resident.mojo);"
+            " session streams token-identical across"
+            " arms on card, wrap legs included",
+            "bench/mojo-engine-beat-it-verify10-2026-12-01.md",
+            "device-resident verify forward; measured"
+            " figures filed in the wave-10 bench note",
+        )
+    )
     return DispatchTable(entries^)
 
 
@@ -1106,7 +1144,9 @@ struct EffectiveFlags(Copyable, Movable):
     prefill_kv_append_batch, added by Beat-It Wave 7
     for its batched KV append rows, plus
     prefill_dequant_f16_arena, added by Beat-It Wave 8
-    for its dequant provisioning variant rows), plus
+    for its dequant provisioning variant rows, plus
+    verify_resident, added by Beat-It Wave 10 for its
+    device-resident verify route rows), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -1125,6 +1165,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_resident: Bool
     var prefill_kv_append_batch: Bool
     var prefill_dequant_f16_arena: Bool
+    var verify_resident: Bool
     var decisions: List[DispatchDecision]
 
     def __init__(
@@ -1144,6 +1185,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_resident: Bool,
         prefill_kv_append_batch: Bool,
         prefill_dequant_f16_arena: Bool,
+        verify_resident: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -1161,6 +1203,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_resident = prefill_resident
         self.prefill_kv_append_batch = prefill_kv_append_batch
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
+        self.verify_resident = verify_resident
         self.decisions = decisions^
 
 
@@ -1192,6 +1235,8 @@ def apply_dispatch(
     prefill_dequant_f16_arena: Bool = False,
     prefill_dequant_f16_arena_set: Bool = False,
     fuse_gate_up_set: Bool = False,
+    verify_resident: Bool = False,
+    verify_resident_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1350,6 +1395,18 @@ def apply_dispatch(
       kernels over the same values; only the batch's
       host crossings change). An operator-set
       resident flag stands as set.
+    - Beat-It Wave 10: the device-resident verify
+      route asks BY NAME at (spec.verify_residency,
+      "any", "any", arch, "b2_11") - one ask, not per
+      shape: the route is a property of the verify
+      forward, not of a prompt shape - unless the
+      operator opted out of it with an explicit
+      MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0. It composes
+      with the verify GEMV band (the resident chain
+      runs the same verify projections over the same
+      values; only the block's host crossings
+      change). An operator-set verify_resident flag
+      stands as set.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -1370,6 +1427,7 @@ def apply_dispatch(
     var out_resident = prefill_resident
     var out_kv_append_batch = prefill_kv_append_batch
     var out_dequant_f16_arena = prefill_dequant_f16_arena
+    var out_verify_resident = verify_resident
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1471,6 +1529,9 @@ def apply_dispatch(
     )
     var arena_opt_out = (
         prefill_dequant_f16_arena_set and not prefill_dequant_f16_arena
+    )
+    var verify_resident_opt_out = (
+        verify_resident_set and not verify_resident
     )
     if dequant_opt_out:
         # The route opt-out vetoes the variants outright:
@@ -1620,6 +1681,26 @@ def apply_dispatch(
             elif d.hit and d.variant == VARIANT_WMMA:
                 out_wmma = True
             decisions.append(d^)
+    # Beat-It Wave 10: the resident verify route is
+    # asked BY NAME once (it is a property of the
+    # verify forward, not of a prefill shape), unless
+    # the operator's explicit opt-out stands.
+    if not verify_resident_opt_out:
+        var dv = table.variant_decision(
+            DispatchKey(
+                SITE_SPEC_VERIFY_RESIDENCY,
+                "any",
+                SHAPE_ANY,
+                arch,
+                "b2_11",
+            ),
+            VARIANT_VERIFY_RESIDENT,
+        )
+        if dv.hit:
+            out_verify_resident = True
+        if dv.loser:
+            _ = log_debug("dispatch", dv.alarm)
+        decisions.append(dv^)
     if prefill_wmma_wide:
         # An operator-set wide stands, and the pair stays
         # constructible: wide is a variant of the WMMA
@@ -1685,6 +1766,7 @@ def apply_dispatch(
         out_resident,
         out_kv_append_batch,
         out_dequant_f16_arena,
+        out_verify_resident,
         decisions^,
     )
 
@@ -1720,6 +1802,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.resident,
             config.prefill.kv_append_batch,
             config.prefill.dequant_f16_arena,
+            config.spec.verify_resident,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1755,6 +1838,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.dequant_f16_arena,
         config.prefill.dequant_f16_arena_set,
         config.kernels.fuse_gate_up_set,
+        config.spec.verify_resident,
+        config.spec.verify_resident_set,
     )
 
 

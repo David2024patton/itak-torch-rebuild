@@ -40,6 +40,7 @@ from dispatch.table import (
     SITE_DECODE_QKV,
     SITE_PREFILL_GEMM,
     SITE_SPEC_VERIFY,
+    SITE_SPEC_VERIFY_RESIDENCY,
     SHAPE_ANY,
     SHAPE_PREFILL_512,
     SHAPE_PREFILL_1022,
@@ -58,6 +59,7 @@ from dispatch.table import (
     VARIANT_PREFILL_RESIDENT,
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_DEQUANT_F16_ARENA,
+    VARIANT_VERIFY_RESIDENT,
     DispatchKey,
     DispatchTable,
     apply_dispatch,
@@ -1037,13 +1039,19 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # part of the proven set too - the variant resolves
     # by name at both shapes, with its route.
     assert_true(eff.prefill_dequant_f16_arena)
+    # Beat-It Wave 10 promotion: the resident verify
+    # row is part of the proven set too - the variant
+    # resolves by name at its one shape-independent
+    # ask, with its route.
+    assert_true(eff.verify_resident)
     # 3 GEMV + 1 FFN pair + 2 QKV + 18 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # resident variant ask, the kv_append_batch variant
     # ask, the arena variant ask, the fast variant ask,
     # the big variant ask, the dequant variant ask, and
-    # the wide/F2 ask per shape).
-    assert_equal(len(eff.decisions), 24)
+    # the wide/F2 ask per shape) + 1 verify residency
+    # ask (Beat-It Wave 10).
+    assert_equal(len(eff.decisions), 25)
     for i in range(len(eff.decisions)):
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
@@ -1478,6 +1486,129 @@ def test_apply_dispatch_resident_operator_set_stands() raises:
         True,
     )
     assert_true(eff.prefill_resident)
+
+
+def _verify_resident_operator_table() raises -> DispatchTable:
+    # An operator table carrying the verify_resident
+    # variant at its one shape-independent key: the
+    # shape an operator spec takes once the variant
+    # exists (the seeded row lands with the promotion).
+    var spec = String(
+        "spec.verify_residency|any|any|gfx1100|b2_11"
+        "|verify_resident|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_verify_resident_resolves() raises:
+    # Beat-It Wave 10: the verify_resident variant is
+    # asked by name once, at its shape-independent key;
+    # a hit stands the flag, and the decisions record
+    # the one hit.
+    var table = _verify_resident_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.verify_resident)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_VERIFY_RESIDENT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 1)
+
+
+def test_apply_dispatch_verify_resident_opt_out() raises:
+    # An explicit MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0
+    # (set, value False) opts out of the resident row
+    # by name: the flag stays off and no verify
+    # residency decision is recorded at all.
+    var table = _verify_resident_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        verify_resident=False,
+        verify_resident_set=True,
+    )
+    assert_false(eff.verify_resident)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_VERIFY_RESIDENT
+        )
+        assert_true(
+            eff.decisions[i].alarm.find("variant=verify_resident")
+            == -1
+        )
+
+
+def test_apply_dispatch_verify_resident_seeded_resolves() raises:
+    # Beat-It Wave 10 promotion: the seeded table
+    # carries the verify_resident row (it landed with
+    # the wave's card proof), so the default resolution
+    # on the seeded table stands the flag with one
+    # recorded hit and no miss.
+    var table = seeded_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.verify_resident)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_VERIFY_RESIDENT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+        assert_true(
+            eff.decisions[i].alarm.find("variant=verify_resident")
+            == -1
+        )
+    assert_equal(hits, 1)
+
+
+def test_apply_dispatch_verify_resident_operator_set_stands() raises:
+    # An operator-set verify_resident flag stands
+    # against a table with no row for it (the floor
+    # rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        verify_resident=True,
+    )
+    assert_true(eff.verify_resident)
 
 
 def _kv_append_batch_operator_table() raises -> DispatchTable:

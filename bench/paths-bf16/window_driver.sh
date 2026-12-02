@@ -70,6 +70,9 @@ run_leg() {
 }
 
 run_leg construct   "$OUT/proof" construct
+run_leg construct_one_f32  "$OUT/proof" construct_one f32
+run_leg construct_one_bf16 "$OUT/proof" construct_one bf16
+run_leg construct_refusal  "$OUT/proof" construct_refusal
 run_leg golden_f32  "$OUT/proof" golden f32
 run_leg golden_bf16 "$OUT/proof" golden bf16
 run_leg fingerprint_f32  "$OUT/proof" fingerprint f32
@@ -77,8 +80,12 @@ run_leg fingerprint_bf16 "$OUT/proof" fingerprint bf16
 run_leg drift   "$OUT/proof" drift
 run_leg codec   "$OUT/proof" codec
 run_leg wrap    "$OUT/proof" wrap
-run_leg decode_f32  "$OUT/proof" decode f32
-run_leg decode_bf16 "$OUT/proof" decode bf16
+run_leg decode_f32_18   "$OUT/proof" decode f32 18
+run_leg decode_f32_512  "$OUT/proof" decode f32 512
+run_leg decode_f32_2048 "$OUT/proof" decode f32 2048
+run_leg decode_bf16_18   "$OUT/proof" decode bf16 18
+run_leg decode_bf16_512  "$OUT/proof" decode bf16 512
+run_leg decode_bf16_2048 "$OUT/proof" decode bf16 2048
 run_leg prefill_f32  "$OUT/proof" prefill f32
 run_leg prefill_bf16 "$OUT/proof" prefill bf16
 
@@ -86,11 +93,20 @@ run_leg prefill_bf16 "$OUT/proof" prefill bf16
 # spec arm. The DRAFT cache is f32 as built (it has no
 # dtype route; item 9 files as unmeasured) - these runs
 # record acceptance with the TARGET cache at each
-# route, draft cache f32 in both.
+# route, draft cache f32 in both. CONTEXT_LEN=8192:
+# the draft's device ledger scales with the configured
+# context (8.67 GB at 131,072) and at the default
+# context it cannot fit the budget remainder after the
+# target's reservation (the first window's refusal,
+# spec_dflash_device_budget, on both routes); at 8,192
+# both the target reservation and the draft ledger
+# shrink and the arm runs.
 DRAFT=/mnt/models/Muse-Glimmer-30B/dflash-Muse-Glimmer-30B-Q4_K_M.gguf
 run_leg dflash_f32  env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
+    MOJO_ENGINE_CONTEXT_LEN=8192 \
     MOJO_ENGINE_SPEC_DRAFT_PATH="$DRAFT" "$OUT/runner"
 run_leg dflash_bf16 env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
+    MOJO_ENGINE_CONTEXT_LEN=8192 \
     MOJO_ENGINE_SPEC_DRAFT_PATH="$DRAFT" MOJO_ENGINE_CACHE_DTYPE=bf16 "$OUT/runner"
 
 run_leg needle_56000  "$OUT/proof" needle 56000

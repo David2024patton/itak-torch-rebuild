@@ -9,10 +9,22 @@
 #
 # Legs (the filed owed list, bench/mojo-engine-paths-
 # bf16a-2026-12-02.md):
-#   construct          items 7 + 11: plan KV lines and
-#                      full-context construction per
-#                      route; an over-budget bf16 build
-#                      refuses at its own reservation.
+#   construct          item 7: the plan KV lines for
+#                      both routes (pure host math, no
+#                      device allocation).
+#   construct_one <dt> items 7 + 11: one full-context
+#                      construction on one route, the
+#                      priced reservation read back from
+#                      the built model. One build per
+#                      process (the RUNBOOK rule): the
+#                      first window's combined leg OOM'd
+#                      on the second in-process build
+#                      (the allocator's cached chunk
+#                      fragments), which is why the build
+#                      legs are split.
+#   construct_refusal  item 11: an over-budget bf16
+#                      build refuses at construction's
+#                      own reservation, by name.
 #   golden <dtype>     item 1: the teacher-forced golden
 #                      gate (first-8 [13796, 26, 1573,
 #                      373, 290, 2167, 26899, 1212]).
@@ -22,8 +34,13 @@
 #                      and last-row Float64 sum).
 #   drift              item 3: worst logit diff, bf16
 #                      vs f32, same 512 prefill.
-#   decode <dtype>     item 4: decode tok/s at 18 / 512
-#                      / 2,048 stored.
+#   decode <dtype> <n> item 4: decode tok/s at one
+#                      stored depth (18 / 512 / 2,048),
+#                      one model build per process (the
+#                      first window's all-depths leg OOM'd
+#                      its third in-process build on the
+#                      allocator's fragmented chunk
+#                      cache, the construct disease).
 #   prefill <dtype>    item 5: prefill tok/s at 512 /
 #                      1,022 (prefill_batch, 3 reps).
 #   wrap               item 8: resident-verify wrap
@@ -173,24 +190,34 @@ def _leg_construct(config: EngineConfig, path: String) raises:
             + " total_bytes="
             + String(plan.total_bytes)
         )
-    # Full-context construction per route, one at a
-    # time: the priced reservation read back from the
-    # built model itself.
-    for dtype in ["f32", "bf16"]:
-        var model = _build(config, path, FULL_CONTEXT, dtype, False)
-        print(
-            "PATHS_BF16 construct dtype="
-            + dtype
-            + " cache_dtype="
-            + model.cache_dtype
-            + " kv_total_bytes="
-            + String(model.kv_total_bytes())
-            + " kv_layers="
-            + String(model.kv.layer_count())
-            + " kv_bf16_layers="
-            + String(model.kv_bf16.layer_count())
-        )
-        model.release_reservations()
+    print("PATHS_BF16 construct PASS")
+
+
+def _leg_construct_one(
+    config: EngineConfig, path: String, dtype: String
+) raises:
+    # Full-context construction on ONE route in its own
+    # process: the priced reservation read back from the
+    # built model itself (the built store's layer count
+    # on its own slot, the other route's slot empty).
+    var model = _build(config, path, FULL_CONTEXT, dtype, False)
+    print(
+        "PATHS_BF16 construct dtype="
+        + dtype
+        + " cache_dtype="
+        + model.cache_dtype
+        + " kv_total_bytes="
+        + String(model.kv_total_bytes())
+        + " kv_layers="
+        + String(model.kv.layer_count())
+        + " kv_bf16_layers="
+        + String(model.kv_bf16.layer_count())
+    )
+    model.release_reservations()
+    print("PATHS_BF16 construct_one PASS")
+
+
+def _leg_construct_refusal(config: EngineConfig, path: String) raises:
     # An over-budget bf16 build refuses at construction's
     # own reservation: budget one byte under the bf16
     # plan's total.
@@ -235,9 +262,9 @@ def _leg_construct(config: EngineConfig, path: String) raises:
         refused = String(e)
     print("PATHS_BF16 construct over_budget_refusal=" + refused)
     if refused.find("gpu_budget_exceeded") < 0:
-        print("PATHS_BF16 construct FAIL")
+        print("PATHS_BF16 construct_refusal FAIL")
         exit(1)
-    print("PATHS_BF16 construct PASS")
+    print("PATHS_BF16 construct_refusal PASS")
 
 
 # ----------------------------------------------------------------
@@ -368,43 +395,45 @@ def _leg_drift(config: EngineConfig, path: String) raises:
 
 
 def _leg_decode(
-    config: EngineConfig, path: String, dtype: String
+    config: EngineConfig, path: String, dtype: String, depth: Int
 ) raises:
-    for depth in [18, 512, 2048]:
-        var model = _build(config, path, PROOF_CONTEXT, dtype, False)
-        var hidden: List[Float32]
-        if depth <= 24:
-            hidden = model.prefill(_tokens(depth))
-        else:
-            hidden = model.prefill_batch(_tokens(depth), 0)
-        var hidden_dev = model.hidden_device(hidden)
-        var pos = depth
-        # 3 warmup steps, then 12 timed (logits + step =
-        # one production decode step).
-        for _ in range(3):
-            var row = model.logits_device(hidden_dev^)
-            var nid = greedy_argmax(row)
-            hidden_dev = model.step_device(nid, pos)
-            pos += 1
-        var times = List[Int]()
-        for _ in range(12):
-            var t0 = perf_counter_ns()
-            var row = model.logits_device(hidden_dev^)
-            var nid = greedy_argmax(row)
-            hidden_dev = model.step_device(nid, pos)
-            pos += 1
-            times.append(Int(perf_counter_ns() - t0))
-        var med_ns = _median(times)
-        print(
-            "PATHS_BF16 decode dtype="
-            + dtype
-            + " stored="
-            + String(depth)
-            + " median_us="
-            + String(med_ns // 1000)
-            + " tok_s="
-            + String(Float64(1_000_000_000) / Float64(med_ns))
-        )
+    # One depth per process: one model build (the
+    # RUNBOOK rule the first window's combined leg
+    # violated at its third build).
+    var model = _build(config, path, PROOF_CONTEXT, dtype, False)
+    var hidden: List[Float32]
+    if depth <= 24:
+        hidden = model.prefill(_tokens(depth))
+    else:
+        hidden = model.prefill_batch(_tokens(depth), 0)
+    var hidden_dev = model.hidden_device(hidden)
+    var pos = depth
+    # 3 warmup steps, then 12 timed (logits + step =
+    # one production decode step).
+    for _ in range(3):
+        var row = model.logits_device(hidden_dev^)
+        var nid = greedy_argmax(row)
+        hidden_dev = model.step_device(nid, pos)
+        pos += 1
+    var times = List[Int]()
+    for _ in range(12):
+        var t0 = perf_counter_ns()
+        var row = model.logits_device(hidden_dev^)
+        var nid = greedy_argmax(row)
+        hidden_dev = model.step_device(nid, pos)
+        pos += 1
+        times.append(Int(perf_counter_ns() - t0))
+    var med_ns = _median(times)
+    print(
+        "PATHS_BF16 decode dtype="
+        + dtype
+        + " stored="
+        + String(depth)
+        + " median_us="
+        + String(med_ns // 1000)
+        + " tok_s="
+        + String(Float64(1_000_000_000) / Float64(med_ns))
+    )
 
 
 def _leg_prefill(
@@ -788,6 +817,10 @@ def run() raises:
     print("PATHS_BF16 leg=" + leg + " model_path=" + path)
     if leg == "construct":
         _leg_construct(config, path)
+    elif leg == "construct_one":
+        _leg_construct_one(config, path, String(args[2]))
+    elif leg == "construct_refusal":
+        _leg_construct_refusal(config, path)
     elif leg == "golden":
         _leg_golden(config, path, String(args[2]))
     elif leg == "fingerprint":
@@ -795,7 +828,7 @@ def run() raises:
     elif leg == "drift":
         _leg_drift(config, path)
     elif leg == "decode":
-        _leg_decode(config, path, String(args[2]))
+        _leg_decode(config, path, String(args[2]), Int(String(args[3])))
     elif leg == "prefill":
         _leg_prefill(config, path, String(args[2]))
     elif leg == "wrap":

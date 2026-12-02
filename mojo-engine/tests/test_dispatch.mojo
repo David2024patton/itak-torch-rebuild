@@ -56,6 +56,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
     VARIANT_ATTN_GQA,
+    VARIANT_ATTN_GQA_SPLITDOT,
     VARIANT_PREFILL_RESIDENT,
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_DEQUANT_F16_ARENA,
@@ -1415,6 +1416,137 @@ def test_apply_dispatch_attn_gqa_operator_set_stands() raises:
         True,
     )
     assert_true(eff.prefill_attn_gqa)
+
+
+def _splitdot_operator_table() raises -> DispatchTable:
+    # An operator table carrying the split-dot variant
+    # at both prefill shapes: the ONLY way the variant
+    # can ever resolve (Beat-It Wave 12 seeds no rows).
+    var spec = String(
+        "prefill.attention|any|tokens_512|gfx1100|b12p"
+        "|attn_gqa_splitdot|1|0\n"
+        "prefill.attention|any|tokens_1022plus|gfx1100|b12p"
+        "|attn_gqa_splitdot|1|0"
+    )
+    return parse_dispatch_table(spec)
+
+
+def test_apply_dispatch_attn_gqa_splitdot_resolves() raises:
+    # Beat-It Wave 12: an operator table that rows the
+    # split-dot variant wakes the dormant ask; a hit
+    # stands the split-dot flag AND the grouped flag
+    # beside it, and the decisions record both hits.
+    var table = _splitdot_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff.prefill_attn_gqa_splitdot)
+    assert_true(eff.prefill_attn_gqa)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_ATTN_GQA_SPLITDOT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
+
+
+def test_apply_dispatch_attn_gqa_splitdot_not_seeded() raises:
+    # The seeded table carries no split-dot row at
+    # all, and a default config resolves the flag off
+    # with no split-dot decision recorded: the wave
+    # leaves the standing dispatch behavior untouched.
+    var table = seeded_table()
+    for i in range(len(table.entries)):
+        assert_true(
+            table.entries[i].variant != VARIANT_ATTN_GQA_SPLITDOT
+        )
+    var cfg = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    var eff = dispatched_flags(cfg)
+    assert_false(eff.prefill_attn_gqa_splitdot)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_ATTN_GQA_SPLITDOT
+        )
+
+
+def test_apply_dispatch_attn_gqa_splitdot_opt_out() raises:
+    # An explicit MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0
+    # (set, value False) vetoes the operator rows by
+    # name: the flag stays off and no split-dot
+    # decision is recorded at all.
+    var table = _splitdot_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        prefill_attn_gqa_splitdot=False,
+        prefill_attn_gqa_splitdot_set=True,
+    )
+    assert_false(eff.prefill_attn_gqa_splitdot)
+    for i in range(len(eff.decisions)):
+        assert_true(
+            eff.decisions[i].variant != VARIANT_ATTN_GQA_SPLITDOT
+        )
+
+
+def test_apply_dispatch_attn_gqa_splitdot_blocked_by_gqa_opt_out() raises:
+    # An explicit opt-out of the grouped route vetoes
+    # the split-dot rows too: the restructure never
+    # engages where its base route was refused.
+    var table = _splitdot_operator_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        prefill_attn_gqa=False,
+        prefill_attn_gqa_set=True,
+    )
+    assert_false(eff.prefill_attn_gqa_splitdot)
+    assert_false(eff.prefill_attn_gqa)
+
+
+def test_apply_dispatch_attn_gqa_splitdot_operator_set_stands() raises:
+    # An operator-set split-dot flag stands against a
+    # table with no rows for it (the floor rule).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        prefill_attn_gqa_splitdot=True,
+        prefill_attn_gqa_splitdot_set=True,
+    )
+    assert_true(eff.prefill_attn_gqa_splitdot)
 
 
 def _resident_operator_table() raises -> DispatchTable:

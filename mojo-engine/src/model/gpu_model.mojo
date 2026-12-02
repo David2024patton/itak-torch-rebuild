@@ -241,6 +241,14 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # attention through the grouped tiled kernel in
     # model/gpu_layer_batch.mojo.
     var prefill_attn_gqa: Bool
+    # Beat-It Wave 12: the split-dot restructure of
+    # the grouped prefill attention (default off;
+    # measurement only, never seeded). Routes the
+    # batched prefill attention through the split-dot
+    # kernel in model/gpu_layer_batch.mojo, whose
+    # partials regroup summation against the grouped
+    # kernel's.
+    var prefill_attn_gqa_splitdot: Bool
     # Beat-It Wave 6: the device-resident prefill
     # knob (default off; same plumbing and promotion
     # law). Routes prefill_batch through
@@ -310,6 +318,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_dequant_f16_arena: Bool = False,
         verify_resident: Bool = False,
         gemv_q5k_hoist: Bool = False,
+        prefill_attn_gqa_splitdot: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -371,6 +380,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.verify_resident = verify_resident
         self.gemv_q5k_hoist = gemv_q5k_hoist
+        self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -808,6 +818,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_attn_gqa,
                 self.prefill_kv_append_batch,
                 self.prefill_dequant_f16_arena,
+                self.prefill_attn_gqa_splitdot,
             )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -886,6 +897,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 self.prefill_attn_gqa,
                 self.prefill_kv_append_batch,
                 self.prefill_dequant_f16_arena,
+                self.prefill_attn_gqa_splitdot,
             )
         _ = log_debug(
             "model",

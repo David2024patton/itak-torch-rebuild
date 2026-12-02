@@ -85,6 +85,7 @@ comptime VARIANT_DEQUANT_F16_FAST = "dequant_f16_fast"
 comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
 comptime VARIANT_DEQUANT_F16_ARENA = "dequant_f16_arena"
 comptime VARIANT_ATTN_GQA = "attn_gqa"
+comptime VARIANT_ATTN_GQA_SPLITDOT = "attn_gqa_splitdot"
 comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
 comptime VARIANT_PREFILL_KV_APPEND_BATCH = "prefill_kv_append_batch"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
@@ -1181,6 +1182,11 @@ struct EffectiveFlags(Copyable, Movable):
     for its double-buffered big-tile variant rows, plus
     prefill_attn_gqa, added by Beat-It Wave 5 for
     its GQA-grouped attention variant rows, plus
+    prefill_attn_gqa_splitdot, added by Beat-It
+    Wave 12 for its split-dot attention variant
+    (measurement only: no seeded rows exist for it,
+    so the field moves only on an operator-set flag
+    or an operator table's deliberate row), plus
     prefill_resident, added by Beat-It Wave 6 for
     its device-resident prefill route rows, plus
     prefill_kv_append_batch, added by Beat-It Wave 7
@@ -1207,6 +1213,7 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_dequant_f16_fast: Bool
     var prefill_dequant_f16_dbuf: Bool
     var prefill_attn_gqa: Bool
+    var prefill_attn_gqa_splitdot: Bool
     var prefill_resident: Bool
     var prefill_kv_append_batch: Bool
     var prefill_dequant_f16_arena: Bool
@@ -1227,6 +1234,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_dequant_f16_fast: Bool,
         prefill_dequant_f16_dbuf: Bool,
         prefill_attn_gqa: Bool,
+        prefill_attn_gqa_splitdot: Bool,
         prefill_resident: Bool,
         prefill_kv_append_batch: Bool,
         prefill_dequant_f16_arena: Bool,
@@ -1247,6 +1255,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_dequant_f16_fast = prefill_dequant_f16_fast
         self.prefill_dequant_f16_dbuf = prefill_dequant_f16_dbuf
         self.prefill_attn_gqa = prefill_attn_gqa
+        self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.prefill_resident = prefill_resident
         self.prefill_kv_append_batch = prefill_kv_append_batch
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
@@ -1286,6 +1295,8 @@ def apply_dispatch(
     verify_resident_set: Bool = False,
     gemv_q5k_hoist: Bool = False,
     gemv_q5k_hoist_set: Bool = False,
+    prefill_attn_gqa_splitdot: Bool = False,
+    prefill_attn_gqa_splitdot_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1452,6 +1463,19 @@ def apply_dispatch(
       grouped kernel consumes the same Q rows and
       cache layout). An operator-set attn_gqa flag
       stands as set.
+    - Beat-It Wave 12: the split-dot attention
+      variant asks at (prefill.attention, model
+      type, shape, arch, "b12p") for both bench
+      shapes unless the operator opted out of it
+      or out of the grouped route it restructures.
+      It is never seeded, and the ask is dormant
+      unless the table rows the variant at all,
+      so the seeded table's decision log is
+      untouched by this wave. A hit sets the
+      grouped flag beside it (the split-dot kernel
+      is the grouped kernel restructured, and the
+      step reads split-dot first). An operator-set
+      attn_gqa_splitdot flag stands as set.
     - Beat-It Wave 6: the device-resident prefill
       route asks at (prefill.residency, model type,
       shape, arch, "b12p") for both bench shapes
@@ -1490,6 +1514,7 @@ def apply_dispatch(
     var out_dequant_f16_fast = prefill_dequant_f16_fast
     var out_dequant_f16_dbuf = prefill_dequant_f16_dbuf
     var out_attn_gqa = prefill_attn_gqa
+    var out_attn_gqa_splitdot = prefill_attn_gqa_splitdot
     var out_resident = prefill_resident
     var out_kv_append_batch = prefill_kv_append_batch
     var out_dequant_f16_arena = prefill_dequant_f16_arena
@@ -1604,6 +1629,9 @@ def apply_dispatch(
     var attn_gqa_opt_out = (
         prefill_attn_gqa_set and not prefill_attn_gqa
     )
+    var attn_splitdot_opt_out = (
+        prefill_attn_gqa_splitdot_set and not prefill_attn_gqa_splitdot
+    )
     var resident_opt_out = (
         prefill_resident_set and not prefill_resident
     )
@@ -1666,6 +1694,34 @@ def apply_dispatch(
             if da.loser:
                 _ = log_debug("dispatch", da.alarm)
             decisions.append(da^)
+        # The split-dot ask is dormant unless the table
+        # rows the variant at all: the seeded table never
+        # does (measurement only), so a default config's
+        # decision log is untouched by this wave, and an
+        # operator table that deliberately rows it wakes
+        # the ask.
+        var splitdot_rowed = False
+        for ei in range(len(table.entries)):
+            if table.entries[ei].variant == VARIANT_ATTN_GQA_SPLITDOT:
+                splitdot_rowed = True
+                break
+        if (
+            splitdot_rowed
+            and not attn_gqa_opt_out
+            and not attn_splitdot_opt_out
+        ):
+            var ds = table.variant_decision(
+                DispatchKey(
+                    SITE_PREFILL_ATTENTION, "any", shape, arch, "b12p"
+                ),
+                VARIANT_ATTN_GQA_SPLITDOT,
+            )
+            if ds.hit:
+                out_attn_gqa_splitdot = True
+                out_attn_gqa = True
+            if ds.loser:
+                _ = log_debug("dispatch", ds.alarm)
+            decisions.append(ds^)
         if not resident_opt_out:
             var dr = table.variant_decision(
                 DispatchKey(
@@ -1846,6 +1902,7 @@ def apply_dispatch(
         out_dequant_f16_fast,
         out_dequant_f16_dbuf,
         out_attn_gqa,
+        out_attn_gqa_splitdot,
         out_resident,
         out_kv_append_batch,
         out_dequant_f16_arena,
@@ -1883,6 +1940,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.dequant_f16_fast,
             config.prefill.dequant_f16_dbuf,
             config.prefill.attn_gqa,
+            config.prefill.attn_gqa_splitdot,
             config.prefill.resident,
             config.prefill.kv_append_batch,
             config.prefill.dequant_f16_arena,
@@ -1927,6 +1985,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.spec.verify_resident_set,
         config.kernels.gemv_q5k_hoist,
         config.kernels.gemv_q5k_hoist_set,
+        config.prefill.attn_gqa_splitdot,
+        config.prefill.attn_gqa_splitdot_set,
     )
 
 

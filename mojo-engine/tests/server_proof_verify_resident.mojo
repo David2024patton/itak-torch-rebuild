@@ -32,7 +32,9 @@
 #     (two wraps, context 8192). Streams must be
 #     identical across all three runs and the
 #     proposed/accepted counts identical across the two
-#     spec modes.
+#     spec modes. The plain reference steps its prompt
+#     per row (see _leg_c): the batched prefill route
+#     refuses prompts past the window by design.
 #
 # Prints VERIFY_RESIDENT lines and a final PASS only
 # when every leg is exact. Exits nonzero otherwise. On
@@ -44,7 +46,7 @@ from std.sys import exit
 
 from max.gpu.host import DeviceBuffer
 
-from config import EngineConfig
+from config import DEFAULT_GEMM_TILED_MIN_BATCH, EngineConfig
 from dispatch.table import EffectiveFlags, dispatched_flags
 from generate.generate import generate_device
 from gpu.context import download_f32, upload_f32
@@ -351,8 +353,25 @@ def _leg_c(
 ) raises -> Bool:
     var host = _run_spec_leg(prompt, config, path, context_len, False)
     var res = _run_spec_leg(prompt, config, path, context_len, True)
+    # The plain reference runs the per-row step loop
+    # (both batch minimums set unreachable): the
+    # batched prefill route refuses any prompt past
+    # the sliding window by design (gpu_layer_step_
+    # batch_cfg's gpu_kv_window_wrapped), on both
+    # trees, so generate_device's default prefill
+    # cannot produce a reference stream for legs B
+    # and C at all. The step loop is plain serving's
+    # own route and steps past the window through
+    # the resident step; the batch-vs-step regression
+    # leg in the standing proof set covers the two
+    # routes' agreement inside the window.
     var plain_model = GpuGlimmerModel.open(
-        path, context_len, config.model.gpu_budget_bytes
+        path,
+        context_len,
+        config.model.gpu_budget_bytes,
+        1_000_000,
+        DEFAULT_GEMM_TILED_MIN_BATCH,
+        1_000_000,
     )
     var plain = generate_device(
         plain_model, prompt.copy(), MAX_TOKENS, EOS_ID

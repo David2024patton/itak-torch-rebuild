@@ -121,6 +121,7 @@ of it as if present and it is not in the tree.
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |
 | PL-SPEC | Mojo speculative decoding wave | module | LIVE |
 | PL-H4 | Wave H4 GGUF coverage completion | module | LIVE |
+| PL-IQ | Grid IQ decoders (H4 completion) | module | LIVE |
 | PL-H2 | Wave H2 priced load planning | module | LIVE |
 | PL-PREFIX | Mojo prefix caching wave (H5) | module | LIVE |
 | PL-H3 | Tuned dispatch with named-miss alarm (Mojo) | module | LIVE |
@@ -145,5 +146,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-94 nodes: 77 LIVE (53 on the live Mojo, support, and external lines, 24 on
+95 nodes: 78 LIVE (54 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 13 PLANNED, 4 ABSENT.

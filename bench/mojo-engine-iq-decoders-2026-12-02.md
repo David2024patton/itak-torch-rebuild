@@ -1,0 +1,244 @@
+# Grid IQ decoders (H4 completion) — 2026-12-02
+
+Lane: `lane/iq-decoders` on base f5cc68cb (mojo-max-engine).
+Built on David's order of 2026-12-02 ("Start the IQ decoder
+build"). Host-side build; NOT pushed (the parent serializes
+landings; wave 12 and pathways landings were in flight).
+
+## Scope, enumerated from the code
+
+The H4 coverage work (bench/mojo-engine-wave-h4-coverage-
+2026-11-29.md) left the loader's type table with a set of
+GGUF types SIZED by `ggml_block_bytes` / `ggml_sized` but
+refused by `dequantize_tensor` for lack of codebooks. Read
+from `src/gguf/loader.mojo` and `src/kernels/dequant.mojo`
+on the base, that set is exactly seven grid IQ types, all
+256 elements per block:
+
+| ggml id | type    | block bytes |
+|---------|---------|-------------|
+| 16      | IQ2_XXS | 66          |
+| 17      | IQ2_XS  | 74          |
+| 18      | IQ3_XXS | 98 (see the correction below) |
+| 19      | IQ1_S   | 50          |
+| 21      | IQ3_S   | 110         |
+| 22      | IQ2_S   | 82          |
+| 29      | IQ1_M   | 56          |
+
+Out of scope, unchanged: IQ4_NL (id 20) was already
+decoded (it is a 16-level scalar table, not a grid type);
+Q8_K (15), IQ4_XS (23), and MXFP4 (39) stay sized and
+refused by name, for their own recorded reasons. IQ4_XS's
+block layout is present in the same ggml source the
+tables came from, so its decode is a mechanical follow-on
+of this build's shape; it is named here, not built.
+
+## The IQ3_XXS sizing correction (stopped and named)
+
+The loader's `ggml_block_bytes` priced IQ3_XXS at 50
+bytes per block, grouped with IQ1_S; the H4 filing's own
+table recorded the same 50. The ggml type traits say
+otherwise: `block_iq3_xxs` is an f16 scale plus
+`qs[3*QK_K/8]` = 96 payload bytes = **98 bytes** per
+block, and its `static_assert` and the type table's
+`type_size` agree. The loader therefore undercounted
+every IQ3_XXS tensor by 48 bytes per block in its bounds
+validation. Commit 304dd0b4 corrects type 18 to 98 with
+the reason in a code comment, and the sizing test case
+moves with it. No shipped model in the fleet carries
+IQ3_XXS tensors, so nothing in production was misread;
+the defect was latent in validation arithmetic only.
+
+## Tables as data
+
+The codebooks live in a new module, `src/kernels/iq/`,
+one folder with one job per file:
+
+- `tables/*.bin` — the eight tables the seven types
+  need, extracted byte-for-byte from the ggml source by
+  `src/kernels/iq/extract_tables.py`, which parses the
+  `GGML_TABLE` blocks in the archive text and is the
+  rerunnable provenance record. Provenance: ggml
+  (ggerganov/llama.cpp), `src/ggml-common.h`, read from
+  the local plain-text archive at
+  `~/workspace/txt-archive/ggml-txt/src/ggml-common.h.txt`.
+- `tables/manifest.tsv` — per table: name, byte size,
+  sha256, and the source symbol it was extracted from.
+
+| table         | bytes  | sha256 (first 8) |
+|---------------|--------|------------------|
+| kmask_iq2xs   | 8      | 5ac9831b         |
+| ksigns_iq2xs  | 128    | a76742a6         |
+| iq2xxs_grid   | 2,048  | 05826b5d         |
+| iq2xs_grid    | 4,096  | 06e47aac         |
+| iq2s_grid     | 8,192  | e1aa1473         |
+| iq3xxs_grid   | 1,024  | 46e35f5a         |
+| iq3s_grid     | 2,048  | bd1af494         |
+| iq1s_grid     | 16,384 | 07540ffc         |
+| **total**     | **33,928** |              |
+
+Spot-checked against the source text after extraction
+(kmask is the powers of two; iq2xxs_grid[0] is all 8s,
+[1] ends in 0x2b). Note for the landing: the repo's
+`*.bin` gitignore initially left these files untracked;
+they are force-added (commit 4c22475b), the same way the
+repo's other binary fixtures are held.
+
+`load_iq_tables(dir)` in `src/kernels/iq/tables.mojo`
+validates the manifest and every table's size against
+both the manifest and the format's fixed size before any
+byte is handed out, and refuses by name:
+`iq_tables_manifest_missing`, `iq_tables_manifest_malformed`,
+`iq_tables_file_missing`, `iq_tables_bad_size`. Loads
+emit through the diag seam (phase `iq`).
+
+## Decoders
+
+`src/kernels/iq/decode_iq2.mojo` (IQ2_XXS, IQ2_XS,
+IQ2_S), `decode_iq3.mojo` (IQ3_XXS, IQ3_S), and
+`decode_iq1.mojo` (IQ1_S, IQ1_M) translate ggml's
+reference dequantizers (`dequantize_row_*` in
+`src/ggml-quants.c`, same archive) operation for
+operation: scale reconstruction, grid indexing (including
+IQ2_S's sign bytes living in the second half of qs and
+its 10-bit index through qh, IQ3_S's paired-half loop
+with (1 + 2n) scales, and IQ1_M's f16 block scale
+scattered across its four scale words). Shared byte
+readers and the module's own f16 conversion live in
+`common.mojo`, restated locally so `kernels/dequant`
+imports `kernels/iq` and never the reverse.
+
+## Wiring and the switch
+
+Per David's switches rule (2026-12-02), the decode lands
+behind a settings switch:
+
+- `MOJO_ENGINE_DEQUANT_IQ_GRID` (registry section
+  kernels, behavior class), **default ON**. The default
+  is justified on the record: the decode is
+  reference-proven below, Glimmer (the engine's standing
+  model) holds no grid IQ tensors, so the default
+  combination and both standing fingerprints cannot move;
+  what the switch changes is only whether a previously
+  refused tensor type decodes or refuses.
+- The named opt-out is the explicit
+  `MOJO_ENGINE_DEQUANT_IQ_GRID=0`, and it reads back the
+  previous behavior EXACTLY, proven at both levels: the
+  tabled dispatcher refuses with the byte-for-byte old
+  `dequant_unsupported_dtype` message, and a model loaded
+  with the switch off keeps grid slots bytes-only so the
+  projection refuses at compute as
+  `model_unsupported_dtype` naming the type, as before.
+- `MOJO_ENGINE_IQ_TABLES_DIR` (kernels section, MEMORY
+  class like MODEL_PATH), default
+  `src/kernels/iq/tables`.
+
+Registry: 74 → 76 knobs (50 behavior / 26 memory).
+
+`dequantize_tensor_tabled` in `src/kernels/dequant.mojo`
+is the single tabled entry: grid types route to the new
+decoders when the switch is on and refuse as above when
+off; every other type delegates to `dequantize_tensor`
+unchanged. The plain `dequantize_tensor` now refuses
+grid types as `dequant_iq_tables_required`, naming the
+tabled entry, instead of the old unsupported message.
+
+`GlimmerModel` scans the file's tensor directory once at
+construction: if a grid tensor exists and the switch is
+on, the tables load once and grid slots decode at load
+into the F32 arm like the other fifteen decoded types; a
+tables failure refuses the load by name rather than
+decoding on partial data. `GlimmerModel.open_configured`
+carries the switch from `EngineConfig`; `serve_main` and
+every `generate_main` load site use it.
+
+## Correctness proof (host)
+
+Independent checker: `tests/gen_iq_vectors.py`, a Python
+transcription of the same ggml reference dequantizers,
+written separately from the Mojo decoder code path and
+reading the same `.bin` tables. It builds two synthetic
+blocks per type from a fixed seed (seeded random payload;
+the f16 scale fields pinned to finite values, since
+random scale bytes sometimes encode Inf/NaN and make
+useless vectors; IQ1_M's scales bytes pinned to patterns
+whose reassembled f16 scale is finite) and writes the
+expected F32 outputs to `tests/fixtures/iq_vectors.bin`.
+`tests/test_iq_grid.mojo` decodes the same blocks with
+the engine's decoders and compares all 3,584 values.
+
+Measured worst absolute difference, per type:
+
+| type    | worst abs diff |
+|---------|----------------|
+| IQ2_XXS | 0.0            |
+| IQ2_XS  | 0.0            |
+| IQ2_S   | 0.0            |
+| IQ3_XXS | 0.0            |
+| IQ3_S   | 0.0            |
+| IQ1_S   | 0.0            |
+| IQ1_M   | 0.0            |
+
+The 0.0 is a measured result, not a rounding: IQ dequant
+is table lookup plus scale math whose operands are small
+integers and dyadic scale factors, so every intermediate
+is exact in f32 and both implementations land on the
+same bits. The test asserts exact equality and prints
+the measured worst per type on every run
+(`IQ_VECTOR <type> worst_abs_diff=...`).
+
+Also proven: the three loader refusals by name against
+fixture directories (missing manifest, manifest missing
+a row, truncated table); the dispatcher contract and the
+opt-out's byte-exact old message; and end to end in
+`tests/test_dequant_rows.mojo`, a tiny model whose attn_q
+is stored IQ2_S decodes at load and runs the F32 arm with
+the switch on, and refuses at compute by name with it
+off.
+
+Real-file leg: no IQ-bearing GGUF is reachable from this
+VM (checked: the workspace holds only the synthetic test
+fixtures; David's UD3 build is server-side). Named
+follow-up, not faked: **in the next card window, load
+David's UD3 GGUF (`/mnt/models/Qwen3.8-27B-UD3/
+Qwen3.8-27B-Uncensored-UD-Q2_K_XL.gguf`, 54.61% IQ2_S by
+bytes) through the engine loader and run the golden-style
+check on it** (parse, decode the IQ2_S tensors at load,
+spot-verify a decoded tensor against the reference
+implementation, and record the load plan's read-back).
+
+## Suite
+
+Final tree (lane tip through f3e30bf8 plus this filing
+commit): 621 run / 621 passed / 0 failed, run_tests: PASS,
+exit 0 (summed from the lane's final suite log,
+suite-final.log, retained in the lane root). The 6 tests
+over the 615 baseline are the new IQ decoder tests.
+
+Baseline on the base head f5cc68cb: 615 run / 615 passed
+(the licenses landing's own verification on this exact
+head; this lane's pre-change baseline run was lost with
+its /tmp log when the environment reaped it, and the
+count is independently recorded by both the OTEL and
+tuner filings on the same base).
+
+## Commits (lane, unpushed)
+
+- bcd6666c — tables as data + extractor + manifest
+- 304dd0b4 — IQ3_XXS block size 50 → 98 (loader fix)
+- effcc9cb — src/kernels/iq module (loader + decoders)
+- 4c22475b — track the .bin table files (force-add)
+- e39d846d — switch, tabled dispatcher, model + runner wiring
+- f3e30bf8 — tests: vectors, refusals, wiring updates
+- C6 (this commit) — this filing, DECISIONS entry, map
+  refresh, IQ-STATUS.md; suite section filled by the
+  parent from the lane's final suite log after the
+  builder ended without its report
+
+Relational map: node PL-IQ added (LIVE), wires W148–W150
+(W137–W139 on the build tree, renumbered at the landing
+rebase onto the Pathways Stage 1 tree), totals 95 nodes /
+150 wires; PL-H4's and MJ-KERNELS'
+inventory rows updated (the grid IQ types moved from
+refused-by-name to decoded; Q8_K, IQ4_XS, MXFP4 remain
+refused by name).

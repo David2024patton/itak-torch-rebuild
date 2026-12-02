@@ -158,8 +158,10 @@ runs today.
 | W121 | PL-H3 | PL-BEAT6 | promotes | The seeded dispatch table resolves the prefill_resident variant at the prefill.residency site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 6); MOJO_ENGINE_PREFILL_RESIDENT=0 is the named opt-out back to the host-chained route |
 | W122 | MJ-MODEL | PL-BEAT7 | extends | PL-BEAT7 adds the batched KV append inside the batched layer step (model/gpu_layer_batch.mojo gains kv_batch_scatter_rows_kernel, the kv_append_slots_consecutive plan gate, and the kv_scatter_rows_cpu mirror): the append is planned through the cache's own slot validation and commit, then scattered in one launch per K/V when the planned slots are consecutive, where the per-row route launches twice per row |
 | W123 | PL-H3 | PL-BEAT7 | promotes | The seeded dispatch table resolves the prefill_kv_append_batch variant at the prefill.kv_append site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 7); MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0 is the named opt-out back to the per-row append |
+| W124 | MJ-MODEL | PL-BEAT8 | extends | PL-BEAT8 adds the arena provisioning inside the dequant route (gpu/context.mojo gains GpuRuntime.dequant_f16_scratch, one grow-only F16 arena on the runtime; model/gpu_layer_batch.mojo's _gemm_u8_buf_batch takes the route's scratch from the arena and creates the route's output uninitialized under the kernels' full-write audit, where the per-call route allocates the scratch fresh and zero-fills the output) |
+| W125 | PL-H3 | PL-BEAT8 | promotes | The seeded dispatch table resolves the dequant_f16_arena variant at the prefill.gemm site (per tensor type Q4_K/Q5_K/Q6_K) at both prefill shapes (landed 2026-12-01, Beat-It Wave 8); MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0 is the named opt-out back to the per-call provisioning, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
 
 ## Totals
 
-123 wires: 106 live wires between LIVE nodes, 13 planned wires,
+125 wires: 108 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

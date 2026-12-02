@@ -160,8 +160,10 @@ runs today.
 | W123 | PL-H3 | PL-BEAT7 | promotes | The seeded dispatch table resolves the prefill_kv_append_batch variant at the prefill.kv_append site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 7); MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0 is the named opt-out back to the per-row append |
 | W124 | MJ-MODEL | PL-BEAT8 | extends | PL-BEAT8 adds the arena provisioning inside the dequant route (gpu/context.mojo gains GpuRuntime.dequant_f16_scratch, one grow-only F16 arena on the runtime; model/gpu_layer_batch.mojo's _gemm_u8_buf_batch takes the route's scratch from the arena and creates the route's output uninitialized under the kernels' full-write audit, where the per-call route allocates the scratch fresh and zero-fills the output) |
 | W125 | PL-H3 | PL-BEAT8 | promotes | The seeded dispatch table resolves the dequant_f16_arena variant at the prefill.gemm site (per tensor type Q4_K/Q5_K/Q6_K) at both prefill shapes (landed 2026-12-01, Beat-It Wave 8); MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0 is the named opt-out back to the per-call provisioning, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route |
+| W126 | MJ-MODEL | PL-BEAT9 | extends | PL-BEAT9 changes the decode layer's FFN pair route (model/gpu_layer.mojo's gpu_layer_step_buf): with the variant resolved, gate and up run as two separate VDR GEMV launches (_proj_layer_buf at suffixes 10 and 11) where the F1-B fused launch (_proj_gate_up_buf, kernels/gate_up_gemv.mojo) ran before; no kernel changed, and the fused launch remains in the tree behind the opt-out |
+| W127 | PL-H3 | PL-BEAT9 | promotes | The seeded dispatch table asks for the gate_up_separate_vdr variant BY NAME at the decode.ffn_pair site ahead of the plain pair ask (landed 2026-12-01, Beat-It Wave 9); an operator who explicitly set MOJO_ENGINE_FUSE_GATE_UP=1 is the named opt-out back to the fused launch (config/kernels.mojo's new fuse_gate_up_set record carries the explicitness through dispatched_flags), and an operator table without the row resolves the pair through the F1-B fused row exactly as before |
 
 ## Totals
 
-125 wires: 108 live wires between LIVE nodes, 13 planned wires,
+127 wires: 110 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

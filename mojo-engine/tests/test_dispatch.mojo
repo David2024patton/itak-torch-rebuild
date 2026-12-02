@@ -988,12 +988,10 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # append rows are part of the proven set too -
     # the variant resolves by name at both shapes.
     assert_true(eff.prefill_kv_append_batch)
-    # Beat-It Wave 8, pre-promotion: the arena variant
-    # is wired but its rows are not seeded yet, so the
-    # default resolution does NOT stand it and its two
-    # asks are the set's only misses (the promotion
-    # flips exactly this block).
-    assert_false(eff.prefill_dequant_f16_arena)
+    # Beat-It Wave 8 promotion: the arena rows are
+    # part of the proven set too - the variant resolves
+    # by name at both shapes, with its route.
+    assert_true(eff.prefill_dequant_f16_arena)
     # 3 GEMV + 1 FFN pair + 2 QKV + 18 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # resident variant ask, the kv_append_batch variant
@@ -1001,26 +999,10 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # the big variant ask, the dequant variant ask, and
     # the wide/F2 ask per shape).
     assert_equal(len(eff.decisions), 24)
-    var arena_misses = 0
     for i in range(len(eff.decisions)):
-        if (
-            eff.decisions[i].alarm.find(
-                "variant=dequant_f16_arena"
-            )
-            != -1
-        ):
-            # A miss decision carries the fallback
-            # variant; the ask is named in its alarm.
-            arena_misses += 1
-            assert_false(eff.decisions[i].hit)
-            assert_true(
-                eff.decisions[i].alarm.startswith("dispatch_miss:")
-            )
-        else:
-            assert_true(eff.decisions[i].hit)
-            assert_false(eff.decisions[i].loser)
-            assert_equal(eff.decisions[i].alarm, String(""))
-    assert_equal(arena_misses, 2)
+        assert_true(eff.decisions[i].hit)
+        assert_false(eff.decisions[i].loser)
+        assert_equal(eff.decisions[i].alarm, String(""))
     # The spec verify key, exercised directly: the table
     # resolves it to the verify GEMV class with its byte
     # identity claim, as before this wave.
@@ -1492,6 +1474,27 @@ def test_apply_dispatch_kv_append_batch_resolves() raises:
         if eff.decisions[i].variant == VARIANT_PREFILL_KV_APPEND_BATCH:
             assert_true(eff.decisions[i].hit)
             hits += 1
+    assert_equal(hits, 2)
+
+
+def test_seeded_table_resolves_dequant_f16_arena() raises:
+    # The seeded table carries the arena rows (Beat-It
+    # Wave 8 promotion): a default config resolves the
+    # variant by name at both prefill shapes, its
+    # citation is the wave-8 filing, and the flag
+    # stands.
+    var cfg = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.prefill_dequant_f16_arena)
+    var hits = 0
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == VARIANT_DEQUANT_F16_ARENA:
+            hits += 1
+            assert_true(eff.decisions[i].hit)
+            assert_true(
+                eff.decisions[i].citation
+                == "bench/mojo-engine-beat-it-prefill8-2026-12-01.md"
+            )
     assert_equal(hits, 2)
 
 

@@ -49,6 +49,14 @@
 #     (tests/server_proof_kv_append_batch.mojo: legs
 #     A/B/C exact), so the walker asserts the identity
 #     claim is stated.
+#   - dequant_f16_arena entries (identity=True, added
+#     by Beat-It Wave 8): the arena provisioning is
+#     bit-identical to the per-call provisioning (only
+#     the scratch's storage and a provably redundant
+#     zero-fill change); the claim is proven by the
+#     device proof (tests/server_proof_prefill_arena
+#     .mojo) and the whole-prefill fingerprint, so the
+#     walker asserts the identity claim is stated.
 #   - verify_gemv entries (identity=True): the Q4_K host
 #     twin must be BYTE-IDENTICAL to running the reference
 #     decode GEMV per row; the Q5_K/Q6_K rows carry the
@@ -86,6 +94,7 @@ from dispatch.table import (
     VARIANT_ATTN_GQA,
     VARIANT_PREFILL_RESIDENT,
     VARIANT_PREFILL_KV_APPEND_BATCH,
+    VARIANT_DEQUANT_F16_ARENA,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -491,6 +500,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var gqa_checked = 0
     var resident_checked = 0
     var kv_append_checked = 0
+    var arena_checked = 0
     var card_only = 0
     var losers = 0
     var identity_claims = 0
@@ -576,6 +586,12 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "prefill_kv_append_batch entries claim bit identity",
             )
+        elif e.variant == VARIANT_DEQUANT_F16_ARENA:
+            arena_checked += 1
+            assert_true(
+                e.identity,
+                "dequant_f16_arena entries claim bit identity",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -604,6 +620,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(gqa_checked, 2)
     assert_equal(resident_checked, 2)
     assert_equal(kv_append_checked, 2)
+    assert_equal(arena_checked, 6)
     assert_equal(identity_claims, 3)
     assert_true(card_only > 0)
     assert_equal(losers, 3)

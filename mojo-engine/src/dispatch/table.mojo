@@ -781,6 +781,64 @@ def seeded_table() -> DispatchTable:
                 " window), golden PASS",
             )
         )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_512,
+                "b12p",
+                VARIANT_DEQUANT_F16_ARENA,
+                True,
+                True,
+                "bit-identical to the per-call provisioning:"
+                " the arena changes only where the dequant"
+                " route's F16 scratch lives (the runtime's"
+                " one grow-only arena instead of a per-call"
+                " allocation) and the route's output buffer"
+                " skips a zero-fill its kernels provably"
+                " overwrite in full (the full-write audit in"
+                " model/gpu_layer_batch.mojo); operands,"
+                " kernels, and launch order unchanged; arena"
+                " reuse and grow-only semantics proven on"
+                " device (tests/server_proof_prefill_arena"
+                ".mojo); whole-prefill hidden fingerprint"
+                " identical across arms on card",
+                "bench/mojo-engine-beat-it-prefill8-2026-12-01.md",
+                "arena-provisioned dequant F16 prefill"
+                " 467.58 tok/s at 512 tokens (1.002x the"
+                " per-call provisioning arm's 466.73 in the"
+                " same window), golden PASS",
+            )
+        )
+        entries.append(
+            _entry(
+                SITE_PREFILL_GEMM,
+                t,
+                SHAPE_PREFILL_1022,
+                "b12p",
+                VARIANT_DEQUANT_F16_ARENA,
+                True,
+                True,
+                "bit-identical to the per-call provisioning:"
+                " the arena changes only where the dequant"
+                " route's F16 scratch lives (the runtime's"
+                " one grow-only arena instead of a per-call"
+                " allocation) and the route's output buffer"
+                " skips a zero-fill its kernels provably"
+                " overwrite in full (the full-write audit in"
+                " model/gpu_layer_batch.mojo); operands,"
+                " kernels, and launch order unchanged; arena"
+                " reuse and grow-only semantics proven on"
+                " device (tests/server_proof_prefill_arena"
+                ".mojo); whole-prefill hidden fingerprint"
+                " identical across arms on card",
+                "bench/mojo-engine-beat-it-prefill8-2026-12-01.md",
+                "arena-provisioned dequant F16 prefill"
+                " 408.96 tok/s at 1,022 tokens (1.002x the"
+                " per-call provisioning arm's 407.98 in the"
+                " same window), golden PASS",
+            )
+        )
     # Beat-It Wave 5: the GQA-grouped attention variant
     # at both prefill shapes. The key's tensor type is
     # "any": the grouped kernel consumes the same Q rows

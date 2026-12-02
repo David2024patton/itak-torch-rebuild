@@ -1,0 +1,251 @@
+# tables.mojo - the grid IQ codebook tables, loaded from
+# data files owned by this module (kernels/iq/tables/).
+#
+# The grid IQ types decode by looking vectors up in
+# codebook grids: the tables ARE the format. They live as
+# raw little-endian data files (extracted from the ggml
+# source by extract_tables.py; provenance and sha256 per
+# table in tables/manifest.tsv), never as constants typed
+# into code. This loader reads the manifest, then each
+# table file, and validates every size twice: against the
+# manifest's record and against the format's fixed size
+# (the sizes below are format facts, like block geometry
+# in the GGUF loader). Any failure refuses BY NAME and no
+# decode ever runs on partial tables:
+#   iq_tables_manifest_missing   manifest.tsv cannot open
+#   iq_tables_manifest_malformed a row is unparsable, or a
+#                                required table is absent
+#   iq_tables_file_missing       a table .bin cannot open
+#   iq_tables_bad_size           a file's size disagrees
+#                                with the manifest or the
+#                                format's fixed size
+#
+# Byte layout: each file is its C array in memory on a
+# little-endian machine. The grid accessors index the
+# packed words byte-wise, exactly as ggml's dequantizers
+# cast the grid pointers to uint8_t* / int8_t*.
+
+from diag import log_debug
+
+comptime IQ_TABLE_KMASK_BYTES = 8
+comptime IQ_TABLE_KSIGNS_BYTES = 128
+comptime IQ_TABLE_IQ2XXS_BYTES = 2048
+comptime IQ_TABLE_IQ2XS_BYTES = 4096
+comptime IQ_TABLE_IQ2S_BYTES = 8192
+comptime IQ_TABLE_IQ3XXS_BYTES = 1024
+comptime IQ_TABLE_IQ3S_BYTES = 2048
+comptime IQ_TABLE_IQ1S_BYTES = 16384
+
+comptime IQ_TABLES_TOTAL_BYTES = 33928
+
+
+struct IqTables(Copyable, Movable):
+    """The eight grid/sign tables, as raw bytes."""
+
+    var kmask: List[UInt8]
+    var ksigns: List[UInt8]
+    var iq2xxs: List[UInt8]
+    var iq2xs: List[UInt8]
+    var iq2s: List[UInt8]
+    var iq3xxs: List[UInt8]
+    var iq3s: List[UInt8]
+    var iq1s: List[UInt8]
+
+    def __init__(
+        out self,
+        var kmask: List[UInt8],
+        var ksigns: List[UInt8],
+        var iq2xxs: List[UInt8],
+        var iq2xs: List[UInt8],
+        var iq2s: List[UInt8],
+        var iq3xxs: List[UInt8],
+        var iq3s: List[UInt8],
+        var iq1s: List[UInt8],
+    ):
+        self.kmask = kmask^
+        self.ksigns = ksigns^
+        self.iq2xxs = iq2xxs^
+        self.iq2xs = iq2xs^
+        self.iq2s = iq2s^
+        self.iq3xxs = iq3xxs^
+        self.iq3s = iq3s^
+        self.iq1s = iq1s^
+
+    # -- accessors (idx = grid entry, j = element in entry) --
+
+    def kmask_at(self, j: Int) -> Int:
+        return Int(self.kmask[j])
+
+    def ksigns_at(self, idx: Int) -> Int:
+        return Int(self.ksigns[idx])
+
+    def iq2xxs_at(self, idx: Int, j: Int) -> Int:
+        return Int(self.iq2xxs[idx * 8 + j])
+
+    def iq2xs_at(self, idx: Int, j: Int) -> Int:
+        return Int(self.iq2xs[idx * 8 + j])
+
+    def iq2s_at(self, idx: Int, j: Int) -> Int:
+        return Int(self.iq2s[idx * 8 + j])
+
+    def iq3xxs_at(self, idx: Int, j: Int) -> Int:
+        return Int(self.iq3xxs[idx * 4 + j])
+
+    def iq3s_at(self, idx: Int, j: Int) -> Int:
+        return Int(self.iq3s[idx * 4 + j])
+
+    def iq1s_at(self, idx: Int, j: Int) -> Int:
+        """IQ1 grids hold SIGNED bytes (ggml reads them
+        through an int8_t pointer)."""
+        var b = Int(self.iq1s[idx * 8 + j])
+        return b - 256 if b >= 128 else b
+
+
+def _read_table_file(path: String, name: String) raises -> List[UInt8]:
+    var f: FileHandle
+    try:
+        f = open(path, "r")
+    except e:
+        raise Error(
+            "iq_tables_file_missing: cannot open grid IQ table "
+            + name
+            + " at "
+            + path
+            + ": "
+            + String(e)
+        )
+    var n = Int(f.seek(0, 2))
+    _ = f.seek(0, 0)
+    var data = f.read_bytes(n)
+    f.close()
+    if len(data) != n:
+        raise Error(
+            "iq_tables_bad_size: grid IQ table "
+            + name
+            + " at "
+            + path
+            + " read "
+            + String(len(data))
+            + " of "
+            + String(n)
+            + " bytes"
+        )
+    return data^
+
+
+def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int]]:
+    """(table name, byte size) rows from tables/manifest.tsv."""
+    var path = dir + "/manifest.tsv"
+    var text: String
+    try:
+        with open(path, "r") as f:
+            text = f.read()
+    except e:
+        raise Error(
+            "iq_tables_manifest_missing: cannot open grid IQ"
+            + " tables manifest at "
+            + path
+            + ": "
+            + String(e)
+        )
+    var rows = List[Tuple[String, Int]]()
+    var lines = text.split("\n")
+    for li in range(len(lines)):
+        var line = lines[li]
+        if line == "" or line.startswith("#"):
+            continue
+        var fields = line.split("\t")
+        if len(fields) != 6:
+            raise Error(
+                "iq_tables_manifest_malformed: manifest line "
+                + String(li + 1)
+                + " has "
+                + String(len(fields))
+                + " fields, expected 6: "
+                + line
+            )
+        var size: Int
+        try:
+            size = Int(fields[4])
+        except:
+            raise Error(
+                "iq_tables_manifest_malformed: manifest line "
+                + String(li + 1)
+                + " byte size is not an integer: "
+                + fields[4]
+            )
+        rows.append((String(fields[0]), size))
+    return rows^
+
+
+def _load_one(
+    dir: String,
+    sizes: List[Tuple[String, Int]],
+    name: String,
+    file: String,
+    format_bytes: Int,
+) raises -> List[UInt8]:
+    var recorded = -1
+    for i in range(len(sizes)):
+        if sizes[i][0] == name:
+            recorded = sizes[i][1]
+            break
+    if recorded == -1:
+        raise Error(
+            "iq_tables_manifest_malformed: manifest has no row"
+            + " for grid IQ table "
+            + name
+        )
+    var data = _read_table_file(dir + "/" + file, name)
+    if len(data) != format_bytes or len(data) != recorded:
+        raise Error(
+            "iq_tables_bad_size: grid IQ table "
+            + name
+            + " is "
+            + String(len(data))
+            + " bytes; the format fixes "
+            + String(format_bytes)
+            + " and the manifest records "
+            + String(recorded)
+        )
+    return data^
+
+
+def load_iq_tables(dir: String) raises -> IqTables:
+    """Load and validate all eight tables from `dir` (the
+    directory holding manifest.tsv and the .bin files)."""
+    var sizes = _manifest_sizes(dir)
+    var kmask = _load_one(
+        dir, sizes, "kmask_iq2xs", "kmask_iq2xs.bin", IQ_TABLE_KMASK_BYTES
+    )
+    var ksigns = _load_one(
+        dir, sizes, "ksigns_iq2xs", "ksigns_iq2xs.bin", IQ_TABLE_KSIGNS_BYTES
+    )
+    var iq2xxs = _load_one(
+        dir, sizes, "iq2xxs_grid", "iq2xxs_grid.bin", IQ_TABLE_IQ2XXS_BYTES
+    )
+    var iq2xs = _load_one(
+        dir, sizes, "iq2xs_grid", "iq2xs_grid.bin", IQ_TABLE_IQ2XS_BYTES
+    )
+    var iq2s = _load_one(
+        dir, sizes, "iq2s_grid", "iq2s_grid.bin", IQ_TABLE_IQ2S_BYTES
+    )
+    var iq3xxs = _load_one(
+        dir, sizes, "iq3xxs_grid", "iq3xxs_grid.bin", IQ_TABLE_IQ3XXS_BYTES
+    )
+    var iq3s = _load_one(
+        dir, sizes, "iq3s_grid", "iq3s_grid.bin", IQ_TABLE_IQ3S_BYTES
+    )
+    var iq1s = _load_one(
+        dir, sizes, "iq1s_grid", "iq1s_grid.bin", IQ_TABLE_IQ1S_BYTES
+    )
+    _ = log_debug(
+        "iq",
+        "tables_loaded dir="
+        + dir
+        + " bytes="
+        + String(IQ_TABLES_TOTAL_BYTES),
+    )
+    return IqTables(
+        kmask^, ksigns^, iq2xxs^, iq2xs^, iq2s^, iq3xxs^, iq3s^, iq1s^
+    )

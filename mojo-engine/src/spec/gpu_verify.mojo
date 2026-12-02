@@ -49,6 +49,23 @@
 # The batch / prefill step keeps its own wrap refusal;
 # this module raises gpu_kv_window_wrapped nowhere.
 #
+# RESIDENT FORM (Beat-It Wave 10): the layer step and
+# the logits chain each have a buffer-to-buffer form
+# (gpu_layer_step_verify_buf, _verify_logits_chain_buf)
+# whose bodies are the host forms' own, statement for
+# statement, minus the per-layer upload/download pair.
+# GpuGlimmerModel's resident verify forward chains the
+# buffer forms end to end behind
+# MOJO_ENGINE_SPEC_VERIFY_RESIDENT (the dispatch
+# variant verify_resident at spec.verify_residency):
+# one embedding gather, the embedding norm on device,
+# the captures staged on device and downloaded once,
+# and the finish as the only other crossing. The
+# resident step's no-wrap append runs the wave-7
+# batched plan (append_batched); the host form keeps
+# the per-row append and is the route's named
+# fallback, launch for launch the pre-wave-10 step.
+#
 # Refusals: the verify class's (spec_verify_t_out_of_range,
 # spec_verify_dtype_unsupported, spec_verify_bad_shape),
 # the batch machinery's own (gpu_layer_bad_shape,
@@ -303,12 +320,12 @@ def _rope_verify(
     return y_dev^
 
 
-def gpu_layer_step_verify(
+def gpu_layer_step_verify_buf(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
     mut kv: DeviceKvCache,
     cpu_model: GlimmerModel,
-    x: List[Float32],
+    var x_buf: DeviceBuffer[DType.float32],
     batch: Int,
     layer: Int,
     start_position: Int,
@@ -317,21 +334,50 @@ def gpu_layer_step_verify(
     attn_split_span: Int,
     verify_min_t: Int,
     verify_max_t: Int,
-) raises -> List[Float32]:
-    """A verify block of `batch` rows through one layer on
-    device: gpu_layer_step_batch_cfg statement for
-    statement, with every projection routed through the
-    verify GEMV class instead of the prefill GEMM (and no
-    WMMA route). Positions are start_position ..
-    start_position + batch - 1; the block's K/V rows append
-    to the device KV cache as the layer runs. The one
-    deliberate divergence from the batch step is the
-    append/attention pair on a wrapping block
+    append_batched: Bool = False,
+) raises -> DeviceBuffer[DType.float32]:
+    """A verify block of `batch` rows through one layer,
+    RESIDENT at both boundaries (Beat-It Wave 10): the
+    input block arrives as a device buffer and the
+    output block leaves as one, where
+    gpu_layer_step_verify uploads a host list in and
+    downloads a host list out at every layer. The body
+    is gpu_layer_step_verify's own, statement for
+    statement - the same launches in the same order
+    over the same values (an upload/download round trip
+    copies Float32 exactly), so the two forms' outputs
+    are bit-identical; the wave-10 device proof holds
+    them to exactly that. The caller owns the returned
+    buffer and guarantees x_buf holds batch*hidden
+    elements (the host form's length check has no
+    device twin; every other validation below is the
+    host form's own). Positions are start_position ..
+    start_position + batch - 1; the block's K/V rows
+    append to the device KV cache as the layer runs.
+    The one deliberate divergence from the batch step
+    is the append/attention pair on a wrapping block
     (verify_block_wraps): the batch step refuses there,
     this step takes the rows route (see the module
     header), because a verify block at a deep position
     has no other device shape - the session's rounds
-    must run past the window."""
+    must run past the window.
+
+    append_batched (Beat-It Wave 10): the resident
+    route's no-wrap append runs the wave-7 batched
+    plan (one launch per K/V when the planned slots
+    are consecutive, which the no-wrap case guarantees;
+    any other plan shape falls back to the per-row
+    launches from the same plan). The host form passes
+    False and keeps the per-row append launch for
+    launch, so the named opt-out reads the pre-wave-10
+    route back exactly. The plan's host state
+    transitions and refusals are the per-row route's
+    own (the wave-7 filing's mid-batch refusal caveat
+    applies here unchanged: on a refusal the batched
+    route has launched nothing where the per-row route
+    has scattered the valid prefix; both abort, and
+    the batch step's construction makes the case
+    unreachable in the verify forward)."""
     var cfg = cpu_model.cfg.copy()
     if layer < 0 or layer >= cfg.layers:
         raise Error(
@@ -340,12 +386,11 @@ def gpu_layer_step_verify(
             + " outside 0.."
             + String(cfg.layers)
         )
-    if batch <= 0 or len(x) != batch * cfg.hidden:
+    if batch <= 0:
         raise Error(
-            "gpu_layer_bad_shape: verify layer input has "
-            + String(len(x))
-            + " elements, expected batch*hidden "
-            + String(batch * cfg.hidden)
+            "gpu_layer_bad_shape: layer batch must be"
+            " positive, got "
+            + String(batch)
         )
     if start_position < 0:
         raise Error(
@@ -379,7 +424,7 @@ def gpu_layer_step_verify(
     var qkv_w = cfg.kv_heads * cfg.head_dim
     var q_w = cfg.q_heads * cfg.head_dim
     var ffn_w = _batch_ffn_width(cpu_model, layer)
-    var residual = upload_f32(rt, x)
+    var residual = x_buf
     var h = _rms_norm_buf_batch(
         rt,
         residual,
@@ -465,7 +510,9 @@ def gpu_layer_step_verify(
             attn_split_span,
         )
     else:
-        _kv_append_batch_device(rt, kv, layer, k, v, batch, start_position)
+        _kv_append_batch_device(
+            rt, kv, layer, k, v, batch, start_position, append_batched
+        )
         attn = _attention_batch_tiled_buf(
             rt,
             kv,
@@ -541,35 +588,115 @@ def gpu_layer_step_verify(
         POST_NORM_EPS,
     )
     var result = _residual_add_buf_batch(rt, residual2, ffn, batch * cfg.hidden)
-    return download_f32(rt, result, batch * cfg.hidden)
+    return result^
 
 
-def _verify_logits_buf_device(
+def gpu_layer_step_verify(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    mut kv: DeviceKvCache,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    layer: Int,
+    start_position: Int,
+    attn_tile: Int,
+    attn_max_splits: Int,
+    attn_split_span: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Float32]:
+    """A verify block of `batch` rows through one layer on
+    device: gpu_layer_step_batch_cfg statement for
+    statement, with every projection routed through the
+    verify GEMV class instead of the prefill GEMM (and no
+    WMMA route). Positions are start_position ..
+    start_position + batch - 1; the block's K/V rows append
+    to the device KV cache as the layer runs. The one
+    deliberate divergence from the batch step is the
+    append/attention pair on a wrapping block
+    (verify_block_wraps): the batch step refuses there,
+    this step takes the rows route (see the module
+    header), because a verify block at a deep position
+    has no other device shape - the session's rounds
+    must run past the window.
+
+    Beat-It Wave 10: this host form is the resident
+    form (gpu_layer_step_verify_buf) with its crossings
+    restored - the validations below are the step's own
+    in their original order (the length check is the
+    host form's alone), then one upload, the resident
+    body with the per-row append, and one download. The
+    launches are the pre-wave-10 launches exactly: this
+    form is the resident route's named fallback."""
+    var cfg = cpu_model.cfg.copy()
+    if layer < 0 or layer >= cfg.layers:
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " outside 0.."
+            + String(cfg.layers)
+        )
+    if batch <= 0 or len(x) != batch * cfg.hidden:
+        raise Error(
+            "gpu_layer_bad_shape: verify layer input has "
+            + String(len(x))
+            + " elements, expected batch*hidden "
+            + String(batch * cfg.hidden)
+        )
+    if start_position < 0:
+        raise Error(
+            "gpu_layer_bad_shape: start position must be >= 0, got "
+            + String(start_position)
+        )
+    var out = gpu_layer_step_verify_buf(
+        rt,
+        weights,
+        kv,
+        cpu_model,
+        upload_f32(rt, x),
+        batch,
+        layer,
+        start_position,
+        attn_tile,
+        attn_max_splits,
+        attn_split_span,
+        verify_min_t,
+        verify_max_t,
+    )
+    return download_f32(rt, out, batch * cfg.hidden)
+
+
+def _verify_logits_chain_buf(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
     cpu_model: GlimmerModel,
-    x: List[Float32],
+    var x_dev: DeviceBuffer[DType.float32],
     batch: Int,
     verify_min_t: Int,
     verify_max_t: Int,
 ) raises -> DeviceBuffer[DType.float32]:
     """The finished logits for a whole verify block,
-    STILL ON DEVICE as [batch][vocab]: gpu_logits' chain
+    STILL ON DEVICE as [batch][vocab], from a RESIDENT
+    hidden block (Beat-It Wave 10): gpu_logits' chain
     (final RMSNorm, head, scale-then-softcap) with the
     head projection routed through the verify GEMV class
     over all rows at once. The norm and the finish launch
     over the flat batch exactly as the single-row forms
-    do per row. Callers choose the finish:
-    verify_logits_device downloads the block;
-    verify_logits_argmax_device reduces it on device
-    (Wave P2)."""
+    do per row. This is _verify_logits_buf_device's body
+    with the upload removed; the caller guarantees
+    x_dev holds batch*hidden elements (the host form's
+    length check has no device twin; the output-norm
+    width check below is the chain's own). Callers
+    choose the finish: verify_logits_buf_device
+    downloads the block; verify_logits_argmax_buf_
+    device reduces it on device."""
     var cfg = cpu_model.cfg.copy()
-    if batch <= 0 or len(x) != batch * cfg.hidden:
+    if batch <= 0:
         raise Error(
-            "gpu_layer_bad_shape: verify logits input has "
-            + String(len(x))
-            + " elements, expected batch*hidden "
-            + String(batch * cfg.hidden)
+            "gpu_layer_bad_shape: layer batch must be"
+            " positive, got "
+            + String(batch)
         )
     var norm_view = weights.output_norm()
     if norm_view.cols != cfg.hidden:
@@ -579,7 +706,6 @@ def _verify_logits_buf_device(
             + " is not hidden "
             + String(cfg.hidden)
         )
-    var x_dev = upload_f32(rt, x)
     var normed = _rms_norm_buf_batch(
         rt, x_dev, batch * cfg.hidden, norm_view.buffer, cfg.hidden, cfg.rms_eps
     )
@@ -633,6 +759,41 @@ def _verify_logits_buf_device(
     return y_dev^
 
 
+def _verify_logits_buf_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    x: List[Float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """The finished logits for a whole verify block,
+    STILL ON DEVICE as [batch][vocab], from a HOST
+    hidden block: the length check and the upload, then
+    the resident chain (_verify_logits_chain_buf).
+    Callers choose the finish: verify_logits_device
+    downloads the block; verify_logits_argmax_device
+    reduces it on device (Wave P2)."""
+    var cfg = cpu_model.cfg.copy()
+    if batch <= 0 or len(x) != batch * cfg.hidden:
+        raise Error(
+            "gpu_layer_bad_shape: verify logits input has "
+            + String(len(x))
+            + " elements, expected batch*hidden "
+            + String(batch * cfg.hidden)
+        )
+    return _verify_logits_chain_buf(
+        rt,
+        weights,
+        cpu_model,
+        upload_f32(rt, x),
+        batch,
+        verify_min_t,
+        verify_max_t,
+    )
+
+
 def verify_logits_device(
     mut rt: GpuRuntime,
     weights: DeviceWeights,
@@ -670,5 +831,50 @@ def verify_logits_argmax_device(
     the device argmax equals spec_argmax_row exactly."""
     var y_dev = _verify_logits_buf_device(
         rt, weights, cpu_model, x, batch, verify_min_t, verify_max_t
+    )
+    return row_argmax_device(rt, y_dev, batch, cpu_model.output.rows)
+
+
+def verify_logits_buf_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    var x_buf: DeviceBuffer[DType.float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Float32]:
+    """Beat-It Wave 10: verify_logits_device from a
+    RESIDENT hidden block - the resident chain plus the
+    full download, for the sampled walk, which needs
+    the whole distribution. The launches are the host
+    form's own over the same values, so the downloaded
+    logits are bit-identical to verify_logits_device's
+    on the same block."""
+    var y_dev = _verify_logits_chain_buf(
+        rt, weights, cpu_model, x_buf^, batch, verify_min_t, verify_max_t
+    )
+    return download_f32(rt, y_dev, batch * cpu_model.output.rows)
+
+
+def verify_logits_argmax_buf_device(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    var x_buf: DeviceBuffer[DType.float32],
+    batch: Int,
+    verify_min_t: Int,
+    verify_max_t: Int,
+) raises -> List[Int]:
+    """Beat-It Wave 10: verify_logits_argmax_device
+    from a RESIDENT hidden block - the resident chain
+    plus the on-device per-row argmax, for the greedy
+    correction walk. Downloads one Int32 per row; the
+    argmaxes equal the host form's exactly (the device
+    argmax equals spec_argmax_row, and the chain is
+    the host form's own launches over the same
+    values)."""
+    var y_dev = _verify_logits_chain_buf(
+        rt, weights, cpu_model, x_buf^, batch, verify_min_t, verify_max_t
     )
     return row_argmax_device(rt, y_dev, batch, cpu_model.output.rows)

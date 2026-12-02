@@ -105,8 +105,13 @@ from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
 from generate.generate import ForwardModel, ResidentForwardModel
-from gpu.context import GpuRuntime, download_f32, upload_f32
-from gpu.device_kv import DeviceKvCache
+from gpu.context import (
+    GpuRuntime,
+    create_zero_f32,
+    download_f32,
+    upload_f32,
+)
+from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
 from gpu.weights import DeviceWeights
 from model.gpu_layer import (
     gpu_layer_step_buf,
@@ -129,10 +134,21 @@ from ops.gpu_embedding import (
 from ops.rms_norm import RMS_THREADS, rms_norm_kernel
 from spec.gpu_verify import (
     gpu_layer_step_verify,
+    gpu_layer_step_verify_buf,
     spec_capture_layer_index,
+    verify_logits_argmax_buf_device,
     verify_logits_argmax_device,
+    verify_logits_buf_device,
     verify_logits_device,
 )
+
+# The capture staging copies' block width (Beat-It
+# Wave 10): kv_row_copy_kernel strides the row from one
+# block; 256 is the device KV module's own _KV_BLOCK
+# width, the same choice spec/gpu_verify.mojo makes for
+# its row copies.
+comptime _CAPTURE_ROW_THREADS = 256
+
 
 
 struct GpuGlimmerModel(Movable, ResidentForwardModel):
@@ -246,6 +262,13 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # gpu_layer_batch.mojo; operands and kernels are
     # unchanged.
     var prefill_dequant_f16_arena: Bool
+    # Beat-It Wave 10: the device-resident verify
+    # knob (default off; same plumbing and promotion
+    # law). Routes the capturing device forwards
+    # through _forward_block_capturing_device_core_
+    # resident: the block lives on device end to end
+    # and only the captures and the finish cross.
+    var verify_resident: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -279,6 +302,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_resident: Bool = False,
         prefill_kv_append_batch: Bool = False,
         prefill_dequant_f16_arena: Bool = False,
+        verify_resident: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -338,6 +362,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_resident = prefill_resident
         self.prefill_kv_append_batch = prefill_kv_append_batch
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
+        self.verify_resident = verify_resident
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -983,6 +1008,107 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         )
         return (x^, captures^)
 
+    def _forward_block_capturing_device_core_resident(
+        mut self,
+        tokens: List[Int],
+        capture_layers: List[Int],
+        verify_min_t: Int,
+        verify_max_t: Int,
+        mut captures_out: List[Float32],
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The RESIDENT shared body of the two capturing
+        forwards (Beat-It Wave 10): the host core's stages
+        with the block living on device end to end - one
+        embedding gather launch (gpu_embed_batch_device)
+        instead of the per-token host loop, the plain
+        embedding norm on device, one
+        gpu_layer_step_verify_buf per layer instead of
+        the host-chained step (52 upload/download pairs),
+        the captures staged into a device buffer with row
+        copies at each captured layer's input point and
+        downloaded ONCE at the end, and the final hidden
+        block returned still on device for the caller's
+        finish. Every stage is the host core's own kernel
+        over the same values, and Float32 copies are
+        exact, so the returned block and captures are
+        bit-identical to the host core's; the wave-10
+        device proof holds the two routes to exactly
+        that. Validation matches the host core's
+        refusals, checked for the whole block before any
+        device work."""
+        var cfg = self.cpu.cfg.copy()
+        if len(tokens) == 0:
+            raise Error(
+                "model_empty_block: forward_block_capturing_device got"
+                " no tokens"
+            )
+        for ci in range(len(capture_layers)):
+            if capture_layers[ci] < 0 or capture_layers[ci] >= cfg.layers:
+                raise Error(
+                    "model_capture_layer_out_of_range: layer "
+                    + String(capture_layers[ci])
+                    + " outside the stack of "
+                    + String(cfg.layers)
+                )
+        _ = verify_check_t(len(tokens), verify_min_t, verify_max_t)
+        var batch = len(tokens)
+        var start = self.kv.next_position(0)
+        for i in range(batch):
+            if tokens[i] < 0 or tokens[i] >= cfg.vocab:
+                raise Error(
+                    "gpu_model_bad_token: token id "
+                    + String(tokens[i])
+                    + " outside vocab "
+                    + String(cfg.vocab)
+                )
+        var x = gpu_embed_batch_device(self.rt, self.weights, tokens)
+        x = self._plain_rms_norm_batch_device(x, batch, cfg.rms_eps)
+        var cap_len = len(capture_layers) * batch * cfg.hidden
+        var cap_buf = create_zero_f32(
+            self.rt, cap_len if cap_len > 0 else 1
+        )
+        for layer in range(cfg.layers):
+            var ci = spec_capture_layer_index(capture_layers, layer)
+            if ci >= 0:
+                for i in range(batch):
+                    self.rt.ctx.enqueue_function[kv_row_copy_kernel](
+                        cap_buf,
+                        x,
+                        Int32(cfg.hidden),
+                        Int32((ci * batch + i) * cfg.hidden),
+                        Int32(i * cfg.hidden),
+                        grid_dim=1,
+                        block_dim=_CAPTURE_ROW_THREADS,
+                    )
+            x = gpu_layer_step_verify_buf(
+                self.rt,
+                self.weights,
+                self.kv,
+                self.cpu,
+                x^,
+                batch,
+                layer,
+                start,
+                self.attn_tile_positions,
+                self.attn_max_splits,
+                self.attn_split_span_positions,
+                verify_min_t,
+                verify_max_t,
+                True,
+            )
+        if cap_len > 0:
+            captures_out = download_f32(self.rt, cap_buf, cap_len)
+        _ = log_debug(
+            "model.verify.device",
+            "block resident tokens="
+            + String(batch)
+            + " base="
+            + String(start)
+            + " capture_layers="
+            + String(len(capture_layers)),
+        )
+        return x^
+
     def forward_block_capturing_device(
         mut self,
         tokens: List[Int],
@@ -1005,7 +1131,28 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         the layer INPUT rows, read off the host-side batch
         exactly where the batch path holds them, so the
         captures are the same values the CPU forward
-        captures, up to device arithmetic."""
+        captures, up to device arithmetic.
+
+        Beat-It Wave 10: with the resident route on
+        (verify_resident), the core is the resident one
+        and the finish is verify_logits_buf_device over
+        its device block; the outputs are bit-identical
+        to the host-chained route's."""
+        if self.verify_resident:
+            var captures = List[Float32]()
+            var hidden = self._forward_block_capturing_device_core_resident(
+                tokens, capture_layers, verify_min_t, verify_max_t, captures
+            )
+            var rlogits = verify_logits_buf_device(
+                self.rt,
+                self.weights,
+                self.cpu,
+                hidden^,
+                len(tokens),
+                verify_min_t,
+                verify_max_t,
+            )
+            return (rlogits^, captures^)
         var core = self._forward_block_capturing_device_core(
             tokens, capture_layers, verify_min_t, verify_max_t
         )
@@ -1035,7 +1182,28 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         walk sees the same targets while the [T][vocab]
         logits block never leaves the device. The sampled
         walk keeps forward_block_capturing_device: it
-        consumes the full distributions."""
+        consumes the full distributions.
+
+        Beat-It Wave 10: with the resident route on
+        (verify_resident), the core is the resident one
+        and the finish is verify_logits_argmax_buf_
+        device over its device block; the argmaxes are
+        the host-chained route's exactly."""
+        if self.verify_resident:
+            var captures = List[Float32]()
+            var hidden = self._forward_block_capturing_device_core_resident(
+                tokens, capture_layers, verify_min_t, verify_max_t, captures
+            )
+            var rargmaxes = verify_logits_argmax_buf_device(
+                self.rt,
+                self.weights,
+                self.cpu,
+                hidden^,
+                len(tokens),
+                verify_min_t,
+                verify_max_t,
+            )
+            return (rargmaxes^, captures^)
         var core = self._forward_block_capturing_device_core(
             tokens, capture_layers, verify_min_t, verify_max_t
         )

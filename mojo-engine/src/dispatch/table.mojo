@@ -514,7 +514,9 @@ def seeded_table() -> DispatchTable:
             VARIANT_GATE_UP_SEPARATE_VDR,
             True,
             False,
-            "decode pricing harness at the promoted defaults",
+            "golden-gated card proof; the pair priced per"
+            " stage at the promoted defaults, generated"
+            " tokens identical across arms",
             "bench/mojo-engine-beat-it-decode9-2026-12-01.md",
             "fused gate/up launch 189-192 us/layer vs the"
             " separate VDR pair 161-173 us/layer (layers 0"

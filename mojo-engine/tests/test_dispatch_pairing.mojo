@@ -69,7 +69,12 @@
 #     the table says so honestly - identity False, a
 #     tolerance naming the golden-gated card proof, and a
 #     filed citation - instead of claiming a host check
-#     that does not exist.
+#     that does not exist. The gate_up_separate_vdr entry
+#     (added by Beat-It Wave 9) is in this class: it
+#     selects between two device routes (the separate
+#     VDR pair over the F1-B fused launch), so its proof
+#     is the card window's golden gate and token stream,
+#     not a host twin.
 #   - Loser entries: asserted non-selectable, always.
 #
 # Fixtures are SYNTHETIC (deterministic LCG bytes, tamed
@@ -80,6 +85,7 @@ from std.testing import TestSuite, assert_true, assert_equal
 
 from dispatch.table import (
     VARIANT_FUSE_GATE_UP,
+    VARIANT_GATE_UP_SEPARATE_VDR,
     VARIANT_FUSE_QKV,
     VARIANT_FUSE_QKV_MIXED_V,
     VARIANT_VDR,
@@ -600,6 +606,7 @@ def test_pairing_walks_every_seeded_entry() raises:
         elif (
             e.variant == VARIANT_VDR
             or e.variant == VARIANT_FUSE_GATE_UP
+            or e.variant == VARIANT_GATE_UP_SEPARATE_VDR
             or e.variant == VARIANT_FUSE_QKV
             or e.variant == VARIANT_FUSE_QKV_MIXED_V
         ):

@@ -77,9 +77,11 @@ from gpu.context import (
     upload_f32,
 )
 from config.paths import cache_bytes_per_element
+from gpu.kv_store import DeviceKvStore
 from kv.cache import LayerKind, kv_size_accounting
 
 comptime _KV_BLOCK = 256
+comptime _KV_SCATTER_BLOCK = 256
 comptime INT_MAX = 9223372036854775807
 
 
@@ -510,6 +512,80 @@ def kv_row_copy_kernel(
         i += _KV_BLOCK
 
 
+def kv_batch_scatter_kernel(
+    dst: Pointer[Float32, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    dst_offset: Int32,
+    src_offset: Int32,
+):
+    """One row between a resident batch buffer and its
+    slot in a resident KV buffer, both at explicit
+    offsets: the batched twin of kv_scatter_kernel (which
+    carries no source offset, because the per-row path's
+    K/V buffers hold exactly one row). Threads stride the
+    row, same shape. (Moved here from model/
+    gpu_layer_batch.mojo in the card stage of Pathways
+    Stage 1: the scatter is the cache's own data movement,
+    issued by DeviceKvCache.scatter_row_at_slot /
+    scatter_batch_planned below; gpu_layer_batch re-exports
+    the name for its remaining importers.)"""
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=Int(dst_offset) + i] = src[
+            unsafe_offset=Int(src_offset) + i
+        ]
+        i += _KV_SCATTER_BLOCK
+
+
+def kv_batch_scatter_rows_kernel(
+    dst: Pointer[Float32, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    base_slot: Int32,
+):
+    """Every row of a resident batch buffer into
+    consecutive slots of a resident KV buffer in ONE
+    launch (Beat-It Wave 7): block b carries row b to
+    slot base_slot + b, its threads striding the row
+    exactly as kv_batch_scatter_kernel strides one row.
+    Pure copies: each destination element is written
+    once, from exactly one source element, so the
+    result is bit-identical to the per-row launches it
+    replaces whenever the batch's slots are the
+    consecutive run base_slot .. base_slot + grid - 1.
+    The host plan (kv_append_slots_consecutive over
+    the cache's own _append_slot results) guarantees
+    that shape before this launch is ever chosen; a
+    plan of any other shape takes the per-row launches
+    instead. (Moved here with kv_batch_scatter_kernel;
+    see its note.)"""
+    var b = Int(block_idx.x)
+    var row = Int(row_len)
+    var dst_offset = (Int(base_slot) + b) * row
+    var src_offset = b * row
+    var i = Int(thread_idx.x)
+    while i < row:
+        dst[unsafe_offset=dst_offset + i] = src[
+            unsafe_offset=src_offset + i
+        ]
+        i += _KV_SCATTER_BLOCK
+
+
+def kv_append_slots_consecutive(slots: List[Int]) -> Bool:
+    """True when a planned batch's storage slots form
+    one consecutive ascending run (slots[i] ==
+    slots[0] + i for every i): the only shape the
+    one-launch rows scatter may carry. Pure; host-tested.
+    (Moved here with the scatter kernels.)"""
+    if len(slots) == 0:
+        return False
+    for i in range(len(slots)):
+        if slots[i] != slots[0] + i:
+            return False
+    return True
+
+
 # ---------------------------------------------------------------------------
 # One layer's device storage plus its B1 host-side state
 # ---------------------------------------------------------------------------
@@ -592,10 +668,13 @@ struct DeviceKvCheckpoint(Movable):
         return self.snapshot_floats() * cache_bytes_per_element("f32")
 
 
-struct DeviceKvCache(Movable):
+struct DeviceKvCache(Movable, DeviceKvStore):
     """A device KV cache for one sequence: one K and one V
     device buffer per layer, B1 layout and (except the stated
-    the retired Wave C wrap limit) B1 semantics."""
+    the retired Wave C wrap limit) B1 semantics. Conforms to
+    gpu.kv_store.DeviceKvStore (the cache_f32 route of the
+    pathways switchboard), the surface the layer machinery
+    consumes on either cache route."""
 
     var layers: List[DeviceKvLayer]
     var num_kv_heads: Int
@@ -662,6 +741,21 @@ struct DeviceKvCache(Movable):
             layers^, num_kv_heads, head_dim, context_len, total
         )
 
+    @staticmethod
+    def empty(
+        num_kv_heads: Int, head_dim: Int, context_len: Int
+    ) -> DeviceKvCache:
+        """An unbuilt store: no layers, no buffers, no
+        reservation. The model's unused-route slot (the
+        construction wiring holds one store per route and
+        builds exactly one); every layer access on it
+        refuses gpu_kv_invalid_layer by the ordinary check,
+        and it is never read on the route that built the
+        other store."""
+        return DeviceKvCache(
+            List[DeviceKvLayer](), num_kv_heads, head_dim, context_len, 0
+        )
+
     # -- inventory ---------------------------------------------------
 
     def layer_count(self) -> Int:
@@ -670,6 +764,10 @@ struct DeviceKvCache(Movable):
     def row_len(self) -> Int:
         """Floats in one position's row: num_kv_heads * head_dim."""
         return self.num_kv_heads * self.head_dim
+
+    def cache_dtype(self) -> String:
+        """The cache route this store belongs to: "f32"."""
+        return "f32"
 
     def resident_bytes(self) -> Int:
         return self.total_bytes
@@ -894,7 +992,127 @@ struct DeviceKvCache(Movable):
         # No synchronize: see the docstring (Wave F item 2).
         self._append_commit(layer, slot, position)
 
+    # -- planned-batch data movement (the kv_store seam) ----------
+
+    def scatter_row_at_slot(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        src_row: Int,
+        slot: Int,
+    ) raises:
+        """Move row `src_row` of the resident batch buffers
+        into a KNOWN slot of this layer: the two
+        kv_batch_scatter_kernel launches the batch layer
+        step's _kv_scatter_row_at_slot used to issue
+        against the raw buffers, now the store's own
+        movement (Pathways Stage 1 card stage). The caller
+        has already validated the append with _append_slot
+        and owns the commit; this is launches only, exact
+        copies, no synchronize."""
+        self._check_layer(layer)
+        var row = self.row_len()
+        var dst_offset = slot * row
+        var src_offset = src_row * row
+        rt.ctx.enqueue_function[kv_batch_scatter_kernel](
+            self.layers[layer].k_buf,
+            k_buf,
+            Int32(row),
+            Int32(dst_offset),
+            Int32(src_offset),
+            grid_dim=1,
+            block_dim=_KV_SCATTER_BLOCK,
+        )
+        rt.ctx.enqueue_function[kv_batch_scatter_kernel](
+            self.layers[layer].v_buf,
+            v_buf,
+            Int32(row),
+            Int32(dst_offset),
+            Int32(src_offset),
+            grid_dim=1,
+            block_dim=_KV_SCATTER_BLOCK,
+        )
+
+    def scatter_batch_planned(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        slots: List[Int],
+    ) raises:
+        """Move a whole planned batch into this layer:
+        `slots` are the caller's _append_slot results,
+        already committed in append order (the wave-7 plan
+        shape, kept in model/gpu_layer_batch.mojo). One
+        consecutive run moves in ONE
+        kv_batch_scatter_rows_kernel launch per K/V; any
+        other shape issues the per-row launches from the
+        same plan, in row order. The copies are exact
+        under either shape, so the device result is
+        bit-identical to the per-row route's. The diag
+        lines are the batch step's own, unchanged."""
+        self._check_layer(layer)
+        var row = self.row_len()
+        var batch = len(slots)
+        if kv_append_slots_consecutive(slots):
+            rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
+                self.layers[layer].k_buf,
+                k_buf,
+                Int32(row),
+                Int32(slots[0]),
+                grid_dim=batch,
+                block_dim=_KV_SCATTER_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
+                self.layers[layer].v_buf,
+                v_buf,
+                Int32(row),
+                Int32(slots[0]),
+                grid_dim=batch,
+                block_dim=_KV_SCATTER_BLOCK,
+            )
+            _ = log_debug(
+                "gpu.layer",
+                "kv append batched layer="
+                + String(layer)
+                + " rows="
+                + String(batch)
+                + " base_slot="
+                + String(slots[0])
+                + " launches=2",
+            )
+        else:
+            for i in range(batch):
+                self.scatter_row_at_slot(
+                    rt, layer, k_buf, v_buf, i, slots[i]
+                )
+            _ = log_debug(
+                "gpu.layer",
+                "kv append batched fallback per-row layer="
+                + String(layer)
+                + " rows="
+                + String(batch)
+                + " (slots not one consecutive run)",
+            )
+
     # -- visible-order read for attention (Wave D) ----------------
+
+    def gather_is_owned(self, layer: Int) raises -> Bool:
+        """Whether gather_visible's return for this layer
+        is caller-owned scratch: True exactly when the
+        visible order differs from the raw slot order and
+        the gather materializes a copy (kv_gather_needed
+        over the layer's kind and first visible position);
+        False when the raw buffer itself is returned and
+        must never be released."""
+        self._check_layer(layer)
+        return kv_gather_needed(
+            self.layers[layer].kind,
+            self.layers[layer].first_visible_position(),
+        )
 
     def gather_visible(
         mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool

@@ -67,6 +67,7 @@ from gpu.device_kv import (
     kv_total_bytes,
     kv_visible_slot,
 )
+from gpu.kv_store import DeviceKvStore
 from kv.cache import LayerKind
 
 comptime _KV_BF16_BLOCK = 256
@@ -321,11 +322,14 @@ struct DeviceKvCheckpointBf16(Movable):
         return self.snapshot_elements() * cache_bytes_per_element("bf16")
 
 
-struct DeviceKvCacheBf16(Movable):
+struct DeviceKvCacheBf16(Movable, DeviceKvStore):
     """A device KV cache for one sequence storing BF16:
     DeviceKvCache's layout, semantics, and refusal
     family, with conversion at the write and read
-    boundaries and f32 at every consumer seam."""
+    boundaries and f32 at every consumer seam. Conforms
+    to gpu.kv_store.DeviceKvStore (the cache_bf16 route
+    of the pathways switchboard), the surface the layer
+    machinery consumes on either cache route."""
 
     var layers: List[DeviceKvLayerBf16]
     var num_kv_heads: Int
@@ -396,6 +400,25 @@ struct DeviceKvCacheBf16(Movable):
         )
         return DeviceKvCacheBf16(
             layers^, num_kv_heads, head_dim, context_len, total
+        )
+
+    @staticmethod
+    def empty(
+        num_kv_heads: Int, head_dim: Int, context_len: Int
+    ) -> DeviceKvCacheBf16:
+        """An unbuilt store: no layers, no buffers, no
+        reservation. The model's unused-route slot (the
+        construction wiring holds one store per route and
+        builds exactly one); every layer access on it
+        refuses gpu_kv_invalid_layer by the ordinary check,
+        and it is never read on the route that built the
+        other store."""
+        return DeviceKvCacheBf16(
+            List[DeviceKvLayerBf16](),
+            num_kv_heads,
+            head_dim,
+            context_len,
+            0,
         )
 
     # -- inventory ---------------------------------------------------
@@ -650,6 +673,68 @@ struct DeviceKvCacheBf16(Movable):
             )
             self._append_commit(layer, slot, start_position + i)
             slots.append(slot)
+        self.scatter_batch_planned(rt, layer, k_buf, v_buf, slots)
+
+    # -- planned-batch data movement (the kv_store seam) ----------
+
+    def scatter_row_at_slot(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        src_row: Int,
+        slot: Int,
+    ) raises:
+        """Move row `src_row` of the resident f32 batch
+        buffers into a KNOWN slot of this layer, narrowing
+        at the boundary: the two kv_scatter_bf16_kernel
+        launches. The caller has already validated the
+        append with _append_slot and owns the commit; this
+        is launches only, no synchronize."""
+        self._check_layer(layer)
+        var row = self.row_len()
+        var offset = slot * row
+        var src_offset = src_row * row
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].k_buf,
+            k_buf,
+            Int32(row),
+            Int32(offset),
+            Int32(src_offset),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].v_buf,
+            v_buf,
+            Int32(row),
+            Int32(offset),
+            Int32(src_offset),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+
+    def scatter_batch_planned(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        slots: List[Int],
+    ) raises:
+        """Move a whole planned batch into this layer,
+        narrowing at the boundary: `slots` are the
+        caller's _append_slot results, already committed
+        in append order. One consecutive run moves in ONE
+        kv_scatter_rows_bf16_kernel launch per K/V; any
+        other shape takes per-row narrowing launches from
+        the same plan, in row order. The device result is
+        bit-identical under either shape. No synchronize
+        (the residency rule)."""
+        self._check_layer(layer)
+        var row = self.row_len()
+        var batch = len(slots)
         if kv_slots_consecutive_bf16(slots):
             rt.ctx.enqueue_function[kv_scatter_rows_bf16_kernel](
                 self.layers[layer].k_buf,
@@ -679,25 +764,8 @@ struct DeviceKvCacheBf16(Movable):
             )
         else:
             for i in range(batch):
-                var offset = slots[i] * row
-                var src_offset = i * row
-                rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
-                    self.layers[layer].k_buf,
-                    k_buf,
-                    Int32(row),
-                    Int32(offset),
-                    Int32(src_offset),
-                    grid_dim=1,
-                    block_dim=_KV_BF16_BLOCK,
-                )
-                rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
-                    self.layers[layer].v_buf,
-                    v_buf,
-                    Int32(row),
-                    Int32(offset),
-                    Int32(src_offset),
-                    grid_dim=1,
-                    block_dim=_KV_BF16_BLOCK,
+                self.scatter_row_at_slot(
+                    rt, layer, k_buf, v_buf, i, slots[i]
                 )
             _ = log_debug(
                 "gpu",
@@ -710,6 +778,17 @@ struct DeviceKvCacheBf16(Movable):
             )
 
     # -- visible-order read for attention (cast-on-read) ----------------
+
+    def gather_is_owned(self, layer: Int) raises -> Bool:
+        """Whether gather_visible's return for this layer
+        is caller-owned scratch: always True on this
+        route. The BF16 gather always materializes the
+        widened f32 copy (cast-on-read), even when the raw
+        slot order already matches the visible order, so
+        the caller always owns the return and releases it
+        once the reading launches are enqueued."""
+        self._check_layer(layer)
+        return True
 
     def gather_visible(
         mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool

@@ -3,30 +3,36 @@
 # attention swapped for the split-dot restructure's CPU
 # mirror (attention_batch_gqa_splitdot_causal_cpu).
 #
-# This file is a MEASUREMENT instrument, not a gate.
-# The standing harness (tests/test_batch_invariance
-# .mojo) owns the gate: its split arm must stay within
-# LOGIT_BOUND (1e-6) of solo, with the split-KV merge
-# rounding (measured worst 2.38e-07) as the gate's one
-# named exception. The split-dot route regroups
-# summation inside the partials, so its arm is NOT
-# expected to meet that bound by construction; what
-# this file does is measure how large the divergence
-# actually is, at every batch size 1..64, two ways:
+# This file is the gate arm for the gate's SECOND
+# named exception. The standing harness (tests/
+# test_batch_invariance.mojo) owns the gate: its split
+# arm must stay within LOGIT_BOUND (1e-6) of solo, with
+# the split-KV merge rounding (measured worst 2.38e-07)
+# as the gate's first named exception. The split-dot
+# route regroups summation inside the partials; David
+# granted it the gate's second named exception on
+# 2026-12-02, after the measurement package priced the
+# drift at the same size as the first exception (host
+# logit worst 2.38e-07 at batch 13/27; device worst
+# 5.96e-07 on the production-geometry fixture; filed
+# in bench/mojo-engine-beat-it-attn12-2026-12-01.md).
+# Since the landing, both arms here are asserted under
+# the SAME LOGIT_BOUND as the standing gate, at every
+# batch size 1..64, two ways:
 #
 # - split-dot batch vs solo (the Float64-core engine
-#   path): the total divergence a landing would carry;
+#   path): the total divergence the landed route
+#   carries;
 # - split-dot batch vs standing batch (the same
 #   composition with the standing split-KV twin): the
 #   divergence attributable to the restructure alone,
 #   every other component shared.
 #
-# Both are asserted only under SPLITDOT_LOGIT_CEILING,
-# a loose measurement ceiling named as such: it catches
-# a runaway, it certifies nothing. The numbers
-# themselves are the deliverable (diag seam, phase
-# batch_invariance; filed in bench/mojo-engine-beat-it-
-# attn12-2026-12-01.md). The core arm is kept intact:
+# (The file began as a measurement instrument asserted
+# only under a loose 1e-4 ceiling; the landing retired
+# the ceiling. The measured worsts are still reported
+# through the seam on every run, diag phase
+# batch_invariance.) The core arm is kept intact:
 # with the solo Float64 attention core the composition
 # must still reproduce solo EXACTLY, which proves the
 # copied composition is faithful and the measured
@@ -87,13 +93,12 @@ comptime ATTN_SPAN = 512
 # worst 2.38e-07 over n = 1..64 and both back-to-back
 # shapes on this fixture (see the wave note), so the bound
 # carries about 4x headroom over measurement while staying
-# ten times tighter than the card's D2 bar class.
+# ten times tighter than the card's D2 bar class. The
+# split-dot arm asserts under this same bound since the
+# 2026-12-02 landing (the gate's second named exception);
+# its measured worst on this fixture is the same
+# 2.38e-07 (see the header).
 comptime LOGIT_BOUND = Float64(1.0e-6)
-# The split-dot measurement ceiling: two orders of
-# magnitude above the gate bound, named a ceiling and
-# not a bound. A runaway (wrong index, dropped term)
-# trips it; ordinary regrouping rounding does not.
-comptime SPLITDOT_LOGIT_CEILING = Float64(1.0e-4)
 
 
 # ---- fixture builder (pattern: tests/test_model_layer) ---
@@ -703,12 +708,12 @@ def test_batch_invariance_core_arm_exact_sweep() raises:
 
 
 def test_splitdot_arm_measured_sweep() raises:
-    """The measured arm: split-dot batch logits against
+    """The gate arm: split-dot batch logits against
     solo AND against the standing batch composition, at
     every batch size 1..64. Both worst diffs are
-    reported through the seam; the only assertion is
-    the measurement ceiling (a runaway tripwire, not
-    the invariance gate)."""
+    reported through the seam, and both are asserted
+    under LOGIT_BOUND (the gate's second named
+    exception, granted 2026-12-02)."""
     build_fixture(FIXTURE)
     var worst_vs_solo = Float64(0.0)
     var worst_vs_solo_n = -1
@@ -731,8 +736,8 @@ def test_splitdot_arm_measured_sweep() raises:
             worst_vs_standing = d_standing[0]
             worst_vs_standing_n = n
         assert_true(
-            d_solo[0] <= SPLITDOT_LOGIT_CEILING,
-            "splitdot arm vs solo over the measurement ceiling: batch="
+            d_solo[0] <= LOGIT_BOUND,
+            "splitdot arm vs solo over the gate bound: batch="
             + String(n)
             + " position="
             + String(d_solo[1])
@@ -740,8 +745,8 @@ def test_splitdot_arm_measured_sweep() raises:
             + String(d_solo[0]),
         )
         assert_true(
-            d_standing[0] <= SPLITDOT_LOGIT_CEILING,
-            "splitdot arm vs standing over the measurement ceiling:"
+            d_standing[0] <= LOGIT_BOUND,
+            "splitdot arm vs standing over the gate bound:"
             " batch="
             + String(n)
             + " position="
@@ -769,9 +774,9 @@ def test_batch_invariance_back_to_back_batches() raises:
     back to back on one store (20 then 44, and 63 then 1;
     total 64 positions), the second batch's K and Q rope
     calls carrying different span keys at a nonzero start.
-    Core arm exact, split-dot arm under the measurement
-    ceiling, on the second batch's logits against the
-    solo continuation."""
+    Core arm exact, split-dot arm under the gate bound
+    (the second named exception), on the second batch's
+    logits against the solo continuation."""
     build_fixture(FIXTURE)
     var shapes = List[Tuple[Int, Int]]()
     shapes.append((20, 44))
@@ -830,9 +835,9 @@ def test_batch_invariance_back_to_back_batches() raises:
                 )
             else:
                 assert_true(
-                    d[0] <= SPLITDOT_LOGIT_CEILING,
-                    "splitdot back-to-back arm over the measurement"
-                    " ceiling: shape="
+                    d[0] <= LOGIT_BOUND,
+                    "splitdot back-to-back arm over the gate"
+                    " bound: shape="
                     + String(m)
                     + "+"
                     + String(n)

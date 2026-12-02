@@ -34,8 +34,11 @@
 # drift 3.58e-07, about one Float32 ulp at the merged
 # scale and the same size as the standing split-KV
 # exception class (worst 2.38e-07, bound 1e-6). The
-# gate question itself is David's, priced by
-# bench/mojo-engine-beat-it-attn12-2026-12-01.md.
+# gate question was David's, priced by
+# bench/mojo-engine-beat-it-attn12-2026-12-01.md;
+# he granted the exception on 2026-12-02, and this
+# route's regrouping is the gate's second named
+# exception (see tests/test_batch_invariance.mojo).
 #
 # The team and LDS helpers get the Wave 5 treatment:
 # the team shape is pinned per tile, the shared-memory

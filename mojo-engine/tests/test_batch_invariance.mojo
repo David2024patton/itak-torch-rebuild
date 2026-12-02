@@ -36,6 +36,30 @@
 # (projections, norms, RoPE span content, KV append order,
 # gate, FFN, final logits) is bit-identical to solo.
 #
+# The gate's named exceptions - the only divergences a
+# promoted route may carry, each measured on host and
+# device, each granted by name, all under the one bound
+# LOGIT_BOUND (1e-6):
+#   1. The split-KV Float32 partial merge (this file's
+#      split arm): measured worst 2.38e-07.
+#   2. The Beat-It Wave 12 split-dot attention route's
+#      summation regrouping (the team-dot split of the
+#      score dot and the strided lane-partial folds in
+#      the GQA-grouped partials): granted by David on
+#      2026-12-02, after its measurement package priced
+#      the drift and the speed (bench/mojo-engine-beat-
+#      it-attn12-2026-12-01.md). Its gate arm is tests/
+#      test_batch_invariance_splitdot.mojo, asserted
+#      under this same bound: host logit worst 2.38e-07
+#      at batch 13/27 on this fixture's mirror, merged
+#      drift worst 3.58e-07 at production geometry on
+#      host, device worst 5.96e-07 on the production-
+#      geometry fixture, partial MAX exact at every
+#      measured depth, argmax and generated tokens
+#      unchanged on every measured arm.
+# Any third divergence source fails this gate by name;
+# the exception list is closed, not a general tolerance.
+#
 # Diag seam: phase `batch_invariance`; every test emits
 # its measured worst diff through the seam, and every
 # assertion failure names the batch size, the position,

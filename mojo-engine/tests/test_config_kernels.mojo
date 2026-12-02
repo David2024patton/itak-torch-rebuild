@@ -22,12 +22,15 @@ from config import (
     DEFAULT_GEMV_VDR,
     DEFAULT_GEMV_WAVE32,
     EngineConfig,
+    EnvView,
+    load_kernels,
     parse_flag,
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_fuse_qkv_mixed_v,
     parse_gemv_vdr,
     parse_gemv_wave32,
+    parse_settings_text,
 )
 
 
@@ -41,10 +44,39 @@ def test_f1b_flag_defaults_are_off() raises:
     assert_equal(cfg.kernels.gemv_wave32, False)
     assert_equal(cfg.kernels.fuse_qkv, False)
     assert_equal(cfg.kernels.fuse_gate_up, False)
+    # Beat-It Wave 9: nothing supplied the flag, so the
+    # _set record stands False (dispatch may advise).
+    assert_equal(cfg.kernels.fuse_gate_up_set, False)
     assert_equal(cfg.kernels.fuse_qkv_mixed_v, False)
     assert_equal(DEFAULT_FUSE_QKV_MIXED_V, False)
     assert_equal(cfg.kernels.gemv_vdr, False)
     assert_equal(DEFAULT_GEMV_VDR, False)
+
+
+def test_fuse_gate_up_set_records_the_file_layer() raises:
+    # The _set record must stand when EITHER layer
+    # supplies the flag: the settings file is the layer
+    # a test can drive without a process env. A file
+    # value of 1 records set + on (the dispatch opt-out
+    # position); a file value of 0 records set + off.
+    var values = parse_settings_text(
+        "[kernels]\nFUSE_GATE_UP = 1\n", String("test-settings.txt")
+    )
+    var view = EnvView.with_file_layer(
+        values^, String("test-settings.txt"), True
+    )
+    var knobs = load_kernels(view)
+    assert_equal(knobs.fuse_gate_up, True)
+    assert_equal(knobs.fuse_gate_up_set, True)
+    var values0 = parse_settings_text(
+        "[kernels]\nFUSE_GATE_UP = 0\n", String("test-settings.txt")
+    )
+    var view0 = EnvView.with_file_layer(
+        values0^, String("test-settings.txt"), True
+    )
+    var knobs0 = load_kernels(view0)
+    assert_equal(knobs0.fuse_gate_up, False)
+    assert_equal(knobs0.fuse_gate_up_set, True)
 
 def test_parse_f1b_flags_accept_and_refuse() raises:
     assert_equal(parse_gemv_wave32(String("1")), True)

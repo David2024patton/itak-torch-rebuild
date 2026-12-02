@@ -38,11 +38,23 @@ comptime DEFAULT_GEMV_VDR = False
 
 
 struct KernelsKnobs(Copyable, Movable):
-    """The kernels module's values: the variant flags."""
+    """The kernels module's values: the variant flags.
+
+    fuse_gate_up_set records whether the operator set
+    MOJO_ENGINE_FUSE_GATE_UP in either layer (env or
+    settings file). Beat-It Wave 9 (2026-12-01): the
+    dispatch table's gate/up resolution asks for the
+    separate-VDR-pair variant by name, and an explicit
+    operator setting of the fused launch is the named
+    opt-out that vetoes it, so dispatch must be able to
+    tell "the operator chose this" from "the default
+    happens to hold it" (the prefill module's _set
+    pattern, carried to this one flag)."""
 
     var gemv_wave32: Bool
     var fuse_qkv: Bool
     var fuse_gate_up: Bool
+    var fuse_gate_up_set: Bool
     var fuse_qkv_mixed_v: Bool
     var gemv_vdr: Bool
 
@@ -51,12 +63,14 @@ struct KernelsKnobs(Copyable, Movable):
         gemv_wave32: Bool = DEFAULT_GEMV_WAVE32,
         fuse_qkv: Bool = DEFAULT_FUSE_QKV,
         fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
+        fuse_gate_up_set: Bool = False,
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_qkv = fuse_qkv
         self.fuse_gate_up = fuse_gate_up
+        self.fuse_gate_up_set = fuse_gate_up_set
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
 
@@ -106,6 +120,7 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     var raw_fuse_gate_up = view.get("MOJO_ENGINE_FUSE_GATE_UP")
     if raw_fuse_gate_up:
         knobs.fuse_gate_up = parse_fuse_gate_up(raw_fuse_gate_up.value())
+        knobs.fuse_gate_up_set = True
     var raw_mixed_v = view.get("MOJO_ENGINE_FUSE_QKV_MIXED_V")
     if raw_mixed_v:
         knobs.fuse_qkv_mixed_v = parse_fuse_qkv_mixed_v(raw_mixed_v.value())

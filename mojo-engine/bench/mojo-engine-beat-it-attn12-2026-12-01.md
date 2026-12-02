@@ -6,10 +6,32 @@ behind MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT (default OFF)
 and the dispatch variant attn_gqa_splitdot at
 prefill.attention, which is deliberately NOT seeded: the
 standing default cannot move. Lane: lane/beat-it-attn12 in
-~/workspace/lanes/beat-it-attn12. The card window runs only
-after waves 10 and 11 land and this lane is rebased onto
-that head; the card sections below are marked AWAITING
-WINDOW until then and carry no invented numbers.
+~/workspace/lanes/beat-it-attn12.
+
+CARD WINDOW: RUN 2026-12-02 after waves 10 and 11 landed;
+the lane was rebased onto the wave-11 head 9d9dabb (rebased
+tip c55835e) and the full host suite passed on the rebased
+tree (614 run, 614 passed: the wave-11 tree's 600 plus this
+lane's 14; registry now 74 knobs, 50 behavior and 24
+memory, the C1 conflict resolution recorded in
+WAVE12-STATUS.md). The window's device proof, stage
+prices, decode arms, route proof, and golden gates are
+filed in "The speed" below. ONE MEASUREMENT IS MISSING,
+named here rather than papered over: the knob-on
+whole-prefill legs (the would-be fingerprints and prefill
+tok/s at 512 and 1,022 with the route engaged) were not
+measured. The campaign timing harness (timing13) predates
+the wave-10/11/12 constructor flags and cannot engage the
+route; a threaded successor (timing14) was built and
+proven to thread the flag, but the card was then held by
+another workstream's active eval through three
+supplementary attempts (full account in "The speed"). The
+staged trees, timing14, and the supplementary driver are
+left in place on the server and in the window dir; the
+resume recipe is in WAVE12-STATUS.md. The CPU-then-GPU
+pattern is satisfied by the host drift measures above
+(the CPU side) plus this window (the GPU side), with the
+one missing leg named.
 
 ## Why this wave exists
 
@@ -159,29 +181,175 @@ fingerprint close the question at full scale.
 
 The fingerprint WILL move at production geometry: the
 partial sums differ in bits (the SUM drift is nonzero),
-so a landing would carry new fingerprints. AWAITING
-WINDOW: the would-be fingerprints at 512 and 1,022,
-recorded from the knob-on timing legs.
+so a landing would carry new fingerprints. WINDOW
+RESULT: the would-be fingerprints are NOT yet recorded.
+The knob-on timing legs in the first window ran under
+timing13, which predates the appended constructor flags
+of waves 10, 11, and 12 and holds the split-dot flag at
+its constructor default (False) no matter what the
+environment says; the route never engaged in those legs
+(the splitdot=1 diag marker count was zero in every log,
+and the legs' fingerprints and speeds are the grouped
+route measured again, filed as such in "The speed"). The
+device proof below closes the drift question at full
+scale in the meantime: on the production-geometry
+fixture the merged drift on device is 5.96e-07 and the
+partial MAX is exact. The would-be fingerprint pair
+awaits the supplementary legs (timing14, staged and
+ready; see "The speed" and WAVE12-STATUS.md). What the
+window did prove on device is that the DEFAULT tree is
+unchanged: base and lane-off prefill legs reproduced the
+standing pair exactly, every rep, at both shapes
+(369.1010090652853 at 512, 99.85849310085177 at 1,022).
 
 ## The speed
 
-AWAITING WINDOW. Prepared and staged to run the moment
-waves 10 and 11 have landed and the lane is rebased:
-stage script and driver in
-~/workspace/lanes/beat-it-attn12-window/ (stage_ab12.sh,
-run_window_beatit12_ab.sh), arms base / lane-off /
-lane-on over timing13 decode and prefill phases, the
-device proof (server_proof_attention_splitdot: partials
-drift legs on four fixtures including tile 64, family
-bar against the CPU twin), and the stage-price driver
-(server_proof_attention_splitdot_stage: batch-1
-partials+merge at stored 18 / 512 / 2,048 per arm).
-Standing figures the window must beat or price honestly:
-prefill 468.86 tok/s at 512 and 409.46 at 1,022 (wave 8,
-at the pre-wave-10 head; the window's base is the
-rebased head and re-measures), wave 7's partials price
-4.987 ms/layer at 512 and 18.023 at 1,022, free-attention
-prize bound about 1.21x at 512 and 1.34x at 1,022.
+WINDOW RUN 2026-12-02 (server window dir
+~/gpu-beatit12-ab; staged base 9d9dabb, staged lane
+c55835e, per-file sha256 verified in the driver before
+any leg; golden gate TEACHER_FORCED_GPU 8/8 on BOTH
+trees before any timed leg, with identical win logits).
+Standing figures the window had to price against:
+prefill 468.86 tok/s at 512 and 409.46 at 1,022 (wave 8),
+wave 7's partials price 4.987 ms/layer at 512 and
+18.023 at 1,022, free-attention prize bound about 1.21x
+at 512 and 1.34x at 1,022.
+
+Decode (timing13, step median / tok/s; the route is
+prefill-only, so these must not move, and they did
+not): base r1 24,953 us / 37.461, lane-off r1 24,922 /
+37.502, lane-on r1 24,945 / 37.454, base r2 24,924 /
+37.466, lane-on r2 24,940 / 37.338. Token lists
+IDENTICAL on every arm ([13796, 26, 1573, 373, 290,
+2167, 26899, 1212, 6996, 310, 11698, 341],
+golden_first8_match 1 everywhere).
+
+Prefill (timing13): base 472.76 tok/s at 512 and
+410.61 at 1,022; lane-off 469.72 and 408.64; lane
+knob-on legs 468.86 / 468.86 at 512 and 408.80 / 409.62
+at 1,022. Hidden sums on every leg, every rep: the
+standing pair (369.1010090652853 at 512,
+99.85849310085177 at 1,022). READ THE KNOB-ON LEGS
+CORRECTLY: they did not engage the route. timing13
+predates the appended GpuGlimmerModel constructor
+parameters of waves 10 (verify_resident), 11
+(gemv_q5k_hoist), and 12 (prefill_attn_gqa_splitdot);
+it passes none of them, so the constructor defaults
+held all three False in every timing13 process on both
+trees, and the splitdot=1 diag marker count was 0 in
+the on legs, the off legs, and the base legs alike.
+The knob-on prefill rows above are the grouped route
+measured a third and fourth time. They prove the
+default tree's stability; they say nothing about the
+split-dot route's whole-prefill speed, which remains
+UNMEASURED (the missing leg named in the header).
+
+Device proof (server_proof_attention_splitdot, lane
+tree, direct kernel launches, both arms against the
+CPU causal twin at the family bar): all four fixtures
+pass the bar on both arms (cosine >= 0.9999999999999,
+worst rel 4.36e-07). Partials legs, split-dot vs
+grouped on device:
+
+| fixture | max | p_out drift | p_sum drift | merged drift |
+|---|---|---|---|---|
+| glimmer (production geometry) | exact | 0.0 | 7.15e-07 | 5.96e-07 |
+| splits (stored 1021, 2 splits) | exact | 0.0 | 5.72e-06 | 2.38e-07 |
+| small (tile 8, head_dim 16) | exact | 0.0 | 0.0 | 0.0 |
+| tile64 ((64, 2) team) | exact | 0.0 | 9.54e-07 | 2.38e-07 |
+
+The driver's overall verdict printed FAIL, and the
+reason is a measurement artifact, named: the driver
+infers engagement from nonzero drift (engaged =
+worst_p_out > 0 or worst_p_sum > 0). On the small
+fixture the regrouped sums are bit-exact (the same
+coarse-fixture exactness the host mirrors showed), so
+the proxy read engaged=0 even though arm 1 launches
+the split-dot kernel directly and its output matches
+the grouped kernel bit for bit and the CPU twin at
+bar. On the other three fixtures drift was nonzero
+and engagement read 1. The merged drift on device at
+production geometry, 5.96e-07, sits in the same class
+as the host measures and inside the gate's existing
+exception bound (1e-6); the partial MAX never moved
+on any fixture.
+
+Stage prices (server_proof_attention_splitdot_stage,
+batch-1 partials+merge per arm, PASS): the two extra
+barriers do NOT eat the win at depth.
+
+| stored | grouped us | split-dot us | delta | merged drift |
+|---|---|---|---|---|
+| 18 | 105.206 | 101.990 | -3.1% | 2.38e-07 |
+| 512 | 964.931 | 741.381 | -23.2% | 4.77e-07 |
+| 2,048 (4 splits) | 921.300 | 733.033 | -20.4% | 3.58e-07 |
+
+Partial MAX exact at every depth. These are batch-1
+stage prices (the decode-shaped call), not the batched
+prefill kernel at 512/1,022 tokens; the batched win is
+the missing leg. Arithmetic from measured inputs,
+labeled as arithmetic and not a measurement: wave 7
+priced the batched partials at 4.987 ms of a
+20.96 ms layer at 512 (the lane-off 512 median,
+1,090 ms over 52 layers); a batched win at the stage
+ratio (-23.2%) would be worth about 1.16 ms/layer,
+about +5.8% whole-prefill, roughly 497 tok/s at 512.
+The at-depth decode arithmetic the host filing
+promised, also labeled: the route is prefill-only and
+decode is untouched; IF a decode call paid the stage
+delta, 52 layers x 223.55 us at stored 512 would be
+11.62 ms per step. It does not; decode measured
+unmoved above.
+
+Route proof at default flags (Wave E batch-vs-step,
+lane tree): WAVE_E_ROUTE_VERDICT PASS (n=512 rel 0.0,
+n=1022 batch rel 0.0, rows rel 8.7e-08, argmax match
+everywhere). No regression from the held route's
+presence in the tree.
+
+Supplementary window (the knob-on prefill legs):
+timing14 was built in the window dir (timing13 plus
+exactly the three appended flags threaded from the
+resolved EffectiveFlags, the campaign's own per-wave
+harness convention; resolved values printed per leg).
+Three attempts: (1) aborted at build on the base tree,
+by design once seen (EffectiveFlags there has no
+split-dot attribute; timing14 is lane-only) - no legs
+ran. (2) Golden gate passed and the warm legs proved
+the threading (resolved print: split-dot 0 off, 1 on;
+verify_resident and gemv_q5k_hoist also threaded, 1
+under the tuned dispatch) - but a sibling workstream's
+adapter eval began generating on the same card
+mid-window, the timed legs were contaminated, the
+window was aborted by hand, and every timed leg from
+that attempt is DISCARDED. (3) Aborted at the drain
+check: the sibling agent had swapped its base-model
+server back in (14.66 GB resident). No legs ran. The
+restore after every attempt verified clean (below).
+The knob-on legs remain owed; the staged trees,
+timing14, and the supplementary driver
+(run_window_beatit12_sup.sh) are in place, and the
+resume recipe is in WAVE12-STATUS.md.
+
+Restore verification (final window state): restart
+policy unless-stopped restored on
+deploy-glimmer-llama-1, health 200 on 8091, 18098, and
+the glimmer container's 8095, port 8080 down as found,
+final VRAM 25,744,650,240, phase lock FREE. The card
+was contended by the glimmer-v2-test workstream (the
+main chat's Glimmer adapter eval, a llama-server on
+port 8096 outside the runbook tenant list): its base
+eval ran before the window, its adapter server was
+drained once for window 1 after sitting request-free
+for 22 minutes (its exact launch command is recorded
+in WAVE12-STATUS.md), its owner relaunched it within
+seconds and its adapter eval ran 13:08-13:47 UTC
+(40/40 rows; rows 7, 35, 37, 38, 39 errored HTTP 500,
+of which only row 7 coincided with the roughly three
+minutes of contention in supplementary attempt 2).
+After the final restore the production tenants fill
+the card; the sibling's servers were left exactly as
+its owner placed them.
 
 ## Host suite
 
@@ -192,11 +360,28 @@ test_config_prefill 23/23, test_config_settings 10/10
 test_dispatch_pairing 2/2, test_attention_gqa_cpu 4/4,
 test_attention_splitdot_cpu 4/4,
 test_batch_invariance_splitdot 3/3. Runner modules
-compile-checked by an import build. The full
-tests/run_tests.sh run on the lane tree: see
-WAVE12-STATUS.md for its state at filing time; the
-count expectation is 606 (wave 9's 592 plus 2 config,
-5 dispatch, 4 split-dot CPU, 3 split-dot invariance).
+compile-checked by an import build. Full
+tests/run_tests.sh on the pre-rebase lane tree: 606
+run, 606 passed, 0 failed (wave 9's 592 plus 2 config,
+5 dispatch, 4 split-dot CPU, 3 split-dot invariance),
+read from the completed log. After the rebase onto
+9d9dabb (waves 10+11): 614 run, 614 passed, 0 failed
+(the wave-11 tree's 600 plus this lane's 14). The
+rebase's only conflicts were the predicted additive
+ones: the settings registry counts (resolved to 74
+knobs: 50 behavior, 24 memory; waves 10 and 11 added
+one behavior knob each ahead of this wave's) and the
+flag threading in dispatch/table.mojo,
+model/gpu_model.mojo, and both runners (union of both
+sides in the same relative order at every signature
+and call site; the suite's dispatch and config tests
+cover the pairing). After the rebase, grep confirms
+the knob still defaults OFF (DEFAULT_PREFILL_ATTN_
+GQA_SPLITDOT = False and the registry entry's default
+is False) and the variant is still unseeded (the
+seeded table carries no attn_gqa_splitdot row; the
+code's own comment stands: "It is never seeded, and
+the ask is dormant").
 
 ## Caveats, by name
 
@@ -225,14 +410,45 @@ count expectation is 606 (wave 9's 592 plus 2 config,
   nothing landed, so the map's standing routes are
   still the whole truth (the held-lane precedent set
   by the fused-norm wave).
+- The campaign timing harness ages one flag behind
+  every wave: timing13 could not engage this route
+  (or read waves 10/11's flags) at all, and its legs
+  measured the default route under knob-on labels.
+  Any future held-route window must stage a threaded
+  harness variant (the timing14 pattern) BEFORE the
+  window, not discover the gap from a zero marker
+  count after it.
+- The device proof's engagement proxy (drift > 0)
+  cannot distinguish "route ran and was exact" from
+  "route never ran" on fixtures whose regrouped sums
+  are bit-exact; the small fixture's FAIL line is
+  that proxy's limit, recorded here so nobody reads
+  it as a kernel failure. A marker-based engagement
+  read (the diag line) is the fix if the proof is
+  ever rerun.
+- Card contention: a sibling workstream's eval server
+  (port 8096) is outside the runbook drain list and
+  held the card through most of the supplementary
+  attempts. Windows that need the whole card should
+  expect it and check for non-runbook GPU processes
+  before the first drain, not at the drain check.
 
 ## The decision this prices
 
 Granting the summation-regrouping exception for this
-route would cost, on the host evidence, no more drift
-than the exception the gate already carries for the
-split-KV merge (2.38e-07 class, bound 1e-6), and the
-fingerprint would move to the would-be values the
-window records. The speed half of the trade is the
-window's to print. Until David decides, the default
+route would cost, on host AND device evidence, no
+more drift than the exception the gate already
+carries for the split-KV merge (2.38e-07 class, bound
+1e-6): worst merged drift 5.96e-07 on the
+production-geometry device fixture, partial MAX exact
+everywhere it was measured, both device arms at the
+CPU-twin bar. The speed half is half printed: the
+attention stage itself wins 23.2% at stored 512 and
+20.4% at stored 2,048 on device (batch-1), the two
+extra barriers do not eat the win, and decode is
+untouched. The whole-prefill speed with the route
+engaged, and the would-be fingerprint pair a landing
+would carry, are the two numbers still owed (the
+supplementary legs; WAVE12-STATUS.md carries the
+resume recipe). Until David decides, the default
 did not move and nothing was pushed.

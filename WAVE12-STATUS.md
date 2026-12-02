@@ -1,98 +1,132 @@
-# Wave 12 status, 2026-12-02 (host-side phase complete, card window waiting on sequencing)
+# Wave 12 status, 2026-12-02 (card window run; two legs still owed)
 
 ## Exact state
 
 - Lane: ~/workspace/lanes/beat-it-attn12, branch
-  lane/beat-it-attn12, tip 57ca753 plus the filing
-  commit that carries this file. Base: 192cafa
-  (mojo-max-engine, wave 9). NOTHING PUSHED. Main
-  untouched at b416987.
-- Remote mojo-max-engine at last check: still
-  192cafab155afba85a949d671c0ea5e0bf1d3e36. Neither
-  wave 10 nor wave 11 has landed.
-- Wave 10 lane (~/workspace/lanes/beat-it-verify10):
-  tip 54ca6bd (C6) plus untracked WAVE10-STATUS.md;
-  its card window and landing are still ahead of it.
-- Wave 11 lane (~/workspace/lanes/beat-it-head11):
-  tip b22ea94 (C3c); host work still in flight.
+  lane/beat-it-attn12, REBASED onto the wave-11 head
+  9d9dabbdd5ae82243fc9cdeeed7973c501e062db. Rebased
+  commits: C1 50f26f9, C2+C3 ce0469f, C4+C5 b28c821,
+  C5b a72bc80, filing c55835e (the pre-status tip).
+  NOTHING PUSHED. Main
+  untouched at b416987. Remote mojo-max-engine =
+  9d9dabb (verified by git ls-remote at window start).
+- The knob MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT still
+  defaults OFF (grep-verified after the rebase:
+  DEFAULT_PREFILL_ATTN_GQA_SPLITDOT = False, registry
+  entry default False; registry now 74 knobs, 50
+  behavior / 24 memory). The dispatch variant
+  attn_gqa_splitdot is still UNSEEDED with a dormant
+  ask. No DECISIONS.md entry, no dispatch decision
+  recorded, no default change.
 
-## Done (host side, all committed in the lane)
+## Done
 
-- Study: upstream amd_rdna attention read at the
-  pinned ingest commit; mirrored pattern written into
+- Pre-rebase full suite on the lane tree: 606/606 PASS
+  (log /tmp/wave12_suite_prerebase.log on the VM).
+- Rebase onto 9d9dabb. Conflicts only where predicted:
+  tests/test_config_settings.mojo counts (resolved to
+  74 knobs / 50 behavior / from_default=72) and the
+  additive flag threading in src/dispatch/table.mojo,
+  src/model/gpu_model.mojo, src/runner/generate_main.mojo,
+  src/runner/serve_main.mojo (union of both
+  sides, same relative order everywhere:
+  verify_resident, gemv_q5k_hoist, then
+  prefill_attn_gqa_splitdot).
+- Post-rebase full suite: 614 run, 614 passed, 0
+  failed (log /tmp/wave12_suite_rebased.log on the VM).
+- Card window 1 (driver run_window_beatit12_ab.sh,
+  staged base 9d9dabb / lane c55835e, sha-verified):
+  golden gates 8/8 on both trees; decode arms unmoved
+  (37.34-37.50 tok/s, token lists identical, golden
+  first-8 match everywhere); prefill legs reproduced
+  the standing fingerprint pair exactly on base and
+  lane-off; device proof ran on four fixtures (drift
+  in the gate's exception class, partial MAX exact;
+  the printed FAIL is the small fixture's engagement
+  proxy reading 0 on a bit-exact fixture - analysis in
+  the filing); stage prices PASS (split-dot wins
+  -23.2% at stored 512, -20.4% at 2,048, -3.1% at 18);
+  Wave E route proof at default PASS. Restore
+  verified: 8091/18098/8095 health 200, 8080 down,
+  restart policy unless-stopped, VRAM 25,708,744,704,
+  phase lock FREE. All numbers filed in
   bench/mojo-engine-beat-it-attn12-2026-12-01.md.
-- C1 f357c9a: knob MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT,
-  default OFF, registry 72 knobs.
-- C2+C3 cb6f09c: split-dot kernel + CPU mirror, routing
-  (splitdot=1 diag marker), step/model/runner threading,
-  dispatch variant attn_gqa_splitdot (unseeded, dormant
-  ask, opt-outs by name).
-- C4+C5 1d16e25: drift tests + device proof driver.
-- C5b 57ca753: batch-1 stage-price driver.
-- Filing: bench/mojo-engine-beat-it-attn12-2026-12-01.md
-  (host sections complete; card sections marked
-  AWAITING WINDOW, no invented numbers).
 
-## Host measurements (the decision data so far)
+## What is missing (the only missing legs)
 
-- Partials (CPU mirrors, production geometry included):
-  MAX exactly equal; worst SUM drift 9.54e-07; worst
-  merged drift 3.58e-07.
-- Logits (invariance harness, split-dot twin swapped
-  in): worst vs solo 2.384185791015625e-07 (batch 13),
-  worst vs standing batch 2.384185791015625e-07
-  (batch 27), batch 1 exact, core arm exact. Same size
-  as the gate's standing split-KV exception (worst
-  2.38e-07, bound 1e-6).
-- Per-file tests: config_prefill 23/23, config_settings
-  10/10, dispatch 59/59, dispatch_pairing 2/2,
-  attention_gqa_cpu 4/4, attention_splitdot_cpu 4/4,
-  batch_invariance_splitdot 3/3. Runner modules
-  compile-checked by import build.
-- Full suite: tests/run_tests.sh launched 2026-12-02
-  under `pixi run` on the lane tree, log at
-  /tmp/wave12_suite2.log (first launch without pixi
-  run failed at the WMMA gate on a missing bare `mojo`
-  and was relaunched correctly; that failure is a
-  launch error, not a tree failure). Expected count
-  606. CHECK THE LOG before citing the suite as green;
-  if the process died with the session, relaunch:
-  cd ~/workspace/lanes/beat-it-attn12/mojo-engine &&
-  PATH=$HOME/mojo-probe/bin:$PATH pixi run bash
-  tests/run_tests.sh.
+The knob-on whole-prefill measurement: prefill tok/s
+at 512 and 1,022 with the split-dot route ENGAGED,
+and the would-be hidden fingerprint pair at both
+shapes. Window 1's knob-on legs ran under timing13,
+which predates the wave-10/11/12 constructor flags
+and held the flag False (marker count 0 in every
+log); they measured the grouped route again. A
+threaded harness, timing14 (window dir
+server_proof_windows_timing14.mojo: timing13 plus
+eff.verify_resident, eff.gemv_q5k_hoist,
+eff.prefill_attn_gqa_splitdot passed in constructor
+order and printed per leg), was built, staged onto
+both server trees (sha256
+2c8bfa7bee705d2a5c6baafdd1cc84ceabbff26354c2a5c28178e0ca5445be85),
+and proven to thread the flag (warm legs print
+split-dot 0 off / 1 on). Its timed legs never
+completed: supplementary attempt 1 aborted on the
+base-tree build (timing14 is lane-only by design),
+attempt 2 was aborted by hand when a sibling
+workstream's eval began generating on the card
+mid-window (its legs are discarded as contaminated),
+attempt 3 aborted at the drain check (sibling's
+base-model server resident, 14.66 GB). Restore
+verified after every attempt.
 
-## What remains, in order (the resume recipe)
+## Resume recipe for the missing legs
 
-1. Confirm the full suite green on the lane tree
-   (above). If it is red, fix in the lane; do not
-   rebase onto a red tree.
-2. Wait for waves 10 and 11 to land on mojo-max-engine
-   (git ls-remote; wave 10 first, then wave 11).
-3. Rebase lane/beat-it-attn12 onto the landed head.
-   Expected friction: src/config/settings.mojo knob
-   counts (wave 11 adds its own knob), tests'
-   settings/dispatch counts, gpu_model.mojo and
-   generate_main.mojo flag threading (wave 11 touches
-   the same lists), DECISIONS/map conflicts avoided
-   (this wave adds neither).
-4. Re-run the full suite on the rebased tree.
-5. Confirm the phase lock is free, then stage and run
-   the window:
-   ~/workspace/lanes/beat-it-attn12-window/stage_ab12.sh
-   <landed-head> <rebased-lane-tip>, then on the server
-   ~/gpu-beatit12-ab/run_window_beatit12_ab.sh.
-   Arms: base / lane-off / lane-on over timing13 decode
-   and prefill; device proof; stage price at stored
-   18 / 512 / 2,048; route proof at default. Port 8080
-   stays DOWN (the driver restores it down as found).
-6. Fill the filing's AWAITING WINDOW sections: would-be
-   fingerprints at 512 / 1,022 (hidden_sum on the
-   knob-on prefill legs), prefill tok/s per arm,
-   stage prices per depth, decode step medians
-   (expected unmoved), token identity across arms,
-   splitdot=1 marker counts, golden gates, restore
-   verification. State the at-depth decode effect as
-   52 x stage delta arithmetic, named as arithmetic.
-7. Report to David. Still no push, no promotion: the
-   landing decision is his, priced by the completed
-   filing.
+1. Confirm the card is free of the glimmer-v2-test
+   workstream: `ss -tln | grep 8096` on the server
+   must show nothing, and no llama-server process
+   outside the runbook tenants. (That workstream is
+   the main chat's Glimmer adapter eval; it swaps
+   base/adapter servers on port 8096 per phase and
+   holds ~16.5 GB while resident. Do not drain it
+   mid-eval; its base eval ran 10:14-12:11 UTC and
+   its adapter eval 13:08-13:47 UTC on 2026-12-02.)
+2. Confirm the phase lock is free and the staged
+   trees are still on the server at
+   ~/gpu-beatit12-ab (base 9d9dabb, lane c55835e,
+   expected.env and expected_sup.env in place;
+   restage with stage_ab12.sh 9d9dabb c55835e plus
+   the timing14 scp from stage_ab12's pattern if
+   anything drifted).
+3. Run ~/gpu-beatit12-ab/run_window_beatit12_sup.sh
+   on the server. It re-verifies staging by sha,
+   re-runs the lane golden gate, validates timing14
+   knob OFF against the standing fingerprints
+   (369.1010090652853 at 512, 99.85849310085177 at
+   1,022) before trusting the on legs, then runs
+   prefill512/1022 knob-on x2 and a decode pair. The
+   on logs must show W123_TIMING
+   prefill_attn_gqa_splitdot 1 and splitdot=1 marker
+   count > 0; if the marker is 0 again, the legs did
+   not engage and the numbers are void.
+4. Fill the filing's two gaps (would-be fingerprints,
+   knob-on prefill tok/s) from window_status_sup.txt,
+   read directly from the log. Still no push, no
+   promotion: the landing decision is David's.
+
+## Sibling server record (for its owner)
+
+The glimmer-v2-test adapter server drained once for
+window 1 (2026-12-02 ~12:34 UTC, after 22 request-free
+minutes) was launched as:
+  cd ~/glimmer-v2-test && setsid
+  /home/server/llama.cpp/build-vulkan2/bin/llama-server
+  -m /mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf
+  --lora /home/server/glimmer-v2-test/glimmer-v2-lora-bf16.gguf
+  --host 127.0.0.1 --port 8096 -ngl 999 -c 8192 -np 1
+Its owner relaunched it at 12:34:15 UTC (nohup form,
+log server-v2.log) and drove the adapter eval to
+DONE at ~13:47 UTC; the wave-12 windows left its
+servers exactly as its owner placed them from then
+on. Production restore state after the final wave-12
+window: all runbook tenants healthy, 8080 down, lock
+free.

@@ -256,14 +256,28 @@ def test_dispatcher_decodes_and_refuses_by_name() raises:
     # A type with no decode path refuses BY NAME.
     var msg = String("")
     try:
-        _ = dequantize_tensor(22, "IQ2_S", filled(82, 0), 256)
+        _ = dequantize_tensor(23, "IQ4_XS", filled(136, 0), 256)
     except e:
         msg = String(e)
     assert_true(
         msg.find("dequant_unsupported_dtype") != -1,
-        "IQ2_S decode must refuse as dequant_unsupported_dtype",
+        "IQ4_XS decode must refuse as dequant_unsupported_dtype",
     )
-    assert_true(msg.find("IQ2_S") != -1, "refusal must name the type")
+    assert_true(msg.find("IQ4_XS") != -1, "refusal must name the type")
+    # A grid IQ type through the PLAIN dispatcher refuses
+    # as dequant_iq_tables_required (it decodes only
+    # through the tabled entry; grid coverage lives in
+    # test_iq_grid.mojo).
+    var msg_iq = String("")
+    try:
+        _ = dequantize_tensor(22, "IQ2_S", filled(82, 0), 256)
+    except e:
+        msg_iq = String(e)
+    assert_true(
+        msg_iq.find("dequant_iq_tables_required") != -1,
+        "IQ2_S via the plain dispatcher must refuse as"
+        + " dequant_iq_tables_required",
+    )
     # A bad shape refuses BY NAME too.
     var msg2 = String("")
     try:
@@ -446,16 +460,14 @@ def test_plain_integer_and_f64_rows() raises:
 
 def test_dispatcher_refuses_sized_but_undecoded_by_name() raises:
     # One refusal per sized type with no decode path: the
-    # dispatcher names the type instead of guessing.
+    # dispatcher names the type instead of guessing. (The
+    # grid IQ types left this list when their decoders
+    # landed: through the plain dispatcher they now refuse
+    # as dequant_iq_tables_required, covered in
+    # test_iq_grid.mojo.)
     var cases = List[Tuple[Int, String, Int, Int]]()
     cases.append((15, "Q8_K", 292, 256))
-    cases.append((16, "IQ2_XXS", 66, 256))
-    cases.append((17, "IQ2_XS", 74, 256))
-    cases.append((18, "IQ3_XXS", 50, 256))
-    cases.append((19, "IQ1_S", 50, 256))
-    cases.append((21, "IQ3_S", 110, 256))
     cases.append((23, "IQ4_XS", 136, 256))
-    cases.append((29, "IQ1_M", 56, 256))
     cases.append((39, "MXFP4", 17, 32))
     for c in cases:
         var msg = String("")
@@ -481,8 +493,13 @@ def test_dispatcher_refuses_sized_but_undecoded_by_name() raises:
 #           form decodes back to the twin's values EXACTLY;
 #           norms stay F32, as real files keep them.
 #   mode 2: mode 1, but attn_q is stored IQ2_S (raw zero
-#           payload): the model loads, and the projection
-#           must refuse BY NAME at compute.
+#           payload): with the grid decode switch on (the
+#           default) the slot decodes at load (d = 0, so
+#           all-zero values) and the projection runs the
+#           F32 arm; with the switch off (the opt-out) the
+#           slot loads bytes-only and the projection must
+#           refuse BY NAME at compute, the pre-decoder
+#           behavior read back exactly.
 
 comptime TH = 32
 comptime TFF = 64
@@ -781,10 +798,37 @@ def test_decoded_q8_0_model_matches_f32_twin() raises:
     )
 
 
-def test_grid_iq_slot_refuses_at_compute_by_name() raises:
+def test_grid_iq_slot_decodes_at_load() raises:
+    # Switch on (the default): the IQ2_S slot decodes at
+    # load. Its payload is all zeros, so d = 0 and every
+    # decoded value is zero; the forward runs the F32 arm
+    # instead of refusing.
     var path = "/tmp/test_dequant_rows_iq2s_model.gguf"
     _build_tiny(path, 2)
     var model = GlimmerModel.open(path)
+    # Layer suffix order: 0 attn_norm, 1 attn_q (the
+    # mode-2 IQ2_S tensor), 2 attn_k, ...
+    assert_equal(model.layer_weights[1].type_id, 22)
+    assert_equal(len(model.layer_weights[1].values), TH * TH)
+    for i in range(len(model.layer_weights[1].values)):
+        assert_true(
+            model.layer_weights[1].values[i] == Float32(0.0),
+            "zero-payload IQ2_S decodes to zero values",
+        )
+    var toks = List[Int]()
+    toks.append(1)
+    _ = model.forward_rows(toks)
+
+
+def test_grid_iq_slot_opt_out_refuses_at_compute_by_name() raises:
+    # Switch off (MOJO_ENGINE_DEQUANT_IQ_GRID=0's read-back):
+    # the slot loads bytes-only and the projection refuses
+    # BY NAME at compute, exactly the pre-decoder behavior.
+    var path = "/tmp/test_dequant_rows_iq2s_model_off.gguf"
+    _build_tiny(path, 2)
+    var model = GlimmerModel.open_configured(
+        path, False, String("src/kernels/iq/tables")
+    )
     var toks = List[Int]()
     toks.append(1)
     var msg = String("")
@@ -823,7 +867,9 @@ def test_sizing_table_all_named_types() raises:
     cases.append((15, 256, 292))  # Q8_K
     cases.append((16, 256, 66))  # IQ2_XXS
     cases.append((17, 256, 74))  # IQ2_XS
-    cases.append((18, 256, 50))  # IQ3_XXS
+    cases.append((18, 256, 98))  # IQ3_XXS (98 since the
+    # 2026-12-02 sizing correction; the H4 audit's 50 was
+    # IQ1_S's size carried over by mistake)
     cases.append((19, 256, 50))  # IQ1_S
     cases.append((20, 32, 18))  # IQ4_NL
     cases.append((21, 256, 110))  # IQ3_S

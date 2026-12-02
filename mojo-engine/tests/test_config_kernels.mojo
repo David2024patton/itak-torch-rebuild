@@ -16,15 +16,18 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from config import (
+    DEFAULT_DEQUANT_IQ_GRID,
     DEFAULT_FUSE_GATE_UP,
     DEFAULT_FUSE_QKV,
     DEFAULT_FUSE_QKV_MIXED_V,
     DEFAULT_GEMV_Q5K_HOIST,
     DEFAULT_GEMV_VDR,
     DEFAULT_GEMV_WAVE32,
+    DEFAULT_IQ_TABLES_DIR,
     EngineConfig,
     EnvView,
     load_kernels,
+    parse_dequant_iq_grid,
     parse_flag,
     parse_fuse_gate_up,
     parse_fuse_qkv,
@@ -119,6 +122,39 @@ def test_gemv_q5k_hoist_set_records_the_file_layer() raises:
             String(e).find("MOJO_ENGINE_GEMV_Q5K_HOIST") != -1,
             "refusal must name its env var",
         )
+
+
+def test_iq_grid_switch_defaults_and_parse() raises:
+    # The grid IQ decode switch ships ON (the decode is
+    # reference-proven and Glimmer holds no grid tensors,
+    # so the default combination cannot move); the named
+    # opt-out is the explicit 0, which reads back the
+    # pre-decoder refusal behavior exactly.
+    assert_equal(DEFAULT_DEQUANT_IQ_GRID, True)
+    assert_equal(DEFAULT_IQ_TABLES_DIR, String("src/kernels/iq/tables"))
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.kernels.dequant_iq_grid, True)
+    assert_equal(cfg.kernels.dequant_iq_grid_set, False)
+    assert_equal(cfg.kernels.iq_tables_dir, DEFAULT_IQ_TABLES_DIR)
+    assert_equal(parse_dequant_iq_grid(String("1")), True)
+    assert_equal(parse_dequant_iq_grid(String("0")), False)
+    try:
+        _ = parse_dequant_iq_grid(String("on"))
+        assert_true(False, "bad flag must refuse")
+    except e:
+        assert_true(
+            String(e).find("MOJO_ENGINE_DEQUANT_IQ_GRID") != -1,
+            "refusal must name its env var",
+        )
+    # The file layer records set + off (the opt-out
+    # position the model wiring reads back).
+    var values = parse_settings_text(
+        "[kernels]\nDEQUANT_IQ_GRID = 0\n", String("test-settings.txt")
+    )
+    var view = EnvView.with_file_layer(values^, String("test-settings.txt"), True)
+    var knobs = load_kernels(view)
+    assert_equal(knobs.dequant_iq_grid, False)
+    assert_equal(knobs.dequant_iq_grid_set, True)
 
 
 def test_parse_f1b_flags_accept_and_refuse() raises:

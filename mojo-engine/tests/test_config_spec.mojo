@@ -23,6 +23,7 @@ from config import (
     DEFAULT_SPEC_DRAFT_PATH,
     DEFAULT_SPEC_VERIFY_MAX_T,
     DEFAULT_SPEC_VERIFY_MIN_T,
+    DEFAULT_SPEC_VERIFY_RESIDENT,
     EngineConfig,
     parse_spec_burst_max,
     parse_spec_burst_min,
@@ -31,6 +32,7 @@ from config import (
     parse_spec_draft_path,
     parse_spec_verify_max_t,
     parse_spec_verify_min_t,
+    parse_spec_verify_resident,
 )
 
 
@@ -53,6 +55,12 @@ def test_spec_knob_defaults_are_inert() raises:
     assert_equal(cfg.spec.burst_max, 6)
     assert_equal(cfg.spec.verify_min_t, 2)
     assert_equal(cfg.spec.verify_max_t, 8)
+    # Beat-It Wave 10: the resident verify route ships
+    # off, with its _set record unset (no operator
+    # opt-out standing).
+    assert_equal(DEFAULT_SPEC_VERIFY_RESIDENT, False)
+    assert_equal(cfg.spec.verify_resident, False)
+    assert_equal(cfg.spec.verify_resident_set, False)
 
 def test_parse_spec_knobs_accept_and_refuse() raises:
     assert_equal(parse_spec_dflash(String("1")), True)
@@ -62,6 +70,8 @@ def test_parse_spec_knobs_accept_and_refuse() raises:
     assert_equal(parse_spec_burst_max(String("6")), 6)
     assert_equal(parse_spec_verify_min_t(String("2")), 2)
     assert_equal(parse_spec_verify_max_t(String("8")), 8)
+    assert_equal(parse_spec_verify_resident(String("1")), True)
+    assert_equal(parse_spec_verify_resident(String("0")), False)
     assert_equal(
         parse_spec_draft_path(String("/tmp/d.gguf")), String("/tmp/d.gguf")
     )
@@ -76,6 +86,9 @@ def test_parse_spec_knobs_accept_and_refuse() raises:
     cases.append((4, String("1.5"), String("MOJO_ENGINE_SPEC_VERIFY_MIN_T")))
     cases.append((5, String("abc"), String("MOJO_ENGINE_SPEC_VERIFY_MAX_T")))
     cases.append((6, String(""), String("MOJO_ENGINE_SPEC_DRAFT_PATH")))
+    cases.append(
+        (7, String("yes"), String("MOJO_ENGINE_SPEC_VERIFY_RESIDENT"))
+    )
     var saw = 0
     for i in range(len(cases)):
         var which = cases[i][0]
@@ -94,6 +107,8 @@ def test_parse_spec_knobs_accept_and_refuse() raises:
                 _ = parse_spec_verify_min_t(raw)
             elif which == 5:
                 _ = parse_spec_verify_max_t(raw)
+            elif which == 7:
+                _ = parse_spec_verify_resident(raw)
             else:
                 _ = parse_spec_draft_path(raw)
             assert_true(False, "bad spec knob must refuse: " + raw)

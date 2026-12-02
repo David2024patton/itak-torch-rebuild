@@ -35,9 +35,44 @@ comptime DEFAULT_SPEC_BURST_MAX = 6
 comptime DEFAULT_SPEC_VERIFY_MIN_T = 2
 comptime DEFAULT_SPEC_VERIFY_MAX_T = 8
 
+# MOJO_ENGINE_SPEC_VERIFY_RESIDENT (Beat-It Wave 10):
+# run the speculative verify forward device-resident -
+# the block's embeddings gathered in one launch, the
+# embedding norm on device, the verify layer chain
+# buffer to buffer (spec/gpu_verify.mojo's
+# gpu_layer_step_verify_buf, with the batched KV append
+# on its no-wrap route), the captures staged on device
+# and downloaded once, and only the finish (the full
+# logits block or the per-row argmax) leaving the
+# device at the end, where the host-chained route loops
+# the embedding per token on the host, round-trips the
+# norm, and uploads plus synchronizing-downloads at
+# every one of the 52 layers. The flag is a ROUTE of
+# its own at the verify seam: it changes where the
+# block lives, never the arithmetic (every stage is
+# the host route's own kernel over the same values;
+# Float32 copies are exact), so its outputs are
+# bit-identical to the host-chained route's. The
+# host-chained route is the named fallback
+# (MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0). Same law as
+# every experiment flag here: off by default, the
+# strict "0"/"1" spellings only, and a default is
+# earned only with card proof filed in this repo.
+comptime DEFAULT_SPEC_VERIFY_RESIDENT = False
+
 
 struct SpecKnobs(Copyable, Movable):
-    """The spec module's values."""
+    """The spec module's values.
+
+    verify_resident_set records whether the operator
+    set MOJO_ENGINE_SPEC_VERIFY_RESIDENT at all
+    (Beat-It Wave 10): the flag's value alone cannot
+    tell an explicit 0 from the unset default, and the
+    dispatch precedence rule needs the difference: an
+    explicit 0 is an opt-out of the table's resident
+    verify rows. The prefill module's _set record
+    pattern (PrefillKnobs), carried to this module.
+    """
 
     var dflash: Bool
     var draft_path: String
@@ -46,6 +81,8 @@ struct SpecKnobs(Copyable, Movable):
     var burst_max: Int
     var verify_min_t: Int
     var verify_max_t: Int
+    var verify_resident: Bool
+    var verify_resident_set: Bool
 
     def __init__(
         out self,
@@ -56,6 +93,8 @@ struct SpecKnobs(Copyable, Movable):
         burst_max: Int = DEFAULT_SPEC_BURST_MAX,
         verify_min_t: Int = DEFAULT_SPEC_VERIFY_MIN_T,
         verify_max_t: Int = DEFAULT_SPEC_VERIFY_MAX_T,
+        verify_resident: Bool = DEFAULT_SPEC_VERIFY_RESIDENT,
+        verify_resident_set: Bool = False,
     ):
         self.dflash = dflash
         self.draft_path = draft_path
@@ -64,6 +103,8 @@ struct SpecKnobs(Copyable, Movable):
         self.burst_max = burst_max
         self.verify_min_t = verify_min_t
         self.verify_max_t = verify_max_t
+        self.verify_resident = verify_resident
+        self.verify_resident_set = verify_resident_set
 
 
 def parse_spec_dflash(raw: String) raises -> Bool:
@@ -104,6 +145,12 @@ def parse_spec_verify_max_t(raw: String) raises -> Int:
     return _parse_positive(raw, "MOJO_ENGINE_SPEC_VERIFY_MAX_T")
 
 
+def parse_spec_verify_resident(raw: String) raises -> Bool:
+    """MOJO_ENGINE_SPEC_VERIFY_RESIDENT: run the verify
+    forward device-resident (Beat-It Wave 10)."""
+    return parse_flag(raw, "MOJO_ENGINE_SPEC_VERIFY_RESIDENT")
+
+
 def load_spec(view: EnvView) raises -> SpecKnobs:
     """The spec module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -130,6 +177,12 @@ def load_spec(view: EnvView) raises -> SpecKnobs:
     var raw_vmax = view.get("MOJO_ENGINE_SPEC_VERIFY_MAX_T")
     if raw_vmax:
         knobs.verify_max_t = parse_spec_verify_max_t(raw_vmax.value())
+    var raw_vres = view.get("MOJO_ENGINE_SPEC_VERIFY_RESIDENT")
+    if raw_vres:
+        knobs.verify_resident = parse_spec_verify_resident(
+            raw_vres.value()
+        )
+        knobs.verify_resident_set = True
     return knobs^
 
 

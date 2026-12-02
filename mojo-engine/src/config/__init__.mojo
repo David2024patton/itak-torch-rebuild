@@ -228,6 +228,7 @@ from config.spec import (
     DEFAULT_SPEC_DRAFT_PATH,
     DEFAULT_SPEC_VERIFY_MAX_T,
     DEFAULT_SPEC_VERIFY_MIN_T,
+    DEFAULT_SPEC_VERIFY_RESIDENT,
     SpecKnobs,
     load_spec,
     parse_spec_burst_max,
@@ -237,5 +238,6 @@ from config.spec import (
     parse_spec_draft_path,
     parse_spec_verify_max_t,
     parse_spec_verify_min_t,
+    parse_spec_verify_resident,
     validate_spec,
 )

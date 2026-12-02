@@ -170,6 +170,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_BURST_MAX", "spec", False))
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_VERIFY_MIN_T", "spec", False))
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_VERIFY_MAX_T", "spec", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEC_VERIFY_RESIDENT", "spec", False)
+    )
     # lookup: the source owns no device bytes; all live.
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_LOOKUP", "lookup", False))
     specs.append(
@@ -616,6 +619,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.spec.verify_min_t)
     if env_name == "MOJO_ENGINE_SPEC_VERIFY_MAX_T":
         return String(cfg.spec.verify_max_t)
+    if env_name == "MOJO_ENGINE_SPEC_VERIFY_RESIDENT":
+        return String(cfg.spec.verify_resident)
     # lookup
     if env_name == "MOJO_ENGINE_SPEC_LOOKUP":
         return String(cfg.lookup.enabled)

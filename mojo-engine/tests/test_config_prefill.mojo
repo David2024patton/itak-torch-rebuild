@@ -23,6 +23,7 @@ from config import (
     DEFAULT_PREFILL_DEQUANT_F16_FAST,
     DEFAULT_PREFILL_DEQUANT_F16_DBUF,
     DEFAULT_PREFILL_ATTN_GQA,
+    DEFAULT_PREFILL_ATTN_GQA_SPLITDOT,
     DEFAULT_PREFILL_RESIDENT,
     DEFAULT_PREFILL_KV_APPEND_BATCH,
     DEFAULT_PREFILL_DEQUANT_F16_ARENA,
@@ -36,6 +37,7 @@ from config import (
     parse_prefill_dequant_f16_fast,
     parse_prefill_dequant_f16_dbuf,
     parse_prefill_attn_gqa,
+    parse_prefill_attn_gqa_splitdot,
     parse_prefill_resident,
     parse_prefill_kv_append_batch,
     parse_prefill_dequant_f16_arena,
@@ -271,6 +273,37 @@ def test_parse_beat_it_attn_gqa_flag_accept_and_refuse() raises:
             assert_true(
                 String(e).find("MOJO_ENGINE_PREFILL_ATTN_GQA") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_ATTN_GQA",
+            )
+
+
+def test_beat_it_attn_gqa_splitdot_flag_default_is_off() raises:
+    # The Beat-It Wave 12 split-dot attention
+    # restructure ships off and is never seeded:
+    # it regroups summation, so it is measurement
+    # only until a promotion decision is made with
+    # the drift priced (this repo's filing law).
+    assert_equal(DEFAULT_PREFILL_ATTN_GQA_SPLITDOT, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.attn_gqa_splitdot, False)
+    assert_equal(cfg.prefill.attn_gqa_splitdot_set, False)
+
+
+def test_parse_beat_it_attn_gqa_splitdot_flag_accept_and_refuse() raises:
+    assert_equal(parse_prefill_attn_gqa_splitdot(String("1")), True)
+    assert_equal(parse_prefill_attn_gqa_splitdot(String("0")), False)
+    for raw in [String("true"), String("2"), String(""), String("on")]:
+        try:
+            _ = parse_prefill_attn_gqa_splitdot(raw)
+            assert_true(False, "bad flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("mojo_engine_config") != -1,
+                "refusal must name mojo_engine_config",
+            )
+            assert_true(
+                String(e).find("MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT")
+                != -1,
+                "refusal must name MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT",
             )
 
 

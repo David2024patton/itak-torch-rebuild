@@ -191,6 +191,35 @@ comptime DEFAULT_PREFILL_DEQUANT_F16_DBUF = False
 # repo.
 comptime DEFAULT_PREFILL_ATTN_GQA = False
 
+# Beat-It Wave 12 experiment flag (2026-12-01): the
+# split-dot restructure of the GQA-grouped batched
+# attention partials (src/model/gpu_layer_batch.mojo,
+# attention_batch_tiled_gqa_splitdot_kernel): the
+# score dot over head_dim is computed by a team of
+# threads, each summing a strided slice of the dims,
+# combined in a fixed order through shared memory,
+# and the tile max / partial sum folds run as
+# parallel strided reductions instead of one thread's
+# serial walk - the shape of Modular's RDNA attention
+# reduction (the dim axis consumed cooperatively in
+# strips, row max/sum by lane-group reduction),
+# mirrored in this engine's Float32 scalar idiom.
+# Unlike the wave-5 variant, this one REGROUPS
+# floating-point summation: the partials are not
+# bit-identical to the grouped kernel's, the standing
+# whole-prefill fingerprint moves, and the batch-
+# invariance gate's bit-exact standard is exactly
+# what a promotion would have to re-negotiate. The
+# wave is measurement only: the flag exists so the
+# drift and the speed can be priced on the card, the
+# variant is never seeded in the dispatch table, and
+# no default is earned by this wave. The grouped
+# kernel is the named fallback
+# (MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0). Same
+# law as every experiment flag here: off by default,
+# the strict "0"/"1" spellings only.
+comptime DEFAULT_PREFILL_ATTN_GQA_SPLITDOT = False
+
 # Beat-It Wave 6 experiment flag (2026-12-01): run the
 # batched prefill FULLY DEVICE-RESIDENT - the embedding
 # gather fills the [batch][hidden] buffer with one
@@ -299,6 +328,9 @@ struct PrefillKnobs(Copyable, Movable):
     Wave 4).
     attn_gqa_set is the same record for
     MOJO_ENGINE_PREFILL_ATTN_GQA (Beat-It Wave 5).
+    attn_gqa_splitdot_set is the same record for
+    MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT (Beat-It
+    Wave 12).
     resident_set is the same record for
     MOJO_ENGINE_PREFILL_RESIDENT (Beat-It Wave 6).
     kv_append_batch_set is the same record for
@@ -325,6 +357,8 @@ struct PrefillKnobs(Copyable, Movable):
     var dequant_f16_dbuf_set: Bool
     var attn_gqa: Bool
     var attn_gqa_set: Bool
+    var attn_gqa_splitdot: Bool
+    var attn_gqa_splitdot_set: Bool
     var resident: Bool
     var resident_set: Bool
     var kv_append_batch: Bool
@@ -350,6 +384,8 @@ struct PrefillKnobs(Copyable, Movable):
         dequant_f16_dbuf_set: Bool = False,
         attn_gqa: Bool = DEFAULT_PREFILL_ATTN_GQA,
         attn_gqa_set: Bool = False,
+        attn_gqa_splitdot: Bool = DEFAULT_PREFILL_ATTN_GQA_SPLITDOT,
+        attn_gqa_splitdot_set: Bool = False,
         resident: Bool = DEFAULT_PREFILL_RESIDENT,
         resident_set: Bool = False,
         kv_append_batch: Bool = DEFAULT_PREFILL_KV_APPEND_BATCH,
@@ -373,6 +409,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.dequant_f16_dbuf_set = dequant_f16_dbuf_set
         self.attn_gqa = attn_gqa
         self.attn_gqa_set = attn_gqa_set
+        self.attn_gqa_splitdot = attn_gqa_splitdot
+        self.attn_gqa_splitdot_set = attn_gqa_splitdot_set
         self.resident = resident
         self.resident_set = resident_set
         self.kv_append_batch = kv_append_batch
@@ -477,6 +515,18 @@ def parse_prefill_attn_gqa(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA")
 
 
+def parse_prefill_attn_gqa_splitdot(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT: run the
+    batched prefill attention through the split-dot
+    restructure of the GQA-grouped tiled kernel (score
+    dots computed by a thread team over strided dim
+    slices, tile folds as parallel reductions) instead
+    of the grouped kernel's per-thread serial score
+    loop (Beat-It Wave 12, measurement only: the
+    variant regroups summation and is never seeded)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT")
+
+
 def parse_prefill_resident(raw: String) raises -> Bool:
     """MOJO_ENGINE_PREFILL_RESIDENT: run the batched
     prefill fully device-resident (one embedding gather
@@ -573,6 +623,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.attn_gqa_set = True
         knobs.attn_gqa = parse_prefill_attn_gqa(
             raw_prefill_attn_gqa.value()
+        )
+    var raw_prefill_attn_gqa_splitdot = view.get(
+        "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT"
+    )
+    if raw_prefill_attn_gqa_splitdot:
+        knobs.attn_gqa_splitdot_set = True
+        knobs.attn_gqa_splitdot = parse_prefill_attn_gqa_splitdot(
+            raw_prefill_attn_gqa_splitdot.value()
         )
     var raw_prefill_resident = view.get(
         "MOJO_ENGINE_PREFILL_RESIDENT"

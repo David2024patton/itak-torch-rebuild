@@ -212,10 +212,21 @@ struct ScratchPool(Movable):
                 "gpu_scratch_bad_size: release length must be positive, got "
                 + String(n)
             )
-        while len(self.free) < len(self.state.sizes):
-            self.free.append(List[DeviceBuffer[DType.float32]]())
         if self.state.note_release(n):
             var idx = self.state.find_class(n)
+            # Grow the free lists AFTER the booking: a
+            # release of a size the pool never acquired
+            # registers its class inside note_release
+            # (the module header's foreign-buffer case),
+            # so a growth pass run before the booking
+            # leaves the new class without a list and
+            # the index below runs out of bounds
+            # (Beat-It Wave 10: the verify chains' T-row
+            # sizes are exactly such foreign releases;
+            # the wave's pricing harness trapped here on
+            # both trees before this fix).
+            while len(self.free) < len(self.state.sizes):
+                self.free.append(List[DeviceBuffer[DType.float32]]())
             self.free[idx].append(buf^)
             _ = log_debug(
                 "gpu",

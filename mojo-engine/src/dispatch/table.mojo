@@ -978,6 +978,94 @@ def seeded_table() -> DispatchTable:
             " 228.43 in the same window), golden PASS",
         )
     )
+    # Beat-It Wave 12: the split-dot restructure of
+    # the wave-5 grouped attention partials, at both
+    # prefill shapes. The key's tensor type is "any",
+    # as for the grouped rows it restructures. Unlike
+    # every row above, the identity claim is FALSE,
+    # honestly: the team dot regroups the partials'
+    # floating-point summation, so the outputs are
+    # not bit-identical to the grouped kernel's. The
+    # tolerance names the price: the batch-invariance
+    # gate's SECOND named exception, granted by David
+    # on 2026-12-02 (the first is the split-KV merge,
+    # 2.38e-07 against the same bound). The rows land
+    # with the landing confirmation window's numbers
+    # appended to the wave's filing.
+    entries.append(
+        _entry(
+            SITE_PREFILL_ATTENTION,
+            "any",
+            SHAPE_PREFILL_512,
+            "b12p",
+            VARIANT_ATTN_GQA_SPLITDOT,
+            True,
+            False,
+            "not bit-identical: the team-dot split"
+            " regroups the attention partials'"
+            " floating-point summation (each score's"
+            " dot summed by a team of threads over"
+            " strided slices of head_dim, combined in"
+            " a fixed order; tile max and partial sum"
+            " fold as strided lane partials). The"
+            " divergence is the batch-invariance"
+            " gate's second named exception (granted"
+            " by David 2026-12-02): worst per-element"
+            " drift 5.96e-07 on the production-"
+            " geometry device fixture against the"
+            " gate bound 1e-6, partial MAX exact at"
+            " every measured depth, argmax and"
+            " generated tokens unchanged on every"
+            " measured arm; device proof at the"
+            " CPU-twin bar (tests/server_proof_"
+            " attention_splitdot.mojo) and the split-"
+            " dot gate arm (tests/test_batch_"
+            " invariance_splitdot.mojo) under the"
+            " same bound",
+            "bench/mojo-engine-beat-it-attn12-2026-12-01.md",
+            "split-dot attention prefill 500.98 /"
+            " 501.96 tok/s at 512 tokens (+6.5% over"
+            " the grouped route's 471.02 in the same"
+            " window), golden PASS",
+        )
+    )
+    entries.append(
+        _entry(
+            SITE_PREFILL_ATTENTION,
+            "any",
+            SHAPE_PREFILL_1022,
+            "b12p",
+            VARIANT_ATTN_GQA_SPLITDOT,
+            True,
+            False,
+            "not bit-identical: the team-dot split"
+            " regroups the attention partials'"
+            " floating-point summation (each score's"
+            " dot summed by a team of threads over"
+            " strided slices of head_dim, combined in"
+            " a fixed order; tile max and partial sum"
+            " fold as strided lane partials). The"
+            " divergence is the batch-invariance"
+            " gate's second named exception (granted"
+            " by David 2026-12-02): worst per-element"
+            " drift 5.96e-07 on the production-"
+            " geometry device fixture against the"
+            " gate bound 1e-6, partial MAX exact at"
+            " every measured depth, argmax and"
+            " generated tokens unchanged on every"
+            " measured arm; device proof at the"
+            " CPU-twin bar (tests/server_proof_"
+            " attention_splitdot.mojo) and the split-"
+            " dot gate arm (tests/test_batch_"
+            " invariance_splitdot.mojo) under the"
+            " same bound",
+            "bench/mojo-engine-beat-it-attn12-2026-12-01.md",
+            "split-dot attention prefill 452.41 /"
+            " 453.82 tok/s at 1,022 tokens (+10.6%"
+            " over the grouped route's 409.62 in the"
+            " same window), golden PASS",
+        )
+    )
     # Beat-It Wave 6: the device-resident prefill route.
     # The wave-5 re-price (sync-bracket profile, re-run
     # on the wave-5 tree in the wave-6 diagnosis window)
@@ -1184,9 +1272,10 @@ struct EffectiveFlags(Copyable, Movable):
     its GQA-grouped attention variant rows, plus
     prefill_attn_gqa_splitdot, added by Beat-It
     Wave 12 for its split-dot attention variant
-    (measurement only: no seeded rows exist for it,
-    so the field moves only on an operator-set flag
-    or an operator table's deliberate row), plus
+    (seeded in the dispatch table since the wave's
+    2026-12-02 landing; the field also moves on an
+    operator-set flag or an operator table's rows),
+    plus
     prefill_resident, added by Beat-It Wave 6 for
     its device-resident prefill route rows, plus
     prefill_kv_append_batch, added by Beat-It Wave 7
@@ -1468,10 +1557,14 @@ def apply_dispatch(
       type, shape, arch, "b12p") for both bench
       shapes unless the operator opted out of it
       or out of the grouped route it restructures.
-      It is never seeded, and the ask is dormant
-      unless the table rows the variant at all,
-      so the seeded table's decision log is
-      untouched by this wave. A hit sets the
+      The ask runs only when the table rows the
+      variant at all; the seeded table rows it
+      since the wave's 2026-12-02 landing (David's
+      grant of the gate's second named exception),
+      so a default config's decisions record the
+      two split-dot hits, and an operator table
+      without the rows resolves attention exactly
+      as before this wave. A hit sets the
       grouped flag beside it (the split-dot kernel
       is the grouped kernel restructured, and the
       step reads split-dot first). An operator-set
@@ -1694,12 +1787,14 @@ def apply_dispatch(
             if da.loser:
                 _ = log_debug("dispatch", da.alarm)
             decisions.append(da^)
-        # The split-dot ask is dormant unless the table
-        # rows the variant at all: the seeded table never
-        # does (measurement only), so a default config's
-        # decision log is untouched by this wave, and an
-        # operator table that deliberately rows it wakes
-        # the ask.
+        # The split-dot ask runs only when the table
+        # rows the variant at all: the seeded table
+        # rows it since the wave-12 landing (David
+        # granted the summation-regrouping exception
+        # 2026-12-02), and an operator table without
+        # the rows never wakes the ask, so such a
+        # table resolves attention exactly as before
+        # this wave.
         var splitdot_rowed = False
         for ei in range(len(table.entries)):
             if table.entries[ei].variant == VARIANT_ATTN_GQA_SPLITDOT:

@@ -34,6 +34,19 @@
 #     and the device proof
 #     (tests/server_proof_attention_gqa.mojo), so the
 #     walker asserts the identity claim is stated.
+#   - attn_gqa_splitdot entries (identity=False,
+#     added by Beat-It Wave 12, landed 2026-12-02):
+#     the split-dot restructure regroups the grouped
+#     kernel's summation, so the table claims no
+#     identity; the claim is the batch-invariance
+#     gate's second named exception (worst measured
+#     drift inside the 1e-6 bound), proven by the
+#     split-dot gate arm (tests/test_batch_invariance
+#     _splitdot.mojo, asserted under the same bound)
+#     and the device proof (tests/server_proof_
+#     attention_splitdot.mojo), so the walker asserts
+#     the entry is honestly non-identity and its
+#     tolerance names the exception.
 #   - prefill_resident entries (identity=True, added
 #     by Beat-It Wave 6): the resident route's output
 #     is bit-identical to the host-chained route's;
@@ -118,6 +131,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_FAST,
     VARIANT_DEQUANT_F16_DBUF,
     VARIANT_ATTN_GQA,
+    VARIANT_ATTN_GQA_SPLITDOT,
     VARIANT_PREFILL_RESIDENT,
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_DEQUANT_F16_ARENA,
@@ -526,6 +540,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var fast_checked = List[String]()
     var dbuf_checked = List[String]()
     var gqa_checked = 0
+    var splitdot_checked = 0
     var resident_checked = 0
     var verify_resident_checked = 0
     var hoist_checked = 0
@@ -604,6 +619,17 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "attn_gqa entries claim bit identity",
             )
+        elif e.variant == VARIANT_ATTN_GQA_SPLITDOT:
+            splitdot_checked += 1
+            assert_true(
+                not e.identity,
+                "attn_gqa_splitdot entries claim no identity",
+            )
+            assert_true(
+                "second named exception" in e.tolerance,
+                "attn_gqa_splitdot tolerance names the"
+                " gate's second named exception",
+            )
         elif e.variant == VARIANT_PREFILL_RESIDENT:
             resident_checked += 1
             assert_true(
@@ -661,6 +687,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(len(fast_checked), 3)
     assert_equal(len(dbuf_checked), 3)
     assert_equal(gqa_checked, 2)
+    assert_equal(splitdot_checked, 2)
     assert_equal(resident_checked, 2)
     assert_equal(verify_resident_checked, 1)
     assert_equal(hoist_checked, 1)

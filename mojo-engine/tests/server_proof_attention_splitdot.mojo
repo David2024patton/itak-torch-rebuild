@@ -1,6 +1,8 @@
 # server_proof_attention_splitdot.mojo - server-card
 # proof driver for Beat-It Wave 12's split-dot batched
-# attention kernel (measurement only, held unlanded).
+# attention kernel (the wave's device proof; the
+# route landed 2026-12-02 under the gate's second
+# named exception).
 #
 # NOT a TestSuite file: run explicitly on a GPU host with
 #   mojo run -I src tests/server_proof_attention_splitdot.mojo

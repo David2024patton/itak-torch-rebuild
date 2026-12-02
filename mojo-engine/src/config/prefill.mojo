@@ -206,18 +206,25 @@ comptime DEFAULT_PREFILL_ATTN_GQA = False
 # mirrored in this engine's Float32 scalar idiom.
 # Unlike the wave-5 variant, this one REGROUPS
 # floating-point summation: the partials are not
-# bit-identical to the grouped kernel's, the standing
-# whole-prefill fingerprint moves, and the batch-
-# invariance gate's bit-exact standard is exactly
-# what a promotion would have to re-negotiate. The
-# wave is measurement only: the flag exists so the
-# drift and the speed can be priced on the card, the
-# variant is never seeded in the dispatch table, and
-# no default is earned by this wave. The grouped
-# kernel is the named fallback
-# (MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0). Same
-# law as every experiment flag here: off by default,
-# the strict "0"/"1" spellings only.
+# bit-identical to the grouped kernel's, and the
+# standing whole-prefill fingerprint moved when the
+# route was promoted. The drift and the speed were
+# priced on the card first (bench/mojo-engine-beat-
+# it-attn12-2026-12-01.md: worst per-element drift
+# 5.96e-07 on the production-geometry fixture;
+# engaged prefill +6.5 percent at 512 tokens and
+# +10.6 percent at 1,022), and David granted the
+# batch-invariance gate's second named exception
+# for the regrouping on 2026-12-02; the variant is
+# seeded in the dispatch table, so the tuned
+# default resolves to it. The config default stays
+# off (the table is what turns it on, as with every
+# dispatch promotion), and the grouped kernel is
+# the named fallback: an explicit
+# MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 vetoes
+# the seeded rows and reads the grouped route back
+# exactly. Same law as every flag here: the strict
+# "0"/"1" spellings only.
 comptime DEFAULT_PREFILL_ATTN_GQA_SPLITDOT = False
 
 # Beat-It Wave 6 experiment flag (2026-12-01): run the
@@ -522,8 +529,10 @@ def parse_prefill_attn_gqa_splitdot(raw: String) raises -> Bool:
     dots computed by a thread team over strided dim
     slices, tile folds as parallel reductions) instead
     of the grouped kernel's per-thread serial score
-    loop (Beat-It Wave 12, measurement only: the
-    variant regroups summation and is never seeded)."""
+    loop (Beat-It Wave 12: the variant regroups
+    summation; seeded in the dispatch table since
+    the 2026-12-02 landing, with this knob's
+    explicit 0 as the named opt-out)."""
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT")
 
 

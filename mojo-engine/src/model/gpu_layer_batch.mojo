@@ -1428,11 +1428,13 @@ def _launch_batch_tiled_gqa(
 # order than the grouped kernel's serial folds, so the
 # partials are NOT bit-identical to its, and the
 # standing whole-prefill fingerprint moves with them.
-# The route is measurement only (Beat-It Wave 12): the
-# drift is priced by tests/test_attention_splitdot_
-# cpu.mojo, tests/test_batch_invariance_splitdot.mojo
-# and tests/server_proof_attention_splitdot.mojo, and
-# the variant is never seeded in the dispatch table.
+# The route's drift is priced by tests/
+# test_attention_splitdot_cpu.mojo, tests/
+# test_batch_invariance_splitdot.mojo and tests/
+# server_proof_attention_splitdot.mojo; the variant
+# is seeded in the dispatch table since the
+# 2026-12-02 landing, under the batch-invariance
+# gate's second named exception.
 
 comptime ATTN_SPLITDOT_FOLD = 8
 
@@ -3164,8 +3166,8 @@ def _attention_batch_tiled_buf(
     launch through the GQA-grouped kernel, which
     stages each K/V tile once per KV head instead of
     once per Q head; the partials and the merge are
-    unchanged. attn_splitdot (Beat-It Wave 12,
-    measurement only) routes the partials launch
+    unchanged. attn_splitdot (Beat-It Wave 12)
+    routes the partials launch
     through the split-dot restructure of the grouped
     kernel instead: same partials layout and merge,
     regrouped summation inside the partials."""

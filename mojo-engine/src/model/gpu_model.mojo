@@ -242,8 +242,10 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # model/gpu_layer_batch.mojo.
     var prefill_attn_gqa: Bool
     # Beat-It Wave 12: the split-dot restructure of
-    # the grouped prefill attention (default off;
-    # measurement only, never seeded). Routes the
+    # the grouped prefill attention (config default
+    # off; seeded in the dispatch table since the
+    # 2026-12-02 landing, so the tuned default
+    # resolves it on). Routes the
     # batched prefill attention through the split-dot
     # kernel in model/gpu_layer_batch.mojo, whose
     # partials regroup summation against the grouped

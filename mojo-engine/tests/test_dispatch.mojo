@@ -1152,15 +1152,23 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # resolves by name at the decode.gemv Q5_K row ask,
     # with the VDR route standing under it.
     assert_true(eff.gemv_q5k_hoist)
+    # Beat-It Wave 12 promotion (landed 2026-12-02
+    # under David's grant of the gate's second named
+    # exception): the split-dot rows are part of the
+    # proven set too - the variant resolves by name
+    # at both shapes, with the grouped route standing
+    # under it.
+    assert_true(eff.prefill_attn_gqa_splitdot)
     # 3 GEMV + 1 head GEMV variant ask (Beat-It Wave
-    # 11) + 1 FFN pair + 2 QKV + 18 prefill asks (the
+    # 11) + 1 FFN pair + 2 QKV + 20 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
+    # split-dot variant ask (Beat-It Wave 12), the
     # resident variant ask, the kv_append_batch variant
     # ask, the arena variant ask, the fast variant ask,
     # the big variant ask, the dequant variant ask, and
     # the wide/F2 ask per shape) + 1 verify residency
     # ask (Beat-It Wave 10).
-    assert_equal(len(eff.decisions), 26)
+    assert_equal(len(eff.decisions), 28)
     for i in range(len(eff.decisions)):
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)
@@ -1420,8 +1428,9 @@ def test_apply_dispatch_attn_gqa_operator_set_stands() raises:
 
 def _splitdot_operator_table() raises -> DispatchTable:
     # An operator table carrying the split-dot variant
-    # at both prefill shapes: the ONLY way the variant
-    # can ever resolve (Beat-It Wave 12 seeds no rows).
+    # at both prefill shapes: the operator-table shape
+    # of the variant's rows (the seeded table carries
+    # the same rows since the 2026-12-02 landing).
     var spec = String(
         "prefill.attention|any|tokens_512|gfx1100|b12p"
         "|attn_gqa_splitdot|1|0\n"
@@ -1433,7 +1442,7 @@ def _splitdot_operator_table() raises -> DispatchTable:
 
 def test_apply_dispatch_attn_gqa_splitdot_resolves() raises:
     # Beat-It Wave 12: an operator table that rows the
-    # split-dot variant wakes the dormant ask; a hit
+    # split-dot variant wakes the ask; a hit
     # stands the split-dot flag AND the grouped flag
     # beside it, and the decisions record both hits.
     var table = _splitdot_operator_table()
@@ -1459,23 +1468,31 @@ def test_apply_dispatch_attn_gqa_splitdot_resolves() raises:
     assert_equal(hits, 2)
 
 
-def test_apply_dispatch_attn_gqa_splitdot_not_seeded() raises:
-    # The seeded table carries no split-dot row at
-    # all, and a default config resolves the flag off
-    # with no split-dot decision recorded: the wave
-    # leaves the standing dispatch behavior untouched.
+def test_apply_dispatch_attn_gqa_splitdot_seeded() raises:
+    # The wave-12 landing (David's grant of the gate's
+    # second named exception, 2026-12-02): the seeded
+    # table carries the split-dot rows at both prefill
+    # shapes, selectable and honestly not identity,
+    # and a default config resolves the flag on with
+    # both hits recorded beside the grouped flag.
     var table = seeded_table()
+    var rows = 0
     for i in range(len(table.entries)):
-        assert_true(
-            table.entries[i].variant != VARIANT_ATTN_GQA_SPLITDOT
-        )
+        if table.entries[i].variant == VARIANT_ATTN_GQA_SPLITDOT:
+            rows += 1
+            assert_true(table.entries[i].selectable)
+            assert_false(table.entries[i].identity)
+    assert_equal(rows, 2)
     var cfg = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
     var eff = dispatched_flags(cfg)
-    assert_false(eff.prefill_attn_gqa_splitdot)
+    assert_true(eff.prefill_attn_gqa_splitdot)
+    assert_true(eff.prefill_attn_gqa)
+    var hits = 0
     for i in range(len(eff.decisions)):
-        assert_true(
-            eff.decisions[i].variant != VARIANT_ATTN_GQA_SPLITDOT
-        )
+        if eff.decisions[i].variant == VARIANT_ATTN_GQA_SPLITDOT:
+            assert_true(eff.decisions[i].hit)
+            hits += 1
+    assert_equal(hits, 2)
 
 
 def test_apply_dispatch_attn_gqa_splitdot_opt_out() raises:

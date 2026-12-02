@@ -278,10 +278,13 @@ def test_parse_beat_it_attn_gqa_flag_accept_and_refuse() raises:
 
 def test_beat_it_attn_gqa_splitdot_flag_default_is_off() raises:
     # The Beat-It Wave 12 split-dot attention
-    # restructure ships off and is never seeded:
-    # it regroups summation, so it is measurement
-    # only until a promotion decision is made with
-    # the drift priced (this repo's filing law).
+    # restructure ships off in config: it regroups
+    # summation, so it was measurement only until
+    # the promotion decision was made with the
+    # drift priced (David's grant of the gate's
+    # second named exception, 2026-12-02). The
+    # dispatch table is what turns it on; the
+    # config default stays off.
     assert_equal(DEFAULT_PREFILL_ATTN_GQA_SPLITDOT, False)
     var cfg = EngineConfig.load()
     assert_equal(cfg.prefill.attn_gqa_splitdot, False)

@@ -135,7 +135,13 @@ from max.gpu.host import DeviceBuffer
 from diag import log_debug
 from gpu.context import GpuRuntime, upload_f32, download_f32, create_zero_f32
 from gpu.weights import DeviceWeights, DeviceSlotU8, DeviceSlotF32
-from gpu.device_kv import DeviceKvCache
+from gpu.device_kv import (
+    DeviceKvCache,
+    kv_append_slots_consecutive,
+    kv_batch_scatter_kernel,
+    kv_batch_scatter_rows_kernel,
+)
+from gpu.kv_store import DeviceKvStore
 from model.model import (
     GlimmerModel,
     POST_NORM_EPS,
@@ -221,8 +227,6 @@ from config import (
     DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
     DEFAULT_ATTN_TILE_POSITIONS,
 )
-
-comptime _KV_SCATTER_BLOCK = 256
 
 
 # ---- pure shape helpers (VM-testable, no device) -------------
@@ -2096,74 +2100,14 @@ def _launch_batch_tiled_gqa_splitdot(
         )
 
 
-def kv_batch_scatter_kernel(
-    dst: Pointer[Float32, MutAnyOrigin],
-    src: Pointer[Float32, MutAnyOrigin],
-    row_len: Int32,
-    dst_offset: Int32,
-    src_offset: Int32,
-):
-    """One row between a resident batch buffer and its
-    slot in a resident KV buffer, both at explicit
-    offsets: the batched twin of device_kv's
-    kv_scatter_kernel (which carries no source offset,
-    because the per-row path's K/V buffers hold exactly
-    one row). Threads stride the row, same shape."""
-    var i = Int(thread_idx.x)
-    while i < Int(row_len):
-        dst[unsafe_offset=Int(dst_offset) + i] = src[
-            unsafe_offset=Int(src_offset) + i
-        ]
-        i += _KV_SCATTER_BLOCK
-
-
-def kv_batch_scatter_rows_kernel(
-    dst: Pointer[Float32, MutAnyOrigin],
-    src: Pointer[Float32, MutAnyOrigin],
-    row_len: Int32,
-    base_slot: Int32,
-):
-    """Every row of a resident batch buffer into
-    consecutive slots of a resident KV buffer in ONE
-    launch (Beat-It Wave 7): block b carries row b to
-    slot base_slot + b, its threads striding the row
-    exactly as kv_batch_scatter_kernel strides one row.
-    Pure copies: each destination element is written
-    once, from exactly one source element, so the
-    result is bit-identical to the per-row launches it
-    replaces whenever the batch's slots are the
-    consecutive run base_slot .. base_slot + grid - 1.
-    The host plan (kv_append_slots_consecutive over
-    the cache's own _append_slot results) guarantees
-    that shape before this launch is ever chosen; a
-    plan of any other shape takes the per-row launches
-    instead."""
-    var b = Int(block_idx.x)
-    var row = Int(row_len)
-    var dst_offset = (Int(base_slot) + b) * row
-    var src_offset = b * row
-    var i = Int(thread_idx.x)
-    while i < row:
-        dst[unsafe_offset=dst_offset + i] = src[
-            unsafe_offset=src_offset + i
-        ]
-        i += _KV_SCATTER_BLOCK
-
-
-def kv_append_slots_consecutive(slots: List[Int]) -> Bool:
-    """True when a planned batch's storage slots form
-    one consecutive ascending run (slots[i] ==
-    slots[0] + i for every i): the only shape the
-    one-launch rows scatter may carry. Pure; the
-    batched append checks its authoritative
-    _append_slot plan against this before choosing
-    the launch shape. An empty plan is not a run."""
-    if len(slots) == 0:
-        return False
-    for i in range(len(slots)):
-        if slots[i] != slots[0] + i:
-            return False
-    return True
+# kv_batch_scatter_kernel, kv_batch_scatter_rows_kernel,
+# and kv_append_slots_consecutive moved to gpu/device_kv.
+# mojo in the Pathways Stage 1 card stage: the scatters
+# are the cache's own data movement, issued by the
+# store's scatter_row_at_slot / scatter_batch_planned.
+# The names are imported at the top of this module and
+# re-exported from here for their standing importers
+# (spec/gpu_dflash_cache.mojo, the kv append tests).
 
 
 def kv_scatter_rows_cpu(
@@ -2888,9 +2832,9 @@ def _rope_buf_batch(
     return y_dev^
 
 
-def _kv_scatter_row_at_slot(
+def _kv_scatter_row_at_slot[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     layer: Int,
     k_buf: DeviceBuffer[DType.float32],
     v_buf: DeviceBuffer[DType.float32],
@@ -2902,37 +2846,16 @@ def _kv_scatter_row_at_slot(
     with _append_slot and owns the commit): the launch
     body of _kv_append_one_device, factored out so the
     batched append's non-consecutive fallback issues
-    the identical launches from its plan. The key/value
-    buffer handles are fetched per call; they are
-    host-side accessors and change no launch."""
-    var row = kv.row_len()
-    var k_dst = kv.key_buffer(layer)
-    var v_dst = kv.value_buffer(layer)
-    var dst_offset = slot * row
-    var src_offset = src_row * row
-    rt.ctx.enqueue_function[kv_batch_scatter_kernel](
-        k_dst,
-        k_buf,
-        Int32(row),
-        Int32(dst_offset),
-        Int32(src_offset),
-        grid_dim=1,
-        block_dim=_KV_SCATTER_BLOCK,
-    )
-    rt.ctx.enqueue_function[kv_batch_scatter_kernel](
-        v_dst,
-        v_buf,
-        Int32(row),
-        Int32(dst_offset),
-        Int32(src_offset),
-        grid_dim=1,
-        block_dim=_KV_SCATTER_BLOCK,
-    )
+    the identical launches from its plan. The movement
+    is the store's own (gpu.kv_store seam, Pathways
+    Stage 1 card stage): exact copies on the f32 route,
+    the narrowing cast on the BF16 route."""
+    kv.scatter_row_at_slot(rt, layer, k_buf, v_buf, src_row, slot)
 
 
-def _kv_append_one_device(
+def _kv_append_one_device[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     layer: Int,
     k_buf: DeviceBuffer[DType.float32],
     v_buf: DeviceBuffer[DType.float32],
@@ -2952,9 +2875,9 @@ def _kv_append_one_device(
     kv._append_commit(layer, slot, position)
 
 
-def _kv_append_batch_device(
+def _kv_append_batch_device[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     layer: Int,
     k_buf: DeviceBuffer[DType.float32],
     v_buf: DeviceBuffer[DType.float32],
@@ -2999,48 +2922,10 @@ def _kv_append_batch_device(
         var slot = kv._append_slot(layer, start_position + i, row, row)
         kv._append_commit(layer, slot, start_position + i)
         slots.append(slot)
-    if kv_append_slots_consecutive(slots):
-        var k_dst = kv.key_buffer(layer)
-        var v_dst = kv.value_buffer(layer)
-        rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
-            k_dst,
-            k_buf,
-            Int32(row),
-            Int32(slots[0]),
-            grid_dim=batch,
-            block_dim=_KV_SCATTER_BLOCK,
-        )
-        rt.ctx.enqueue_function[kv_batch_scatter_rows_kernel](
-            v_dst,
-            v_buf,
-            Int32(row),
-            Int32(slots[0]),
-            grid_dim=batch,
-            block_dim=_KV_SCATTER_BLOCK,
-        )
-        _ = log_debug(
-            "gpu.layer",
-            "kv append batched layer="
-            + String(layer)
-            + " rows="
-            + String(batch)
-            + " base_slot="
-            + String(slots[0])
-            + " launches=2",
-        )
-    else:
-        for i in range(batch):
-            _kv_scatter_row_at_slot(
-                rt, kv, layer, k_buf, v_buf, i, slots[i]
-            )
-        _ = log_debug(
-            "gpu.layer",
-            "kv append batched fallback per-row layer="
-            + String(layer)
-            + " rows="
-            + String(batch)
-            + " (slots not one consecutive run)",
-        )
+    # The movement is the store's own (gpu.kv_store seam):
+    # it picks the same launch shapes from the same plan
+    # and emits the same diag lines.
+    kv.scatter_batch_planned(rt, layer, k_buf, v_buf, slots)
 
 
 def _launch_batch_tiled(
@@ -3140,9 +3025,9 @@ def _launch_batch_tiled(
         )
 
 
-def _attention_batch_tiled_buf(
+def _attention_batch_tiled_buf[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     layer: Int,
     q_buf: DeviceBuffer[DType.float32],
     batch: Int,
@@ -3365,10 +3250,10 @@ def _batch_ffn_width(cpu_model: GlimmerModel, layer: Int) -> Int:
 # ---- public surface ------------------------------------------
 
 
-def gpu_layer_step_batch_buf_cfg(
+def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     var x_buf: DeviceBuffer[DType.float32],
     batch: Int,
@@ -3584,10 +3469,10 @@ def gpu_layer_step_batch_buf_cfg(
     return result^
 
 
-def gpu_layer_step_batch_cfg(
+def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     batch: Int,
@@ -3690,10 +3575,10 @@ def gpu_layer_step_batch_cfg(
     return download_f32(rt, result, batch * cfg.hidden)
 
 
-def gpu_layer_step_batch(
+def gpu_layer_step_batch[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     batch: Int,

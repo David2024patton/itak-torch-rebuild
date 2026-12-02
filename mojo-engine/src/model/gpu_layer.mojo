@@ -152,9 +152,9 @@ from gpu.context import (
     download_f32,
     create_zero_f32,
 )
-from gpu.device_kv import kv_gather_needed
 from gpu.weights import DeviceWeights, DeviceSlotU8, DeviceSlotF32
 from gpu.device_kv import DeviceKvCache
+from gpu.kv_store import DeviceKvStore
 from model.model import (
     GlimmerModel,
     POST_NORM_EPS,
@@ -840,9 +840,9 @@ def _rope_device(
     return download_f32(rt, y_dev, len(x))
 
 
-def _attention_device(
+def _attention_device[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    kv: DeviceKvCache,
+    mut kv: Store,
     q: List[Float32],
     layer: Int,
     q_heads: Int,
@@ -881,8 +881,17 @@ def _attention_device(
         )
     var q_dev = upload_f32(rt, q)
     var y_dev = create_zero_f32(rt, q_heads * head_dim)
-    var k_buf = kv.key_buffer(layer)
-    var v_buf = kv.value_buffer(layer)
+    # The K/V source is the store's visible-order gather
+    # (the gpu.kv_store seam): at first_vis == 0, checked
+    # above, the visible order IS the raw slot order, so
+    # on the f32 route the gather returns the raw buffers
+    # themselves and this launch is the standing one,
+    # buffer for buffer. On the BF16 route the gather
+    # materializes the widened f32 copy, which is
+    # caller-owned and released after the sync below.
+    var gather_owned = kv.gather_is_owned(layer)
+    var k_buf = kv.gather_visible(rt, layer, False)
+    var v_buf = kv.gather_visible(rt, layer, True)
     var scale = Float32(1.0) / sqrt(Float32(head_dim))
     rt.ctx.enqueue_function[attention_kernel](
         q_dev,
@@ -898,6 +907,9 @@ def _attention_device(
         block_dim=ATTN_THREADS,
     )
     rt.ctx.synchronize()
+    if gather_owned:
+        rt.release_f32(k_buf^, stored * kv_heads * head_dim)
+        rt.release_f32(v_buf^, stored * kv_heads * head_dim)
     return download_f32(rt, y_dev, q_heads * head_dim)
 
 
@@ -1745,9 +1757,9 @@ def _launch_tiled_direct(
         )
 
 
-def attention_device_resident(
+def attention_device_resident[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     q_buf: DeviceBuffer[DType.float32],
     layer: Int,
     q_heads: Int,
@@ -1770,9 +1782,9 @@ def attention_device_resident(
     )
 
 
-def attention_device_resident_cfg(
+def attention_device_resident_cfg[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     q_buf: DeviceBuffer[DType.float32],
     layer: Int,
     q_heads: Int,
@@ -1817,10 +1829,11 @@ def attention_device_resident_cfg(
     # are pool buffers, released below once the launches that
     # read them are enqueued) or returned the cache's own raw
     # buffers (NEVER released - the cache owns them). The
-    # predicate is the cache's own: gather_needed on the
-    # layer's kind and first visible position.
-    var kind = kv.layer_kind(layer)
-    var gather_owned = kv_gather_needed(kind, kv.first_visible_position(layer))
+    # predicate is the store's own (gpu.kv_store seam): on
+    # the f32 route it is gather_needed over the layer's kind
+    # and first visible position; on the BF16 route the
+    # widened copy always materializes, so it is always owned.
+    var gather_owned = kv.gather_is_owned(layer)
     var k_vis = kv.gather_visible(rt, layer, False)
     var v_vis = kv.gather_visible(rt, layer, True)
     var scale = Float32(1.0) / sqrt(Float32(head_dim))
@@ -2067,10 +2080,10 @@ def gpu_logits(
     return logits_out^
 
 
-def gpu_layer_step_hostchain(
+def gpu_layer_step_hostchain[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     layer: Int,
@@ -2196,10 +2209,10 @@ def gpu_layer_step_hostchain(
     return residual_add_cpu(residual2, ffn)
 
 
-def gpu_layer_step_buf(
+def gpu_layer_step_buf[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     var residual: DeviceBuffer[DType.float32],
     layer: Int,
@@ -2431,10 +2444,10 @@ def gpu_layer_step_buf(
     return result^
 
 
-def gpu_layer_step_cfg(
+def gpu_layer_step_cfg[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     layer: Int,
@@ -2532,10 +2545,10 @@ def gpu_layer_step_cfg(
     return layer_out^
 
 
-def gpu_layer_step_resident(
+def gpu_layer_step_resident[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     layer: Int,
@@ -2566,10 +2579,10 @@ def _ffn_width(cpu_model: GlimmerModel, layer: Int) -> Int:
     return cpu_model.layer_weights[idx].rows
 
 
-def gpu_layer_step(
+def gpu_layer_step[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     layer: Int,

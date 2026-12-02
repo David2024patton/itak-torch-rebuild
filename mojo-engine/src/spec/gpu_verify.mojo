@@ -78,6 +78,7 @@ from attention.attention import attn_split_count, attn_validate_tile
 from diag import log_debug
 from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
+from gpu.kv_store import DeviceKvStore
 from gpu.weights import DeviceWeights
 from kernels.verify_gemv import (
     verify_gemv_device_f32,
@@ -143,9 +144,9 @@ def verify_block_wraps(
     return sliding and start_position + batch > window
 
 
-def _attention_verify_rows(
+def _attention_verify_rows[Store: DeviceKvStore](
     mut rt: GpuRuntime,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     layer: Int,
     k_buf: DeviceBuffer[DType.float32],
     v_buf: DeviceBuffer[DType.float32],
@@ -320,10 +321,10 @@ def _rope_verify(
     return y_dev^
 
 
-def gpu_layer_step_verify_buf(
+def gpu_layer_step_verify_buf[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     var x_buf: DeviceBuffer[DType.float32],
     batch: Int,
@@ -591,10 +592,10 @@ def gpu_layer_step_verify_buf(
     return result^
 
 
-def gpu_layer_step_verify(
+def gpu_layer_step_verify[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     weights: DeviceWeights,
-    mut kv: DeviceKvCache,
+    mut kv: Store,
     cpu_model: GlimmerModel,
     x: List[Float32],
     batch: Int,

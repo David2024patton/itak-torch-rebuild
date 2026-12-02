@@ -252,7 +252,10 @@ def test_apply_dispatch_seeded() raises:
         False,
     )
     assert_true(eff.gemv_vdr)
-    assert_true(eff.fuse_gate_up)
+    # Beat-It Wave 9: the gate/up pair resolves to the
+    # separate VDR pair (the by-name variant ask), so the
+    # fused launch stands OFF at the seeded resolution.
+    assert_false(eff.fuse_gate_up)
     assert_true(eff.fuse_qkv)
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)
@@ -936,12 +939,50 @@ def test_dispatched_flags_on_applies_seeded() raises:
     )
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_vdr)
-    assert_true(eff.fuse_gate_up)
+    # Beat-It Wave 9: the seeded resolution runs the
+    # gate/up pair as two separate VDR launches.
+    assert_false(eff.fuse_gate_up)
     assert_true(eff.fuse_qkv)
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)
     assert_true(eff.prefill_wmma_wide)
     assert_true(len(eff.decisions) > 0)
+
+
+def test_wave9_gate_up_opt_out_reads_back_the_fused_route() raises:
+    # Beat-It Wave 9's named opt-out: an operator who
+    # explicitly set MOJO_ENGINE_FUSE_GATE_UP=1 (the
+    # config carries the _set record) keeps the fused
+    # launch under tuned dispatch - the by-name variant
+    # ask never runs, and the pair's decision is the
+    # fused row's hit, exactly the pre-wave resolution.
+    var cfg = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(fuse_gate_up=True, fuse_gate_up_set=True),
+        dispatch=DispatchKnobs(tuned_dispatch=True),
+    )
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.fuse_gate_up)
+    var saw_fused = False
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == String("fuse_gate_up"):
+            assert_true(eff.decisions[i].hit)
+            saw_fused = True
+        assert_true(
+            eff.decisions[i].variant != String("gate_up_separate_vdr")
+        )
+    assert_true(saw_fused)
+    # And the default resolution's pair decision is the
+    # by-name variant hit (the promotion's other side).
+    var cfg2 = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    var eff2 = dispatched_flags(cfg2)
+    assert_false(eff2.fuse_gate_up)
+    var saw_separate = False
+    for i in range(len(eff2.decisions)):
+        if eff2.decisions[i].variant == String("gate_up_separate_vdr"):
+            assert_true(eff2.decisions[i].hit)
+            saw_separate = True
+    assert_true(saw_separate)
 
 
 def test_default_config_resolves_exactly_the_proven_set() raises:
@@ -955,7 +996,11 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     assert_true(cfg.dispatch.tuned_dispatch)
     var eff = dispatched_flags(cfg)
     assert_true(eff.gemv_vdr)
-    assert_true(eff.fuse_gate_up)
+    # Beat-It Wave 9 promotion: the separate VDR gate/up
+    # pair is part of the proven set a default config
+    # resolves (fuse_gate_up stands OFF, and the pair's
+    # decision below is the by-name variant hit).
+    assert_false(eff.fuse_gate_up)
     assert_true(eff.fuse_qkv)
     assert_true(eff.fuse_qkv_mixed_v)
     assert_true(eff.prefill_wmma)

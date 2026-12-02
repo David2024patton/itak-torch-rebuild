@@ -67,6 +67,13 @@ comptime VARIANT_REFERENCE = "reference"
 comptime VARIANT_VDR = "vdr"
 comptime VARIANT_WAVE32 = "wave32"
 comptime VARIANT_FUSE_GATE_UP = "fuse_gate_up"
+# Beat-It Wave 9 (2026-12-01): the gate/up pair as two
+# separate VDR GEMV launches. Not a kernel: the route the
+# layer already takes when fuse_gate_up is off, named as
+# a variant so the table can select it from evidence (the
+# F1-B fused launch predates the VDR kernels and the
+# wave-9 pricing measured it behind them).
+comptime VARIANT_GATE_UP_SEPARATE_VDR = "gate_up_separate_vdr"
 comptime VARIANT_FUSE_QKV = "fuse_qkv"
 comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
 comptime VARIANT_WMMA = "wmma"
@@ -484,6 +491,34 @@ def seeded_table() -> DispatchTable:
             "bench/mojo-engine-wave-f1b-2026-11-29.md",
             "Gate/Up decode 37.55 tok/s (+3.8 percent, session 1)"
             " and 37.33 (+2.8 percent, session 2), golden PASS",
+        )
+    )
+    # Beat-It Wave 9: the separate VDR pair, asked BY
+    # NAME ahead of the fused row above. The F1-B fusion
+    # evidence predates the VDR GEMV kernels; priced
+    # against them on the production route, the fused
+    # launch now loses: 189-192 us per layer against
+    # 161-173 us for the two separate VDR launches
+    # (layers 0 and 3, the wave-9 pricing harness at the
+    # promoted defaults). The fused row stays in the
+    # table: it is the resolution an operator table
+    # without this row reproduces, and the operator's
+    # explicit MOJO_ENGINE_FUSE_GATE_UP=1 is the named
+    # opt-out that reads the fused route back.
+    entries.append(
+        _entry(
+            SITE_DECODE_FFN_PAIR,
+            SHAPE_ANY,
+            SHAPE_ANY,
+            "b1",
+            VARIANT_GATE_UP_SEPARATE_VDR,
+            True,
+            False,
+            "decode pricing harness at the promoted defaults",
+            "bench/mojo-engine-beat-it-decode9-2026-12-01.md",
+            "fused gate/up launch 189-192 us/layer vs the"
+            " separate VDR pair 161-173 us/layer (layers 0"
+            " and 3 priced), golden PASS",
         )
     )
     # The fused QKV launch on uniformly Q6_K V checkpoints.
@@ -1154,6 +1189,7 @@ def apply_dispatch(
     prefill_kv_append_batch_set: Bool = False,
     prefill_dequant_f16_arena: Bool = False,
     prefill_dequant_f16_arena_set: Bool = False,
+    fuse_gate_up_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1177,6 +1213,21 @@ def apply_dispatch(
       Q6_K keys select the plain fusion, a Q4_K key
       selects the mixed-V pair (fuse_qkv AND
       fuse_qkv_mixed_v, the pair the tuning wave proved).
+    - Beat-It Wave 9 (2026-12-01): the gate/up pair is
+      asked BY NAME for the gate_up_separate_vdr variant
+      before the plain pair ask. A hit turns fuse_gate_up
+      OFF: the wave-9 pricing measured the F1-B fused
+      launch behind the two separate VDR launches it
+      predates (189-192 us per layer against 161-173 us).
+      An operator who explicitly set
+      MOJO_ENGINE_FUSE_GATE_UP=1 (fuse_gate_up_set and
+      fuse_gate_up) has opted out by name: the variant is
+      never asked and the pair resolves exactly as before
+      this wave, fused launch included. An operator-set
+      False needs no veto (the pair already resolves
+      separate). A table with no separate-pair row (an
+      operator table) resolves through the plain ask
+      exactly as before this wave.
     - Prefill: both measured shape classes are asked.
       PRECEDENCE RULE (dispatch-default wave): the seeded
       rows carry the wide tile first (it beat the F2 tile
@@ -1347,14 +1398,35 @@ def apply_dispatch(
             _ = log_debug("dispatch", d.alarm)
         decisions.append(d^)
 
-    var dgu = table.resolve_and_log(
-        DispatchKey(
-            SITE_DECODE_FFN_PAIR, SHAPE_ANY, SHAPE_ANY, arch, "b1"
+    # Beat-It Wave 9: the separate-VDR-pair variant is
+    # asked by name first, unless the operator's explicit
+    # fused setting stands as the named opt-out.
+    var gate_up_opt_out = fuse_gate_up_set and fuse_gate_up
+    var dgu_done = False
+    if not gate_up_opt_out:
+        var dgu9 = table.variant_decision(
+            DispatchKey(
+                SITE_DECODE_FFN_PAIR, SHAPE_ANY, SHAPE_ANY, arch, "b1"
+            ),
+            VARIANT_GATE_UP_SEPARATE_VDR,
         )
-    )
-    if dgu.hit and dgu.variant == VARIANT_FUSE_GATE_UP:
-        out_gate_up = True
-    decisions.append(dgu^)
+        if dgu9.hit:
+            out_gate_up = False
+            decisions.append(dgu9^)
+            dgu_done = True
+        elif dgu9.loser:
+            # A loser row for the variant is loud, then
+            # the plain ask below still answers the pair.
+            decisions.append(dgu9^)
+    if not dgu_done:
+        var dgu = table.resolve_and_log(
+            DispatchKey(
+                SITE_DECODE_FFN_PAIR, SHAPE_ANY, SHAPE_ANY, arch, "b1"
+            )
+        )
+        if dgu.hit and dgu.variant == VARIANT_FUSE_GATE_UP:
+            out_gate_up = True
+        decisions.append(dgu^)
 
     for t in ["Q6_K", "Q4_K"]:
         var d = table.resolve_and_log(
@@ -1680,6 +1752,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.kv_append_batch_set,
         config.prefill.dequant_f16_arena,
         config.prefill.dequant_f16_arena_set,
+        config.kernels.fuse_gate_up_set,
     )
 
 

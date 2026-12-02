@@ -236,6 +236,8 @@ def _gpu_generate_phase(
     verify_resident: Bool,
     gemv_q5k_hoist: Bool,
     prefill_attn_gqa_splitdot: Bool,
+    dequant_iq_grid: Bool,
+    iq_tables_dir: String,
     sampler_cfg: SamplerConfig,
     cache_dtype: String,
 ) raises -> Tuple[List[Int], Int, Int]:
@@ -252,7 +254,9 @@ def _gpu_generate_phase(
     context (the requested one whenever the plan fits
     without yielding)."""
     var t0 = perf_counter_ns()
-    var cpu_model = GlimmerModel.open(path)
+    var cpu_model = GlimmerModel.open_configured(
+        path, dequant_iq_grid, iq_tables_dir
+    )
     var effective_context = context_len
     if load_plan_on:
         var plan = plan_for_gpu_model(
@@ -347,6 +351,8 @@ def _gpu_prefill_phase(
     gemv_q5k_hoist: Bool,
     prefill_attn_gqa_splitdot: Bool,
     cache_dtype: String,
+    dequant_iq_grid: Bool,
+    iq_tables_dir: String,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -354,7 +360,9 @@ def _gpu_prefill_phase(
     phased for device memory. Wave H2: priced before the
     build when the load plan is on, exactly as the generate
     phase."""
-    var cpu_model = GlimmerModel.open(path)
+    var cpu_model = GlimmerModel.open_configured(
+        path, dequant_iq_grid, iq_tables_dir
+    )
     var effective_context = context_len
     if load_plan_on:
         var plan = plan_for_gpu_model(
@@ -427,7 +435,9 @@ def _run_spec(
     print("SPEC_DFLASH", "1")
     print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var t0 = perf_counter_ns()
-    var model = GlimmerModel.open(path)
+    var model = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var m_layers = model.cfg.layers
     var m_hidden = model.cfg.hidden
     var m_vocab = model.cfg.vocab
@@ -483,7 +493,9 @@ def _run_spec(
     )
     tel.flush()
 
-    var fresh = GlimmerModel.open(path)
+    var fresh = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
     var t_pf1 = perf_counter_ns()
@@ -507,7 +519,9 @@ def _run_lookup(
     construction as the CPU paths."""
     print("SPEC_LOOKUP", "1")
     var t0 = perf_counter_ns()
-    var model = GlimmerModel.open(path)
+    var model = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var m_layers = model.cfg.layers
     var m_hidden = model.cfg.hidden
     var m_vocab = model.cfg.vocab
@@ -553,7 +567,9 @@ def _run_lookup(
     )
     tel.flush()
 
-    var fresh = GlimmerModel.open(path)
+    var fresh = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
     var t_pf1 = perf_counter_ns()
@@ -600,7 +616,9 @@ def _run_gpu_lookup(
     tel.dispatch_resolution(eff)
     tel.flush()
     var t0 = perf_counter_ns()
-    var cpu_model = GlimmerModel.open(path)
+    var cpu_model = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var m_layers = cpu_model.cfg.layers
     var m_hidden = cpu_model.cfg.hidden
     var m_vocab = cpu_model.cfg.vocab
@@ -758,7 +776,9 @@ def _run_gpu_spec(
     # re-prices and re-checks against the remainder cap
     # below; the plan is the earlier, fuller accounting
     # (it also charges the prefix pool reservation).
-    var cpu_model = GlimmerModel.open(path)
+    var cpu_model = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var m_layers = cpu_model.cfg.layers
     var m_hidden = cpu_model.cfg.hidden
     var m_vocab = cpu_model.cfg.vocab
@@ -930,6 +950,8 @@ def _run_gpu(
     verify_resident: Bool,
     gemv_q5k_hoist: Bool,
     prefill_attn_gqa_splitdot: Bool,
+    dequant_iq_grid: Bool,
+    iq_tables_dir: String,
     sampler_cfg: SamplerConfig,
     mut tel: Telemetry,
     cache_dtype: String,
@@ -972,6 +994,8 @@ def _run_gpu(
         verify_resident,
         gemv_q5k_hoist,
         prefill_attn_gqa_splitdot,
+        dequant_iq_grid,
+        iq_tables_dir,
         sampler_cfg,
         cache_dtype,
     )
@@ -1026,6 +1050,8 @@ def _run_gpu(
         gemv_q5k_hoist,
         prefill_attn_gqa_splitdot,
         cache_dtype,
+        dequant_iq_grid,
+        iq_tables_dir,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -1216,6 +1242,8 @@ def run() raises:
         eff.verify_resident,
         eff.gemv_q5k_hoist,
         eff.prefill_attn_gqa_splitdot,
+            config.kernels.dequant_iq_grid,
+            config.kernels.iq_tables_dir,
             sampler_cfg,
             tel,
             eff.cache_dtype,
@@ -1223,7 +1251,9 @@ def run() raises:
         return
 
     var t0 = perf_counter_ns()
-    var model = GlimmerModel.open(path)
+    var model = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
     tel.model_load(
@@ -1258,7 +1288,9 @@ def run() raises:
     )
 
     # Prefill timing on a second fresh model (see header).
-    var fresh = GlimmerModel.open(path)
+    var fresh = GlimmerModel.open_configured(
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+    )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
     var t_pf1 = perf_counter_ns()

@@ -384,7 +384,11 @@ def _run_generation(
         # request, so the plan is also the per-request ledger
         # check: an over-budget request refuses by name here
         # instead of failing inside an allocation.
-        var cpu_model = GlimmerModel.open(cfg.model.model_path)
+        var cpu_model = GlimmerModel.open_configured(
+                cfg.model.model_path,
+                cfg.kernels.dequant_iq_grid,
+                cfg.kernels.iq_tables_dir,
+            )
         var context_len = cfg.model.context_len
         if cfg.load_plan.enabled:
             var plan = plan_for_gpu_model(
@@ -441,7 +445,9 @@ def _run_generation(
             reserved // MIB_BYTES,
             kv_mib,
         )
-    var cpu = GlimmerModel.open(cfg.model.model_path)
+    var cpu = GlimmerModel.open_configured(
+        cfg.model.model_path, cfg.kernels.dequant_iq_grid, cfg.kernels.iq_tables_dir
+    )
     var adapter = GlimmerForwardAdapter(cpu^)
     return _generate_timed(
         adapter, prompt_ids, max_tokens, st.tok.eos_id(), 0, 0

@@ -17,6 +17,14 @@
 # the split k1_gemv.mojo established.
 
 from diag import log_debug
+from kernels.iq.tables import IqTables
+from kernels.iq.decode_iq2 import (
+    dequant_iq2_s_row,
+    dequant_iq2_xs_row,
+    dequant_iq2_xxs_row,
+)
+from kernels.iq.decode_iq3 import dequant_iq3_s_row, dequant_iq3_xxs_row
+from kernels.iq.decode_iq1 import dequant_iq1_m_row, dequant_iq1_s_row
 
 
 def f16_to_f32(bits: UInt16) -> Float32:
@@ -253,6 +261,30 @@ comptime DT_I16 = 25
 comptime DT_I32 = 26
 comptime DT_I64 = 27
 comptime DT_F64 = 28
+comptime DT_IQ2_XXS = 16
+comptime DT_IQ2_XS = 17
+comptime DT_IQ3_XXS = 18
+comptime DT_IQ1_S = 19
+comptime DT_IQ3_S = 21
+comptime DT_IQ2_S = 22
+comptime DT_IQ1_M = 29
+
+
+def is_grid_iq(type_id: Int) -> Bool:
+    """True for the seven grid IQ types: the ones whose
+    decode needs the codebook grid tables (kernels/iq).
+    IQ4_NL is NOT grid (its codebook is 16 scalar levels,
+    decoded above); IQ4_XS is not grid either and stays
+    refused (its scale packing is a separate gap)."""
+    return (
+        type_id == DT_IQ2_XXS
+        or type_id == DT_IQ2_XS
+        or type_id == DT_IQ3_XXS
+        or type_id == DT_IQ1_S
+        or type_id == DT_IQ3_S
+        or type_id == DT_IQ2_S
+        or type_id == DT_IQ1_M
+    )
 
 
 def bf16_to_f32(bits: UInt16) -> Float32:
@@ -738,6 +770,16 @@ def dequantize_tensor(
         return dequant_i64_row(w, elements)
     if type_id == DT_F64:
         return dequant_f64_row(w, elements)
+    if is_grid_iq(type_id):
+        raise Error(
+            "dequant_iq_tables_required: tensor type "
+            + type_name
+            + " (ggml type id "
+            + String(type_id)
+            + ") decodes through the grid IQ codebook tables;"
+            + " call dequantize_tensor_tabled with loaded"
+            + " tables (kernels/iq) instead"
+        )
     raise Error(
         "dequant_unsupported_dtype: tensor type "
         + type_name
@@ -746,3 +788,57 @@ def dequantize_tensor(
         + ") has no decode path in this engine; refusing to"
         + " substitute placeholder values"
     )
+
+
+def dequantize_tensor_tabled(
+    type_id: Int,
+    type_name: String,
+    w: List[UInt8],
+    elements: Int,
+    tables: IqTables,
+    iq_grid_enabled: Bool,
+) raises -> List[Float32]:
+    """The dispatcher with the grid IQ tables in hand.
+
+    Grid IQ types route to the kernels/iq decoders when
+    iq_grid_enabled (the MOJO_ENGINE_DEQUANT_IQ_GRID
+    switch); with the switch off they refuse with the
+    EXACT pre-decoder refusal (dequant_unsupported_dtype,
+    naming the type), so the opt-out reads back the old
+    behavior byte for byte. Every other type delegates to
+    dequantize_tensor unchanged; `tables` is only read for
+    grid types, so a caller with no grid tensors may pass
+    an unloaded IqTables.
+    """
+    if is_grid_iq(type_id):
+        if not iq_grid_enabled:
+            raise Error(
+                "dequant_unsupported_dtype: tensor type "
+                + type_name
+                + " (ggml type id "
+                + String(type_id)
+                + ") has no decode path in this engine; refusing to"
+                + " substitute placeholder values"
+            )
+        _ = log_debug(
+            "dequant",
+            "decode type="
+            + type_name
+            + " elements="
+            + String(elements)
+            + " via=grid_iq_tables",
+        )
+        if type_id == DT_IQ2_XXS:
+            return dequant_iq2_xxs_row(w, elements, tables)
+        if type_id == DT_IQ2_XS:
+            return dequant_iq2_xs_row(w, elements, tables)
+        if type_id == DT_IQ2_S:
+            return dequant_iq2_s_row(w, elements, tables)
+        if type_id == DT_IQ3_XXS:
+            return dequant_iq3_xxs_row(w, elements, tables)
+        if type_id == DT_IQ3_S:
+            return dequant_iq3_s_row(w, elements, tables)
+        if type_id == DT_IQ1_S:
+            return dequant_iq1_s_row(w, elements, tables)
+        return dequant_iq1_m_row(w, elements, tables)
+    return dequantize_tensor(type_id, type_name, w, elements)

@@ -47,14 +47,17 @@ from config.dispatch import (
     parse_tuned_dispatch,
 )
 from config.kernels import (
+    DEFAULT_DEQUANT_IQ_GRID,
     DEFAULT_FUSE_GATE_UP,
     DEFAULT_FUSE_QKV,
     DEFAULT_FUSE_QKV_MIXED_V,
     DEFAULT_GEMV_Q5K_HOIST,
     DEFAULT_GEMV_VDR,
     DEFAULT_GEMV_WAVE32,
+    DEFAULT_IQ_TABLES_DIR,
     KernelsKnobs,
     load_kernels,
+    parse_dequant_iq_grid,
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_fuse_qkv_mixed_v,

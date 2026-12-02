@@ -55,12 +55,15 @@ from kernels.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv import q6k_gemv_cpu
 from kernels.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
+from config.kernels import DEFAULT_DEQUANT_IQ_GRID, DEFAULT_IQ_TABLES_DIR
 from kernels.dequant import (
     q6k_element_list,
     q5k_element_list,
     read_f16_list,
-    dequantize_tensor,
+    dequantize_tensor_tabled,
+    is_grid_iq,
 )
+from kernels.iq.tables import IqTables, load_iq_tables
 from ops.rms_norm import rms_norm_cpu, rms_norm_plain_cpu
 from ops.rope import rope_cpu
 from ops.swiglu import swiglu_cpu
@@ -79,15 +82,20 @@ comptime DT_Q6_K = 14
 
 
 def _decodes_at_load(type_id: Int) -> Bool:
-    """True for the DECODE arm of the coverage table (Wave H4):
-    types with a whole-tensor dequantizer in kernels/dequant
-    (dequantize_tensor) but no native kernel here. A slot of
-    one of these types is decoded to F32 values once at load
-    and executed through the F32 path; its stored bytes are
-    kept for residency accounting. Types in neither this set
-    nor the native set (the grid IQ types, Q8_K, IQ4_XS,
-    MXFP4) load as bytes only and refuse BY NAME at compute
-    (model_unsupported_dtype, naming the type)."""
+    """True for the DECODE arm of the coverage table (Wave H4,
+    grid IQ added 2026-12-02): types with a whole-tensor
+    dequantizer in kernels/dequant (dequantize_tensor /
+    dequantize_tensor_tabled) but no native kernel here. A
+    slot of one of these types is decoded to F32 values once
+    at load and executed through the F32 path; its stored
+    bytes are kept for residency accounting. The seven grid
+    IQ types are in this set but gated by the
+    MOJO_ENGINE_DEQUANT_IQ_GRID switch in _load_slot: with
+    the switch off they load as bytes only and refuse BY
+    NAME at compute (model_unsupported_dtype, naming the
+    type), the exact pre-decoder behavior. Types in neither
+    this set nor the native set (Q8_K, IQ4_XS, MXFP4) take
+    that same bytes-only path unconditionally."""
     return (
         type_id == 30  # BF16
         or type_id == 8  # Q8_0
@@ -104,6 +112,30 @@ def _decodes_at_load(type_id: Int) -> Bool:
         or type_id == 26  # I32
         or type_id == 27  # I64
         or type_id == 28  # F64
+        or type_id == 16  # IQ2_XXS (grid, switch-gated)
+        or type_id == 17  # IQ2_XS (grid, switch-gated)
+        or type_id == 18  # IQ3_XXS (grid, switch-gated)
+        or type_id == 19  # IQ1_S (grid, switch-gated)
+        or type_id == 21  # IQ3_S (grid, switch-gated)
+        or type_id == 22  # IQ2_S (grid, switch-gated)
+        or type_id == 29  # IQ1_M (grid, switch-gated)
+    )
+
+
+def _empty_iq_tables() -> IqTables:
+    """An unloaded IqTables: safe to pass to the tabled
+    dispatcher for any non-grid type (it is only read for
+    grid types, and grid types only reach the dispatcher
+    when the tables were actually loaded)."""
+    return IqTables(
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
     )
 
 comptime LAYER_SUFFIX_COUNT = 14
@@ -411,14 +443,39 @@ struct GlimmerModel(Movable):
     var multi_capture_layers: List[Int]
     var multi_captures: List[Float32]
 
-    def __init__(out self, var cfg: ModelConfig, var gf: GgufFile) raises:
+    def __init__(
+        out self,
+        var cfg: ModelConfig,
+        var gf: GgufFile,
+        iq_grid_decode: Bool = DEFAULT_DEQUANT_IQ_GRID,
+        iq_tables_dir: String = DEFAULT_IQ_TABLES_DIR,
+    ) raises:
         self.cfg = cfg^
         self.layer_weights = List[TensorSlot]()
+        # Grid IQ tables: loaded once, here, only when the
+        # file actually holds a grid IQ tensor AND the
+        # decode switch is on. A tables failure refuses the
+        # load BY NAME (iq_tables_*) instead of decoding on
+        # partial data. With the switch off no tables are
+        # touched and grid slots keep the old behavior.
+        var iq_tables = _empty_iq_tables()
+        if iq_grid_decode:
+            var needs_tables = False
+            for i in range(len(gf.tensors)):
+                if is_grid_iq(gf.tensors[i].type_id):
+                    needs_tables = True
+                    break
+            if needs_tables:
+                iq_tables = load_iq_tables(iq_tables_dir)
         # Embedding + head first (also validates their presence).
-        self.embd = Self._load_slot(gf, "token_embd.weight")
+        self.embd = Self._load_slot(
+            gf, "token_embd.weight", iq_grid_decode, iq_tables
+        )
         var out_info = gf.tensor_info("output.weight")
         _ = out_info
-        self.output = Self._load_slot(gf, "output.weight")
+        self.output = Self._load_slot(
+            gf, "output.weight", iq_grid_decode, iq_tables
+        )
         var norm_bytes = gf.tensor_bytes("output_norm.weight")
         self.final_norm = _bytes_to_f32(norm_bytes)
         if len(self.final_norm) != self.cfg.hidden:
@@ -431,7 +488,9 @@ struct GlimmerModel(Movable):
         for layer in range(self.cfg.layers):
             for s in range(LAYER_SUFFIX_COUNT):
                 var name = "blk." + String(layer) + "." + layer_suffix(s)
-                self.layer_weights.append(Self._load_slot(gf, name))
+                self.layer_weights.append(
+                    Self._load_slot(gf, name, iq_grid_decode, iq_tables)
+                )
         self.cache = KvCache.new(
             self.cfg.kinds.copy(), self.cfg.kv_heads, self.cfg.head_dim
         )
@@ -457,7 +516,24 @@ struct GlimmerModel(Movable):
         return GlimmerModel(cfg^, gf^)
 
     @staticmethod
-    def _load_slot(gf: GgufFile, name: String) raises -> TensorSlot:
+    def open_configured(
+        path: String, iq_grid_decode: Bool, iq_tables_dir: String
+    ) raises -> GlimmerModel:
+        """open() with the grid IQ decode switch and tables
+        directory from EngineConfig (the runners' entry:
+        MOJO_ENGINE_DEQUANT_IQ_GRID / MOJO_ENGINE_IQ_TABLES_DIR).
+        """
+        var gf = parse_gguf(path)
+        var cfg = load_model_config(gf)
+        return GlimmerModel(cfg^, gf^, iq_grid_decode, iq_tables_dir)
+
+    @staticmethod
+    def _load_slot(
+        gf: GgufFile,
+        name: String,
+        iq_grid_decode: Bool,
+        iq_tables: IqTables,
+    ) raises -> TensorSlot:
         if gf.find_tensor(name) == -1:
             raise Error("model_missing_tensor: " + name + " not in file")
         var info = gf.tensor_info(name)
@@ -479,9 +555,21 @@ struct GlimmerModel(Movable):
         var values = List[Float32]()
         if info.type_id == DT_F32:
             values = _bytes_to_f32(bytes.copy())
-        elif _decodes_at_load(info.type_id):
-            values = dequantize_tensor(
-                info.type_id, info.type_name(), bytes.copy(), info.elements
+        elif _decodes_at_load(info.type_id) and (
+            iq_grid_decode or not is_grid_iq(info.type_id)
+        ):
+            # Grid IQ types reach the decoder only with the
+            # switch on; with it off they fall through with
+            # empty values, load as bytes only, and refuse
+            # at compute exactly as they did before the
+            # grid decoders existed.
+            values = dequantize_tensor_tabled(
+                info.type_id,
+                info.type_name(),
+                bytes.copy(),
+                info.elements,
+                iq_tables,
+                iq_grid_decode,
             )
         return TensorSlot(name, info.type_id, rows, cols, bytes^, values^)
 

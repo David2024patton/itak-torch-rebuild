@@ -49,6 +49,27 @@ comptime DEFAULT_GEMV_VDR = False
 # that vetoes the table's promotion) from the default.
 comptime DEFAULT_GEMV_Q5K_HOIST = False
 
+# Grid IQ decode switch (2026-12-02), under David's
+# switches rule: the grid IQ decoders (kernels/iq) land
+# behind this switch, ON by default because the decode is
+# proven against the reference formula on host; an
+# explicit 0 is the named opt-out and reads back the
+# pre-decoder behavior exactly (grid IQ slots load as
+# bytes only and refuse at compute as
+# model_unsupported_dtype, and the tabled dispatcher
+# refuses as dequant_unsupported_dtype). The _set record
+# rides along so callers can tell an operator's explicit
+# setting from the default.
+comptime DEFAULT_DEQUANT_IQ_GRID = True
+
+# Where the grid IQ codebook tables live (data files owned
+# by kernels/iq/tables/). A path, taken as-is like
+# MODEL_PATH; relative paths resolve against the process
+# working directory, and the engine's runners run from the
+# engine root, where this default points at the committed
+# tables.
+comptime DEFAULT_IQ_TABLES_DIR = "src/kernels/iq/tables"
+
 
 struct KernelsKnobs(Copyable, Movable):
     """The kernels module's values: the variant flags.
@@ -72,6 +93,9 @@ struct KernelsKnobs(Copyable, Movable):
     var gemv_vdr: Bool
     var gemv_q5k_hoist: Bool
     var gemv_q5k_hoist_set: Bool
+    var dequant_iq_grid: Bool
+    var dequant_iq_grid_set: Bool
+    var iq_tables_dir: String
 
     def __init__(
         out self,
@@ -83,6 +107,9 @@ struct KernelsKnobs(Copyable, Movable):
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
         gemv_q5k_hoist: Bool = DEFAULT_GEMV_Q5K_HOIST,
         gemv_q5k_hoist_set: Bool = False,
+        dequant_iq_grid: Bool = DEFAULT_DEQUANT_IQ_GRID,
+        dequant_iq_grid_set: Bool = False,
+        iq_tables_dir: String = DEFAULT_IQ_TABLES_DIR,
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_qkv = fuse_qkv
@@ -92,6 +119,9 @@ struct KernelsKnobs(Copyable, Movable):
         self.gemv_vdr = gemv_vdr
         self.gemv_q5k_hoist = gemv_q5k_hoist
         self.gemv_q5k_hoist_set = gemv_q5k_hoist_set
+        self.dequant_iq_grid = dequant_iq_grid
+        self.dequant_iq_grid_set = dequant_iq_grid_set
+        self.iq_tables_dir = iq_tables_dir
 
 
 def parse_gemv_wave32(raw: String) raises -> Bool:
@@ -133,6 +163,15 @@ def parse_gemv_q5k_hoist(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_GEMV_Q5K_HOIST")
 
 
+def parse_dequant_iq_grid(raw: String) raises -> Bool:
+    """MOJO_ENGINE_DEQUANT_IQ_GRID: decode the grid IQ
+    types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S,
+    IQ1_M) to F32 at load through the kernels/iq codebook
+    tables. An explicit 0 is the named opt-out: grid IQ
+    slots keep the pre-decoder behavior exactly."""
+    return parse_flag(raw, "MOJO_ENGINE_DEQUANT_IQ_GRID")
+
+
 def load_kernels(view: EnvView) raises -> KernelsKnobs:
     """The kernels module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -158,4 +197,11 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     if raw_q5k_hoist:
         knobs.gemv_q5k_hoist = parse_gemv_q5k_hoist(raw_q5k_hoist.value())
         knobs.gemv_q5k_hoist_set = True
+    var raw_iq_grid = view.get("MOJO_ENGINE_DEQUANT_IQ_GRID")
+    if raw_iq_grid:
+        knobs.dequant_iq_grid = parse_dequant_iq_grid(raw_iq_grid.value())
+        knobs.dequant_iq_grid_set = True
+    var raw_iq_dir = view.get("MOJO_ENGINE_IQ_TABLES_DIR")
+    if raw_iq_dir:
+        knobs.iq_tables_dir = raw_iq_dir.value()
     return knobs^

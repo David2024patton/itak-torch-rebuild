@@ -655,7 +655,15 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 + ", hidden is "
                 + String(cfg.hidden)
             )
-        return gpu_logits(self.rt, self.weights, self.cpu, hidden)
+        return gpu_logits(
+            self.rt,
+            self.weights,
+            self.cpu,
+            hidden,
+            self.gemv_wave32,
+            self.gemv_vdr,
+            self.gemv_q5k_hoist,
+        )
 
     def _plain_rms_norm_batch(
         mut self, x: List[Float32], batch: Int, eps: Float32

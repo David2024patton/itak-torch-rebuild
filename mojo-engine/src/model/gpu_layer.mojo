@@ -2018,6 +2018,9 @@ def gpu_logits(
     weights: DeviceWeights,
     cpu_model: GlimmerModel,
     hidden: List[Float32],
+    wave32: Bool = False,
+    vdr: Bool = False,
+    q5k_hoist: Bool = False,
 ) raises -> List[Float32]:
     """finish_last on device: final rms_norm (grid 1) + head
     GEMV by the output slot's dtype + final_logit_kernel
@@ -2025,7 +2028,12 @@ def gpu_logits(
     Same math as GlimmerModel.logits. The chain itself is
     gpu_logits_buf's; this wrapper keeps the Wave C host-row
     surface: upload the hidden row once, download the logits
-    row once."""
+    row once. The route flags pass through to the chain
+    (Beat-It Wave 11 C5: this wrapper previously dropped
+    them, so the host-row surface silently ran the head
+    GEMV on the unflagged route whatever the dispatch
+    resolved; the resident surface in gpu_model.logits_
+    device already passed them)."""
     var prof = debug_enabled()
     var prof_t0 = perf_counter_ns()
     var cfg = cpu_model.cfg.copy()
@@ -2041,7 +2049,9 @@ def gpu_logits(
     for i in range(cfg.hidden):
         host[i] = hidden[i]
     rt.ctx.enqueue_copy(src_buf=host, dst_buf=hidden_dev)
-    var y_dev = gpu_logits_buf(rt, weights, cpu_model, hidden_dev^)
+    var y_dev = gpu_logits_buf(
+        rt, weights, cpu_model, hidden_dev^, wave32, vdr, q5k_hoist
+    )
     var raw_len = cpu_model.output.rows
     var logits_out = download_f32(rt, y_dev, raw_len)
     rt.release_f32(y_dev^, raw_len)

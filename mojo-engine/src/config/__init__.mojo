@@ -222,6 +222,12 @@ from config.settings import (
     settings_sections,
     settings_stat,
 )
+from config.telemetry import (
+    DEFAULT_OTEL_ENDPOINT,
+    TelemetryKnobs,
+    load_telemetry,
+    parse_otel_endpoint,
+)
 from config.spec import (
     DEFAULT_SPEC_BURST_MAX,
     DEFAULT_SPEC_BURST_MIN,

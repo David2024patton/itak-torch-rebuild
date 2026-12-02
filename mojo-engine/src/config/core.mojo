@@ -52,6 +52,7 @@ from config.sampler import SamplerKnobs, load_sampler
 from config.serve import ServeKnobs, load_serve, validate_serve
 from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
+from config.telemetry import TelemetryKnobs, load_telemetry
 
 # The new engine line starts at 1.1 under the repo's versioning
 # scheme (1.<release number>, counting up, never resets).
@@ -248,6 +249,7 @@ struct EngineConfig(Copyable, Movable):
     var sampler: SamplerKnobs
     var dispatch: DispatchKnobs
     var serve: ServeKnobs
+    var telemetry: TelemetryKnobs
     var build_sha: String
     var settings_file: String
 
@@ -264,6 +266,7 @@ struct EngineConfig(Copyable, Movable):
         var sampler: SamplerKnobs = SamplerKnobs(),
         var dispatch: DispatchKnobs = DispatchKnobs(),
         var serve: ServeKnobs = ServeKnobs(),
+        var telemetry: TelemetryKnobs = TelemetryKnobs(),
         build_sha: String = "",
         settings_file: String = "",
     ):
@@ -278,6 +281,7 @@ struct EngineConfig(Copyable, Movable):
         self.sampler = sampler^
         self.dispatch = dispatch^
         self.serve = serve^
+        self.telemetry = telemetry^
         self.build_sha = build_sha
         self.settings_file = settings_file
 
@@ -335,6 +339,7 @@ struct EngineConfig(Copyable, Movable):
         validate_prefill(prefill)
         var dispatch = load_dispatch(view)
         validate_serve(serve)
+        var telemetry = load_telemetry(view)
 
         # Build provenance for the run-record hash chain: a
         # plain stamp, taken as given ("" when unset).
@@ -355,6 +360,7 @@ struct EngineConfig(Copyable, Movable):
             sampler=sampler^,
             dispatch=dispatch^,
             serve=serve^,
+            telemetry=telemetry^,
             build_sha=build_sha,
             settings_file=view.settings_path,
         )

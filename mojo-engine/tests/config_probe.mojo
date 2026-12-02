@@ -78,6 +78,8 @@ def main():
         # Wave H3 knobs (off / seeded by default).
         print("tuned_dispatch", cfg.dispatch.tuned_dispatch)
         print("dispatch_arch", cfg.dispatch.arch)
+        # OTEL lane knob (empty by default: exporter off).
+        print("otel_endpoint", cfg.telemetry.endpoint)
     except e:
         print("REFUSAL", e)
         exit(2)

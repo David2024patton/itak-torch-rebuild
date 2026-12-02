@@ -1,0 +1,92 @@
+# config/telemetry.mojo - the telemetry module's knobs:
+# the OpenTelemetry exporter (src/telemetry/).
+#
+# Owns: TelemetryKnobs, its default, its parse_* def, and
+# load_telemetry. One knob: the collector endpoint. The
+# endpoint is config, never a compiled constant, and the
+# empty value is the disabled state, exactly the seam's
+# ""-is-unset rule: a launch that sets nothing exports
+# nothing and pays nothing.
+#
+# CLASS (settings registry): restart-only (memory). The
+# exporter sink is constructed once at process start from
+# this value and holds its connection state for the
+# process's life; there is no live rebind, so a live
+# change cannot take effect and the settings law refuses
+# it by name instead (settings_reload_restart_required),
+# the same class as SERVE_HOST / SERVE_PORT, whose
+# consumers also bind once at startup.
+
+from config.core import EnvView
+
+# The disabled point: no endpoint, no exporter. Any
+# non-empty value must be an http(s) base URL of OUR
+# collector (David's telemetry rule, 2026-12-01: our own
+# collector on our own servers, never a vendor cloud);
+# the value is the operator's to point, the parse only
+# refuses shapes that cannot be a base URL at all.
+comptime DEFAULT_OTEL_ENDPOINT = ""
+
+
+struct TelemetryKnobs(Copyable, Movable):
+    """The telemetry module's values."""
+
+    var endpoint: String
+
+    def __init__(out self, endpoint: String = DEFAULT_OTEL_ENDPOINT):
+        self.endpoint = endpoint
+
+
+def parse_otel_endpoint(raw: String) raises -> String:
+    """MOJO_ENGINE_OTEL_ENDPOINT: the OTLP/HTTP base URL
+    spans are posted to (the exporter appends /v1/traces).
+    Must be an http:// or https:// URL with a non-empty
+    host part and no whitespace; anything else refuses by
+    name at load rather than failing obscurely at the
+    first flush. The empty string never reaches here (the
+    seam reads it as unset, which is the disabled state).
+    """
+    var rest: String
+    if raw.startswith("http://"):
+        rest = String(raw[byte=7 : raw.byte_length()])
+    elif raw.startswith("https://"):
+        rest = String(raw[byte=8 : raw.byte_length()])
+    else:
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_OTEL_ENDPOINT must"
+            " start with http:// or https://, got '"
+            + raw
+            + "'"
+        )
+    if rest == "" or rest.startswith("/"):
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_OTEL_ENDPOINT has"
+            " no host part: '"
+            + raw
+            + "'"
+        )
+    var bytes = raw.as_bytes()
+    for i in range(len(bytes)):
+        var b = Int(bytes[i])
+        if b <= 32 or b == 127:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_OTEL_ENDPOINT"
+                " contains whitespace or control characters: '"
+                + raw
+                + "'"
+            )
+    return raw
+
+
+def load_telemetry(view: EnvView) raises -> TelemetryKnobs:
+    """The telemetry module's values: the recorded
+    default (disabled), overridden by the endpoint value
+    when the view has one."""
+    var knobs = TelemetryKnobs()
+    var raw_endpoint = view.get("MOJO_ENGINE_OTEL_ENDPOINT")
+    if raw_endpoint and raw_endpoint.value() != "":
+        # A set-but-empty value is the disabled state
+        # spelled out (an env file with the var present
+        # and blank), not a malformed URL.
+        knobs.endpoint = parse_otel_endpoint(raw_endpoint.value())
+    return knobs^

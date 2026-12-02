@@ -19,7 +19,7 @@
 #
 # Sections are the config module names (core, model,
 # attention, kernels, prefill, spec, lookup, load_plan,
-# prefix, sampler, dispatch, serve). Keys are the env
+# prefix, sampler, dispatch, serve, telemetry). Keys are the env
 # names with the MOJO_ENGINE_ prefix dropped. A file value
 # is parsed by the exact parse_* def that parses the env
 # value, so every named refusal (mojo_engine_config: ...)
@@ -247,6 +247,11 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS", "serve", False)
     )
+    # telemetry: the exporter sink is constructed once at
+    # process start from the endpoint and holds its state
+    # for the process's life; no live rebind exists, so
+    # the knob is restart-only like SERVE_HOST / PORT.
+    specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
     return specs^
 
 
@@ -269,6 +274,7 @@ def settings_sections() -> List[String]:
     sections.append("sampler")
     sections.append("dispatch")
     sections.append("serve")
+    sections.append("telemetry")
     return sections^
 
 
@@ -696,6 +702,9 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.serve.attach_warn_tokens)
     if env_name == "MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS":
         return String(cfg.serve.gpu_peak_bandwidth_gbps)
+    # telemetry
+    if env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
+        return cfg.telemetry.endpoint
     return String("")
 
 
@@ -873,6 +882,8 @@ def _copy_memory_knob(
         dst.serve.models_dir = src.serve.models_dir
     elif env_name == "MOJO_ENGINE_SERVE_BACKEND_TARGET":
         dst.serve.backend_target = src.serve.backend_target
+    elif env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
+        dst.telemetry.endpoint = src.telemetry.endpoint
 
 
 def plan_reload(

@@ -1,0 +1,685 @@
+# tuner/report.mojo - the ranked results table, the
+# runs index, and the standing stats page.
+#
+# Three generators live here, all pure functions of
+# their inputs (ledger rows, filing texts, the standing
+# facts file), so the self-tests can prove them on
+# synthetic data:
+#
+#   generate_report  per shape, the measured
+#     combinations ranked by speed. Every row carries
+#     its golden verdict, its fingerprint pair and
+#     distances from the reference pair, and its flags:
+#     NUMERICS-REVIEW (golden divergence, or per-element
+#     drift beyond the gate bound 1e-6, or a moved
+#     fingerprint pair with no drift on record),
+#     REFUSED with the refusal name, UNBUILT for
+#     named-but-unbuilt routes. The report ranks; it
+#     never promotes. A flagged combination is flagged
+#     for David's call, in those words.
+#   runs_index       bench/RUNS.md: one row per
+#     recorded run - every bench filing (date and title
+#     read from the filing itself, headline from the
+#     filing's own Result: line when it carries one,
+#     else from tools/tuner/run_headlines.txt, else
+#     "see filing") plus one row per sweep ledger.
+#   current sections bench/CURRENT.md: the standing
+#     stats page. Generated sections sit between
+#     tuner markers and are replaced wholesale on
+#     regeneration; everything outside the markers -
+#     hand-written notes included - is preserved byte
+#     for byte.
+
+from tuner.battery import (
+    GATE_DRIFT_BOUND,
+    REFERENCE_FP1022,
+    REFERENCE_FP512,
+)
+from tuner.combine import Combination
+from tuner.ledger import LedgerRow, detail_value, row_for
+from tuner.log import tlog
+from tuner.registry import HeldRoute, Inventory
+from tuner.textutil import find_sub, join_strings, parse_number_opt, trim
+
+
+struct RankedRow(Copyable, Movable):
+    var combo: String
+    var speed: Float64
+    var speed_text: String
+    var golden: String
+    var fp512: String
+    var fp1022: String
+    var dist512: String
+    var dist1022: String
+    var flags: String
+
+    def __init__(
+        out self,
+        combo: String,
+        speed: Float64,
+        speed_text: String,
+        golden: String,
+        fp512: String,
+        fp1022: String,
+        dist512: String,
+        dist1022: String,
+        flags: String,
+    ):
+        self.combo = combo
+        self.speed = speed
+        self.speed_text = speed_text
+        self.golden = golden
+        self.fp512 = fp512
+        self.fp1022 = fp1022
+        self.dist512 = dist512
+        self.dist1022 = dist1022
+        self.flags = flags
+
+
+def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
+    """The flags one combination carries, from its own
+    ledger rows."""
+    var flags = List[String]()
+    var golden = row_for(rows, combo, "golden")
+    if golden and golden.value().verdict == "NUMERICS-REVIEW":
+        flags.append("NUMERICS-REVIEW")
+    var fp = row_for(rows, combo, "fingerprint")
+    if fp:
+        var detail = fp.value().detail
+        var drift = detail_value(detail, "drift_max")
+        var flagged = False
+        if drift:
+            var parsed = parse_number_opt(drift.value())
+            if parsed and parsed.value() > GATE_DRIFT_BOUND:
+                flagged = True
+        else:
+            # No per-element drift on record: a moved
+            # pair is itself the flag (the gate's
+            # philosophy: unmeasured numerics are not
+            # assumed inside the bound).
+            var d512 = detail_value(detail, "dist512")
+            var d1022 = detail_value(detail, "dist1022")
+            if (d512 and d512.value() != "0") or (
+                d1022 and d1022.value() != "0"
+            ):
+                flagged = True
+        if flagged:
+            var already = False
+            for i in range(len(flags)):
+                if flags[i] == "NUMERICS-REVIEW":
+                    already = True
+                    break
+            if not already:
+                flags.append("NUMERICS-REVIEW")
+    return flags^
+
+
+def _golden_verdict_of(rows: List[LedgerRow], combo: String) -> String:
+    var golden = row_for(rows, combo, "golden")
+    if golden:
+        return golden.value().verdict
+    return "-"
+
+
+def _ranked_rows(
+    rows: List[LedgerRow], combos: List[Combination], stage: String, metric: String
+) -> List[RankedRow]:
+    var out = List[RankedRow]()
+    for ci in range(len(combos)):
+        var combo = combos[ci].id
+        var row_opt = row_for(rows, combo, stage)
+        if not row_opt:
+            continue
+        var speed_text_opt = detail_value(row_opt.value().detail, metric)
+        if not speed_text_opt:
+            continue
+        var parsed = parse_number_opt(speed_text_opt.value())
+        if not parsed:
+            continue
+        var fp = row_for(rows, combo, "fingerprint")
+        var fp512 = String("-")
+        var fp1022 = String("-")
+        var dist512 = String("-")
+        var dist1022 = String("-")
+        if fp:
+            var d = fp.value().detail
+            var v = detail_value(d, "fp512")
+            if v:
+                fp512 = v.value()
+            v = detail_value(d, "fp1022")
+            if v:
+                fp1022 = v.value()
+            v = detail_value(d, "dist512")
+            if v:
+                dist512 = v.value()
+            v = detail_value(d, "dist1022")
+            if v:
+                dist1022 = v.value()
+        out.append(
+            RankedRow(
+                combo,
+                parsed.value(),
+                speed_text_opt.value(),
+                _golden_verdict_of(rows, combo),
+                fp512,
+                fp1022,
+                dist512,
+                dist1022,
+                join_strings(combo_flags(rows, combo), ", "),
+            )
+        )
+    # Rank by speed, fastest first (insertion sort: the
+    # row counts are sweep-sized, and stability keeps
+    # equal speeds in combination order).
+    for i in range(1, len(out)):
+        var j = i
+        while j > 0 and out[j].speed > out[j - 1].speed:
+            var tmp = out[j].copy()
+            out[j] = out[j - 1].copy()
+            out[j - 1] = tmp^
+            j -= 1
+    return out^
+
+
+def _ranked_table(
+    title: String,
+    rows: List[LedgerRow],
+    combos: List[Combination],
+    stage: String,
+    metric: String,
+) -> String:
+    var ranked = _ranked_rows(rows, combos, stage, metric)
+    var out = String("## " + title + "\n\n")
+    if len(ranked) == 0:
+        out += "No measured rows yet.\n\n"
+        return out
+    out += "| Rank | Combination | tok/s | Golden | Fingerprint @512 | Fingerprint @1,022 | Distance @512 | Distance @1,022 | Flags |\n"
+    out += "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+    for i in range(len(ranked)):
+        var r = ranked[i].copy()
+        out += (
+            "| "
+            + String(i + 1)
+            + " | "
+            + r.combo
+            + " | "
+            + r.speed_text
+            + " | "
+            + r.golden
+            + " | "
+            + r.fp512
+            + " | "
+            + r.fp1022
+            + " | "
+            + r.dist512
+            + " | "
+            + r.dist1022
+            + " | "
+            + (r.flags if r.flags != "" else "-")
+            + " |\n"
+        )
+    out += "\n"
+    return out
+
+
+def generate_report(
+    sweep: String,
+    rows: List[LedgerRow],
+    combos: List[Combination],
+    inv: Inventory,
+) -> String:
+    """The ranked results table for one sweep."""
+    var out = String("# Tuner sweep report: " + sweep + "\n\n")
+    out += (
+        "Ranked by measured speed per shape. The harness"
+        " measures and ranks; it never promotes, never"
+        " changes a default, and never grants a gate"
+        " exception. A combination flagged NUMERICS-REVIEW"
+        " is flagged for David's call.\n\n"
+    )
+    out += (
+        "Reference fingerprint pair: "
+        + String(REFERENCE_FP512)
+        + " @512, "
+        + String(REFERENCE_FP1022)
+        + " @1,022. Gate per-element drift bound: 1e-6 class.\n\n"
+    )
+    out += _ranked_table("Prefill @512", rows, combos, "prefill", "prefill512")
+    out += _ranked_table("Prefill @1,022", rows, combos, "prefill", "prefill1022")
+    out += _ranked_table("Plain decode", rows, combos, "decode", "decode")
+    out += _ranked_table(
+        "Decode at 18 stored", rows, combos, "decode_attn", "attn18"
+    )
+    out += _ranked_table(
+        "Decode at 512 stored", rows, combos, "decode_attn", "attn512"
+    )
+    out += _ranked_table(
+        "Decode at 2,048 stored", rows, combos, "decode_attn", "attn2048"
+    )
+    out += _ranked_table("Draft at history 20", rows, combos, "draft", "draft20")
+    out += _ranked_table(
+        "Draft at history 2,100", rows, combos, "draft", "draft2100"
+    )
+    out += "## Refused combinations\n\n"
+    var refused = List[String]()
+    for ci in range(len(combos)):
+        var row_opt = row_for(rows, combos[ci].id, "resolve")
+        if row_opt and row_opt.value().verdict == "REFUSED":
+            refused.append(combos[ci].id)
+    if len(refused) == 0:
+        out += "None.\n\n"
+    else:
+        out += "| Combination | Refusal | Detail |\n| :--- | :--- | :--- |\n"
+        for i in range(len(refused)):
+            var row = row_for(rows, refused[i], "resolve").value().copy()
+            var name = detail_value(row.detail, "refusal")
+            out += (
+                "| "
+                + refused[i]
+                + " | REFUSED: "
+                + (name.value() if name else "unnamed")
+                + " | "
+                + row.detail
+                + " |\n"
+            )
+        out += "\n"
+    out += "## Duplicates (same resolved routes as an earlier combination)\n\n"
+    var dups = List[String]()
+    for ci in range(len(combos)):
+        var row_opt = row_for(rows, combos[ci].id, "resolve")
+        if row_opt and row_opt.value().verdict == "SKIPPED-DUPLICATE":
+            dups.append(combos[ci].id)
+    if len(dups) == 0:
+        out += "None.\n\n"
+    else:
+        for i in range(len(dups)):
+            var row = row_for(rows, dups[i], "resolve").value().copy()
+            out += "- " + dups[i] + ": " + row.detail + "\n"
+        out += "\n"
+    out += "## Held routes (named but UNBUILT on this tree)\n\n"
+    if len(inv.held) == 0:
+        out += "None read.\n\n"
+    else:
+        out += "| Route | Kind | Lane | Flag |\n| :--- | :--- | :--- | :--- |\n"
+        for i in range(len(inv.held)):
+            var h = inv.held[i].copy()
+            out += (
+                "| "
+                + h.name
+                + " | "
+                + h.kind
+                + " | "
+                + h.lane
+                + " | UNBUILT |\n"
+            )
+        out += "\n"
+    _ = tlog("report", "sweep " + sweep + " ranked tables generated")
+    return out
+
+
+# ----------------------------------------------------------------
+# bench/RUNS.md - the runs index
+
+
+struct FilingInfo(Copyable, Movable):
+    """One bench filing, as the index reads it. link is
+    the target the index's Filing column points at,
+    resolved from bench/ (a sibling filing links by
+    name; a filing still living in a lane worktree
+    links by its lane path)."""
+
+    var filename: String
+    var link: String
+    var date: String
+    var title: String
+    var headline: String
+
+    def __init__(
+        out self,
+        filename: String,
+        link: String,
+        date: String,
+        title: String,
+        headline: String,
+    ):
+        self.filename = filename
+        self.link = link
+        self.date = date
+        self.title = title
+        self.headline = headline
+
+
+def _date_from_filename(filename: String) -> String:
+    """The filing's date: the YYYY-MM-DD the engine
+    filing names carry at the end (before .md). "" when
+    the name carries none."""
+    var base = filename
+    if base.endswith(".md"):
+        var shortened = String(base[byte=0 : base.byte_length() - 3])
+        base = shortened
+    if base.byte_length() < 10:
+        return ""
+    var tail = String(base[byte=base.byte_length() - 10 : base.byte_length()])
+    var bytes = tail.as_bytes()
+    if (
+        bytes[4] == 45
+        and bytes[7] == 45
+        and bytes[0] >= 48
+        and bytes[0] <= 57
+        and bytes[9] >= 48
+        and bytes[9] <= 57
+    ):
+        return tail
+    return ""
+
+
+def filing_info(
+    filename: String, link: String, text: String, headlines: Dict[String, String]
+) -> FilingInfo:
+    """One filing's index row: date from the name,
+    title from the filing's own first heading, headline
+    from the filing's own Result: line when it carries
+    one, else the headlines table, else "see filing"."""
+    var title = filename
+    var headline = String("")
+    var lines = text.split("\n")
+    for li in range(len(lines)):
+        var line = trim(String(lines[li]))
+        if line.startswith("## "):
+            break
+        if line.startswith("# "):
+            title = String(line[byte=2 : line.byte_length()])
+        if line.startswith("Result:"):
+            headline = trim(String(line[byte=7 : line.byte_length()]))
+    if headline == "":
+        var stem = filename
+        if stem.endswith(".md"):
+            var shortened = String(stem[byte=0 : stem.byte_length() - 3])
+            stem = shortened
+        var known = headlines.get(stem)
+        if known:
+            headline = known.value()
+        else:
+            headline = "see filing"
+    return FilingInfo(
+        filename, link, _date_from_filename(filename), title, headline
+    )
+
+
+def load_headlines(text: String) -> Dict[String, String]:
+    """The run headlines table (tools/tuner/
+    run_headlines.txt): `filing-stem | headline` lines;
+    blank lines and '#' comments skipped."""
+    var out = Dict[String, String]()
+    var lines = text.split("\n")
+    for li in range(len(lines)):
+        var line = trim(String(lines[li]))
+        if line == "" or line.startswith("#"):
+            continue
+        var bar = find_sub(line, "|")
+        if bar < 0:
+            continue
+        var stem = trim(String(line[byte=0:bar]))
+        var headline = trim(String(line[byte=bar + 1 : line.byte_length()]))
+        out[stem] = headline
+    return out^
+
+
+def runs_index(
+    filings: List[FilingInfo], sweep_rows: List[List[LedgerRow]], sweep_ids: List[String]
+) -> String:
+    """The full RUNS.md body: filings newest first,
+    then one row per sweep ledger."""
+    var out = String("# Runs index\n\n")
+    out += (
+        "Every recorded run of the engine program: what"
+        " was tried, what the current stats were, and what"
+        " the result was, so any of it can be looked back"
+        " on. Filing rows are generated from the bench"
+        " filings themselves (date and title from the"
+        " filing; headline from the filing's Result: line"
+        " or the tuner's run headlines table). Sweep rows"
+        " are generated from the tuner ledgers.\n\n"
+    )
+    out += "| Date | Run | What was tried | Headline result | Filing |\n"
+    out += "| :--- | :--- | :--- | :--- | :--- |\n"
+    # Newest first: insertion order by date descending,
+    # filename ascending inside a date (stable, simple).
+    var order = List[Int]()
+    for i in range(len(filings)):
+        order.append(i)
+    for i in range(1, len(order)):
+        var j = i
+        while j > 0 and filings[order[j]].date > filings[order[j - 1]].date:
+            var tmp = order[j]
+            order[j] = order[j - 1]
+            order[j - 1] = tmp
+            j -= 1
+    for oi in range(len(order)):
+        var f = filings[order[oi]].copy()
+        out += (
+            "| "
+            + (f.date if f.date != "" else "-")
+            + " | "
+            + f.filename
+            + " | "
+            + f.title
+            + " | "
+            + f.headline
+            + " | ["
+            + f.filename
+            + "]("
+            + f.link
+            + ") |\n"
+        )
+    for si in range(len(sweep_ids)):
+        var rows = sweep_rows[si].copy()
+        var combos_seen = List[String]()
+        for ri in range(len(rows)):
+            var seen = False
+            for ci in range(len(combos_seen)):
+                if combos_seen[ci] == rows[ri].combo:
+                    seen = True
+                    break
+            if not seen:
+                combos_seen.append(rows[ri].combo)
+        var headline = String("combinations recorded: ") + String(
+            len(combos_seen)
+        )
+        var decode_row = row_for(rows, "default", "decode")
+        if decode_row:
+            var dv = detail_value(decode_row.value().detail, "decode")
+            if dv:
+                headline += "; default plain decode " + dv.value() + " tok/s"
+        out += (
+            "| - | sweep "
+            + sweep_ids[si]
+            + " | tuner sweep ledger | "
+            + headline
+            + " | ledger: tools/tuner/runs/"
+            + sweep_ids[si]
+            + "/ |\n"
+        )
+    out += "\n"
+    return out
+
+
+# ----------------------------------------------------------------
+# bench/CURRENT.md - the standing stats page
+
+
+def load_facts(text: String) -> Dict[String, List[String]]:
+    """The standing facts table (tools/tuner/
+    standing_facts.txt): `section | key | value |
+    filing` lines, grouped by section as rendered
+    table rows. Every figure carries its filing; a
+    fact without a filing is not rendered."""
+    var facts = Dict[String, List[String]]()
+    var lines = text.split("\n")
+    for li in range(len(lines)):
+        var line = trim(String(lines[li]))
+        if line == "" or line.startswith("#"):
+            continue
+        var fields = line.split("|")
+        if len(fields) != 4:
+            continue
+        var section = trim(String(fields[0]))
+        var key = trim(String(fields[1]))
+        var value = trim(String(fields[2]))
+        var filing = trim(String(fields[3]))
+        var row = "| " + key + " | " + value + " | " + filing + " |"
+        var rows = List[String]()
+        var prior_rows = facts.get(section)
+        if prior_rows:
+            rows = prior_rows.value().copy()
+        rows.append(row)
+        facts[section] = rows^
+    return facts^
+
+
+def _facts_table(facts: Dict[String, List[String]], section: String) -> String:
+    var got = facts.get(section)
+    if not got or len(got.value()) == 0:
+        return "None on record.\n"
+    var out = String("| Item | Value | Source filing |\n| :--- | :--- | :--- |\n")
+    var rows = got.value().copy()
+    for i in range(len(rows)):
+        out += rows[i] + "\n"
+    return out
+
+
+def best_known_section(rows: List[LedgerRow], combos: List[Combination]) -> String:
+    """Best-known per shape across all measured
+    combinations in the given ledgers, each flagged
+    when the best is not the default and why (its
+    flags)."""
+    var shapes = List[Tuple[String, String, String]]()
+    shapes.append(Tuple[String, String, String]("Prefill @512", "prefill", "prefill512"))
+    shapes.append(Tuple[String, String, String]("Prefill @1,022", "prefill", "prefill1022"))
+    shapes.append(Tuple[String, String, String]("Plain decode", "decode", "decode"))
+    shapes.append(Tuple[String, String, String]("Decode at 512 stored", "decode_attn", "attn512"))
+    shapes.append(Tuple[String, String, String]("Draft at history 20", "draft", "draft20"))
+    shapes.append(Tuple[String, String, String]("Draft at history 2,100", "draft", "draft2100"))
+    var out = String(
+        "| Shape | Best combination | tok/s | Note |\n| :--- | :--- | :--- | :--- |\n"
+    )
+    var any_row = False
+    for si in range(len(shapes)):
+        var shape = shapes[si]
+        var ranked = _ranked_rows(rows, combos, shape[1], shape[2])
+        if len(ranked) == 0:
+            continue
+        any_row = True
+        var best = ranked[0].copy()
+        var note = String("the promoted default")
+        if best.combo != "default":
+            note = "NOT the default"
+            if best.flags != "":
+                note += "; flags: " + best.flags
+            note += "; promotion is David's call, never the harness's"
+        out += (
+            "| "
+            + shape[0]
+            + " | "
+            + best.combo
+            + " | "
+            + best.speed_text
+            + " | "
+            + note
+            + " |\n"
+        )
+    if not any_row:
+        out += "| - | - | - | no sweep measurements yet; the first card sweep fills this in |\n"
+    return out
+
+
+def current_sections(
+    facts: Dict[String, List[String]],
+    rows: List[LedgerRow],
+    combos: List[Combination],
+) -> Dict[String, String]:
+    """The generated CURRENT.md sections, by marker
+    name."""
+    var sections = Dict[String, String]()
+    var defaults = String(
+        "## Promoted defaults and their speeds\n\n"
+    )
+    defaults += _facts_table(facts, "default")
+    defaults += "\nSpeeds of the standing default combination:\n\n"
+    defaults += _facts_table(facts, "speed")
+    sections["defaults"] = defaults
+    var fp = String("## Standing fingerprint pair and gate exceptions\n\n")
+    fp += _facts_table(facts, "fingerprint")
+    fp += "\nNamed exceptions the gate carries:\n\n"
+    fp += _facts_table(facts, "exception")
+    sections["fingerprints"] = fp
+    var best = String("## Best-known per shape (all measured combinations)\n\n")
+    best += best_known_section(rows, combos)
+    sections["best_known"] = best
+    var cache = String("## Cache price per path\n\n")
+    cache += _facts_table(facts, "cache")
+    sections["cache_prices"] = cache
+    return sections^
+
+
+def section_markers(name: String) -> Tuple[String, String]:
+    return (
+        String("<!-- BEGIN tuner:") + name + " -->",
+        String("<!-- END tuner:") + name + " -->",
+    )
+
+
+def update_current(existing: String, sections: Dict[String, String]) -> String:
+    """Replace each generated section between its
+    markers in an existing CURRENT.md. Text outside the
+    markers (hand-written notes included) is preserved
+    byte for byte. A section whose markers are absent
+    is appended at the end, with its markers, so the
+    next regeneration finds it."""
+    var out = existing
+    for name in ["defaults", "fingerprints", "best_known", "cache_prices"]:
+        var body_opt = sections.get(name)
+        if not body_opt:
+            continue
+        var body = body_opt.value()
+        var markers = section_markers(name)
+        var begin = markers[0]
+        var end = markers[1]
+        var bi = find_sub(out, begin)
+        var ei = find_sub(out, end)
+        if bi >= 0 and ei > bi:
+            out = (
+                String(out[byte=0 : bi + begin.byte_length()])
+                + "\n"
+                + body
+                + String(out[byte=ei : out.byte_length()])
+            )
+        else:
+            out += "\n" + begin + "\n" + body + end + "\n"
+    return out
+
+
+def fresh_current(sections: Dict[String, String]) -> String:
+    """A first CURRENT.md: title, the generated
+    sections in standing order, and a hand notes
+    section the generator never touches."""
+    var out = String("# Current standing stats\n\n")
+    out += (
+        "The engine's current state on one page: the"
+        " promoted defaults and their speeds, the standing"
+        " fingerprint pair, the gate's named exceptions,"
+        " the best-known figure per shape across every"
+        " measured combination, and the cache price per"
+        " path. Every figure carries the filing it came"
+        " from. Sections between tuner markers are"
+        " generated by the sweep harness (tools/tuner);"
+        " the hand notes at the bottom are not.\n\n"
+    )
+    for name in ["defaults", "fingerprints", "best_known", "cache_prices"]:
+        var body_opt = sections.get(name)
+        if body_opt:
+            var markers = section_markers(name)
+            out += markers[0] + "\n" + body_opt.value() + markers[1] + "\n\n"
+    out += "## Hand notes\n\n"
+    out += "Notes written by hand live here and in any text outside the tuner markers; regeneration preserves them.\n"
+    return out

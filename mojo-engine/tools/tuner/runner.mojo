@@ -1,0 +1,491 @@
+# tuner/runner.mojo - the sweep driver.
+#
+# Modes:
+#   host          everything runnable without the card:
+#                 inventory, enumeration, the referee
+#                 over every combination (resumable
+#                 through the ledger), the ranked
+#                 report, and the bench index/stats
+#                 refresh. This is the mode the harness
+#                 is proven end to end in.
+#   prepare-card  write one step script per canonical
+#                 combination that still owes card
+#                 stages. The scripts carry the RUNBOOK
+#                 discipline as named steps (phase lock,
+#                 tree staging, tenant drain, golden
+#                 gate, stage runs, record-back, tenant
+#                 restore) and refuse to run without
+#                 TUNER_CARD_CONFIRM=1. Preparation
+#                 only: this harness never executes a
+#                 card script.
+#   record        append one stage row to a sweep
+#                 ledger (the card window's way back
+#                 in), then regenerate the report.
+#   report        regenerate a sweep's report from its
+#                 ledger.
+#   inventory     print the inventory markdown.
+#
+# The referee refuses to run under a contaminated
+# environment (tuner_env_not_clean): the engine's
+# EnvView seam reads the process environment over the
+# file layer, so a stray MOJO_ENGINE_* variable would
+# silently rewrite every combination. run_host.sh
+# clears them; a direct caller must too.
+
+from tuner.battery import legs_for, stage_executor, stage_is_card
+from tuner.combine import (
+    Combination,
+    combinations_markdown,
+    enumerate_combinations,
+)
+from tuner.ledger import (
+    LedgerRow,
+    append_row,
+    completed_stages,
+    ledger_jsonl_path,
+    read_ledger,
+    row_for,
+)
+from tuner.log import tlog
+from tuner.registry import Inventory, build_inventory, inventory_markdown
+from tuner.report import (
+    FilingInfo,
+    current_sections,
+    filing_info,
+    fresh_current,
+    generate_report,
+    load_facts,
+    load_headlines,
+    runs_index,
+    update_current,
+)
+from tuner.resolve import env_contamination, resolve_combination
+from tuner.textutil import (
+    join_strings,
+    read_file_opt,
+    trim,
+    write_file,
+)
+
+
+struct Options(Copyable, Movable):
+    var mode: String
+    var src: String
+    var sweep: String
+    var out_dir: String
+    var max_tier: Int
+    var overlay: String
+    var bench_dir: String
+    var filings_list: String
+    var golden_path: String
+    var facts_path: String
+    var headlines_path: String
+    var combo: String
+    var stage: String
+    var verdict: String
+    var detail: String
+
+    def __init__(out self):
+        self.mode = "host"
+        self.src = "src"
+        self.sweep = "host-dry"
+        self.out_dir = ""
+        self.max_tier = 1
+        self.overlay = ""
+        self.bench_dir = "../bench"
+        self.filings_list = ""
+        self.golden_path = "tools/tuner/golden_records.txt"
+        self.facts_path = "tools/tuner/standing_facts.txt"
+        self.headlines_path = "tools/tuner/run_headlines.txt"
+        self.combo = ""
+        self.stage = ""
+        self.verdict = ""
+        self.detail = ""
+
+
+def parse_args(args: List[String]) raises -> Options:
+    var opts = Options()
+    if len(args) >= 2:
+        opts.mode = args[1]
+    var i = 2
+    while i < len(args):
+        var flag = args[i]
+        if i + 1 >= len(args):
+            raise Error("tuner_bad_args: flag " + flag + " needs a value")
+        var value = args[i + 1]
+        if flag == "--src":
+            opts.src = value
+        elif flag == "--sweep":
+            opts.sweep = value
+        elif flag == "--out":
+            opts.out_dir = value
+        elif flag == "--max-tier":
+            opts.max_tier = Int(value)
+        elif flag == "--overlay":
+            opts.overlay = value
+        elif flag == "--bench-dir":
+            opts.bench_dir = value
+        elif flag == "--filings":
+            opts.filings_list = value
+        elif flag == "--golden":
+            opts.golden_path = value
+        elif flag == "--facts":
+            opts.facts_path = value
+        elif flag == "--headlines":
+            opts.headlines_path = value
+        elif flag == "--combo":
+            opts.combo = value
+        elif flag == "--stage":
+            opts.stage = value
+        elif flag == "--verdict":
+            opts.verdict = value
+        elif flag == "--detail":
+            opts.detail = value
+        else:
+            raise Error("tuner_bad_args: unknown flag " + flag)
+        i += 2
+    if opts.out_dir == "":
+        opts.out_dir = "tools/tuner/runs/" + opts.sweep
+    return opts^
+
+
+def _sanitize_detail(text: String) -> String:
+    """Ledger details are `k=v;k=v` carriers on one
+    line: the semicolon is the pair separator and is
+    preserved; newlines (which would break the
+    one-row-per-line ledger) and table pipes (which
+    would break the readable face) are flattened so a
+    row always parses back."""
+    var out = String("")
+    var bytes = text.as_bytes()
+    for i in range(len(bytes)):
+        var b = bytes[i]
+        if b == 10 or b == 13:
+            out += " "
+        elif b == 124:  # |
+            out += "/"
+        else:
+            out += String(text[byte=i : i + 1])
+    return out
+
+
+def _combo_by_id(
+    combos: List[Combination], id: String
+) -> Optional[Combination]:
+    for i in range(len(combos)):
+        if combos[i].id == id:
+            return Optional[Combination](combos[i].copy())
+    return Optional[Combination](None)
+
+
+def _refresh_bench(opts: Options, inv: Inventory, combos: List[Combination]) raises:
+    """Regenerate bench/RUNS.md and the generated
+    sections of bench/CURRENT.md. Best-effort by
+    design: a missing bench dir or filings list logs
+    and skips, never fails the sweep."""
+    var rows = read_ledger_or_empty(opts.out_dir)
+    # RUNS.md from the filings list, when one was given.
+    if opts.filings_list != "":
+        var list_opt = read_file_opt(opts.filings_list)
+        if list_opt:
+            var headlines = Dict[String, String]()
+            var hl_opt = read_file_opt(opts.headlines_path)
+            if hl_opt:
+                headlines = load_headlines(hl_opt.value())
+            var filings = List[FilingInfo]()
+            var entries = list_opt.value().split("\n")
+            for ni in range(len(entries)):
+                var entry = trim(String(entries[ni]))
+                if entry == "":
+                    continue
+                var text_opt = read_file_opt(entry)
+                if not text_opt:
+                    continue
+                # The index lives in bench/: a filing in
+                # bench/ links by name. Any other entry (a
+                # filing still living in a lane worktree)
+                # links by its path as given: bench/ and
+                # mojo-engine/ are siblings at the same
+                # depth, so a path relative to one resolves
+                # identically from the other.
+                var parts = entry.split("/")
+                var name = String(parts[len(parts) - 1])
+                var link = entry
+                if entry.startswith(opts.bench_dir + "/"):
+                    link = name
+                filings.append(
+                    filing_info(name, link, text_opt.value(), headlines)
+                )
+            var sweep_rows = List[List[LedgerRow]]()
+            sweep_rows.append(rows.copy())
+            var sweep_ids = List[String]()
+            sweep_ids.append(opts.sweep)
+            write_file(
+                opts.bench_dir + "/RUNS.md", runs_index(filings, sweep_rows, sweep_ids)
+            )
+            _ = tlog("report", "RUNS.md regenerated: " + String(len(filings)) + " filings")
+    # CURRENT.md generated sections.
+    var facts_opt = read_file_opt(opts.facts_path)
+    if facts_opt:
+        var facts = load_facts(facts_opt.value())
+        var sections = current_sections(facts, rows, combos)
+        var current_path = opts.bench_dir + "/CURRENT.md"
+        var existing = read_file_opt(current_path)
+        var body: String
+        if existing:
+            body = update_current(existing.value(), sections)
+        else:
+            body = fresh_current(sections)
+        write_file(current_path, body)
+        _ = tlog("report", "CURRENT.md generated sections refreshed")
+
+
+def run_host(opts: Options) raises:
+    var inv = build_inventory(opts.src, opts.overlay)
+    var dirty = env_contamination(inv)
+    if len(dirty) > 0:
+        raise Error(
+            "tuner_env_not_clean: the process environment"
+            " supplies registry knobs ("
+            + join_strings(dirty, ", ")
+            + "); the referee resolves through the EnvView"
+            " seam, which reads the environment over the"
+            " file layer, so these would silently rewrite"
+            " every combination. Clear them (run_host.sh"
+            " does) and rerun."
+        )
+    var combos = enumerate_combinations(inv, opts.max_tier)
+    write_file(opts.out_dir + "/inventory.md", inventory_markdown(inv))
+    write_file(opts.out_dir + "/combinations.md", combinations_markdown(combos))
+    print("tuner: inventory knobs=" + String(len(inv.knobs)) + " boolean=" + String(len(inv.boolean_knobs())) + " sites=" + String(len(inv.sites)) + " variants=" + String(len(inv.variants)) + " held=" + String(len(inv.held)))
+    print("tuner: combinations enumerated (tiers 0.." + String(opts.max_tier) + "): " + String(len(combos)))
+    var rows = read_ledger(opts.out_dir)
+    var seen_signatures = Dict[String, String]()
+    for ci in range(len(combos)):
+        var combo = combos[ci].copy()
+        var done = completed_stages(rows, combo.id)
+        var already = False
+        for d in range(len(done)):
+            if done[d] == "resolve":
+                already = True
+                break
+        if already:
+            var prior = row_for(rows, combo.id, "resolve")
+            if prior and prior.value().verdict == "OK":
+                var sig_opt = _detail_signature(prior.value().detail)
+                if sig_opt:
+                    seen_signatures[sig_opt.value()] = combo.id
+            continue
+        var result = resolve_combination(combo, inv)
+        var row: LedgerRow
+        if not result.ok:
+            row = LedgerRow(
+                opts.sweep,
+                combo.id,
+                "resolve",
+                "REFUSED",
+                _sanitize_detail(
+                    "refusal=" + result.refusal + ";error=" + result.detail
+                ),
+            )
+        elif result.signature in seen_signatures:
+            row = LedgerRow(
+                opts.sweep,
+                combo.id,
+                "resolve",
+                "SKIPPED-DUPLICATE",
+                "duplicate_of="
+                + seen_signatures[result.signature]
+                + ";signature="
+                + result.signature,
+            )
+            _ = tlog("duplicate", combo.id + " -> " + seen_signatures[result.signature])
+        else:
+            seen_signatures[result.signature] = combo.id
+            row = LedgerRow(
+                opts.sweep,
+                combo.id,
+                "resolve",
+                "OK",
+                "signature=" + result.signature,
+            )
+        append_row(opts.out_dir, row)
+        rows.append(row.copy())
+    rows = read_ledger(opts.out_dir)
+    write_file(opts.out_dir + "/report.md", generate_report(opts.sweep, rows, combos, inv))
+    try:
+        _refresh_bench(opts, inv, combos)
+    except e:
+        _ = tlog("report", "bench refresh skipped: " + String(e))
+    var refused = 0
+    var ok = 0
+    var dups = 0
+    for ci in range(len(combos)):
+        var row_opt = row_for(rows, combos[ci].id, "resolve")
+        if row_opt:
+            var v = row_opt.value().verdict
+            if v == "REFUSED":
+                refused += 1
+            elif v == "OK":
+                ok += 1
+            elif v == "SKIPPED-DUPLICATE":
+                dups += 1
+    print("tuner: referee: ok=" + String(ok) + " refused=" + String(refused) + " duplicates=" + String(dups))
+    print("tuner: ledger at " + ledger_jsonl_path(opts.out_dir))
+
+
+def read_ledger_or_empty(dir: String) -> List[LedgerRow]:
+    """The sweep's rows, or none when the ledger does
+    not exist yet or cannot be read (the bench refresh
+    is best-effort; the sweep's own paths read the
+    ledger strictly)."""
+    try:
+        return read_ledger(dir)
+    except:
+        return List[LedgerRow]()
+
+
+def _detail_signature(detail: String) -> Optional[String]:
+    var marker = "signature="
+    var pos = detail.find(marker)
+    if pos < 0:
+        return Optional[String](None)
+    var rest = String(detail[byte=pos + marker.byte_length() : detail.byte_length()])
+    var semi = rest.find(";")
+    if semi >= 0:
+        var cut = String(rest[byte=0:semi])
+        rest = cut
+    return Optional[String](rest)
+
+
+def _card_script(
+    opts: Options, combo: Combination, missing: List[String], inv: Inventory
+) -> String:
+    """One prepared card step script. Named RUNBOOK
+    steps, the combination's own switch assignment, and
+    a hard confirmation gate: the script refuses to run
+    (tuner_card_not_confirmed) until an operator sets
+    TUNER_CARD_CONFIRM=1 inside a real card window."""
+    var out = String("#!/bin/bash\n")
+    out += "# Prepared by the tuner sweep harness for combination: " + combo.id + "\n"
+    out += "# " + combo.description + "\n"
+    out += "# PREPARATION ONLY. Run inside a card window, under the\n"
+    out += "# RUNBOOK discipline (docs/RUNBOOK.md in inference-lab):\n"
+    out += "# one window at a time, tenants drained and restored,\n"
+    out += "# golden gate before any timing is trusted.\n"
+    out += "set -euo pipefail\n\n"
+    out += "if [ \"${TUNER_CARD_CONFIRM:-}\" != \"1\" ]; then\n"
+    out += "  echo \"tuner_card_not_confirmed: set TUNER_CARD_CONFIRM=1 inside a real card window to run this script\" >&2\n"
+    out += "  exit 2\n"
+    out += "fi\n\n"
+    out += "# --- the combination's switch assignment ---\n"
+    for i in range(len(combo.knob_env)):
+        out += "export " + combo.knob_env[i] + "=" + combo.knob_values[i] + "\n"
+    out += "export MODULAR_TELEMETRY_ENABLED=0\n"
+    out += "export MAX_SERVE_DISABLE_TELEMETRY=1\n"
+    out += "export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318\n"
+    if combo.table_spec != "":
+        out += "TUNER_TABLE_FILE=\"" + opts.out_dir + "/steps/" + combo.id + ".table\"\n"
+        out += "export MOJO_ENGINE_DISPATCH_TABLE=\"$(cat \"$TUNER_TABLE_FILE\")\"\n"
+    out += "\n# --- named RUNBOOK steps ---\n"
+    out += "phase_lock() { exec 9>/tmp/itak-phase.lock; flock -w 14400 9; }\n"
+    out += "stage_tree() { echo 'stage the sweep tree by git archive of the recorded commit; verify sha256 before use'; }\n"
+    out += "tenant_drain() { echo 'pin deploy-glimmer-llama-1 restart policy to no, drain card tenants, verify /health quiet'; }\n"
+    out += "tenant_restore() { echo 'restore tenants, verify /health = 200 on 8091/18098/8095'; }\n"
+    out += "golden_gate() { echo 'teacher-forced first-8 must match the applicable golden record before any timing counts'; }\n"
+    out += "record_back() { echo 'file each stage result with: tuner record --combo " + combo.id + " --stage <stage> --verdict <verdict> --detail <k=v;k=v>'; }\n\n"
+    out += "phase_lock\nstage_tree\ntenant_drain\ngolden_gate\n"
+    for si in range(len(missing)):
+        var stage = missing[si]
+        if stage == "resolve":
+            continue
+        out += "echo 'stage " + stage + " via " + stage_executor(stage) + "'\n"
+    out += "record_back\ntenant_restore\n"
+    return out
+
+
+def run_prepare_card(opts: Options) raises:
+    var inv = build_inventory(opts.src, opts.overlay)
+    var combos = enumerate_combinations(inv, opts.max_tier)
+    var rows = read_ledger(opts.out_dir)
+    var written = 0
+    for ci in range(len(combos)):
+        var combo = combos[ci].copy()
+        var resolve_row = row_for(rows, combo.id, "resolve")
+        if not resolve_row or resolve_row.value().verdict != "OK":
+            continue
+        var done = completed_stages(rows, combo.id)
+        var missing = List[String]()
+        var legs = legs_for(combo, inv)
+        for li in range(len(legs)):
+            var leg = legs[li]
+            var have = False
+            for d in range(len(done)):
+                if done[d] == leg:
+                    have = True
+                    break
+            if not have and stage_is_card(leg):
+                missing.append(leg)
+        if len(missing) == 0:
+            continue
+        write_file(
+            opts.out_dir + "/steps/" + combo.id + ".sh",
+            _card_script(opts, combo, missing, inv),
+        )
+        if combo.table_spec != "":
+            write_file(
+                opts.out_dir + "/steps/" + combo.id + ".table", combo.table_spec
+            )
+        written += 1
+        _ = tlog("prepare", combo.id + ": " + String(len(missing)) + " card stages prepared")
+    print("tuner: prepared card scripts: " + String(written))
+
+
+def run_record(opts: Options) raises:
+    if opts.combo == "" or opts.stage == "" or opts.verdict == "":
+        raise Error(
+            "tuner_bad_args: record needs --combo, --stage and --verdict"
+        )
+    append_row(
+        opts.out_dir,
+        LedgerRow(
+            opts.sweep,
+            opts.combo,
+            opts.stage,
+            opts.verdict,
+            _sanitize_detail(opts.detail),
+        ),
+    )
+    var inv = build_inventory(opts.src, opts.overlay)
+    var combos = enumerate_combinations(inv, opts.max_tier)
+    var rows = read_ledger(opts.out_dir)
+    write_file(opts.out_dir + "/report.md", generate_report(opts.sweep, rows, combos, inv))
+    print("tuner: recorded " + opts.combo + "|" + opts.stage + " -> " + opts.verdict)
+
+
+def run_report(opts: Options) raises:
+    var inv = build_inventory(opts.src, opts.overlay)
+    var combos = enumerate_combinations(inv, opts.max_tier)
+    var rows = read_ledger(opts.out_dir)
+    write_file(opts.out_dir + "/report.md", generate_report(opts.sweep, rows, combos, inv))
+    try:
+        _refresh_bench(opts, inv, combos)
+    except e:
+        _ = tlog("report", "bench refresh skipped: " + String(e))
+    print("tuner: report regenerated for sweep " + opts.sweep)
+
+
+def run(opts: Options) raises:
+    if opts.mode == "host":
+        run_host(opts)
+    elif opts.mode == "prepare-card":
+        run_prepare_card(opts)
+    elif opts.mode == "record":
+        run_record(opts)
+    elif opts.mode == "report":
+        run_report(opts)
+    elif opts.mode == "inventory":
+        var inv = build_inventory(opts.src, opts.overlay)
+        print(inventory_markdown(inv))
+    else:
+        raise Error("tuner_bad_args: unknown mode '" + opts.mode + "'")

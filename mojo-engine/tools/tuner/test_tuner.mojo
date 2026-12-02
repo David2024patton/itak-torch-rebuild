@@ -1,0 +1,499 @@
+# tuner/test_tuner.mojo - the sweep harness's own
+# proofs, run by tools/tuner/run_tuner_tests.sh.
+#
+# These live outside tests/ on purpose: the engine
+# suite's runner refuses any test file its module lists
+# do not claim, and the harness must not disturb the
+# engine suite. The tuner proves itself here instead.
+#
+# What is proven:
+#   - the inventory reads the standing wave routes out
+#     of the seeded dispatch table, at their sites;
+#   - the boolean switch set is derived from the config
+#     modules' own parsers, and every derived name is a
+#     registry knob;
+#   - held routes arrive from the lane overlay by name
+#     (attn_gqa_splitdot, cache_f32, cache_bf16), while
+#     a variant the base table rows is never held;
+#   - the paths switchboard's absence on this base is
+#     recorded, not papered over;
+#   - the enumeration's shape is the derived one
+#     (counts from the inventory, not constants);
+#   - the operator-table serializer round-trips through
+#     the engine's own parser with identical decisions;
+#   - planted illegal combinations refuse by name (a
+#     measured loser force; a garbage knob value);
+#   - the default resolves, its signature is stable,
+#     and an explicit opt-out moves the signature;
+#   - the ledger resumes mid-sweep and refuses a
+#     malformed line by name;
+#   - the report ranks a synthetic set correctly and
+#     flags by the gate's rules;
+#   - the golden verdicts (own record, reference,
+#     NUMERICS-REVIEW, GOLDEN_FAIL);
+#   - the battery's conditional legs;
+#   - a planted filing appears in the runs index;
+#   - CURRENT.md regeneration preserves a hand note.
+
+from std.testing import TestSuite, assert_true
+
+from dispatch.table import parse_dispatch_table, seeded_table
+from tuner.battery import (
+    GoldenRecord,
+    golden_verdict,
+    legs_for,
+    load_golden_records,
+)
+from tuner.combine import (
+    Combination,
+    enumerate_combinations,
+    serialize_table,
+    serialize_table_forcing,
+)
+from tuner.ledger import (
+    LedgerRow,
+    append_row,
+    completed_stages,
+    read_ledger,
+)
+from tuner.registry import build_inventory
+from tuner.report import (
+    FilingInfo,
+    current_sections,
+    filing_info,
+    fresh_current,
+    generate_report,
+    load_facts,
+    load_headlines,
+    runs_index,
+    update_current,
+)
+from tuner.resolve import resolve_combination
+from tuner.textutil import find_sub, list_contains, write_file
+
+comptime SRC = "src"
+comptime SCRATCH = "tools/tuner/test-scratch"
+
+
+def _held_names() raises -> List[String]:
+    var inv = build_inventory(SRC, SCRATCH + "/overlay.tsv")
+    var names = List[String]()
+    for i in range(len(inv.held)):
+        names.append(inv.held[i].name)
+    return names^
+
+
+def test_inventory_finds_standing_variants() raises:
+    var inv = build_inventory(SRC, "")
+    var expected = List[Tuple[String, String]]()
+    expected.append(("prefill.gemm", "dequant_f16_dbuf"))
+    expected.append(("prefill.attention", "attn_gqa"))
+    expected.append(("prefill.residency", "prefill_resident"))
+    expected.append(("prefill.kv_append", "prefill_kv_append_batch"))
+    expected.append(("decode.ffn_pair", "gate_up_separate_vdr"))
+    expected.append(("spec.verify_residency", "verify_resident"))
+    expected.append(("decode.gemv", "q5k_vdr_hoist"))
+    expected.append(("decode.gemv", "vdr"))
+    for i in range(len(expected)):
+        var found = inv.variant_named(expected[i][0], expected[i][1])
+        assert_true(
+            Bool(found),
+            "missing variant " + expected[i][1] + " at " + expected[i][0],
+        )
+    var wave32 = inv.variant_named("decode.gemv", "wave32")
+    assert_true(Bool(wave32), "wave32 missing at decode.gemv")
+    assert_true(wave32.value().loser_only, "wave32 should be loser-only")
+
+
+def test_boolean_knobs_derived_from_parsers() raises:
+    var inv = build_inventory(SRC, "")
+    var bools = inv.boolean_knobs()
+    assert_true(len(bools) >= 20, "boolean knob set suspiciously small")
+    for name in [
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF",
+        "MOJO_ENGINE_PREFILL_ATTN_GQA",
+        "MOJO_ENGINE_PREFILL_RESIDENT",
+        "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH",
+        "MOJO_ENGINE_SPEC_VERIFY_RESIDENT",
+        "MOJO_ENGINE_GEMV_Q5K_HOIST",
+        "MOJO_ENGINE_TUNED_DISPATCH",
+    ]:
+        assert_true(
+            Bool(inv.knob_named(name)),
+            "registry lacks " + name,
+        )
+        var is_bool = False
+        for i in range(len(bools)):
+            if bools[i].env_name == name:
+                is_bool = True
+        assert_true(is_bool, name + " not derived as boolean")
+
+
+def test_overlay_held_routes() raises:
+    write_file(
+        SCRATCH + "/overlay.tsv",
+        "beat-it-attn12\tvariant\tattn_gqa_splitdot\ttest\n"
+        "paths-bf16\tcache_value\tbf16\ttest\n"
+        "paths-bf16\tcache_value\tf32\ttest\n"
+        "paths-bf16\tlayout_value\tpaged\ttest\n"
+        "other-lane\tvariant\tvdr\ttest\n",
+    )
+    var names = _held_names()
+    assert_true(list_contains(names, "attn_gqa_splitdot"), "splitdot not held")
+    assert_true(list_contains(names, "cache_bf16"), "cache_bf16 not held")
+    assert_true(list_contains(names, "cache_f32"), "cache_f32 not held")
+    assert_true(list_contains(names, "layout_paged"), "layout_paged not held")
+    assert_true(not list_contains(names, "vdr"), "vdr must not be held")
+
+
+def test_paths_absent_on_this_base() raises:
+    var inv = build_inventory(SRC, "")
+    assert_true(
+        not inv.paths_in_tree,
+        "base 28e0606 predates the paths landing; paths.mojo"
+        " must read absent here (it lives in lane/paths-bf16)",
+    )
+    var noted = False
+    for i in range(len(inv.notes)):
+        if find_sub(inv.notes[i], "paths switchboard ABSENT") >= 0:
+            noted = True
+    assert_true(noted, "the absence must be noted by name")
+
+
+def test_enumeration_shape() raises:
+    var inv = build_inventory(SRC, "")
+    var bools = inv.boolean_knobs()
+    var combos1 = enumerate_combinations(inv, 1)
+    var tier0 = 0
+    var knob_singles = 0
+    var site_forces = 0
+    var ids = List[String]()
+    for i in range(len(combos1)):
+        var c = combos1[i].copy()
+        assert_true(not list_contains(ids, c.id), "duplicate id " + c.id)
+        ids.append(c.id)
+        if c.tier == 0:
+            tier0 += 1
+        elif c.kind == "knob":
+            knob_singles += 1
+        elif c.kind == "site":
+            site_forces += 1
+    assert_true(tier0 == 1, "exactly one default combination")
+    assert_true(
+        knob_singles == 2 * len(bools),
+        "knob singles must be 2 per boolean knob",
+    )
+    assert_true(
+        site_forces == len(inv.variants),
+        "site forces must be one per (site, variant) row",
+    )
+    var combos2 = enumerate_combinations(inv, 2)
+    var pairs = 0
+    for i in range(len(combos2)):
+        if combos2[i].tier == 2:
+            pairs += 1
+    var n = len(bools)
+    assert_true(
+        pairs == 4 * (n * (n - 1) // 2),
+        "tier 2 must be 4 per unordered boolean pair",
+    )
+
+
+def test_table_serializer_round_trip() raises:
+    var table = seeded_table()
+    var parsed = parse_dispatch_table(serialize_table(table))
+    assert_true(
+        len(parsed.entries) == len(table.entries),
+        "round trip changed the row count",
+    )
+    for i in range(len(table.entries)):
+        var e = table.entries[i].copy()
+        var a = table.variant_decision(e.key, e.variant)
+        var b = parsed.variant_decision(e.key, e.variant)
+        assert_true(
+            a.hit == b.hit and a.loser == b.loser and a.variant == b.variant,
+            "round trip changed a decision at " + e.key.describe(),
+        )
+    var forced = parse_dispatch_table(
+        serialize_table_forcing(table, "prefill.gemm", "dequant_f16_fast")
+    )
+    var probe = table.entries[0].copy()
+    var found = False
+    for i in range(len(table.entries)):
+        var e = table.entries[i].copy()
+        if e.key.site == "prefill.gemm":
+            probe = e.copy()
+            found = True
+            break
+    assert_true(found, "no prefill.gemm row to probe")
+    var d = forced.variant_decision(probe.key, "dequant_f16_fast")
+    assert_true(d.hit, "forced variant must hit at its site")
+
+
+def test_planted_illegal_combinations_refuse_by_name() raises:
+    var inv = build_inventory(SRC, "")
+    var combos = enumerate_combinations(inv, 1)
+    var loser_combo = Combination("none", 1, "site", "placeholder")
+    var found = False
+    for i in range(len(combos)):
+        if (
+            combos[i].forced_site == "decode.gemv"
+            and combos[i].forced_variant == "wave32"
+        ):
+            loser_combo = combos[i].copy()
+            found = True
+    assert_true(found, "the wave32 force combination must exist")
+    var refused = resolve_combination(loser_combo, inv)
+    assert_true(not refused.ok, "forcing a measured loser must refuse")
+    assert_true(
+        refused.refusal == "dispatch_loser",
+        "loser force refusal must name dispatch_loser, got "
+        + refused.refusal,
+    )
+    var bad = Combination("planted-bad-value", 1, "knob", "planted")
+    bad.set_knob("MOJO_ENGINE_SAMPLE_TOP_P", "banana")
+    var bad_result = resolve_combination(bad, inv)
+    assert_true(not bad_result.ok, "a garbage knob value must refuse")
+    assert_true(
+        bad_result.refusal.startswith("mojo_engine_config"),
+        "value refusal must name the config family, got "
+        + bad_result.refusal,
+    )
+
+
+def test_default_resolves_and_signatures_move() raises:
+    var inv = build_inventory(SRC, "")
+    var combos = enumerate_combinations(inv, 1)
+    var default = combos[0].copy()
+    var first = resolve_combination(default, inv)
+    assert_true(first.ok, "the default must resolve: " + first.detail)
+    var second = resolve_combination(default, inv)
+    assert_true(
+        first.signature == second.signature,
+        "the default signature must be stable across resolves",
+    )
+    var opt_out = Combination("planted-opt-out", 1, "knob", "planted")
+    opt_out.set_knob("MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA", "0")
+    var moved = resolve_combination(opt_out, inv)
+    assert_true(moved.ok, "the arena opt-out must resolve")
+    assert_true(
+        moved.signature != first.signature,
+        "an explicit arena opt-out must move the signature"
+        " (the table promotes the arena route by default)",
+    )
+
+
+def test_ledger_resume_and_malformed() raises:
+    var dir = SCRATCH + "/ledger1"
+    append_row(
+        dir,
+        LedgerRow("s", "combo-a", "resolve", "OK", "signature=td1:x"),
+    )
+    append_row(
+        dir,
+        LedgerRow("s", "combo-a", "golden", "PASS", "matches reference"),
+    )
+    var rows = read_ledger(dir)
+    var done = completed_stages(rows, "combo-a")
+    assert_true(list_contains(done, "resolve"), "resume must see resolve")
+    assert_true(list_contains(done, "golden"), "resume must see golden")
+    assert_true(
+        not list_contains(done, "prefill"), "resume must not invent prefill"
+    )
+    write_file(
+        SCRATCH + "/ledger2/ledger.jsonl",
+        "{\"sweep\":\"s\",\"combo\":\"a\"\n",
+    )
+    var refused = False
+    var refusal = String("")
+    try:
+        _ = read_ledger(SCRATCH + "/ledger2")
+    except e:
+        refused = True
+        refusal = String(e)
+    assert_true(refused, "a malformed ledger line must refuse")
+    assert_true(
+        refusal.startswith("tuner_ledger_malformed"),
+        "the refusal must name tuner_ledger_malformed, got " + refusal,
+    )
+
+
+def test_report_ranks_and_flags() raises:
+    var inv = build_inventory(SRC, "")
+    var combos = List[Combination]()
+    combos.append(Combination("combo-fast", 1, "knob", "synthetic"))
+    combos.append(Combination("combo-mid", 1, "knob", "synthetic"))
+    combos.append(Combination("combo-slow", 1, "knob", "synthetic"))
+    combos.append(Combination("combo-refused", 1, "knob", "synthetic"))
+    var rows = List[LedgerRow]()
+    rows.append(LedgerRow("s", "combo-fast", "prefill", "MEASURED", "prefill512=300;prefill1022=290"))
+    rows.append(LedgerRow("s", "combo-mid", "prefill", "MEASURED", "prefill512=200;prefill1022=210"))
+    rows.append(LedgerRow("s", "combo-slow", "prefill", "MEASURED", "prefill512=100;prefill1022=90"))
+    rows.append(LedgerRow("s", "combo-fast", "fingerprint", "MEASURED", "fp512=1;fp1022=2;dist512=3;dist1022=4;drift_max=2e-6"))
+    rows.append(LedgerRow("s", "combo-mid", "fingerprint", "MEASURED", "fp512=1;fp1022=2;dist512=0;dist1022=0;drift_max=5.96e-07"))
+    rows.append(LedgerRow("s", "combo-slow", "golden", "NUMERICS-REVIEW", "diverges"))
+    rows.append(LedgerRow("s", "combo-refused", "resolve", "REFUSED", "refusal=dispatch_loser;error=planted"))
+    var report = generate_report("s", rows, combos, inv)
+    var section_start = find_sub(report, "## Prefill @512")
+    var section_end = find_sub(report, "## Prefill @1,022")
+    assert_true(section_start >= 0 and section_end > section_start, "prefill section missing")
+    var section = String(report[byte=section_start:section_end])
+    var pf = find_sub(section, "combo-fast")
+    var pm = find_sub(section, "combo-mid")
+    var ps = find_sub(section, "combo-slow")
+    assert_true(
+        pf >= 0 and pm > pf and ps > pm,
+        "ranking must be fastest first: fast, mid, slow",
+    )
+    assert_true(
+        find_sub(report, "REFUSED: dispatch_loser") >= 0,
+        "the refused section must carry the refusal name",
+    )
+    var fast_row_start = find_sub(section, "| 1 | combo-fast")
+    assert_true(fast_row_start >= 0, "combo-fast must rank first")
+    var fast_row_end = find_sub(section, "\n", fast_row_start)
+    var fast_row = String(section[byte=fast_row_start:fast_row_end])
+    assert_true(
+        find_sub(fast_row, "NUMERICS-REVIEW") >= 0,
+        "drift 2e-6 beyond the 1e-6 bound must flag NUMERICS-REVIEW",
+    )
+    var mid_row_start = find_sub(section, "| 2 | combo-mid")
+    assert_true(mid_row_start >= 0, "combo-mid must rank second")
+    var mid_row_end = find_sub(section, "\n", mid_row_start)
+    var mid_row = String(section[byte=mid_row_start:mid_row_end])
+    assert_true(
+        find_sub(mid_row, "NUMERICS-REVIEW") < 0,
+        "drift 5.96e-07 inside the bound must not flag",
+    )
+
+
+def test_golden_verdicts() raises:
+    var records = load_golden_records("tools/tuner/golden_records.txt")
+    var reference = List[Int]()
+    for v in [13796, 26, 1573, 373, 290, 2167, 26899, 1212]:
+        reference.append(v)
+    var moved = reference.copy()
+    moved[3] = 999
+    var verdict = golden_verdict(records, "td1:unknown", reference)
+    assert_true(verdict[0] == "PASS", "reference tokens must pass")
+    verdict = golden_verdict(records, "td1:unknown", moved)
+    assert_true(
+        verdict[0] == "NUMERICS-REVIEW",
+        "moved tokens with no record must flag NUMERICS-REVIEW",
+    )
+    assert_true(
+        find_sub(verdict[1], "index 3") >= 0,
+        "the divergence index must be recorded",
+    )
+    var own = List[GoldenRecord]()
+    own.append(GoldenRecord("td1:own", moved.copy(), "planted record"))
+    verdict = golden_verdict(own, "td1:own", moved)
+    assert_true(verdict[0] == "PASS", "its own record must pass")
+    verdict = golden_verdict(own, "td1:own", reference)
+    assert_true(
+        verdict[0] == "GOLDEN_FAIL",
+        "diverging from its own record must fail the gate",
+    )
+
+
+def test_battery_conditional_legs() raises:
+    var inv = build_inventory(SRC, "")
+    var combos = enumerate_combinations(inv, 1)
+    var default_legs = legs_for(combos[0], inv)
+    assert_true(list_contains(default_legs, "draft"), "default runs draft legs")
+    assert_true(
+        list_contains(default_legs, "decode_attn"), "default runs attn legs"
+    )
+    var prefill_knob = Combination("planted-prefill", 1, "knob", "planted")
+    prefill_knob.set_knob("MOJO_ENGINE_PREFILL_DEQUANT_F16", "1")
+    var legs = legs_for(prefill_knob, inv)
+    assert_true(not list_contains(legs, "draft"), "prefill knob: no draft legs")
+    assert_true(
+        not list_contains(legs, "decode_attn"), "prefill knob: no attn legs"
+    )
+    var spec_knob = Combination("planted-spec", 1, "knob", "planted")
+    spec_knob.set_knob("MOJO_ENGINE_SPEC_DFLASH", "1")
+    legs = legs_for(spec_knob, inv)
+    assert_true(list_contains(legs, "draft"), "spec knob: draft legs apply")
+    var attn_force = Combination("planted-attn", 1, "site", "planted")
+    attn_force.forced_site = "prefill.attention"
+    legs = legs_for(attn_force, inv)
+    assert_true(
+        list_contains(legs, "decode_attn"), "attention force: attn legs apply"
+    )
+
+
+def test_planted_filing_appears_in_runs_index() raises:
+    var headlines = load_headlines(
+        "mojo-engine-planted-2026-12-02 | Planted headline here\n"
+    )
+    var info = filing_info(
+        "mojo-engine-planted-2026-12-02.md",
+        "mojo-engine-planted-2026-12-02.md",
+        "# Planted run (2026-12-02)\n\nbody text\n",
+        headlines,
+    )
+    assert_true(info.date == "2026-12-02", "date must come from the name")
+    assert_true(
+        info.title == "Planted run (2026-12-02)",
+        "title must come from the filing heading",
+    )
+    assert_true(
+        info.headline == "Planted headline here",
+        "headline must come from the headlines table",
+    )
+    var own = filing_info(
+        "mojo-engine-own-2026-12-02.md",
+        "mojo-engine-own-2026-12-02.md",
+        "# Own result run\nResult: its own result line wins\n",
+        headlines,
+    )
+    assert_true(
+        own.headline == "its own result line wins",
+        "a filing's own Result: line must win",
+    )
+    var filings = List[FilingInfo]()
+    filings.append(info.copy())
+    var sweep_rows = List[List[LedgerRow]]()
+    var sweep_ids = List[String]()
+    var index = runs_index(filings, sweep_rows, sweep_ids)
+    assert_true(
+        find_sub(index, "mojo-engine-planted-2026-12-02.md") >= 0,
+        "the planted filing must appear in RUNS.md",
+    )
+    assert_true(
+        find_sub(index, "Planted headline here") >= 0,
+        "its headline must appear in RUNS.md",
+    )
+
+
+def test_current_regeneration_preserves_hand_notes() raises:
+    var facts = load_facts(
+        "speed | Plain decode | 1 tok/s | bench/planted.md\n"
+    )
+    var combos = List[Combination]()
+    var rows = List[LedgerRow]()
+    var sections = current_sections(facts, rows, combos)
+    var page = fresh_current(sections)
+    page += "\nPlanted hand note: keep me across regenerations.\n"
+    var facts2 = load_facts(
+        "speed | Plain decode | 2 tok/s | bench/planted2.md\n"
+    )
+    var sections2 = current_sections(facts2, rows, combos)
+    var regenerated = update_current(page, sections2)
+    assert_true(
+        find_sub(regenerated, "Planted hand note: keep me across regenerations.") >= 0,
+        "regeneration must preserve hand notes outside the markers",
+    )
+    assert_true(
+        find_sub(regenerated, "2 tok/s") >= 0,
+        "regeneration must refresh the generated sections",
+    )
+    assert_true(
+        find_sub(regenerated, "1 tok/s") < 0,
+        "the superseded figure must leave the generated section",
+    )
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

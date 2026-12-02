@@ -37,11 +37,17 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 95 nodes and 150 wires at the
-2026-12-02 grid IQ decoders landing (lane/iq-decoders,
-rebased onto the Pathways Stage 1 landing): node PL-IQ LIVE,
+exists yet. The full map counts 97 nodes and 154 wires at the
+2026-12-02 autotune sweep harness landing (lane/tuner,
+rebased onto the grid IQ decoders landing): node MJ-TUNER
+LIVE, tuner wires W151 to W154 (renumbered at the landing
+rebase; they were W135 to W138 on the build tree, and the
+recount found the IQ landing's stated 95 nodes one short of
+its own 96 rows). The prior landing was the grid IQ decoders
+(lane/iq-decoders, rebased onto the Pathways Stage 1
+landing): node PL-IQ LIVE,
 IQ wires W148 to W150 (renumbered at the landing rebase;
-they were W137 to W139 on the build tree). The prior landing
+they were W137 to W139 on the build tree). The landing before
 was Pathways Stage 1 (lane/paths-bf16, rebased onto the
 Beat-It Wave 12 landing): nodes PL-PATHS and PL-CACHE-BF16
 LIVE, PL-ATTN-UPSTREAM PLANNED for Half B, pathways wires
@@ -66,7 +72,7 @@ in memory).
 
 ## Links (summary)
 
-The full wire table (150 wires, each with its backlink) is
+The full wire table (154 wires, each with its backlink) is
 docs/relational-map/WIRES.md. The load bearing wires:
 
 - Client calls both front doors: the Go platform (paused line) and

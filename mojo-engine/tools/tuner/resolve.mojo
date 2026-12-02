@@ -1,0 +1,184 @@
+# tuner/resolve.mojo - the correctness referee.
+#
+# A combination earns a timing run only by resolving
+# through the engine's own code, in the engine's own
+# order:
+#   1. its knob sets parse as a settings file
+#      (config.settings.parse_settings_text: unknown
+#      keys and malformed lines refuse by name);
+#   2. the values load into a config through the
+#      EnvView seam (EngineConfig.load_from: every
+#      value parser refuses by name);
+#   3. the loaded config resolves through the dispatch
+#      table (dispatch.table.dispatched_flags: a
+#      malformed operator table refuses by name);
+#   4. a site-forced combination is asked, by name, at
+#      every key of its site (DispatchTable
+#      .variant_decision): a measured loser refuses as
+#      dispatch_loser, an unrowed variant as
+#      dispatch_miss.
+# A refusal at any step is the verdict: REFUSED, with
+# the refusal's name extracted from the error itself.
+# Nothing here re-implements a check the engine has.
+#
+# The referee also names the resolved route: a
+# signature over the EffectiveFlags the runners would
+# thread into the model. Two combinations with the same
+# signature run the same routes; the sweep times the
+# first and records the rest as its duplicates.
+
+from config import EngineConfig, EnvView
+from config.settings import parse_settings_text
+from dispatch.table import (
+    DispatchKey,
+    EffectiveFlags,
+    dispatched_flags,
+    parse_dispatch_table,
+)
+
+from tuner.combine import Combination
+from tuner.log import tlog
+from tuner.registry import Inventory
+from tuner.textutil import env_is_set, refusal_name
+
+
+struct ResolveResult(Copyable, Movable):
+    """One combination's referee verdict."""
+
+    var ok: Bool
+    var refusal: String
+    var detail: String
+    var signature: String
+    var tuned: Bool
+
+    def __init__(
+        out self,
+        ok: Bool,
+        refusal: String,
+        detail: String,
+        signature: String,
+        tuned: Bool,
+    ):
+        self.ok = ok
+        self.refusal = refusal
+        self.detail = detail
+        self.signature = signature
+        self.tuned = tuned
+
+
+def _flag_bit(b: Bool) -> String:
+    return "1" if b else "0"
+
+
+def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
+    """The route signature: tuned-dispatch state, then
+    the EffectiveFlags in declaration order (gemv_wave32,
+    fuse_gate_up, fuse_qkv, fuse_qkv_mixed_v, gemv_vdr,
+    gemv_q5k_hoist, prefill_wmma, prefill_wmma_wide,
+    prefill_dequant_f16, prefill_dequant_f16_big,
+    prefill_dequant_f16_fast, prefill_dequant_f16_dbuf,
+    prefill_attn_gqa, prefill_resident,
+    prefill_kv_append_batch, prefill_dequant_f16_arena,
+    verify_resident)."""
+    var bits = String("")
+    bits += _flag_bit(eff.gemv_wave32)
+    bits += _flag_bit(eff.fuse_gate_up)
+    bits += _flag_bit(eff.fuse_qkv)
+    bits += _flag_bit(eff.fuse_qkv_mixed_v)
+    bits += _flag_bit(eff.gemv_vdr)
+    bits += _flag_bit(eff.gemv_q5k_hoist)
+    bits += _flag_bit(eff.prefill_wmma)
+    bits += _flag_bit(eff.prefill_wmma_wide)
+    bits += _flag_bit(eff.prefill_dequant_f16)
+    bits += _flag_bit(eff.prefill_dequant_f16_big)
+    bits += _flag_bit(eff.prefill_dequant_f16_fast)
+    bits += _flag_bit(eff.prefill_dequant_f16_dbuf)
+    bits += _flag_bit(eff.prefill_attn_gqa)
+    bits += _flag_bit(eff.prefill_resident)
+    bits += _flag_bit(eff.prefill_kv_append_batch)
+    bits += _flag_bit(eff.prefill_dequant_f16_arena)
+    bits += _flag_bit(eff.verify_resident)
+    return ("td1:" if tuned else "td0:") + bits
+
+
+def resolve_combination(combo: Combination, inv: Inventory) -> ResolveResult:
+    """Resolve one combination through the engine's own
+    loaders. Never raises for a combination's own
+    faults: every engine refusal becomes the verdict."""
+    try:
+        var text = combo.settings_text(inv)
+        var values = parse_settings_text(text, "tuner-combination")
+        var view = EnvView.with_file_layer(
+            values^, "tuner-combination", True
+        )
+        var cfg = EngineConfig.load_from(view)
+        if combo.table_spec != "":
+            # The operator table is data: it lands on the
+            # loaded config exactly where a parsed env
+            # value lands (config.dispatch's parser is a
+            # passthrough; the table's own parser runs
+            # inside dispatched_flags and refuses by name).
+            cfg.dispatch.table_spec = combo.table_spec
+        var eff = dispatched_flags(cfg)
+        if combo.forced_site != "":
+            var table = parse_dispatch_table(combo.table_spec)
+            for s in range(len(inv.sites)):
+                if inv.sites[s].site != combo.forced_site:
+                    continue
+                for k in range(len(inv.sites[s].keys)):
+                    var key_parts = inv.sites[s].keys[k].split("|")
+                    var key = DispatchKey(
+                        combo.forced_site,
+                        String(key_parts[0]),
+                        String(key_parts[1]),
+                        String(key_parts[2]),
+                        String(key_parts[3]),
+                    )
+                    var d = table.variant_decision(key, combo.forced_variant)
+                    if d.loser:
+                        _ = tlog(
+                            "refused",
+                            combo.id + " -> dispatch_loser at " + key.describe(),
+                        )
+                        return ResolveResult(
+                            False,
+                            "dispatch_loser",
+                            d.alarm,
+                            "",
+                            cfg.dispatch.tuned_dispatch,
+                        )
+                    if not d.hit:
+                        _ = tlog(
+                            "refused",
+                            combo.id + " -> dispatch_miss at " + key.describe(),
+                        )
+                        return ResolveResult(
+                            False,
+                            "dispatch_miss",
+                            d.alarm,
+                            "",
+                            cfg.dispatch.tuned_dispatch,
+                        )
+        var sig = signature_of(eff, cfg.dispatch.tuned_dispatch)
+        _ = tlog("resolve", combo.id + " -> " + sig)
+        return ResolveResult(True, "", "", sig, cfg.dispatch.tuned_dispatch)
+    except e:
+        var name = refusal_name(String(e))
+        _ = tlog("refused", combo.id + " -> " + name)
+        return ResolveResult(False, name, String(e), "", False)
+
+
+def env_contamination(inv: Inventory) -> List[String]:
+    """Registry knobs the process environment already
+    supplies. The EnvView seam reads the environment
+    over the file layer, so a contaminated environment
+    would silently rewrite every combination the
+    referee resolves. The harness names them and
+    refuses to resolve under them (tuner_env_not_clean)
+    rather than filing numbers about the wrong
+    configuration."""
+    var dirty = List[String]()
+    for i in range(len(inv.knobs)):
+        if env_is_set(inv.knobs[i].env_name):
+            dirty.append(inv.knobs[i].env_name)
+    return dirty^

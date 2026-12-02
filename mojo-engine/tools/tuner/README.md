@@ -1,0 +1,54 @@
+# Tuner: the autotune sweep harness
+
+The beat-it waves each hand-built one route and hand-ran one A/B. The tuner is the machine that replaces that: it enumerates the engine's legal switch combinations from the registries themselves, runs each through the correctness referee first and then a fixed timing battery, and files a ranked results table.
+
+The harness measures and ranks. It never promotes, never changes a default, and never grants a gate exception. Combinations that move the fingerprint are flagged NUMERICS-REVIEW, for David's call, in those words.
+
+## Modules (one job per file)
+
+| File | Job |
+| :--- | :--- |
+| `textutil.mojo` | byte-level text helpers, the refusal-name reader, file IO |
+| `log.mojo` | named log lines through the engine's diag seam (phase `tuner`) |
+| `registry.mojo` | the switch inventory, read from the registries at runtime; the lane overlay reader |
+| `combine.mojo` | combinations and their enumeration (tiers 0/1/2) |
+| `resolve.mojo` | the correctness referee: engine loaders + dispatch decisions, refusals by name |
+| `battery.mojo` | the fixed battery as data: stages, shapes, golden records and verdicts |
+| `ledger.mojo` | the resumable run ledger (ledger.jsonl + ledger.md) |
+| `report.mojo` | the ranked report, the bench/RUNS.md index, the bench/CURRENT.md sections |
+| `runner.mojo` | the driver: host, prepare-card, record, report, inventory modes |
+| `main.mojo` | the entry point |
+| `scan_lanes.sh` | reads held routes out of lane worktrees into an overlay file |
+| `run_host.sh` | host mode with the clean environment the referee requires |
+| `run_tuner_tests.sh` | the harness's own test suite |
+| `test_tuner.mojo` | the harness's proofs |
+| `golden_records.txt` | frozen golden records per route signature (granted by David, never by the harness) |
+| `standing_facts.txt` | the cited figures bench/CURRENT.md renders |
+| `run_headlines.txt` | one-line results for bench/RUNS.md, for filings without their own `Result:` line |
+
+## The battery (fixed order, fixed shapes)
+
+1. **resolve** (host): the combination resolves through the engine's own loaders, or refuses by name.
+2. **golden** (card): teacher-forced first-8 against the combination's applicable golden record. No record + divergence = NUMERICS-REVIEW with the divergence recorded; never auto-passed.
+3. **fingerprint** (card): the fingerprint pair at 512 and 1,022, distances from the reference pair (369.1010090652853 / 99.85849310085177), worst per-element drift.
+4. **prefill** (card): tok/s at 512 and 1,022.
+5. **decode** (card): plain decode tok/s.
+6. **decode_attn** (card): decode tok/s at 18 / 512 / 2,048 stored, only for combinations touching attention or the cache.
+7. **draft** (card): draft effective tok/s at histories 20 and 2,100, only for combinations touching the spec path.
+
+The default combination runs every leg: it is the referee baseline.
+
+## Runs
+
+Host proof (enumeration, referee, ledger, report, bench refresh):
+
+```bash
+bash tools/tuner/run_host.sh            # sweep id host-dry, tier 1
+bash tools/tuner/run_tuner_tests.sh     # the harness's own suite
+```
+
+Re-running a sweep id resumes from its ledger: recorded stages are not re-run. Card stages are prepared, never executed, by `prepare-card` mode: one script per canonical combination under the sweep's `steps/`, carrying the RUNBOOK discipline as named steps and refusing to run without `TUNER_CARD_CONFIRM=1`. A card window files results back with the `record` mode; the report regenerates from the ledger.
+
+## The bench pages
+
+`bench/RUNS.md` is the index of every recorded run (filings plus sweep ledgers); `bench/CURRENT.md` is the standing stats page. The report stage regenerates both: RUNS.md wholesale from the filings and ledgers, CURRENT.md only between its `tuner` markers, so hand-written notes survive regeneration byte for byte.

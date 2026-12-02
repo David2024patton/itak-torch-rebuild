@@ -1,0 +1,299 @@
+# tuner/battery.mojo - the fixed test battery, as data.
+#
+# Every combination runs the same battery, in this
+# order, at the same shapes. The shapes are constants
+# of the battery, recorded in every result row's
+# detail, so two sweeps at different times are
+# comparable leg for leg:
+#
+#   resolve      (host) the referee: the combination
+#                resolves through the engine's own
+#                loaders, or refuses by name.
+#   golden       (card) teacher-forced first-8 against
+#                the combination's applicable golden
+#                record. A combination whose storage or
+#                numerics legitimately move tokens runs
+#                under its own frozen record when one
+#                exists; with no record, a divergence is
+#                flagged NUMERICS-REVIEW with the
+#                divergence recorded - never auto-passed
+#                and never auto-promoted.
+#   fingerprint  (card) the whole-prefill hidden
+#                fingerprint pair at 512 and 1,022,
+#                with distances from the reference pair
+#                and the worst per-element drift the
+#                harness measured.
+#   prefill      (card) prefill tok/s at 512 and 1,022.
+#   decode       (card) plain decode tok/s.
+#   decode_attn  (card) decode tok/s at 18, 512 and
+#                2,048 stored tokens; only for
+#                combinations that touch attention or
+#                the cache.
+#   draft        (card) draft effective tok/s at
+#                histories 20 and 2,100; only for
+#                combinations that touch the spec path.
+#
+# The default combination runs every leg: it is the
+# referee baseline every other row is read against.
+
+from tuner.combine import Combination
+from tuner.registry import Inventory
+from tuner.textutil import read_file_opt, trim
+
+comptime STAGE_RESOLVE = "resolve"
+comptime STAGE_GOLDEN = "golden"
+comptime STAGE_FINGERPRINT = "fingerprint"
+comptime STAGE_PREFILL = "prefill"
+comptime STAGE_DECODE = "decode"
+comptime STAGE_DECODE_ATTN = "decode_attn"
+comptime STAGE_DRAFT = "draft"
+
+comptime REFERENCE_FP512 = 369.1010090652853
+comptime REFERENCE_FP1022 = 99.85849310085177
+comptime GATE_DRIFT_BOUND = 1e-6
+
+
+def stage_order() -> List[String]:
+    """The battery's stage order; ledger and report
+    both read it from here."""
+    var stages = List[String]()
+    stages.append(STAGE_RESOLVE)
+    stages.append(STAGE_GOLDEN)
+    stages.append(STAGE_FINGERPRINT)
+    stages.append(STAGE_PREFILL)
+    stages.append(STAGE_DECODE)
+    stages.append(STAGE_DECODE_ATTN)
+    stages.append(STAGE_DRAFT)
+    return stages^
+
+
+def stage_executor(stage: String) -> String:
+    """The program that executes a stage on the card
+    (or, for resolve, in this harness). Named so a
+    prepared card script and a filed result cite the
+    same executor."""
+    if stage == STAGE_RESOLVE:
+        return "tuner resolve (engine config loaders + dispatch table)"
+    if stage == STAGE_GOLDEN:
+        return "tests/server_proof_gpu_generate.mojo (teacher-forced gate)"
+    if stage == STAGE_FINGERPRINT:
+        return "tests/server_proof_prefill.mojo (hidden fingerprint legs)"
+    if stage == STAGE_PREFILL:
+        return "tests/server_proof_prefill.mojo (timed prefill legs)"
+    if stage == STAGE_DECODE:
+        return "tests/server_proof_decode_price9.mojo (plain decode legs)"
+    if stage == STAGE_DECODE_ATTN:
+        return "tests/server_proof_decode_price9.mojo (stored-depth legs)"
+    if stage == STAGE_DRAFT:
+        return "tests/server_proof_verify_resident.mojo (session legs)"
+    return "unknown stage"
+
+
+def stage_is_card(stage: String) -> Bool:
+    return stage != STAGE_RESOLVE
+
+
+def reference_first8() -> List[Int]:
+    """The standing golden record: the teacher-forced
+    first-8 of the known-good engine on the battery's
+    fixed prompt."""
+    var out = List[Int]()
+    out.append(13796)
+    out.append(26)
+    out.append(1573)
+    out.append(373)
+    out.append(290)
+    out.append(2167)
+    out.append(26899)
+    out.append(1212)
+    return out^
+
+
+def _touches_attention_or_cache(combo: Combination, inv: Inventory) -> Bool:
+    if combo.kind == "default":
+        return True
+    if combo.kind == "site":
+        return (
+            combo.forced_site == "prefill.attention"
+            or combo.forced_site == "prefill.kv_append"
+            or combo.forced_site == "prefill.residency"
+        )
+    for i in range(len(combo.knob_env)):
+        var info = inv.knob_named(combo.knob_env[i])
+        if info:
+            var section = info.value().section
+            if section == "attention" or section == "prefix":
+                return True
+    return False
+
+
+def _touches_spec(combo: Combination, inv: Inventory) -> Bool:
+    if combo.kind == "default":
+        return True
+    if combo.kind == "site":
+        return (
+            combo.forced_site == "spec.verify"
+            or combo.forced_site == "spec.verify_residency"
+        )
+    for i in range(len(combo.knob_env)):
+        var info = inv.knob_named(combo.knob_env[i])
+        if info:
+            var section = info.value().section
+            if section == "spec" or section == "lookup":
+                return True
+    return False
+
+
+def legs_for(combo: Combination, inv: Inventory) -> List[String]:
+    """The battery stages after resolve that apply to
+    this combination, in battery order."""
+    var legs = List[String]()
+    legs.append(STAGE_GOLDEN)
+    legs.append(STAGE_FINGERPRINT)
+    legs.append(STAGE_PREFILL)
+    legs.append(STAGE_DECODE)
+    if _touches_attention_or_cache(combo, inv):
+        legs.append(STAGE_DECODE_ATTN)
+    if _touches_spec(combo, inv):
+        legs.append(STAGE_DRAFT)
+    return legs^
+
+
+struct GoldenRecord(Copyable, Movable):
+    """One frozen golden record: the first-8 a route
+    signature is held to, and where the record came
+    from. The key is a route signature, or "reference"
+    for the standing record."""
+
+    var key: String
+    var first8: List[Int]
+    var source: String
+
+    def __init__(out self, key: String, var first8: List[Int], source: String):
+        self.key = key
+        self.first8 = first8^
+        self.source = source
+
+
+def load_golden_records(path: String) -> List[GoldenRecord]:
+    """Golden records from a text file: one per line,
+    `key | t1,t2,... | source`; blank lines and lines
+    starting with '#' are skipped. A missing file
+    yields just the standing reference record, so the
+    battery is defined even before any combination
+    earns a record of its own."""
+    var records = List[GoldenRecord]()
+    records.append(
+        GoldenRecord(
+            "reference",
+            reference_first8(),
+            "the standing golden record (repo golden/ and the wave"
+            " filings' teacher-forced gate)",
+        )
+    )
+    var text_opt = read_file_opt(path)
+    if not text_opt:
+        return records^
+    var lines = text_opt.value().split("\n")
+    for li in range(len(lines)):
+        var line = trim(String(lines[li]))
+        if line == "" or line.startswith("#"):
+            continue
+        var fields = line.split("|")
+        if len(fields) != 3:
+            continue
+        var tokens = String(fields[1]).split(",")
+        var first8 = List[Int]()
+        var parsed = True
+        for t in range(len(tokens)):
+            try:
+                first8.append(Int(trim(String(tokens[t]))))
+            except:
+                parsed = False
+                break
+        if not parsed or len(first8) == 0:
+            continue
+        var key = trim(String(fields[0]))
+        if key == "reference":
+            continue
+        records.append(
+            GoldenRecord(key, first8^, trim(String(fields[2])))
+        )
+    return records^
+
+
+def golden_verdict(
+    records: List[GoldenRecord], signature: String, observed: List[Int]
+) -> Tuple[String, String]:
+    """The golden stage's verdict for one combination.
+
+    (verdict, detail): PASS when the observed first-8
+    matches the combination's own frozen record, or the
+    reference record when it has none; GOLDEN_FAIL when
+    it diverges from its OWN record (a correctness
+    break against a frozen expectation); NUMERICS-REVIEW
+    when it diverges from the reference with no record
+    of its own - the divergence (first differing index,
+    expected and observed) is recorded, and the call is
+    David's, never the harness's."""
+    var reference = reference_first8()
+    for r in range(len(records)):
+        if records[r].key == signature:
+            var record = records[r].first8.copy()
+            if _first8_equal(record, observed):
+                return (
+                    String("PASS"),
+                    String("matches its frozen record (") + records[r].source + ")",
+                )
+            var idx = _first_divergence(record, observed)
+            return (
+                String("GOLDEN_FAIL"),
+                String("diverges from its own frozen record at index ")
+                + String(idx)
+                + ": record="
+                + _first8_text(record)
+                + " observed="
+                + _first8_text(observed),
+            )
+    if _first8_equal(reference, observed):
+        return (String("PASS"), String("matches the reference record"))
+    var idx = _first_divergence(reference, observed)
+    return (
+        String("NUMERICS-REVIEW"),
+        String("diverges from the reference record at index ")
+        + String(idx)
+        + ": reference="
+        + _first8_text(reference)
+        + " observed="
+        + _first8_text(observed)
+        + "; no frozen record for signature "
+        + signature
+        + "; flagged for David's call, never auto-passed",
+    )
+
+
+def _first8_equal(a: List[Int], b: List[Int]) -> Bool:
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return False
+    return True
+
+
+def _first_divergence(a: List[Int], b: List[Int]) -> Int:
+    var n = len(a) if len(a) < len(b) else len(b)
+    for i in range(n):
+        if a[i] != b[i]:
+            return i
+    return n
+
+
+def _first8_text(first8: List[Int]) -> String:
+    var out = String("[")
+    for i in range(len(first8)):
+        if i > 0:
+            out += ", "
+        out += String(first8[i])
+    out += "]"
+    return out

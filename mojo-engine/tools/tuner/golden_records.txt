@@ -1,0 +1,15 @@
+# Tuner golden records: one frozen first-8 per route
+# signature, in the form
+#   key | t1,t2,t3,t4,t5,t6,t7,t8 | source
+# The key is the referee's route signature (see
+# resolve.signature_of), or "reference" for the
+# standing record. The battery always carries the
+# standing reference record in code; lines here add
+# records for signatures whose storage or numerics
+# legitimately move tokens. A signature earns a line
+# here only when David grants it (a frozen record is a
+# gate decision, never the harness's). Until then a
+# diverging signature is flagged NUMERICS-REVIEW.
+#
+# Standing record (also in code, battery.reference_first8):
+# reference | 13796,26,1573,373,290,2167,26899,1212 | the standing golden record (repo golden/ and the wave filings' teacher-forced gate)

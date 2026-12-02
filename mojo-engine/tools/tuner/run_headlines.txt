@@ -1,0 +1,26 @@
+# Tuner run headlines: the one-line result bench/RUNS.md
+# shows for a filing that does not carry its own
+# "Result:" line. Format: filing-stem | headline
+# A filing's own Result: line wins over this table.
+# Seeded 2026-12-02 from the filings' own numbers.
+mojo-engine-head-to-head-2026-12-01 | Baseline head-to-head: engine plain decode 37.51 vs llama 43.62 tok/s; llama+DFlash 68.70 at neutral shape; plain decode is a memory race (16.76 GB of weights per token against a ~960 GB/s wire, ~57 tok/s ceiling)
+mojo-engine-beat-it-prefill-2026-12-01 | Wave 1, dequantize-once: first beat-it step off the 65.28 tok/s @512 prefill baseline
+mojo-engine-beat-it-prefill2-2026-12-01 | Wave 2, big-tile GEMM: prefill @512 209.58 tok/s
+mojo-engine-beat-it-prefill3-2026-12-01 | Wave 3, vec8 dequant: prefill @512 235.62 tok/s; kernel fusion rejected by measurement
+mojo-engine-beat-it-prefill4-2026-12-01 | Wave 4, double-buffered dequant: prefill @512 294.25 tok/s
+mojo-engine-beat-it-prefill5-2026-12-01 | Wave 5, GQA-grouped attention: prefill @512 334.42 tok/s; attention re-priced at 27.4% of layer @512, 45.8% @1,022
+mojo-engine-beat-it-prefill6-2026-12-01 | Wave 6, device residency: prefill @512 413.57 tok/s
+mojo-engine-beat-it-prefill7-2026-12-01 | Wave 7, batched KV append: prefill @512 466.30 tok/s; attention merge measured dead; the partials kernel's serial score loop named as the real attention cost
+mojo-engine-beat-it-prefill8-2026-12-01 | Wave 8, scratch arena: prefill @512 468.86, @1,022 409.46 tok/s; deeper GEMM pipelining priced and closed
+mojo-engine-beat-it-decode9-2026-12-01 | Wave 9, decode route re-selection: plain decode promoted to 37.48 tok/s (gate_up_separate_vdr); fused gate/up loses to the separate VDR pair; Q6_K down projection named the largest decode stage at 73-75% of wire, cause unknown
+mojo-engine-beat-it-verify10-2026-12-01 | Wave 10, resident verify forward: identical legs incl. wraps at 2,100/4,300, 12/12 accepted; residency worth ~3.3% of the verify round; session A/B resident 77.32 @20 (+5.7%) and 30.53 @2,100 (+1.9%)
+mojo-engine-beat-it-head11-2026-12-01 | Wave 11, Q5_K head GEMV re-map: hoist_r2 at 786.74 GB/s (+18.1%), bit-identical (HEAD_CMP 0 mismatches); founding header-reload theory refuted (0.15%); decode A/B 37.81/37.71 vs base 37.42/37.38
+mojo-engine-beat-it-attn12-2026-12-01 | Wave 12, attention partials restructure (measurement only, held unlanded): stage -23.2% @512 / -20.4% @2,048; engaged prefill +6.4% @512 / +10.4% @1,022; per-element drift worst 5.96e-07; grant/deny on the named gate exception is David's call
+mojo-engine-settings-card-2026-12-01 | Settings file card legs: both PASS (file layer proven on the card)
+mojo-engine-wave-settings-file-2026-11-30 | Settings file landed: editable settings outside the core, behavior knobs re-read live, memory knobs refuse by name on live reload
+mojo-engine-wave-verify-wrap-2026-11-30 | Verify wrap proof: the resident verify legs hold across sliding-window wraps
+mojo-engine-precision-paths-design-2026-12-01 | Pathways design (1,208 lines): precision as flag-switchable routes per slot with named whole-path presets; seven illegal combinations refuse by name; Stage 1 = cache_bf16
+mojo-engine-paths-bf16a-2026-12-02 | Pathways Stage 1 Half A built and host-proven: cache line 3,653,238,784 -> 1,826,619,392 B at context 131,072; suite 649/649 on the lane; default combination bit-identical; card stage owed
+mojo-engine-otel-exporter-2026-12-02 | OTEL exporter landed: engine events reach our own collector as spans; suite 615/615; delivery re-proven from the collector's store after rebase
+mojo-engine-wave-batch-invariance-2026-11-30 | Batch-invariance harness: host verdict exact 0.0 except the split-KV attention rounding (worst 2.38e-07, bound 1e-6), the gate's one named exception
+mojo-engine-prefill-bisect-2026-11-30 | Prefill bisect verdict: the fingerprint move at 399aec8 was a correctness fix (stale RoPE positions in deep prefill); pre-fix batch-route deep-prefill readings are suspect

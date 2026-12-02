@@ -75,6 +75,7 @@ bash tests/probes/probe_config_dispatch.sh || fail "config probe sections: dispa
 # file layer's process legs (file values, source lines,
 # env precedence, file refusals, absent-file identity).
 bash tests/probes/probe_config_settings.sh || fail "config probe sections: settings"
+bash tests/probes/probe_config_telemetry.sh || fail "config probe sections: telemetry"
 
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

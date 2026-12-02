@@ -112,6 +112,9 @@ from gpu.context import (
     upload_f32,
 )
 from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
+from gpu.device_kv_bf16 import DeviceKvCacheBf16
+from gpu.kv_checkpoint_route import DeviceKvCheckpointRoute
+from gpu.kv_store import cache_store_route_refusal
 from gpu.weights import DeviceWeights
 from model.gpu_layer import (
     gpu_layer_step_buf,
@@ -162,6 +165,19 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     var rt: GpuRuntime
     var weights: DeviceWeights
     var kv: DeviceKvCache
+    # Pathways Stage 1 (card stage, item 11): the second
+    # cache store and the resolved route that selects it.
+    # Construction builds exactly ONE store - the one the
+    # resolved cache route (cache_dtype, the __init__'s
+    # last parameter) names - and the other slot holds
+    # that store's empty() placeholder, never read. Every
+    # forward below branches on cache_dtype at its layer
+    # loops and hands the layer machinery (generic over
+    # gpu.kv_store.DeviceKvStore) the built store. On the
+    # standing f32 route the branch always takes the kv
+    # side and behavior is the landed one, bit for bit.
+    var kv_bf16: DeviceKvCacheBf16
+    var cache_dtype: String
     # Wave D attention knobs (config seam): tile positions,
     # split-KV cap, split span; threaded into every layer's
     # resident attention launch.
@@ -321,7 +337,20 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         verify_resident: Bool = False,
         gemv_q5k_hoist: Bool = False,
         prefill_attn_gqa_splitdot: Bool = False,
+        cache_dtype: String = "f32",
     ) raises:
+        # Pathways Stage 1 (card stage, item 11): the
+        # cache route is validated BEFORE anything is
+        # built, so an unbuilt or unknown route refuses
+        # by name with no device work spent. The table is
+        # the seam's own (gpu.kv_store.
+        # cache_store_route_refusal): f32 is the standing
+        # reference route, bf16 the Stage 1 cache_bf16
+        # route, the other named slots refuse
+        # path_route_unbuilt until their stages land.
+        var route_refusal = cache_store_route_refusal(cache_dtype)
+        if route_refusal != "":
+            raise Error(route_refusal)
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
                 "gpu_model_bad_shape: prefill GEMM batch thresholds must"
@@ -348,17 +377,46 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         # at the configured context length.
         var rt = GpuRuntime.create(budget_bytes)
         var weights = DeviceWeights.build(rt, cpu_model)
-        var kv = DeviceKvCache.build(
-            rt,
-            cpu_model.cfg.kinds.copy(),
-            cpu_model.cfg.kv_heads,
-            cpu_model.cfg.head_dim,
-            context_len,
-        )
+        # The cache construction switch (Pathways Stage 1,
+        # item 11): exactly one store is built - the one
+        # the resolved route names, at its own repriced
+        # reservation - and the other slot is its empty()
+        # placeholder. On the f32 route this is the
+        # standing DeviceKvCache.build, unchanged.
+        var kv: DeviceKvCache
+        var kv_bf16: DeviceKvCacheBf16
+        if cache_dtype == "bf16":
+            kv_bf16 = DeviceKvCacheBf16.build(
+                rt,
+                cpu_model.cfg.kinds.copy(),
+                cpu_model.cfg.kv_heads,
+                cpu_model.cfg.head_dim,
+                context_len,
+            )
+            kv = DeviceKvCache.empty(
+                cpu_model.cfg.kv_heads,
+                cpu_model.cfg.head_dim,
+                context_len,
+            )
+        else:
+            kv = DeviceKvCache.build(
+                rt,
+                cpu_model.cfg.kinds.copy(),
+                cpu_model.cfg.kv_heads,
+                cpu_model.cfg.head_dim,
+                context_len,
+            )
+            kv_bf16 = DeviceKvCacheBf16.empty(
+                cpu_model.cfg.kv_heads,
+                cpu_model.cfg.head_dim,
+                context_len,
+            )
         self.cpu = cpu_model^
         self.rt = rt^
         self.weights = weights^
         self.kv = kv^
+        self.kv_bf16 = kv_bf16^
+        self.cache_dtype = cache_dtype
         self.attn_tile_positions = attn_tile_positions
         self.attn_max_splits = attn_max_splits
         self.attn_split_span_positions = attn_split_span_positions
@@ -399,6 +457,69 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
             + " attn_split_span="
             + String(attn_split_span_positions),
         )
+        # Route selection at construction, on the diag
+        # seam (Pathways Stage 1, item 11): the resolved
+        # cache route and the KV reservation it priced.
+        _ = log_debug(
+            "model",
+            "gpu model cache route="
+            + self.cache_dtype
+            + " kv_bytes="
+            + String(self.kv_total_bytes()),
+        )
+
+    def kv_total_bytes(self) -> Int:
+        """The built store's total KV reservation: the
+        f32 store's on the reference route, the BF16
+        store's (exactly half, at the one bytes-per-
+        element definition) on the cache_bf16 route."""
+        if self.cache_dtype == "bf16":
+            return self.kv_bf16.total_bytes
+        return self.kv.total_bytes
+
+    def kv_next_position(self) raises -> Int:
+        """The built store's next append position (layer
+        0's, the model's position of record)."""
+        if self.cache_dtype == "bf16":
+            return self.kv_bf16.next_position(0)
+        return self.kv.next_position(0)
+
+    def kv_checkpoint_session(
+        mut self, rows: Int
+    ) raises -> DeviceKvCheckpointRoute:
+        """A speculative-session checkpoint on the BUILT
+        store, wrapped in the route handle
+        (gpu.kv_checkpoint_route) so the session layer
+        (spec/gpu_session.mojo) never names a concrete
+        cache type. rows is the session's rollback
+        depth, as DeviceKvCache.checkpoint takes it."""
+        if self.cache_dtype == "bf16":
+            var cp = self.kv_bf16.checkpoint(self.rt, rows)
+            return DeviceKvCheckpointRoute.from_bf16(cp^)
+        var cp = self.kv.checkpoint(self.rt, rows)
+        return DeviceKvCheckpointRoute.from_f32(cp^)
+
+    def kv_rewind_session(
+        mut self, cp: DeviceKvCheckpointRoute, to: Int
+    ) raises:
+        """Rewind the built store to a session checkpoint
+        (the route handle's own route decides which
+        store; a handle from another route refuses
+        through the store's own snapshot checks)."""
+        if cp.is_bf16:
+            self.kv_bf16.rewind_to(self.rt, cp.bf16_cp.value(), to)
+        else:
+            self.kv.rewind_to(self.rt, cp.f32_cp.value(), to)
+
+    def kv_release_session_checkpoint(
+        mut self, cp: DeviceKvCheckpointRoute
+    ) raises:
+        """Release a session checkpoint's reservation on
+        the built store."""
+        if cp.is_bf16:
+            self.kv_bf16.release_checkpoint(cp.bf16_cp.value())
+        else:
+            self.kv.release_checkpoint(cp.f32_cp.value())
 
     @staticmethod
     def open(
@@ -466,14 +587,17 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         no longer accounted). Releasing twice refuses
         gpu_budget_exceeded by name, through the structures'
         own release checks."""
-        self.kv.release_reservation(self.rt)
+        if self.cache_dtype == "bf16":
+            self.kv_bf16.release_reservation(self.rt)
+        else:
+            self.kv.release_reservation(self.rt)
         self.weights.release_reservation(self.rt)
         _ = log_debug(
             "model",
             "gpu model reservations released weights="
             + String(self.weights.total_resident_bytes)
             + " kv="
-            + String(self.kv.total_bytes),
+            + String(self.kv_total_bytes()),
         )
 
     def _plain_rms_norm(
@@ -562,23 +686,42 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         if self.cpu.capture_enabled:
             self.cpu.capture_embed = download_f32(self.rt, x, cfg.hidden)
         for layer in range(cfg.layers):
-            x = gpu_layer_step_buf(
-                self.rt,
-                self.weights,
-                self.kv,
-                self.cpu,
-                x^,
-                layer,
-                position,
-                self.attn_tile_positions,
-                self.attn_max_splits,
-                self.attn_split_span_positions,
-                self.gemv_wave32,
-                self.fuse_gate_up,
-                self.fuse_qkv,
-                self.fuse_qkv_mixed_v,
-                self.gemv_vdr,
-            )
+            if self.cache_dtype == "bf16":
+                x = gpu_layer_step_buf(
+                    self.rt,
+                    self.weights,
+                    self.kv_bf16,
+                    self.cpu,
+                    x^,
+                    layer,
+                    position,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.gemv_wave32,
+                    self.fuse_gate_up,
+                    self.fuse_qkv,
+                    self.fuse_qkv_mixed_v,
+                    self.gemv_vdr,
+                )
+            else:
+                x = gpu_layer_step_buf(
+                    self.rt,
+                    self.weights,
+                    self.kv,
+                    self.cpu,
+                    x^,
+                    layer,
+                    position,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.gemv_wave32,
+                    self.fuse_gate_up,
+                    self.fuse_qkv,
+                    self.fuse_qkv_mixed_v,
+                    self.gemv_vdr,
+                )
         _ = log_debug(
             "model",
             "gpu step resident token="
@@ -798,30 +941,56 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 host_batch, batch - 1, cfg.hidden
             )
         for layer in range(cfg.layers):
-            x = gpu_layer_step_batch_buf_cfg(
-                self.rt,
-                self.weights,
-                self.kv,
-                self.cpu,
-                x^,
-                batch,
-                layer,
-                start_position,
-                self.gemm_tiled_min_batch,
-                self.attn_tile_positions,
-                self.attn_max_splits,
-                self.attn_split_span_positions,
-                self.prefill_wmma,
-                self.prefill_wmma_wide,
-                self.prefill_dequant_f16,
-                self.prefill_dequant_f16_big,
-                self.prefill_dequant_f16_fast,
-                self.prefill_dequant_f16_dbuf,
-                self.prefill_attn_gqa,
-                self.prefill_kv_append_batch,
-                self.prefill_dequant_f16_arena,
-                self.prefill_attn_gqa_splitdot,
-            )
+            if self.cache_dtype == "bf16":
+                x = gpu_layer_step_batch_buf_cfg(
+                    self.rt,
+                    self.weights,
+                    self.kv_bf16,
+                    self.cpu,
+                    x^,
+                    batch,
+                    layer,
+                    start_position,
+                    self.gemm_tiled_min_batch,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.prefill_wmma,
+                    self.prefill_wmma_wide,
+                    self.prefill_dequant_f16,
+                    self.prefill_dequant_f16_big,
+                    self.prefill_dequant_f16_fast,
+                    self.prefill_dequant_f16_dbuf,
+                    self.prefill_attn_gqa,
+                    self.prefill_kv_append_batch,
+                    self.prefill_dequant_f16_arena,
+                    self.prefill_attn_gqa_splitdot,
+                )
+            else:
+                x = gpu_layer_step_batch_buf_cfg(
+                    self.rt,
+                    self.weights,
+                    self.kv,
+                    self.cpu,
+                    x^,
+                    batch,
+                    layer,
+                    start_position,
+                    self.gemm_tiled_min_batch,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.prefill_wmma,
+                    self.prefill_wmma_wide,
+                    self.prefill_dequant_f16,
+                    self.prefill_dequant_f16_big,
+                    self.prefill_dequant_f16_fast,
+                    self.prefill_dequant_f16_dbuf,
+                    self.prefill_attn_gqa,
+                    self.prefill_kv_append_batch,
+                    self.prefill_dequant_f16_arena,
+                    self.prefill_attn_gqa_splitdot,
+                )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
             "model",
@@ -877,30 +1046,56 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         if self.cpu.capture_enabled:
             self.cpu.capture_embed = batch_row_slice(x, batch - 1, cfg.hidden)
         for layer in range(cfg.layers):
-            x = gpu_layer_step_batch_cfg(
-                self.rt,
-                self.weights,
-                self.kv,
-                self.cpu,
-                x,
-                batch,
-                layer,
-                start_position,
-                self.gemm_tiled_min_batch,
-                self.attn_tile_positions,
-                self.attn_max_splits,
-                self.attn_split_span_positions,
-                self.prefill_wmma,
-                self.prefill_wmma_wide,
-                self.prefill_dequant_f16,
-                self.prefill_dequant_f16_big,
-                self.prefill_dequant_f16_fast,
-                self.prefill_dequant_f16_dbuf,
-                self.prefill_attn_gqa,
-                self.prefill_kv_append_batch,
-                self.prefill_dequant_f16_arena,
-                self.prefill_attn_gqa_splitdot,
-            )
+            if self.cache_dtype == "bf16":
+                x = gpu_layer_step_batch_cfg(
+                    self.rt,
+                    self.weights,
+                    self.kv_bf16,
+                    self.cpu,
+                    x,
+                    batch,
+                    layer,
+                    start_position,
+                    self.gemm_tiled_min_batch,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.prefill_wmma,
+                    self.prefill_wmma_wide,
+                    self.prefill_dequant_f16,
+                    self.prefill_dequant_f16_big,
+                    self.prefill_dequant_f16_fast,
+                    self.prefill_dequant_f16_dbuf,
+                    self.prefill_attn_gqa,
+                    self.prefill_kv_append_batch,
+                    self.prefill_dequant_f16_arena,
+                    self.prefill_attn_gqa_splitdot,
+                )
+            else:
+                x = gpu_layer_step_batch_cfg(
+                    self.rt,
+                    self.weights,
+                    self.kv,
+                    self.cpu,
+                    x,
+                    batch,
+                    layer,
+                    start_position,
+                    self.gemm_tiled_min_batch,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    self.prefill_wmma,
+                    self.prefill_wmma_wide,
+                    self.prefill_dequant_f16,
+                    self.prefill_dequant_f16_big,
+                    self.prefill_dequant_f16_fast,
+                    self.prefill_dequant_f16_dbuf,
+                    self.prefill_attn_gqa,
+                    self.prefill_kv_append_batch,
+                    self.prefill_dequant_f16_arena,
+                    self.prefill_attn_gqa_splitdot,
+                )
         _ = log_debug(
             "model",
             "gpu prefill_batch tokens="
@@ -928,7 +1123,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
             self.prefill_gemm_min_batch,
             self.prefill_batch_min_tokens,
         ):
-            var pos = self.kv.next_position(0)
+            var pos = self.kv_next_position()
             return self.prefill_batch(prompt_ids, pos)
         var hidden = self.step(prompt_ids[0], 0)
         for i in range(1, len(prompt_ids)):
@@ -952,7 +1147,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         appended and not rewound), the GPU speculative
         session's base: the device twin of GlimmerModel.
         cache_position over the DeviceKvCache."""
-        return self.kv.next_position(0)
+        return self.kv_next_position()
 
     def _forward_block_capturing_device_core(
         mut self,
@@ -985,7 +1180,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 )
         _ = verify_check_t(len(tokens), verify_min_t, verify_max_t)
         var batch = len(tokens)
-        var start = self.kv.next_position(0)
+        var start = self.kv_next_position()
         for i in range(batch):
             if tokens[i] < 0 or tokens[i] >= cfg.vocab:
                 raise Error(
@@ -1013,21 +1208,38 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 var dst = ci * batch * cfg.hidden
                 for i in range(batch * cfg.hidden):
                     captures[dst + i] = x[i]
-            x = gpu_layer_step_verify(
-                self.rt,
-                self.weights,
-                self.kv,
-                self.cpu,
-                x,
-                batch,
-                layer,
-                start,
-                self.attn_tile_positions,
-                self.attn_max_splits,
-                self.attn_split_span_positions,
-                verify_min_t,
-                verify_max_t,
-            )
+            if self.cache_dtype == "bf16":
+                x = gpu_layer_step_verify(
+                    self.rt,
+                    self.weights,
+                    self.kv_bf16,
+                    self.cpu,
+                    x,
+                    batch,
+                    layer,
+                    start,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    verify_min_t,
+                    verify_max_t,
+                )
+            else:
+                x = gpu_layer_step_verify(
+                    self.rt,
+                    self.weights,
+                    self.kv,
+                    self.cpu,
+                    x,
+                    batch,
+                    layer,
+                    start,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    verify_min_t,
+                    verify_max_t,
+                )
         _ = log_debug(
             "model.verify.device",
             "block tokens="
@@ -1083,7 +1295,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                 )
         _ = verify_check_t(len(tokens), verify_min_t, verify_max_t)
         var batch = len(tokens)
-        var start = self.kv.next_position(0)
+        var start = self.kv_next_position()
         for i in range(batch):
             if tokens[i] < 0 or tokens[i] >= cfg.vocab:
                 raise Error(
@@ -1111,22 +1323,40 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                         grid_dim=1,
                         block_dim=_CAPTURE_ROW_THREADS,
                     )
-            x = gpu_layer_step_verify_buf(
-                self.rt,
-                self.weights,
-                self.kv,
-                self.cpu,
-                x^,
-                batch,
-                layer,
-                start,
-                self.attn_tile_positions,
-                self.attn_max_splits,
-                self.attn_split_span_positions,
-                verify_min_t,
-                verify_max_t,
-                True,
-            )
+            if self.cache_dtype == "bf16":
+                x = gpu_layer_step_verify_buf(
+                    self.rt,
+                    self.weights,
+                    self.kv_bf16,
+                    self.cpu,
+                    x^,
+                    batch,
+                    layer,
+                    start,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    verify_min_t,
+                    verify_max_t,
+                    True,
+                )
+            else:
+                x = gpu_layer_step_verify_buf(
+                    self.rt,
+                    self.weights,
+                    self.kv,
+                    self.cpu,
+                    x^,
+                    batch,
+                    layer,
+                    start,
+                    self.attn_tile_positions,
+                    self.attn_max_splits,
+                    self.attn_split_span_positions,
+                    verify_min_t,
+                    verify_max_t,
+                    True,
+                )
         if cap_len > 0:
             captures_out = download_f32(self.rt, cap_buf, cap_len)
         _ = log_debug(

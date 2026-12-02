@@ -379,8 +379,8 @@ struct GpuSpecSession[S: DraftSource](Movable):
             "spec.propose.end",
             "proposed=" + String(len(proposal)),
         )
-        var cp = self.target.kv.checkpoint(
-            self.target.rt, len(proposal) + 1
+        var cp = self.target.kv_checkpoint_session(
+            len(proposal) + 1
         )
         var verify_tokens = List[Int]()
         verify_tokens.append(self.pending)
@@ -411,8 +411,8 @@ struct GpuSpecSession[S: DraftSource](Movable):
                 captures = got[1].copy()
                 targets = List[Int]()
         except e:
-            self.target.kv.rewind_to(self.target.rt, cp, base)
-            self.target.kv.release_checkpoint(cp)
+            self.target.kv_rewind_session(cp, base)
+            self.target.kv_release_session_checkpoint(cp)
             raise Error("spec_verify_refused: " + String(e))
         _ = log_debug(
             "spec.verify.end",
@@ -421,8 +421,8 @@ struct GpuSpecSession[S: DraftSource](Movable):
         try:
             self.source.note_captures(base, captures, len(verify_tokens))
         except e:
-            self.target.kv.rewind_to(self.target.rt, cp, base)
-            self.target.kv.release_checkpoint(cp)
+            self.target.kv_rewind_session(cp, base)
+            self.target.kv_release_session_checkpoint(cp)
             raise Error("spec_verify_refused: " + String(e))
         var vocab = self.target.cpu.cfg.vocab
         var walk_token: Int
@@ -452,8 +452,8 @@ struct GpuSpecSession[S: DraftSource](Movable):
             first_rejection = walk.first_rejection
             walk_token = walk.token
         var keep = base + 1 + accepted
-        self.target.kv.rewind_to(self.target.rt, cp, keep)
-        self.target.kv.release_checkpoint(cp)
+        self.target.kv_rewind_session(cp, keep)
+        self.target.kv_release_session_checkpoint(cp)
         _ = log_debug(
             "spec.cache.rewind",
             "from="

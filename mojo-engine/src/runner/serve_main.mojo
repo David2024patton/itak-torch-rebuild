@@ -429,9 +429,10 @@ def _run_generation(
         eff.verify_resident,
         eff.gemv_q5k_hoist,
         eff.prefill_attn_gqa_splitdot,
+        eff.cache_dtype,
         )
         var reserved = model.rt.total_reserved()
-        var kv_mib = model.kv.total_bytes // MIB_BYTES
+        var kv_mib = model.kv_total_bytes() // MIB_BYTES
         return _generate_timed_device(
             model,
             prompt_ids,

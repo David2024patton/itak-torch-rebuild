@@ -245,7 +245,12 @@ struct Telemetry(Copyable, Movable):
         """The dispatch.resolve span: the resolution
         summary as attributes and one span event per
         decision (the same decisions resolve_and_log
-        puts on the diag seam), named by variant."""
+        puts on the diag seam), named by variant.
+        Pathways Stage 1 adds the path.combination
+        event (design Part 5.2): the resolved route per
+        path slot, so every combination the engine runs
+        is named in the trace record beside the variant
+        decisions."""
         var hits = 0
         var misses = 0
         var losers = 0
@@ -266,6 +271,25 @@ struct Telemetry(Copyable, Movable):
             return
         var span = self.new_span("dispatch.resolve")
         span.attrs = attrs^
+        var path_attrs = List[Attr]()
+        path_attrs.append(attr_string("path.preset", eff.preset))
+        path_attrs.append(attr_string("path.cache_dtype", eff.cache_dtype))
+        path_attrs.append(
+            attr_string("path.cache_layout", eff.cache_layout)
+        )
+        path_attrs.append(
+            attr_string("path.matmul_operand", eff.matmul_operand)
+        )
+        path_attrs.append(
+            attr_string("path.activation_dtype", eff.activation_dtype)
+        )
+        path_attrs.append(attr_string("path.rope_recipe", eff.rope_recipe))
+        path_attrs.append(
+            attr_string("path.weight_format", eff.weight_format)
+        )
+        path_attrs.append(attr_string("path.device", eff.device_path))
+        path_attrs.append(attr_string("path.sampler_route", eff.sample_path))
+        span.add_event("path.combination", path_attrs^)
         for i in range(len(eff.decisions)):
             var d = eff.decisions[i].copy()
             var ev_attrs = List[Attr]()

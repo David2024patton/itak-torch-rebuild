@@ -397,6 +397,7 @@ def _run_generation(
                 0,
                 0,
                 cfg.model.gpu_budget_bytes,
+                eff.cache_dtype,
             )
             _ = emit_plan(plan)
             context_len = plan.context_len

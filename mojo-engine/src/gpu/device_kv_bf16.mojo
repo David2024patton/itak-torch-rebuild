@@ -1,0 +1,1005 @@
+# gpu/device_kv_bf16.mojo - the device BF16 cache
+# storage route (Pathways Stage 1, Half A, 2026-12-02):
+# route cache_bf16 at site kv.storage, device half.
+#
+# DeviceKvCache's twin with BF16 storage: one K and one
+# V DeviceBuffer[DType.bfloat16] per layer, B1 layout,
+# the same slot / ring / checkpoint semantics, and the
+# reservation priced through kv_total_bytes at "bf16"
+# (exactly half the f32 total: 1,826,619,392 B against
+# 3,653,238,784 B on Glimmer at context 131,072).
+#
+# Conversion lives at the two boundaries, nowhere else:
+# - WRITE: the scatter kernels narrow f32 rows to BF16
+#   with the hardware cast (round-to-nearest-even) as
+#   rows land: host append (one-row f32 staging),
+#   device-resident append (wave 10's append structure:
+#   no synchronize, the queue orders the work), and the
+#   batched append (wave 7's plan shape: validate and
+#   commit every slot in append order, then one launch
+#   per K/V for a consecutive slot run, per-row launches
+#   otherwise; the copies are exact under either shape,
+#   so the device result is bit-identical between them).
+# - READ: cast-on-read. gather_visible ALWAYS
+#   materializes an f32 buffer in visible order through
+#   the widening gather kernel, even when the raw order
+#   already matches: attention consumes f32 in every
+#   route of Half A, so the raw BF16 buffer is never
+#   handed to a kernel that expects f32. read_key_row /
+#   read_value_row widen through the same kernel into
+#   an f32 staging buffer.
+#
+# The pure accounting (slot rule, append refusal names,
+# checkpoint plan and restore indices, byte totals) is
+# gpu/device_kv.mojo's, reused unchanged: the refusal
+# surface is one surface (gpu_kv_*), VM-tested there and
+# through this module's own VM test for the bf16 byte
+# math. Host/device codec agreement (the host codec's
+# explicit round-to-nearest-even against the hardware
+# cast used here) is a card-window proof, named in the
+# stage filing.
+#
+# Refusals: gpu/device_kv's family by name
+# (gpu_kv_shape_mismatch, gpu_kv_out_of_order_position,
+# gpu_kv_capacity_exceeded, gpu_kv_invalid_layer,
+# gpu_kv_position_evicted, gpu_kv_position_not_written,
+# the gpu_kv_checkpoint_* family, gpu_budget_exceeded
+# through the runtime).
+
+from max.gpu import block_dim, block_idx, thread_idx
+from max.gpu.host import DeviceBuffer
+
+from config.paths import cache_bytes_per_element
+from diag import log_debug
+from gpu.context import (
+    GpuRuntime,
+    create_zero_f32,
+    download_f32,
+    upload_f32,
+)
+from gpu.device_kv import (
+    DeviceKvCheckpointPlan,
+    device_kv_checkpoint_plan,
+    device_kv_checkpoint_restore_indices,
+    kv_append_refusal,
+    kv_capacity_positions,
+    kv_slot_of,
+    kv_total_bytes,
+    kv_visible_slot,
+)
+from kv.cache import LayerKind
+
+comptime _KV_BF16_BLOCK = 256
+comptime _ZERO_BF16_BLOCK = 256
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers (VM-testable, no device)
+# ---------------------------------------------------------------------------
+
+
+def kv_slots_consecutive_bf16(slots: List[Int]) -> Bool:
+    """True when the planned slots are one consecutive
+    run (slots[i] == slots[0] + i): the batched append's
+    one-launch shape (gpu_layer_batch's wave-7 plan rule,
+    restated here so this module does not import the
+    model layer)."""
+    if len(slots) == 0:
+        return False
+    for i in range(len(slots)):
+        if slots[i] != slots[0] + i:
+            return False
+    return True
+
+
+def device_kv_bf16_bytes_per_position(row_len: Int) raises -> Int:
+    """One position's cost in one layer under cache_bf16
+    (row elements x the paths definition at bf16 x 2 for
+    K and V): 1,024 B at Glimmer's row of 256."""
+    return row_len * cache_bytes_per_element("bf16") * 2
+
+
+# ---------------------------------------------------------------------------
+# Kernels: conversion at the boundary, one row between an
+# f32 staging / resident buffer and its BF16 slot (or the
+# reverse). One block, threads stride the row, the
+# device_kv kernel shape.
+# ---------------------------------------------------------------------------
+
+
+def zero_bf16_kernel(buf: Pointer[BFloat16, MutAnyOrigin], n: Int32):
+    var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if idx < Int(n):
+        buf[unsafe_offset=idx] = BFloat16(0.0)
+
+
+def create_zero_bf16(
+    mut rt: GpuRuntime, n: Int
+) raises -> DeviceBuffer[DType.bfloat16]:
+    """A zero-filled device bfloat16 buffer of n
+    elements (gpu.context's create_zero_f32 shape)."""
+    if n <= 0:
+        raise Error(
+            "gpu_copy_shape: zero bfloat16 buffer length must be"
+            " positive, got "
+            + String(n)
+        )
+    var dev = rt.ctx.enqueue_create_buffer[DType.bfloat16](n)
+    var grid = (n + _ZERO_BF16_BLOCK - 1) // _ZERO_BF16_BLOCK
+    rt.ctx.enqueue_function[zero_bf16_kernel](
+        dev, Int32(n), grid_dim=grid, block_dim=_ZERO_BF16_BLOCK
+    )
+    _ = log_debug("gpu", "zero_bf16 elems=" + String(n))
+    return dev^
+
+
+def kv_scatter_bf16_kernel(
+    dst: Pointer[BFloat16, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    dst_offset: Int32,
+    src_offset: Int32,
+):
+    """One f32 row into its BF16 slot, narrowing with
+    the hardware cast at write."""
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=Int(dst_offset) + i] = src[
+            unsafe_offset=Int(src_offset) + i
+        ].cast[DType.bfloat16]()
+        i += _KV_BF16_BLOCK
+
+
+def kv_scatter_rows_bf16_kernel(
+    dst: Pointer[BFloat16, MutAnyOrigin],
+    src: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    base_slot: Int32,
+):
+    """Every row of a resident f32 batch buffer into
+    consecutive BF16 slots in ONE launch (the wave-7
+    rows kernel's shape, narrowing at write): block b
+    carries row b to slot base_slot + b. Bit-identical
+    to the per-row launches it replaces whenever the
+    batch's slots are the consecutive run (the host
+    plan guarantees that shape before this launch is
+    chosen)."""
+    var b = Int(block_idx.x)
+    var row = Int(row_len)
+    var dst_offset = (Int(base_slot) + b) * row
+    var src_offset = b * row
+    var i = Int(thread_idx.x)
+    while i < row:
+        dst[unsafe_offset=dst_offset + i] = src[
+            unsafe_offset=src_offset + i
+        ].cast[DType.bfloat16]()
+        i += _KV_BF16_BLOCK
+
+
+def kv_gather_bf16_kernel(
+    src: Pointer[BFloat16, MutAnyOrigin],
+    dst: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    src_offset: Int32,
+):
+    """One BF16 slot out into an f32 staging buffer,
+    widening at read (cast-on-read)."""
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=i] = src[
+            unsafe_offset=Int(src_offset) + i
+        ].cast[DType.float32]()
+        i += _KV_BF16_BLOCK
+
+
+def kv_visible_gather_bf16_kernel(
+    src: Pointer[BFloat16, MutAnyOrigin],
+    dst: Pointer[Float32, MutAnyOrigin],
+    row_len: Int32,
+    first_slot: Int32,
+    window: Int32,
+):
+    """Visible-order gather WITH widening: one block per
+    visible row; block i widens storage row
+    kv_visible_slot(first_visible, i) into f32 output
+    row i, so dst is the layer's visible rows in
+    absolute-position order as f32, the exact layout
+    the f32 attention kernels consume. window is the
+    layer's ring size, or 0 for a global layer."""
+    var vis = Int(block_idx.x)
+    var slot: Int
+    if Int(window) == 0:
+        slot = Int(first_slot) + vis
+    else:
+        slot = (Int(first_slot) + vis) % Int(window)
+    var src_off = slot * Int(row_len)
+    var dst_off = vis * Int(row_len)
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=dst_off + i] = src[
+            unsafe_offset=src_off + i
+        ].cast[DType.float32]()
+        i += _KV_BF16_BLOCK
+
+
+def kv_row_copy_bf16_kernel(
+    dst: Pointer[BFloat16, MutAnyOrigin],
+    src: Pointer[BFloat16, MutAnyOrigin],
+    row_len: Int32,
+    dst_offset: Int32,
+    src_offset: Int32,
+):
+    """One BF16 row between two resident BF16 buffers at
+    explicit offsets (the checkpoint snapshot/restore
+    copy: no conversion, snapshots hold the stored
+    bits)."""
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=Int(dst_offset) + i] = src[
+            unsafe_offset=Int(src_offset) + i
+        ]
+        i += _KV_BF16_BLOCK
+
+
+# ---------------------------------------------------------------------------
+# One layer's device storage plus its B1 host-side state
+# ---------------------------------------------------------------------------
+
+
+struct DeviceKvLayerBf16(Movable):
+    var kind: LayerKind
+    var capacity: Int
+    var k_buf: DeviceBuffer[DType.bfloat16]
+    var v_buf: DeviceBuffer[DType.bfloat16]
+    # Windowed layers only: which absolute position each ring
+    # slot currently holds, -1 when never written.
+    var slot_position: List[Int]
+    var appended: Int
+
+    def __init__(
+        out self,
+        kind: LayerKind,
+        capacity: Int,
+        var k_buf: DeviceBuffer[DType.bfloat16],
+        var v_buf: DeviceBuffer[DType.bfloat16],
+        var slot_position: List[Int],
+    ):
+        self.kind = kind.copy()
+        self.capacity = capacity
+        self.k_buf = k_buf^
+        self.v_buf = v_buf^
+        self.slot_position = slot_position^
+        self.appended = 0
+
+    def stored(self) -> Int:
+        """Positions currently stored and visible (B1's rule)."""
+        if self.kind.is_global:
+            return self.appended
+        if self.appended < self.kind.window:
+            return self.appended
+        return self.kind.window
+
+    def first_visible_position(self) -> Int:
+        """Absolute position of the oldest stored entry."""
+        return self.appended - self.stored()
+
+
+struct DeviceKvCheckpointBf16(Movable):
+    """One live device BF16 KV checkpoint: device_kv's
+    plan (host-side slot accounting, shared) plus the
+    snapshot rows themselves as BF16, in two flat device
+    buffers at plan-entry stride. The buffers exist even
+    when the plan guards no slot, at one row."""
+
+    var plan: DeviceKvCheckpointPlan
+    var active: Bool
+    var row_len: Int
+    var snap_keys: DeviceBuffer[DType.bfloat16]
+    var snap_values: DeviceBuffer[DType.bfloat16]
+
+    def __init__(
+        out self,
+        var plan: DeviceKvCheckpointPlan,
+        row_len: Int,
+        var snap_keys: DeviceBuffer[DType.bfloat16],
+        var snap_values: DeviceBuffer[DType.bfloat16],
+    ):
+        self.plan = plan^
+        self.active = True
+        self.row_len = row_len
+        self.snap_keys = snap_keys^
+        self.snap_values = snap_values^
+
+    def snapshot_elements(self) -> Int:
+        """BF16 elements held by the slot snapshots
+        (keys + values)."""
+        return 2 * self.plan.entries() * self.row_len
+
+    def snapshot_bytes(self) raises -> Int:
+        """Snapshot bytes at this cache's element price:
+        the paths module's definition at bf16."""
+        return self.snapshot_elements() * cache_bytes_per_element("bf16")
+
+
+struct DeviceKvCacheBf16(Movable):
+    """A device KV cache for one sequence storing BF16:
+    DeviceKvCache's layout, semantics, and refusal
+    family, with conversion at the write and read
+    boundaries and f32 at every consumer seam."""
+
+    var layers: List[DeviceKvLayerBf16]
+    var num_kv_heads: Int
+    var head_dim: Int
+    var context_len: Int
+    var total_bytes: Int
+    var reservation_released: Bool
+    var checkpoint_active: Bool
+
+    def __init__(
+        out self,
+        var layers: List[DeviceKvLayerBf16],
+        num_kv_heads: Int,
+        head_dim: Int,
+        context_len: Int,
+        total_bytes: Int,
+    ):
+        self.layers = layers^
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = head_dim
+        self.context_len = context_len
+        self.total_bytes = total_bytes
+        self.reservation_released = False
+        self.checkpoint_active = False
+
+    @staticmethod
+    def build(
+        mut rt: GpuRuntime,
+        pattern: List[LayerKind],
+        num_kv_heads: Int,
+        head_dim: Int,
+        context_len: Int,
+    ) raises -> DeviceKvCacheBf16:
+        """Reserve the exact BF16 KV total (kv_total_bytes
+        at "bf16", half the f32 figure), then allocate
+        every layer's two zero-filled BF16 buffers.
+        Raises gpu_budget_exceeded (via the runtime)
+        before the first buffer exists when the total is
+        over cap. Emits the route's first-use line."""
+        var total = kv_total_bytes(
+            pattern, num_kv_heads, head_dim, context_len, "bf16"
+        )
+        rt.reserve_kv(total)
+        var row = num_kv_heads * head_dim
+        var layers = List[DeviceKvLayerBf16](capacity=len(pattern))
+        for i in range(len(pattern)):
+            var kind = pattern[i].copy()
+            var capacity = kv_capacity_positions(kind, context_len)
+            var elems = capacity * row
+            var k_buf = create_zero_bf16(rt, elems)
+            var v_buf = create_zero_bf16(rt, elems)
+            var slot_position = List[Int]()
+            if not kind.is_global:
+                slot_position.resize(kind.window, -1)
+            layers.append(
+                DeviceKvLayerBf16(
+                    kind, capacity, k_buf^, v_buf^, slot_position^
+                )
+            )
+        _ = log_debug(
+            "gpu",
+            "device kv built route=cache_bf16 layers="
+            + String(len(pattern))
+            + " kv_bytes="
+            + String(total)
+            + " bytes_per_position="
+            + String(device_kv_bf16_bytes_per_position(row)),
+        )
+        return DeviceKvCacheBf16(
+            layers^, num_kv_heads, head_dim, context_len, total
+        )
+
+    # -- inventory ---------------------------------------------------
+
+    def layer_count(self) -> Int:
+        return len(self.layers)
+
+    def row_len(self) -> Int:
+        """Elements in one position's row: num_kv_heads * head_dim."""
+        return self.num_kv_heads * self.head_dim
+
+    def cache_dtype(self) -> String:
+        """The cache route this store belongs to: "bf16"."""
+        return "bf16"
+
+    def resident_bytes(self) -> Int:
+        return self.total_bytes
+
+    def release_reservation(mut self, mut rt: GpuRuntime) raises:
+        """Return build()'s KV reservation to the runtime
+        ledger (DeviceKvCache's rule; releasing twice
+        refuses gpu_budget_exceeded by name)."""
+        if self.reservation_released:
+            raise Error(
+                "gpu_budget_exceeded: kv reservation of "
+                + String(self.total_bytes)
+                + " B was already released"
+            )
+        rt.unreserve_kv(self.total_bytes)
+        self.reservation_released = True
+        _ = log_debug(
+            "gpu",
+            "device kv reservation released route=cache_bf16 bytes="
+            + String(self.total_bytes),
+        )
+
+    def _check_layer(self, layer: Int) raises:
+        if layer < 0 or layer >= len(self.layers):
+            raise Error(
+                "gpu_kv_invalid_layer: layer "
+                + String(layer)
+                + " out of range, cache has "
+                + String(len(self.layers))
+                + " layers"
+            )
+
+    def layer_kind(self, layer: Int) raises -> LayerKind:
+        self._check_layer(layer)
+        return self.layers[layer].kind.copy()
+
+    def capacity_positions(self, layer: Int) raises -> Int:
+        self._check_layer(layer)
+        return self.layers[layer].capacity
+
+    def stored_len(self, layer: Int) raises -> Int:
+        self._check_layer(layer)
+        return self.layers[layer].stored()
+
+    def next_position(self, layer: Int) raises -> Int:
+        self._check_layer(layer)
+        return self.layers[layer].appended
+
+    def first_visible_position(self, layer: Int) raises -> Int:
+        self._check_layer(layer)
+        return self.layers[layer].first_visible_position()
+
+    def key_buffer_bf16(
+        self, layer: Int
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The layer's raw BF16 K device buffer. Proof and
+        debug surface only in Half A: attention consumes
+        gather_visible's widened f32, never this buffer."""
+        self._check_layer(layer)
+        return self.layers[layer].k_buf.copy()
+
+    def value_buffer_bf16(
+        self, layer: Int
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The layer's raw BF16 V device buffer; see
+        key_buffer_bf16."""
+        self._check_layer(layer)
+        return self.layers[layer].v_buf.copy()
+
+    # -- append --------------------------------------------------------
+
+    def _append_slot(
+        self, layer: Int, position: Int, k_len: Int, v_len: Int
+    ) raises -> Int:
+        """Validate one append and return its storage
+        slot: DeviceKvCache._append_slot's refusals,
+        verbatim (the shared kv_append_refusal)."""
+        var row = self.row_len()
+        if k_len != row or v_len != row:
+            raise Error(
+                "gpu_kv_shape_mismatch: k/v rows have "
+                + String(k_len)
+                + "/"
+                + String(v_len)
+                + " elements, expected "
+                + String(row)
+                + " (num_kv_heads * head_dim)"
+            )
+        self._check_layer(layer)
+        var refusal = kv_append_refusal(
+            self.layers[layer].kind,
+            self.layers[layer].capacity,
+            self.layers[layer].appended,
+            position,
+            k_len,
+            v_len,
+            row,
+        )
+        if refusal == "gpu_kv_out_of_order_position":
+            raise Error(
+                "gpu_kv_out_of_order_position: layer "
+                + String(layer)
+                + " appends must be in order: expected position "
+                + String(self.layers[layer].appended)
+                + ", got "
+                + String(position)
+            )
+        if refusal == "gpu_kv_capacity_exceeded":
+            raise Error(
+                "gpu_kv_capacity_exceeded: layer "
+                + String(layer)
+                + " position "
+                + String(position)
+                + " is past the configured capacity "
+                + String(self.layers[layer].capacity)
+            )
+        if refusal != "":
+            raise Error(refusal + ": layer " + String(layer))
+        return kv_slot_of(self.layers[layer].kind, position)
+
+    def _append_commit(mut self, layer: Int, slot: Int, position: Int):
+        if not self.layers[layer].kind.is_global:
+            self.layers[layer].slot_position[slot] = position
+        self.layers[layer].appended += 1
+        _ = log_debug(
+            "gpu",
+            "kv append route=cache_bf16 layer="
+            + String(layer)
+            + " position="
+            + String(position)
+            + " slot="
+            + String(slot),
+        )
+
+    def append(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_row: List[Float32],
+        v_row: List[Float32],
+        position: Int,
+    ) raises:
+        """Append one position's K and V rows from the
+        host via one-row f32 staging + the narrowing
+        scatter. Synchronizes, like the f32 host append:
+        its callers read rows back immediately."""
+        var row = self.row_len()
+        var slot = self._append_slot(layer, position, len(k_row), len(v_row))
+        var offset = slot * row
+        var k_stage = upload_f32(rt, k_row)
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].k_buf,
+            k_stage,
+            Int32(row),
+            Int32(offset),
+            Int32(0),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+        var v_stage = upload_f32(rt, v_row)
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].v_buf,
+            v_stage,
+            Int32(row),
+            Int32(offset),
+            Int32(0),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+        rt.ctx.synchronize()
+        self._append_commit(layer, slot, position)
+
+    def append_device(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        position: Int,
+    ) raises:
+        """Append one position's rows from RESIDENT f32
+        device buffers (the residency path, wave 10's
+        append structure): the narrowing scatter is
+        device-to-device and NO SYNCHRONIZE follows (the
+        Wave F rule DeviceKvCache.append_device states:
+        the single queue executes in enqueue order, and
+        every read-back path synchronizes for itself)."""
+        var row = self.row_len()
+        var slot = self._append_slot(layer, position, row, row)
+        var offset = slot * row
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].k_buf,
+            k_buf,
+            Int32(row),
+            Int32(offset),
+            Int32(0),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+        rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+            self.layers[layer].v_buf,
+            v_buf,
+            Int32(row),
+            Int32(offset),
+            Int32(0),
+            grid_dim=1,
+            block_dim=_KV_BF16_BLOCK,
+        )
+        # No synchronize: see the docstring.
+        self._append_commit(layer, slot, position)
+
+    def append_batch_device(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        batch: Int,
+        start_position: Int,
+    ) raises:
+        """Append a whole batch's K/V rows from the
+        RESIDENT batch buffers (wave 7's plan shape):
+        every row is validated by _append_slot and
+        committed by _append_commit in append order,
+        exactly the per-row route's host state
+        transitions and refusals; then one consecutive
+        slot run moves in ONE narrowing launch per K/V
+        (kv_scatter_rows_bf16_kernel), and any other
+        shape takes per-row narrowing launches from the
+        same plan, in row order. The device result is
+        bit-identical under either shape. No
+        synchronize (the residency rule)."""
+        var row = self.row_len()
+        var slots = List[Int](capacity=batch)
+        for i in range(batch):
+            var slot = self._append_slot(
+                layer, start_position + i, row, row
+            )
+            self._append_commit(layer, slot, start_position + i)
+            slots.append(slot)
+        if kv_slots_consecutive_bf16(slots):
+            rt.ctx.enqueue_function[kv_scatter_rows_bf16_kernel](
+                self.layers[layer].k_buf,
+                k_buf,
+                Int32(row),
+                Int32(slots[0]),
+                grid_dim=batch,
+                block_dim=_KV_BF16_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_scatter_rows_bf16_kernel](
+                self.layers[layer].v_buf,
+                v_buf,
+                Int32(row),
+                Int32(slots[0]),
+                grid_dim=batch,
+                block_dim=_KV_BF16_BLOCK,
+            )
+            _ = log_debug(
+                "gpu",
+                "kv append batched route=cache_bf16 layer="
+                + String(layer)
+                + " rows="
+                + String(batch)
+                + " base_slot="
+                + String(slots[0])
+                + " launches=2",
+            )
+        else:
+            for i in range(batch):
+                var offset = slots[i] * row
+                var src_offset = i * row
+                rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+                    self.layers[layer].k_buf,
+                    k_buf,
+                    Int32(row),
+                    Int32(offset),
+                    Int32(src_offset),
+                    grid_dim=1,
+                    block_dim=_KV_BF16_BLOCK,
+                )
+                rt.ctx.enqueue_function[kv_scatter_bf16_kernel](
+                    self.layers[layer].v_buf,
+                    v_buf,
+                    Int32(row),
+                    Int32(offset),
+                    Int32(src_offset),
+                    grid_dim=1,
+                    block_dim=_KV_BF16_BLOCK,
+                )
+            _ = log_debug(
+                "gpu",
+                "kv append batched fallback per-row"
+                " route=cache_bf16 layer="
+                + String(layer)
+                + " rows="
+                + String(batch)
+                + " (slots not one consecutive run)",
+            )
+
+    # -- visible-order read for attention (cast-on-read) ----------------
+
+    def gather_visible(
+        mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The layer's visible K (or V) rows in
+        absolute-position order, WIDENED to f32, as one
+        device buffer of stored_len x row_len floats:
+        the layout the f32 attention kernels consume.
+
+        Unlike the f32 cache's gather, this ALWAYS
+        materializes (cast-on-read): the raw BF16 buffer
+        is never handed to an f32 consumer, even when
+        its slot order already matches visible order.
+        The buffer is drawn from the runtime's scratch
+        pool (the gather kernel writes every element, so
+        the pool's undefined contents are safe) and the
+        caller owns it until release_f32 with
+        stored_len x row_len elements, exactly the f32
+        gather's materialized-path contract."""
+        self._check_layer(layer)
+        var kind = self.layers[layer].kind.copy()
+        var first = self.layers[layer].first_visible_position()
+        var stored = self.layers[layer].stored()
+        var row = self.row_len()
+        var src = (
+            self.layers[layer]
+            .v_buf.copy() if want_value else self.layers[layer]
+            .k_buf.copy()
+        )
+        var out = rt.acquire_f32(max(1, stored * row))
+        var window = 0 if kind.is_global else kind.window
+        var first_slot = kv_visible_slot(kind, first, 0)
+        rt.ctx.enqueue_function[kv_visible_gather_bf16_kernel](
+            src,
+            out,
+            Int32(row),
+            Int32(first_slot),
+            Int32(window),
+            grid_dim=max(1, stored),
+            block_dim=_KV_BF16_BLOCK,
+        )
+        rt.ctx.synchronize()
+        _ = log_debug(
+            "gpu",
+            "kv gather_visible route=cache_bf16 layer="
+            + String(layer)
+            + " stored="
+            + String(stored)
+            + " first_visible="
+            + String(first),
+        )
+        return out^
+
+    # -- read-back (proof / debug path) --------------
+
+    def _check_visible(self, layer: Int, position: Int) raises:
+        self._check_layer(layer)
+        var first = self.layers[layer].first_visible_position()
+        if position < first:
+            raise Error(
+                "gpu_kv_position_evicted: layer "
+                + String(layer)
+                + " position "
+                + String(position)
+                + " was evicted; first visible position is "
+                + String(first)
+            )
+        if position >= self.layers[layer].appended:
+            raise Error(
+                "gpu_kv_position_not_written: layer "
+                + String(layer)
+                + " position "
+                + String(position)
+                + " has not been appended yet; next position is "
+                + String(self.layers[layer].appended)
+            )
+        if not self.layers[layer].kind.is_global:
+            var slot = position % self.layers[layer].kind.window
+            if self.layers[layer].slot_position[slot] != position:
+                raise Error(
+                    "gpu_kv_position_evicted: layer "
+                    + String(layer)
+                    + " position "
+                    + String(position)
+                    + " was evicted; slot "
+                    + String(slot)
+                    + " holds position "
+                    + String(self.layers[layer].slot_position[slot])
+                )
+
+    def read_key_row(
+        mut self, mut rt: GpuRuntime, layer: Int, position: Int
+    ) raises -> List[Float32]:
+        """One position's full K row, widened on device
+        into an f32 staging buffer and downloaded. Same
+        visibility refusals as the f32 cache's."""
+        return self._read_row(rt, layer, position, False)
+
+    def read_value_row(
+        mut self, mut rt: GpuRuntime, layer: Int, position: Int
+    ) raises -> List[Float32]:
+        """One position's full V row; see read_key_row."""
+        return self._read_row(rt, layer, position, True)
+
+    def _read_row(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        position: Int,
+        want_value: Bool,
+    ) raises -> List[Float32]:
+        self._check_visible(layer, position)
+        var row = self.row_len()
+        var slot = kv_slot_of(self.layers[layer].kind, position)
+        var stage = create_zero_f32(rt, row)
+        if want_value:
+            rt.ctx.enqueue_function[kv_gather_bf16_kernel](
+                self.layers[layer].v_buf,
+                stage,
+                Int32(row),
+                Int32(slot * row),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+        else:
+            rt.ctx.enqueue_function[kv_gather_bf16_kernel](
+                self.layers[layer].k_buf,
+                stage,
+                Int32(row),
+                Int32(slot * row),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+        rt.ctx.synchronize()
+        return download_f32(rt, stage, row)
+
+    # -- checkpoint / rewind / release --------------
+    #
+    # DeviceKvCache's checkpoint machinery over BF16
+    # snapshot buffers: the plan and restore indices are
+    # device_kv's pure functions, shared unchanged; the
+    # row copies move BF16 bits (snapshots hold the
+    # stored values exactly, no conversion either way).
+
+    def checkpoint(
+        mut self, mut rt: GpuRuntime, rows: Int
+    ) raises -> DeviceKvCheckpointBf16:
+        """Snapshot the cache ahead of a speculative
+        verify block of at most `rows` positions.
+        Refusals: gpu_kv_checkpoint_bad_bound,
+        gpu_kv_checkpoint_busy, and the plan's
+        gpu_kv_checkpoint_layer_drift /
+        gpu_kv_checkpoint_bound_exceeds_window."""
+        if rows <= 0:
+            raise Error(
+                "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+                " positive, got "
+                + String(rows)
+            )
+        if self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_busy: a checkpoint is already live;"
+                " rounds never nest checkpoints"
+            )
+        var kinds = List[LayerKind]()
+        var appended = List[Int]()
+        var slot_positions = List[List[Int]]()
+        for i in range(len(self.layers)):
+            kinds.append(self.layers[i].kind.copy())
+            appended.append(self.layers[i].appended)
+            slot_positions.append(self.layers[i].slot_position.copy())
+        var plan = device_kv_checkpoint_plan(
+            kinds, appended, slot_positions, rows
+        )
+        var row = self.row_len()
+        var elems = plan.entries() * row
+        var snap_keys = create_zero_bf16(rt, max(1, elems))
+        var snap_values = create_zero_bf16(rt, max(1, elems))
+        for s in range(plan.entries()):
+            var layer = plan.snap_layer[s]
+            var src_off = plan.snap_slot[s] * row
+            var dst_off = s * row
+            rt.ctx.enqueue_function[kv_row_copy_bf16_kernel](
+                snap_keys,
+                self.layers[layer].k_buf,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_row_copy_bf16_kernel](
+                snap_values,
+                self.layers[layer].v_buf,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+        rt.ctx.synchronize()
+        self.checkpoint_active = True
+        var cp = DeviceKvCheckpointBf16(plan^, row, snap_keys^, snap_values^)
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "checkpoint route=cache_bf16 base="
+            + String(cp.plan.base)
+            + " rows="
+            + String(cp.plan.rows)
+            + " snapshot_slots="
+            + String(cp.plan.entries())
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )
+        return cp^
+
+    def rewind_to(
+        mut self, mut rt: GpuRuntime, cp: DeviceKvCheckpointBf16, to: Int
+    ) raises:
+        """Restore the cache to the committed position
+        `to`, in [cp.base, cp.base + cp.rows]:
+        DeviceKvCache.rewind_to's contract over BF16
+        snapshots. Refusals: gpu_kv_checkpoint_not_live,
+        gpu_kv_rewind_out_of_range."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
+                " that is not live"
+            )
+        var restore = device_kv_checkpoint_restore_indices(cp.plan, to)
+        var row = self.row_len()
+        var from_pos = self.layers[0].appended
+        for i in range(len(restore)):
+            var s = restore[i]
+            var layer = cp.plan.snap_layer[s]
+            var dst_off = cp.plan.snap_slot[s] * row
+            var src_off = s * row
+            rt.ctx.enqueue_function[kv_row_copy_bf16_kernel](
+                self.layers[layer].k_buf,
+                cp.snap_keys,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+            rt.ctx.enqueue_function[kv_row_copy_bf16_kernel](
+                self.layers[layer].v_buf,
+                cp.snap_values,
+                Int32(row),
+                Int32(dst_off),
+                Int32(src_off),
+                grid_dim=1,
+                block_dim=_KV_BF16_BLOCK,
+            )
+            self.layers[layer].slot_position[cp.plan.snap_slot[s]] = (
+                cp.plan.snap_slot_position[s]
+            )
+        for layer in range(len(self.layers)):
+            self.layers[layer].appended = to
+        rt.ctx.synchronize()
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "rewind route=cache_bf16 from="
+            + String(from_pos)
+            + " to="
+            + String(to)
+            + " base="
+            + String(cp.plan.base)
+            + " restored_slots="
+            + String(len(restore)),
+        )
+
+    def release_checkpoint(
+        mut self, cp: DeviceKvCheckpointBf16
+    ) raises:
+        """Drop a live checkpoint without rewinding.
+        Refusal: gpu_kv_checkpoint_not_live."""
+        if not cp.active or not self.checkpoint_active:
+            raise Error(
+                "gpu_kv_checkpoint_not_live: release against a checkpoint"
+                " that is not live"
+            )
+        self.checkpoint_active = False
+        _ = log_debug(
+            "gpu.kv.checkpoint",
+            "release route=cache_bf16 base="
+            + String(cp.plan.base)
+            + " rows="
+            + String(cp.plan.rows)
+            + " snapshot_bytes="
+            + String(cp.snapshot_bytes()),
+        )

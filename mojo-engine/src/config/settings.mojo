@@ -19,7 +19,7 @@
 #
 # Sections are the config module names (core, model,
 # attention, kernels, prefill, spec, lookup, load_plan,
-# prefix, sampler, dispatch, serve, telemetry). Keys are the env
+# prefix, sampler, dispatch, serve, telemetry, paths). Keys are the env
 # names with the MOJO_ENGINE_ prefix dropped. A file value
 # is parsed by the exact parse_* def that parses the env
 # value, so every named refusal (mojo_engine_config: ...)
@@ -90,7 +90,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 69 editable knobs, in module
+    """The registry: all 79 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -257,6 +257,17 @@ def knob_specs() -> List[KnobSpec]:
     # for the process's life; no live rebind exists, so
     # the knob is restart-only like SERVE_HOST / PORT.
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
+    # paths: the precision path selectors (Pathways
+    # Stage 1). The preset, cache dtype, cache layout,
+    # and activation dtype size or shape allocations, so
+    # they are restart-only; the matmul operand is an
+    # operator constraint consulted at construction, a
+    # behavior knob like the kernel selections.
+    specs.append(KnobSpec("MOJO_ENGINE_PATH_PRESET", "paths", True))
+    specs.append(KnobSpec("MOJO_ENGINE_CACHE_DTYPE", "paths", True))
+    specs.append(KnobSpec("MOJO_ENGINE_CACHE_LAYOUT", "paths", True))
+    specs.append(KnobSpec("MOJO_ENGINE_MATMUL_OPERAND", "paths", False))
+    specs.append(KnobSpec("MOJO_ENGINE_ACTIVATION_DTYPE", "paths", True))
     return specs^
 
 
@@ -280,6 +291,7 @@ def settings_sections() -> List[String]:
     sections.append("dispatch")
     sections.append("serve")
     sections.append("telemetry")
+    sections.append("paths")
     return sections^
 
 
@@ -712,6 +724,17 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
     # telemetry
     if env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
         return cfg.telemetry.endpoint
+    # paths
+    if env_name == "MOJO_ENGINE_PATH_PRESET":
+        return cfg.paths.preset
+    if env_name == "MOJO_ENGINE_CACHE_DTYPE":
+        return cfg.paths.cache_dtype
+    if env_name == "MOJO_ENGINE_CACHE_LAYOUT":
+        return cfg.paths.cache_layout
+    if env_name == "MOJO_ENGINE_MATMUL_OPERAND":
+        return cfg.paths.matmul_operand
+    if env_name == "MOJO_ENGINE_ACTIVATION_DTYPE":
+        return cfg.paths.activation_dtype
     return String("")
 
 
@@ -891,6 +914,14 @@ def _copy_memory_knob(
         dst.serve.backend_target = src.serve.backend_target
     elif env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
         dst.telemetry.endpoint = src.telemetry.endpoint
+    elif env_name == "MOJO_ENGINE_PATH_PRESET":
+        dst.paths.preset = src.paths.preset
+    elif env_name == "MOJO_ENGINE_CACHE_DTYPE":
+        dst.paths.cache_dtype = src.paths.cache_dtype
+    elif env_name == "MOJO_ENGINE_CACHE_LAYOUT":
+        dst.paths.cache_layout = src.paths.cache_layout
+    elif env_name == "MOJO_ENGINE_ACTIVATION_DTYPE":
+        dst.paths.activation_dtype = src.paths.activation_dtype
 
 
 def plan_reload(

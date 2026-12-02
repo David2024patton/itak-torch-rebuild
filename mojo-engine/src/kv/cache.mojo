@@ -45,6 +45,7 @@
 # kv_out_of_order_position / kv_position_evicted /
 # kv_position_not_written / kv_invalid_kv_head.
 
+from config.paths import cache_bytes_per_element
 from diag import log_debug
 
 comptime INT_MAX = 9223372036854775807
@@ -153,12 +154,13 @@ def glimmer_layer_pattern() raises -> List[LayerKind]:
 
 
 # ---------------------------------------------------------------------------
-# Size accounting (f32 bytes, keys and values together)
+# Size accounting (keys and values together; the element
+# price is the paths module's one definition)
 # ---------------------------------------------------------------------------
 
 
 struct KvSizeAccounting(Copyable, Movable):
-    """Full-context f32 size figures for a layer pattern.
+    """Full-context size figures for a layer pattern.
 
     total_bytes is the real capped figure: global layers cost
     context_len rows each, windowed layers cost window rows
@@ -167,7 +169,11 @@ struct KvSizeAccounting(Copyable, Movable):
     every layer charged context_len rows, as if no layer were
     windowed. global_bytes / windowed_bytes are the two parts
     of total_bytes. bytes_per_position is one position's cost
-    in one layer (row floats * 4 bytes * 2 for K and V).
+    in one layer (row elements * the cache route's bytes per
+    element * 2 for K and V). The element price comes from
+    config.paths.cache_bytes_per_element, the one definition
+    (Pathways Stage 1); f32 unless a cache dtype is given, so
+    every standing figure is unchanged.
     """
 
     var total_bytes: Int
@@ -192,12 +198,18 @@ struct KvSizeAccounting(Copyable, Movable):
 
 
 def kv_size_accounting(
-    pattern: List[LayerKind], num_kv_heads: Int, head_dim: Int, context_len: Int
+    pattern: List[LayerKind],
+    num_kv_heads: Int,
+    head_dim: Int,
+    context_len: Int,
+    cache_dtype: String = "f32",
 ) raises -> KvSizeAccounting:
     """Compute both size figures for a pattern at a context.
 
     Every product and sum is checked arithmetic; an overflow
     refuses by name (kv_size_overflow) instead of wrapping.
+    The element price is the paths module's definition for
+    cache_dtype (default f32, the standing route).
     """
     if len(pattern) == 0:
         raise Error("kv_zero_dimension: layer pattern must not be empty")
@@ -218,7 +230,11 @@ def kv_size_accounting(
         )
     var row = checked_mul(num_kv_heads, head_dim, "kv row length")
     var per_position = checked_mul(
-        checked_mul(row, 4, "kv row byte length"),
+        checked_mul(
+            row,
+            cache_bytes_per_element(cache_dtype),
+            "kv row byte length",
+        ),
         2,
         "kv position byte length (keys and values)",
     )
@@ -355,8 +371,11 @@ struct KvCheckpoint(Copyable, Movable):
         """Floats held by the slot snapshots (keys + values)."""
         return len(self.snap_keys) + len(self.snap_values)
 
-    def snapshot_bytes(self) -> Int:
-        return self.snapshot_floats() * 4
+    def snapshot_bytes(self) raises -> Int:
+        """Snapshot bytes at this cache's element price:
+        the paths module's definition at f32 (this cache
+        is the standing route's store)."""
+        return self.snapshot_floats() * cache_bytes_per_element("f32")
 
 
 struct KvCache(Copyable, Movable):
@@ -442,6 +461,14 @@ struct KvCache(Copyable, Movable):
     def row_len(self) -> Int:
         """Floats in one position's row: num_kv_heads * head_dim."""
         return self.num_kv_heads * self.head_dim
+
+    def cache_dtype(self) -> String:
+        """The cache route this store belongs to
+        (Pathways Stage 1): this cache is the standing
+        route's store, "f32". KvCacheBf16 answers
+        "bf16"; the prefix pools check their recorded
+        dtype against this answer."""
+        return "f32"
 
     def _check_layer(self, layer: Int) raises:
         if layer < 0 or layer >= len(self.layers):

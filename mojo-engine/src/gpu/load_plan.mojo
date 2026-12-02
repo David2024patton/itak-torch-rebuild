@@ -250,6 +250,7 @@ def plan_load(
     min_draft_cache_positions: Int,
     scratch_bytes: Int,
     budget_bytes: Int,
+    cache_dtype: String = "f32",
 ) raises -> LoadPlan:
     """Price one load and settle it against the budget.
 
@@ -262,6 +263,14 @@ def plan_load(
     draft_fixed_bytes carries the draft's weights, norms,
     and its runtime scratch envelope; with no draft, pass
     0 / 0 / 0 for the three draft inputs.
+
+    cache_dtype is the resolved cache route (Pathways
+    Stage 1): the KV lines price through the paths
+    module's bytes-per-element definition. The draft
+    cache's per-position price stays the caller's figure:
+    the draft follows the combination's dtype by the
+    design's default (Part 7.1), and its repricing is
+    the draft axis's own stage.
     """
     if weights_bytes < 0 or prefix_pool_bytes < 0 or scratch_bytes < 0:
         raise Error(
@@ -325,7 +334,7 @@ def plan_load(
         )
 
     var kv = kv_total_bytes(
-        pattern, kv_heads, head_dim, requested_context_len
+        pattern, kv_heads, head_dim, requested_context_len, cache_dtype
     )
     var draft = _draft_bytes(
         draft_fixed_bytes,
@@ -385,7 +394,9 @@ def plan_load(
     # is found by binary search over the pricing function
     # itself, never by a linear estimate.
     var context: Int
-    var kv_at_floor = kv_total_bytes(pattern, kv_heads, head_dim, min_context_len)
+    var kv_at_floor = kv_total_bytes(
+        pattern, kv_heads, head_dim, min_context_len, cache_dtype
+    )
     var total_at_floor = _plan_total(
         weights_bytes, kv_at_floor, prefix, draft, scratch_bytes
     )
@@ -397,7 +408,9 @@ def plan_load(
         # context with the current prefix and draft figures).
         while hi - lo > 1:
             var mid = lo + (hi - lo) // 2
-            var kv_mid = kv_total_bytes(pattern, kv_heads, head_dim, mid)
+            var kv_mid = kv_total_bytes(
+                pattern, kv_heads, head_dim, mid, cache_dtype
+            )
             var total_mid = _plan_total(
                 weights_bytes, kv_mid, prefix, draft, scratch_bytes
             )
@@ -406,7 +419,7 @@ def plan_load(
             else:
                 hi = mid
         context = lo
-        kv = kv_total_bytes(pattern, kv_heads, head_dim, context)
+        kv = kv_total_bytes(pattern, kv_heads, head_dim, context, cache_dtype)
         total = _plan_total(weights_bytes, kv, prefix, draft, scratch_bytes)
         yields.append(String("context"))
         return LoadPlan(
@@ -523,6 +536,7 @@ def plan_for_gpu_model(
     draft_cache_capacity: Int,
     min_draft_cache_positions: Int,
     budget_bytes: Int,
+    cache_dtype: String = "f32",
 ) raises -> LoadPlan:
     """plan_load with the target side priced from a loaded
     CPU model: weights from weights_total_bytes (the exact
@@ -532,7 +546,9 @@ def plan_for_gpu_model(
     caller's (zeros when no draft is configured). This is
     the form the runners use at load: open the CPU model
     (host only), price, emit, then build the device model
-    at the plan's effective context."""
+    at the plan's effective context. cache_dtype is the
+    resolved cache route (Pathways Stage 1), passed
+    through to plan_load's KV pricing."""
     return plan_load(
         weights_total_bytes(model),
         model.cfg.kinds.copy(),
@@ -547,6 +563,7 @@ def plan_for_gpu_model(
         min_draft_cache_positions,
         GPU_SCRATCH_ENVELOPE_BYTES,
         budget_bytes,
+        cache_dtype,
     )
 
 

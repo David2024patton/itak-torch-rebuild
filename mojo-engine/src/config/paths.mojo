@@ -1,0 +1,564 @@
+# config/paths.mojo - the paths module: the precision
+# path switchboard (Pathways Stage 1, 2026-12-02).
+#
+# Owns: PathsKnobs (the preset selector, the cache dtype
+# selector, the cache layout selector, the matmul operand
+# selector, the activation dtype selector), their parse_*
+# defs, the preset table as data, the ONE definition of
+# bytes per element per cache route, and the combination
+# resolution (preset as base layer, explicit slot knobs
+# overriding, legality refused by name) that
+# dispatched_flags consumes.
+#
+# The design is bench/mojo-engine-precision-paths-design-
+# 2026-12-01.md (Parts 2, 3, and 6). The law it implements:
+# precision is a set of switches, never a one-way
+# re-platform. The standing route in every slot is the
+# route the engine runs today, so the default combination
+# is the reference combination, and it does not move.
+# Flipping any default is David's call, recorded in
+# DECISIONS.md; this module only makes routes selectable.
+#
+# CLASS (settings registry): the preset, cache dtype,
+# cache layout, and activation dtype knobs are memory
+# class (they size or shape allocations, so a live change
+# refuses by name as settings_reload_restart_required).
+# The matmul operand knob is behavior class: it is an
+# operator constraint on the prefill.gemm selection,
+# consulted at construction like every kernel knob.
+#
+# REFUSALS, all named (design Part 2.4):
+# - paths_bad_preset / paths_bad_cache_dtype /
+#   paths_bad_cache_layout / paths_bad_matmul_operand /
+#   paths_bad_activation_dtype: an unknown value at parse.
+# - path_route_unbuilt: a legal value whose route has no
+#   built module yet, naming the slot, the route, and the
+#   stage that builds it (cache_f16 stage 2, cache_fp8
+#   stage 3, cache_i8 stage 4, cache_fp4 parked,
+#   act_bf16 / act_f16 parked, matmul bf16 stage 2).
+# - path_combo_paged_needs_trigger: layout_paged before
+#   one of the KV study's four named triggers is on
+#   record (design Parts 3.2 and 7.3; Part 2.4 groups the
+#   paged route with the unbuilt set, and the dedicated
+#   combination name is the one resolution raises).
+# Every resolution refusal emits its paths.combo line
+# through the diag seam (phase "paths") before the raise,
+# the dispatch alarm pattern.
+
+from config.core import EnvView
+from diag import log_debug
+
+comptime DEFAULT_PATH_PRESET = "reference"
+comptime DEFAULT_CACHE_DTYPE = "f32"
+comptime DEFAULT_CACHE_LAYOUT = "contiguous"
+comptime DEFAULT_MATMUL_OPERAND = "f32"
+comptime DEFAULT_ACTIVATION_DTYPE = "f32"
+
+
+struct PathsKnobs(Copyable, Movable):
+    """The paths module's values, as loaded: the raw knob
+    values plus, per slot, whether the operator set the
+    slot knob at all (the *_set record, the prefill
+    modules' pattern). Resolution needs the difference:
+    a set slot knob overrides the preset's value for that
+    slot; an unset one takes the preset's. preset_source
+    is the layer that supplied the preset knob (default /
+    file / env), for the paths.select diag line."""
+
+    var preset: String
+    var cache_dtype: String
+    var cache_layout: String
+    var matmul_operand: String
+    var activation_dtype: String
+    var cache_dtype_set: Bool
+    var cache_layout_set: Bool
+    var matmul_operand_set: Bool
+    var activation_dtype_set: Bool
+    var preset_source: String
+
+    def __init__(
+        out self,
+        preset: String = DEFAULT_PATH_PRESET,
+        cache_dtype: String = DEFAULT_CACHE_DTYPE,
+        cache_layout: String = DEFAULT_CACHE_LAYOUT,
+        matmul_operand: String = DEFAULT_MATMUL_OPERAND,
+        activation_dtype: String = DEFAULT_ACTIVATION_DTYPE,
+        cache_dtype_set: Bool = False,
+        cache_layout_set: Bool = False,
+        matmul_operand_set: Bool = False,
+        activation_dtype_set: Bool = False,
+        preset_source: String = "default",
+    ):
+        self.preset = preset
+        self.cache_dtype = cache_dtype
+        self.cache_layout = cache_layout
+        self.matmul_operand = matmul_operand
+        self.activation_dtype = activation_dtype
+        self.cache_dtype_set = cache_dtype_set
+        self.cache_layout_set = cache_layout_set
+        self.matmul_operand_set = matmul_operand_set
+        self.activation_dtype_set = activation_dtype_set
+        self.preset_source = preset_source
+
+
+# ---------------------------------------------------------------------------
+# Parsers (unknown values refuse by name, design Part 2.4)
+# ---------------------------------------------------------------------------
+
+
+def parse_path_preset(raw: String) raises -> String:
+    """MOJO_ENGINE_PATH_PRESET: a name in the preset
+    table. Unknown names refuse as paths_bad_preset; a
+    name earns its row in the table only by being tested
+    as a combination (design Part 3.3)."""
+    if preset_by_name(raw):
+        return raw
+    raise Error(
+        "paths_bad_preset: MOJO_ENGINE_PATH_PRESET value '"
+        + raw
+        + "' is not a preset in the table (earned presets:"
+        + " reference)"
+    )
+
+
+def parse_cache_dtype(raw: String) raises -> String:
+    """MOJO_ENGINE_CACHE_DTYPE: the cache storage format.
+    Legal values name routes; the unbuilt ones refuse at
+    resolution as path_route_unbuilt, never at parse."""
+    if (
+        raw == "f32"
+        or raw == "bf16"
+        or raw == "f16"
+        or raw == "fp8"
+        or raw == "i8"
+        or raw == "fp4"
+    ):
+        return raw
+    raise Error(
+        "paths_bad_cache_dtype: MOJO_ENGINE_CACHE_DTYPE value '"
+        + raw
+        + "' is not a cache dtype (legal: f32, bf16, f16,"
+        + " fp8, i8, fp4)"
+    )
+
+
+def parse_cache_layout(raw: String) raises -> String:
+    """MOJO_ENGINE_CACHE_LAYOUT: the cache layout route."""
+    if raw == "contiguous" or raw == "paged":
+        return raw
+    raise Error(
+        "paths_bad_cache_layout: MOJO_ENGINE_CACHE_LAYOUT value '"
+        + raw
+        + "' is not a cache layout (legal: contiguous, paged)"
+    )
+
+
+def parse_matmul_operand(raw: String) raises -> String:
+    """MOJO_ENGINE_MATMUL_OPERAND: the operator constraint
+    on the prefill.gemm operand selection."""
+    if raw == "f32" or raw == "f16" or raw == "bf16":
+        return raw
+    raise Error(
+        "paths_bad_matmul_operand: MOJO_ENGINE_MATMUL_OPERAND"
+        + " value '"
+        + raw
+        + "' is not a matmul operand (legal: f32, f16, bf16)"
+    )
+
+
+def parse_activation_dtype(raw: String) raises -> String:
+    """MOJO_ENGINE_ACTIVATION_DTYPE: the layer-to-layer
+    activation format. bf16 and f16 are legal values whose
+    routes are parked (design stage 5); they refuse at
+    resolution as path_route_unbuilt."""
+    if raw == "f32" or raw == "bf16" or raw == "f16":
+        return raw
+    raise Error(
+        "paths_bad_activation_dtype:"
+        + " MOJO_ENGINE_ACTIVATION_DTYPE value '"
+        + raw
+        + "' is not an activation dtype (legal: f32, bf16, f16)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# The preset table (data; design Part 3.3)
+# ---------------------------------------------------------------------------
+
+
+struct PathPreset(Copyable, Movable):
+    """One earned combination, as data: a name and the
+    slot values it stands for. A preset is added here
+    only after its combination has been tested as a
+    combination and a DECISIONS.md entry records it; it
+    is never the default by being added (promotion is a
+    separate decision)."""
+
+    var name: String
+    var cache_dtype: String
+    var cache_layout: String
+    var matmul_operand: String
+    var activation_dtype: String
+
+    def __init__(
+        out self,
+        name: String,
+        cache_dtype: String,
+        cache_layout: String,
+        matmul_operand: String,
+        activation_dtype: String,
+    ):
+        self.name = name
+        self.cache_dtype = cache_dtype
+        self.cache_layout = cache_layout
+        self.matmul_operand = matmul_operand
+        self.activation_dtype = activation_dtype
+
+
+def path_presets() -> List[PathPreset]:
+    """The preset table. Today it holds exactly the
+    standing combination: reference (every slot on its
+    standing route). bf16_cache joins this table as data
+    when Stage 1's card window files its proofs and a
+    DECISIONS.md entry records the combination (design
+    Part 3.3); the same door serves bf16_upstream,
+    f16_cache, fp8_economy, i8_economy, hybrid_state."""
+    var presets = List[PathPreset]()
+    presets.append(
+        PathPreset(
+            "reference",
+            DEFAULT_CACHE_DTYPE,
+            DEFAULT_CACHE_LAYOUT,
+            DEFAULT_MATMUL_OPERAND,
+            DEFAULT_ACTIVATION_DTYPE,
+        )
+    )
+    return presets^
+
+
+def preset_by_name(name: String) -> Optional[PathPreset]:
+    var presets = path_presets()
+    for i in range(len(presets)):
+        if presets[i].name == name:
+            return Optional[PathPreset](presets[i].copy())
+    return Optional[PathPreset](None)
+
+
+# ---------------------------------------------------------------------------
+# Route names and the one bytes-per-element definition
+# ---------------------------------------------------------------------------
+
+
+def cache_route_name(cache_dtype: String) -> String:
+    """The dispatch route name for a cache dtype value:
+    cache_f32 (standing), cache_bf16, cache_f16,
+    cache_fp8, cache_i8, cache_fp4. One name per route,
+    used in the table, the settings values, the diag
+    lines, and the filings (design, route naming)."""
+    return "cache_" + cache_dtype
+
+
+def cache_layout_route_name(cache_layout: String) -> String:
+    """The dispatch route name for a cache layout value:
+    layout_contiguous (standing), layout_paged."""
+    return "layout_" + cache_layout
+
+
+def activation_route_name(activation_dtype: String) -> String:
+    """The dispatch route name for an activation dtype
+    value: act_f32 (standing), act_bf16, act_f16."""
+    return "act_" + activation_dtype
+
+
+def cache_bytes_per_element(cache_dtype: String) raises -> Int:
+    """THE bytes-per-element definition for a cache
+    route: the one place the fact lives (design Part
+    1.7). The four byte-math sites (kv_size_accounting
+    and KvCheckpoint.snapshot_bytes in kv/cache.mojo,
+    kv_buffer_bytes and DeviceKvCheckpoint.snapshot_bytes
+    in gpu/device_kv.mojo) consume this definition; the
+    load plan reprices through it end to end.
+
+    fp8 and i8 price their element byte only; their
+    scale side data is priced by their own stages
+    (design Part 6, stages 3 and 4). fp4 is a half-byte
+    format whose route is parked: it refuses as
+    path_route_unbuilt rather than rounding a price.
+    An unknown dtype refuses as paths_bad_cache_dtype."""
+    if cache_dtype == "f32":
+        return 4
+    if cache_dtype == "bf16" or cache_dtype == "f16":
+        return 2
+    if cache_dtype == "fp8" or cache_dtype == "i8":
+        return 1
+    if cache_dtype == "fp4":
+        raise Error(
+            "path_route_unbuilt: slot=cache_dtype"
+            " route=cache_fp4 has no built module (parked:"
+            " no FP4 hardware on this card, design stage 5)"
+        )
+    raise Error(
+        "paths_bad_cache_dtype: '"
+        + cache_dtype
+        + "' is not a cache dtype (legal: f32, bf16, f16,"
+        + " fp8, i8, fp4)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Resolution (design Part 2.3): preset as base layer,
+# explicit slot knobs overriding, legality by name.
+# ---------------------------------------------------------------------------
+
+
+struct ResolvedPaths(Copyable, Movable):
+    """One resolved combination: the preset that based
+    it, the final route value per slot owned by this
+    module, and the selection lines (paths.select plus
+    one paths.slot per slot) exactly as emitted through
+    the diag seam, returned so tests assert on the same
+    strings the operator sees."""
+
+    var preset: String
+    var cache_dtype: String
+    var cache_layout: String
+    var matmul_operand: String
+    var activation_dtype: String
+    var lines: List[String]
+
+    def __init__(
+        out self,
+        preset: String,
+        cache_dtype: String,
+        cache_layout: String,
+        matmul_operand: String,
+        activation_dtype: String,
+        var lines: List[String],
+    ):
+        self.preset = preset
+        self.cache_dtype = cache_dtype
+        self.cache_layout = cache_layout
+        self.matmul_operand = matmul_operand
+        self.activation_dtype = activation_dtype
+        self.lines = lines^
+
+
+def _combo_refuse(name: String, slot: String, route: String) -> String:
+    """Emit the paths.combo line for a refusal (through
+    the diag seam, before the raise) and return the
+    line. The dispatch alarm pattern: a refusal is
+    never silent."""
+    var line = (
+        "paths.combo refusal="
+        + name
+        + " slot="
+        + slot
+        + " route="
+        + route
+    )
+    _ = log_debug("paths", line)
+    return line
+
+
+def _unbuilt_stage(cache_dtype: String) -> String:
+    """The stage that builds an unbuilt cache route,
+    for the path_route_unbuilt refusal text."""
+    if cache_dtype == "f16":
+        return "stage 2"
+    if cache_dtype == "fp8":
+        return "stage 3"
+    if cache_dtype == "i8":
+        return "stage 4"
+    return "parked (design stage 5)"
+
+
+def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
+    """Resolve a loaded PathsKnobs into a combination:
+    the preset's slot values as the base layer, each
+    explicitly set slot knob overriding its slot, then
+    the legality checks for the slots this module owns,
+    refused by name (with the paths.combo diag line
+    emitted first). Emits the selection lines through
+    the diag seam (phase "paths") and returns them in
+    the result.
+
+    Half A's legality scope (design Part 3.2, the
+    refusals this stage touches): the unbuilt cache
+    routes, the unbuilt activation routes, the bf16
+    matmul operand, and the paged layout's trigger
+    gate. The upstream-attention and state combination
+    refusals belong to the stages that build those
+    routes (Half B and the attention axis); their
+    selectors do not exist yet, so no combination this
+    resolution can form reaches them."""
+    var found = preset_by_name(knobs.preset)
+    if not found:
+        raise Error(
+            "paths_bad_preset: MOJO_ENGINE_PATH_PRESET value '"
+            + knobs.preset
+            + "' is not a preset in the table (earned"
+            + " presets: reference)"
+        )
+    var preset = found.value().copy()
+    var cache_dtype = preset.cache_dtype
+    var cache_layout = preset.cache_layout
+    var matmul_operand = preset.matmul_operand
+    var activation_dtype = preset.activation_dtype
+    if knobs.cache_dtype_set:
+        cache_dtype = knobs.cache_dtype
+    if knobs.cache_layout_set:
+        cache_layout = knobs.cache_layout
+    if knobs.matmul_operand_set:
+        matmul_operand = knobs.matmul_operand
+    if knobs.activation_dtype_set:
+        activation_dtype = knobs.activation_dtype
+
+    # Legality, refused by name before anything is built.
+    if (
+        cache_dtype == "f16"
+        or cache_dtype == "fp8"
+        or cache_dtype == "i8"
+        or cache_dtype == "fp4"
+    ):
+        _ = _combo_refuse(
+            "path_route_unbuilt",
+            "cache_dtype",
+            cache_route_name(cache_dtype),
+        )
+        raise Error(
+            "path_route_unbuilt: slot=cache_dtype route="
+            + cache_route_name(cache_dtype)
+            + " has no built module yet (built by "
+            + _unbuilt_stage(cache_dtype)
+            + " of the pathways program)"
+        )
+    if cache_layout == "paged":
+        _ = _combo_refuse(
+            "path_combo_paged_needs_trigger",
+            "cache_layout",
+            cache_layout_route_name(cache_layout),
+        )
+        raise Error(
+            "path_combo_paged_needs_trigger: slot=cache_layout"
+            " route=layout_paged is trigger-gated: none of"
+            " the KV study's four named triggers is on"
+            " record in a filing (design Part 7.3)"
+        )
+    if activation_dtype == "bf16" or activation_dtype == "f16":
+        _ = _combo_refuse(
+            "path_route_unbuilt",
+            "activation_dtype",
+            activation_route_name(activation_dtype),
+        )
+        raise Error(
+            "path_route_unbuilt: slot=activation_dtype route="
+            + activation_route_name(activation_dtype)
+            + " has no built module yet (parked: design"
+            + " stage 5)"
+        )
+    if matmul_operand == "bf16":
+        _ = _combo_refuse(
+            "path_route_unbuilt", "matmul_operand", "dequant_bf16"
+        )
+        raise Error(
+            "path_route_unbuilt: slot=matmul_operand"
+            " route=dequant_bf16 has no built module yet"
+            " (priced by stage 2 of the pathways program)"
+        )
+
+    # The selection record: one paths.select line, then
+    # one paths.slot line per slot this module owns.
+    var from_preset = knobs.preset != DEFAULT_PATH_PRESET
+    var lines = List[String]()
+    lines.append(
+        "paths.select preset="
+        + knobs.preset
+        + " source="
+        + knobs.preset_source
+    )
+    lines.append(
+        "paths.slot slot=cache_dtype route="
+        + cache_route_name(cache_dtype)
+        + " source="
+        + (
+            "knob" if knobs.cache_dtype_set else (
+                "preset" if from_preset else "default"
+            )
+        )
+    )
+    lines.append(
+        "paths.slot slot=cache_layout route="
+        + cache_layout_route_name(cache_layout)
+        + " source="
+        + (
+            "knob" if knobs.cache_layout_set else (
+                "preset" if from_preset else "default"
+            )
+        )
+    )
+    lines.append(
+        "paths.slot slot=matmul_operand route="
+        + matmul_operand
+        + " source="
+        + (
+            "knob" if knobs.matmul_operand_set else (
+                "preset" if from_preset else "default"
+            )
+        )
+    )
+    lines.append(
+        "paths.slot slot=activation_dtype route="
+        + activation_route_name(activation_dtype)
+        + " source="
+        + (
+            "knob" if knobs.activation_dtype_set else (
+                "preset" if from_preset else "default"
+            )
+        )
+    )
+    for i in range(len(lines)):
+        _ = log_debug("paths", lines[i])
+    return ResolvedPaths(
+        knobs.preset,
+        cache_dtype,
+        cache_layout,
+        matmul_operand,
+        activation_dtype,
+        lines^,
+    )
+
+
+def load_paths(view: EnvView) raises -> PathsKnobs:
+    """The paths module's values: the recorded defaults,
+    overridden knob by knob through the seam. Parse
+    refusals are the paths_bad_* family. Legality is
+    NOT checked here: it is resolution's job
+    (resolve_paths, called from dispatched_flags before
+    model construction), so a config can be loaded and
+    inspected with an unbuilt route selected, and the
+    refusal lands exactly where construction would
+    start."""
+    var knobs = PathsKnobs()
+    knobs.preset_source = view.source("MOJO_ENGINE_PATH_PRESET")
+    var raw_preset = view.get("MOJO_ENGINE_PATH_PRESET")
+    if raw_preset:
+        knobs.preset = parse_path_preset(raw_preset.value())
+    var raw_dtype = view.get("MOJO_ENGINE_CACHE_DTYPE")
+    if raw_dtype:
+        knobs.cache_dtype_set = True
+        knobs.cache_dtype = parse_cache_dtype(raw_dtype.value())
+    var raw_layout = view.get("MOJO_ENGINE_CACHE_LAYOUT")
+    if raw_layout:
+        knobs.cache_layout_set = True
+        knobs.cache_layout = parse_cache_layout(raw_layout.value())
+    var raw_operand = view.get("MOJO_ENGINE_MATMUL_OPERAND")
+    if raw_operand:
+        knobs.matmul_operand_set = True
+        knobs.matmul_operand = parse_matmul_operand(raw_operand.value())
+    var raw_activation = view.get("MOJO_ENGINE_ACTIVATION_DTYPE")
+    if raw_activation:
+        knobs.activation_dtype_set = True
+        knobs.activation_dtype = parse_activation_dtype(
+            raw_activation.value()
+        )
+    return knobs^

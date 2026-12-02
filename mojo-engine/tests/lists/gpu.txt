@@ -2,3 +2,4 @@
 test_gpu_plumbing.mojo
 test_device_kv_checkpoint.mojo
 test_load_plan.mojo
+test_device_kv_bf16_vm.mojo

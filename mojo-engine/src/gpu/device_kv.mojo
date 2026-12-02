@@ -76,6 +76,7 @@ from gpu.context import (
     download_f32,
     upload_f32,
 )
+from config.paths import cache_bytes_per_element
 from kv.cache import LayerKind, kv_size_accounting
 
 comptime _KV_BLOCK = 256
@@ -135,9 +136,13 @@ def _checked_mul(a: Int, b: Int, what: String) raises -> Int:
     return a * b
 
 
-def kv_buffer_bytes(capacity: Int, kv_heads: Int, head_dim: Int) raises -> Int:
+def kv_buffer_bytes(
+    capacity: Int, kv_heads: Int, head_dim: Int, cache_dtype: String = "f32"
+) raises -> Int:
     """Bytes in ONE of a layer's two buffers (K or V):
-    capacity x kv_heads x head_dim float32."""
+    capacity x kv_heads x head_dim elements, priced by
+    the paths module's bytes-per-element definition for
+    cache_dtype (default f32, the standing route)."""
     if kv_heads <= 0 or head_dim <= 0:
         raise Error(
             "gpu_kv_zero_dimension: kv_heads and head_dim must be positive,"
@@ -156,18 +161,27 @@ def kv_buffer_bytes(capacity: Int, kv_heads: Int, head_dim: Int) raises -> Int:
         head_dim,
         "kv buffer elements",
     )
-    return _checked_mul(elems, 4, "kv buffer bytes")
+    return _checked_mul(
+        elems, cache_bytes_per_element(cache_dtype), "kv buffer bytes"
+    )
 
 
 def kv_total_bytes(
-    pattern: List[LayerKind], kv_heads: Int, head_dim: Int, context_len: Int
+    pattern: List[LayerKind],
+    kv_heads: Int,
+    head_dim: Int,
+    context_len: Int,
+    cache_dtype: String = "f32",
 ) raises -> Int:
     """The full device KV byte total (K and V together),
     window-capped exactly as B1's kv_size_accounting computes
     it: (13 x context + 39 x 2048) positions x 2,048 B on
-    Glimmer at context 131,072 = 3,653,238,784 B. Delegates to
-    the proven B1 accounting and re-names its refusals with
-    the gpu_kv_ prefix."""
+    Glimmer at context 131,072 = 3,653,238,784 B under the
+    standing f32 route, and exactly half that,
+    1,826,619,392 B, under cache_bf16 (the element price is
+    the paths module's definition, threaded through).
+    Delegates to the proven B1 accounting and re-names its
+    refusals with the gpu_kv_ prefix."""
     if len(pattern) == 0:
         raise Error("gpu_kv_zero_dimension: layer pattern must not be empty")
     if kv_heads <= 0 or head_dim <= 0 or context_len <= 0:
@@ -187,7 +201,9 @@ def kv_total_bytes(
                 + String(pattern[i].window)
             )
     try:
-        var acct = kv_size_accounting(pattern, kv_heads, head_dim, context_len)
+        var acct = kv_size_accounting(
+            pattern, kv_heads, head_dim, context_len, cache_dtype
+        )
         return acct.total_bytes
     except e:
         var msg = String(e)
@@ -569,8 +585,11 @@ struct DeviceKvCheckpoint(Movable):
         """Floats held by the slot snapshots (keys + values)."""
         return 2 * self.plan.entries() * self.row_len
 
-    def snapshot_bytes(self) -> Int:
-        return self.snapshot_floats() * 4
+    def snapshot_bytes(self) raises -> Int:
+        """Snapshot bytes at this cache's element price:
+        the paths module's definition at f32 (this cache
+        is the standing route's store)."""
+        return self.snapshot_floats() * cache_bytes_per_element("f32")
 
 
 struct DeviceKvCache(Movable):

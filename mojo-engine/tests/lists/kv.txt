@@ -3,3 +3,4 @@ test_kv_cache.mojo
 test_prefix_cache.mojo
 test_prefix_affinity.mojo
 test_prefix_tool_calls.mojo
+test_kv_cache_bf16.mojo

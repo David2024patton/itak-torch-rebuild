@@ -68,6 +68,8 @@ of it as if present and it is not in the tree.
 | MJ-CONFIG | config | module | LIVE |
 | MJ-DIAG | diag seam | module | LIVE |
 | MJ-TELEM | telemetry exporter (OTLP) | module | LIVE |
+| PL-PATHS | precision path switchboard (paths config and resolution) | module | LIVE |
+| PL-CACHE-BF16 | BF16 cache storage route (host and device) | module | LIVE |
 | MJ-GGUF | gguf loader (Mojo) | module | LIVE |
 | MJ-TOK | tokenizer (Mojo) | module | LIVE |
 | MJ-KV | kv cache (Mojo) | module | LIVE |
@@ -113,6 +115,7 @@ of it as if present and it is not in the tree.
 | PL-BEAT11 | Beat-It Wave 11 Q5_K head GEMV variant | module | LIVE |
 | PL-BEAT12 | Beat-It Wave 12 split-dot attention variant | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
+| PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16/FP8 cache | module | PLANNED |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |

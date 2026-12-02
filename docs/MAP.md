@@ -37,8 +37,10 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 72 nodes and 100 wires at the
-2026-11-18 build (branch head b5522f2).
+exists yet. The full map counts 93 nodes and 142 wires at the
+2026-12-02 Pathways Stage 1 Half A landing (lane/paths-bf16):
+nodes PL-PATHS and PL-CACHE-BF16 LIVE, PL-ATTN-UPSTREAM
+PLANNED for Half B, wires W135 to W142.
 
 ## The grid (summary by area)
 

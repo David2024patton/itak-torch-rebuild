@@ -145,7 +145,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 76)
+    assert_equal(len(lines), 81)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -159,17 +159,17 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=75") != -1)
+    assert_true(summary.find("knobs=80") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=73") != -1)
+    assert_true(summary.find("from_default=78") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 75)
+    assert_equal(len(specs), 80)
     var sections = settings_sections()
-    assert_equal(len(sections), 13)
+    assert_equal(len(sections), 14)
     var memory = 0
     var behavior = 0
     for i in range(len(specs)):
@@ -185,15 +185,18 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 50 behavior knobs, 25 memory knobs (Beat-It
+    # 51 behavior knobs, 29 memory knobs (Beat-It
     # Wave 10 added the resident verify route knob,
     # Wave 11 added GEMV_Q5K_HOIST, and Wave 12 added
     # PREFILL_ATTN_GQA_SPLITDOT, all to behavior; the
     # telemetry endpoint joined the memory class with
     # the OTEL exporter lane: the sink binds once at
-    # startup).
-    assert_equal(behavior, 50)
-    assert_equal(memory, 25)
+    # startup; Pathways Stage 1 added the five paths
+    # knobs: preset, cache dtype, cache layout, and
+    # activation dtype to memory, the matmul operand
+    # to behavior).
+    assert_equal(behavior, 51)
+    assert_equal(memory, 29)
 
 
 def test_absent_file_is_not_an_error() raises:

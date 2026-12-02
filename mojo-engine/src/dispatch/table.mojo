@@ -57,7 +57,7 @@
 # checks each entry against the reference path under
 # exactly that claim.
 
-from config import EngineConfig
+from config import EngineConfig, resolve_paths
 from diag import log_debug
 
 # Variant names (the strings the seeded table and operator
@@ -1287,7 +1287,15 @@ struct EffectiveFlags(Copyable, Movable):
     gemv_q5k_hoist, added by Beat-It Wave 11 for its
     hoisted-header Q5_K head GEMV variant), plus
     every decision that produced them (so the caller can
-    log or record the full story)."""
+    log or record the full story), plus the path
+    resolution's text fields (Pathways Stage 1): the
+    resolved route per path slot, recorded by
+    dispatched_flags after the variant resolutions
+    (design Part 2.3). The paths-owned slots carry the
+    resolution's values; the slots whose selectors land
+    in later stages (rope_recipe, weight_format,
+    device_path, sample_path, attn_state_layers) carry
+    their standing values until their axes build."""
 
     var gemv_wave32: Bool
     var fuse_gate_up: Bool
@@ -1308,6 +1316,19 @@ struct EffectiveFlags(Copyable, Movable):
     var prefill_dequant_f16_arena: Bool
     var verify_resident: Bool
     var decisions: List[DispatchDecision]
+    # Pathways Stage 1: the resolved path combination,
+    # as text (route values per slot), stamped by
+    # dispatched_flags from config.paths' resolution.
+    var preset: String
+    var cache_dtype: String
+    var cache_layout: String
+    var matmul_operand: String
+    var activation_dtype: String
+    var rope_recipe: String
+    var weight_format: String
+    var device_path: String
+    var sample_path: String
+    var attn_state_layers: String
 
     def __init__(
         out self,
@@ -1330,6 +1351,16 @@ struct EffectiveFlags(Copyable, Movable):
         verify_resident: Bool,
         gemv_q5k_hoist: Bool,
         var decisions: List[DispatchDecision],
+        preset: String = "reference",
+        cache_dtype: String = "f32",
+        cache_layout: String = "contiguous",
+        matmul_operand: String = "f32",
+        activation_dtype: String = "f32",
+        rope_recipe: String = "native",
+        weight_format: String = "gguf",
+        device_path: String = "gpu",
+        sample_path: String = "host",
+        attn_state_layers: String = "",
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_gate_up = fuse_gate_up
@@ -1350,6 +1381,16 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.verify_resident = verify_resident
         self.decisions = decisions^
+        self.preset = preset
+        self.cache_dtype = cache_dtype
+        self.cache_layout = cache_layout
+        self.matmul_operand = matmul_operand
+        self.activation_dtype = activation_dtype
+        self.rope_recipe = rope_recipe
+        self.weight_format = weight_format
+        self.device_path = device_path
+        self.sample_path = sample_path
+        self.attn_state_layers = attn_state_layers
 
 
 def apply_dispatch(
@@ -2014,15 +2055,22 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
     Feature off (MOJO_ENGINE_TUNED_DISPATCH=0, the
     reversal setting since the 2026-11-30 promotion made
     the feature default-on): the config's own flags come
-    back untouched and NO resolution runs, so construction
-    is launch-for-launch the pre-H3 tree. Feature on: the
-    table (the operator spec when one is configured, else
-    the seeded table) is applied over the config's flags;
-    a malformed operator spec refuses BY NAME here, at
-    construction time, before any model is built.
+    back untouched and NO variant resolution runs, so
+    construction is launch-for-launch the pre-H3 tree.
+    Feature on: the table (the operator spec when one is
+    configured, else the seeded table) is applied over
+    the config's flags; a malformed operator spec
+    refuses BY NAME here, at construction time, before
+    any model is built. On BOTH branches, the path
+    combination (config.paths, Pathways Stage 1) is
+    then resolved and recorded on the record's text
+    fields: path legality is not part of the tuned
+    table, so an illegal combination refuses by name
+    here even with tuned dispatch off.
     """
+    var flags: EffectiveFlags
     if not config.dispatch.tuned_dispatch:
-        return EffectiveFlags(
+        flags = EffectiveFlags(
             config.kernels.gemv_wave32,
             config.kernels.fuse_gate_up,
             config.kernels.fuse_qkv,
@@ -2043,12 +2091,13 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.kernels.gemv_q5k_hoist,
             List[DispatchDecision](),
         )
-    var table: DispatchTable
-    if config.dispatch.table_spec != "":
-        table = parse_dispatch_table(config.dispatch.table_spec)
     else:
-        table = seeded_table()
-    return apply_dispatch(
+        var table: DispatchTable
+        if config.dispatch.table_spec != "":
+            table = parse_dispatch_table(config.dispatch.table_spec)
+        else:
+            table = seeded_table()
+        flags = apply_dispatch(
         table,
         config.dispatch.arch,
         config.kernels.gemv_wave32,
@@ -2083,6 +2132,24 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.attn_gqa_splitdot,
         config.prefill.attn_gqa_splitdot_set,
     )
+    # Path resolution (Pathways Stage 1, design Part
+    # 2.3): after the standing variant resolutions, the
+    # combination is resolved here, on both branches, so
+    # an illegal combination refuses by name even with
+    # tuned dispatch off (the paths are not part of the
+    # tuned table), and the resolved route values are
+    # recorded on the flags as text fields. The slots
+    # whose selectors land in later stages keep their
+    # standing values from the struct's defaults: rope
+    # native, weights gguf, device gpu, sampler host,
+    # no state layers.
+    var resolved = resolve_paths(config.paths)
+    flags.preset = resolved.preset
+    flags.cache_dtype = resolved.cache_dtype
+    flags.cache_layout = resolved.cache_layout
+    flags.matmul_operand = resolved.matmul_operand
+    flags.activation_dtype = resolved.activation_dtype
+    return flags^
 
 
 def _split_fields(line: String) raises -> List[String]:

@@ -611,6 +611,7 @@ def _run_gpu_lookup(
             0,
             0,
             config.model.gpu_budget_bytes,
+            eff.cache_dtype,
         )
         _ = emit_plan(plan)
         plan_attrs.append(attr_int("plan.weights_bytes", plan.weights_bytes))
@@ -781,6 +782,7 @@ def _run_gpu_spec(
             config.load_plan.min_draft_cache_positions,
             GPU_SCRATCH_ENVELOPE_BYTES,
             config.model.gpu_budget_bytes,
+            eff.cache_dtype,
         )
         _ = emit_plan(plan)
         plan_attrs.append(attr_int("plan.weights_bytes", plan.weights_bytes))

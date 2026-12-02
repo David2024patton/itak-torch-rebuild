@@ -64,8 +64,35 @@
 
 from std.collections import Dict
 
+from config.paths import parse_cache_dtype
 from diag import log_debug
 from kv.cache import KvCache
+
+
+def check_prefix_cache_dtype(pool_dtype: String, cache_dtype: String) raises:
+    """The prefix dtype door (Pathways Stage 1, design
+    Part 3.2): a pool serves only caches of its own
+    recorded dtype. A mismatch emits the paths.combo
+    line through the diag seam (phase "paths", before
+    the raise, the resolution pattern) and refuses as
+    path_combo_prefix_dtype_mismatch, naming both
+    dtypes: a bf16 cache never silently reinterprets
+    rows pooled under f32, or the reverse."""
+    if pool_dtype != cache_dtype:
+        _ = log_debug(
+            "paths",
+            "paths.combo refusal=path_combo_prefix_dtype_mismatch"
+            " slot=prefix_cache route=prefix_pool",
+        )
+        raise Error(
+            "path_combo_prefix_dtype_mismatch: prefix pool"
+            " records cache_dtype '"
+            + pool_dtype
+            + "' but the cache is '"
+            + cache_dtype
+            + "'; a pool serves only its own dtype (store"
+            " the prefix under the matching pool)"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +280,13 @@ struct PrefixPool(Copyable, Movable):
     var row_len: Int
     var block_tokens: Int
     var max_blocks: Int
+    # The cache dtype this pool's rows are stored under
+    # (Pathways Stage 1): "f32" for this pool, whose rows
+    # are f32 verbatim. The BF16 pool in kv/cache_bf16
+    # records "bf16". Materialize refuses across the
+    # record (path_combo_prefix_dtype_mismatch): a pool
+    # never reinterprets another route's rows.
+    var cache_dtype: String
     var blocks: List[PrefixBlock]
     # Salted hash -> index into blocks, -1 tombstone after an
     # eviction (the entry is rewritten if the hash is stored
@@ -273,11 +307,13 @@ struct PrefixPool(Copyable, Movable):
         max_blocks: Int,
         var blocks: List[PrefixBlock],
         var index: Dict[UInt64, Int],
+        cache_dtype: String = "f32",
     ):
         self.num_layers = num_layers
         self.row_len = row_len
         self.block_tokens = block_tokens
         self.max_blocks = max_blocks
+        self.cache_dtype = cache_dtype
         self.blocks = blocks^
         self.index = index^
         self.clock = 0
@@ -329,6 +365,32 @@ struct PrefixPool(Copyable, Movable):
             + " max_blocks="
             + String(max_blocks),
         )
+        return pool^
+
+    @staticmethod
+    def new_typed(
+        num_layers: Int,
+        row_len: Int,
+        block_tokens: Int,
+        max_blocks: Int,
+        cache_dtype: String,
+    ) raises -> PrefixPool:
+        """Build an empty pool recording a cache dtype
+        (Pathways Stage 1). The dtype is validated by the
+        paths module's parser (an unknown value refuses
+        as paths_bad_cache_dtype). This pool's rows are
+        f32 verbatim, so a pool recording anything else
+        refuses at its store / materialize doors through
+        check_prefix_cache_dtype; the BF16 pool that
+        actually holds bf16 rows lives in kv/cache_bf16.
+        This constructor exists so the dtype record and
+        its refusal are exercisable, and so later stages
+        stamp their pools through one door."""
+        var dtype = parse_cache_dtype(cache_dtype)
+        var pool = PrefixPool.new(
+            num_layers, row_len, block_tokens, max_blocks
+        )
+        pool.cache_dtype = dtype
         return pool^
 
     # -- inventory ----------------------------------------------------
@@ -530,6 +592,7 @@ struct PrefixPool(Copyable, Movable):
         (named in the wave note). Returns the number of NEW
         blocks stored.
         """
+        check_prefix_cache_dtype(self.cache_dtype, cache.cache_dtype())
         self._check_geometry(cache)
         var appended = cache.next_position(0)
         for layer in range(self.num_layers):
@@ -645,6 +708,7 @@ struct PrefixPool(Copyable, Movable):
         pool hold) count as copy-on-write copies in the
         stats.
         """
+        check_prefix_cache_dtype(self.cache_dtype, cache.cache_dtype())
         self._check_geometry(cache)
         for layer in range(self.num_layers):
             if cache.next_position(layer) != 0:

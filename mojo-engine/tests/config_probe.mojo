@@ -80,6 +80,13 @@ def main():
         print("dispatch_arch", cfg.dispatch.arch)
         # OTEL lane knob (empty by default: exporter off).
         print("otel_endpoint", cfg.telemetry.endpoint)
+        # Pathways Stage 1 knobs (the reference
+        # combination by default).
+        print("path_preset", cfg.paths.preset)
+        print("cache_dtype", cfg.paths.cache_dtype)
+        print("cache_layout", cfg.paths.cache_layout)
+        print("matmul_operand", cfg.paths.matmul_operand)
+        print("activation_dtype", cfg.paths.activation_dtype)
     except e:
         print("REFUSAL", e)
         exit(2)

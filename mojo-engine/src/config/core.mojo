@@ -50,6 +50,7 @@ from config.prefill import PrefillKnobs, load_prefill, validate_prefill
 from config.prefix import PrefixKnobs, load_prefix
 from config.sampler import SamplerKnobs, load_sampler
 from config.serve import ServeKnobs, load_serve, validate_serve
+from config.paths import PathsKnobs, load_paths
 from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 from config.telemetry import TelemetryKnobs, load_telemetry
@@ -250,6 +251,7 @@ struct EngineConfig(Copyable, Movable):
     var dispatch: DispatchKnobs
     var serve: ServeKnobs
     var telemetry: TelemetryKnobs
+    var paths: PathsKnobs
     var build_sha: String
     var settings_file: String
 
@@ -267,6 +269,7 @@ struct EngineConfig(Copyable, Movable):
         var dispatch: DispatchKnobs = DispatchKnobs(),
         var serve: ServeKnobs = ServeKnobs(),
         var telemetry: TelemetryKnobs = TelemetryKnobs(),
+        var paths: PathsKnobs = PathsKnobs(),
         build_sha: String = "",
         settings_file: String = "",
     ):
@@ -282,6 +285,7 @@ struct EngineConfig(Copyable, Movable):
         self.dispatch = dispatch^
         self.serve = serve^
         self.telemetry = telemetry^
+        self.paths = paths^
         self.build_sha = build_sha
         self.settings_file = settings_file
 
@@ -340,6 +344,7 @@ struct EngineConfig(Copyable, Movable):
         var dispatch = load_dispatch(view)
         validate_serve(serve)
         var telemetry = load_telemetry(view)
+        var paths = load_paths(view)
 
         # Build provenance for the run-record hash chain: a
         # plain stamp, taken as given ("" when unset).
@@ -361,6 +366,7 @@ struct EngineConfig(Copyable, Movable):
             dispatch=dispatch^,
             serve=serve^,
             telemetry=telemetry^,
+            paths=paths^,
             build_sha=build_sha,
             settings_file=view.settings_path,
         )

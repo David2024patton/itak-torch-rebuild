@@ -58,8 +58,10 @@ def _gbps(bytes: Int, us: Int) -> Float64:
 
 def run() raises:
     # Q4_K at the Q projection shape (4096 x 6656) and
-    # the FFN gate shape (26624 x 6656).
-    for rows in [4096, 26624]:
+    # the FFN gate shape (19968 x 6656; the width comes
+    # from the file's own slot byte counts, priced in
+    # the wave-9 filing).
+    for rows in [4096, 19968]:
         var cols = 6656
         var bytes = rows * (cols // 256) * 144
         var w = _weights(bytes, rows)

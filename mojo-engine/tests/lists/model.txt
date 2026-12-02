@@ -1,6 +1,7 @@
 # model tests. One test file per line; assembled by tests/test_list.sh.
 test_model_layer.mojo
 test_gpu_layer_vm.mojo
+test_gpu_model_route_vm.mojo
 test_gpu_prefill_vm.mojo
 test_wave_e_batch_vm.mojo
 test_batch_invariance.mojo

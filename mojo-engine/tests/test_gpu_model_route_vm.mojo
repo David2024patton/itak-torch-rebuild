@@ -1,0 +1,130 @@
+# test_gpu_model_route_vm.mojo - the model construction
+# route switch's pure surface, proved on host (Pathways
+# Stage 1, card stage, item 11, 2026-12-02).
+#
+# GpuGlimmerModel itself is device code (its module
+# cannot codegen for this host, the standing reason
+# only server_proof_* files import it), so what runs
+# here is everything host-side that can be wrong before
+# a launch:
+#   - the construction switch's validation table
+#     (gpu.kv_store.cache_store_route_refusal, the exact
+#     function __init__ raises before any device work):
+#     the built routes pass, the named-but-unbuilt
+#     slots refuse path_route_unbuilt, anything else
+#     refuses paths_bad_cache_dtype;
+#   - the two stores' unbuilt placeholders (the model's
+#     unused-route slot): empty() builds no layers on
+#     either store, and a built geometry's layer count
+#     and priced bytes come from the one definition;
+#   - the load plan's repriced budget behavior: a
+#     budget the BF16 plan fits refuses the f32 plan by
+#     name (load_plan_over_budget), the plan-level form
+#     of construction's own reservation refusal (the
+#     runtime reservation itself refuses
+#     gpu_budget_exceeded, proved in test_gpu_plumbing).
+#
+# The device-side proof that construction builds the
+# named store and the layer machinery reads it is the
+# card stage's legs, filed in bench/mojo-engine-paths-
+# bf16a-2026-12-02.md.
+
+from std.testing import TestSuite, assert_equal, assert_true
+
+from gpu.device_kv import DeviceKvCache, kv_total_bytes
+from gpu.device_kv_bf16 import DeviceKvCacheBf16
+from gpu.kv_store import cache_store_route_refusal
+from gpu.load_plan import LoadPlan, plan_load
+from kv.cache import glimmer_layer_pattern
+
+comptime TINY_CONTEXT = 128
+comptime HUGE_BUDGET = 1 << 40
+# A stand-in weights figure for the plan tests (the
+# plan prices weights as an input; the route behavior
+# under test is the KV line and the budget refusal).
+comptime PLAN_WEIGHTS_BYTES = 17_000_000_000
+comptime PLAN_SCRATCH_BYTES = 268_435_456
+
+
+def test_route_validation_table() raises:
+    assert_equal(cache_store_route_refusal("f32"), String(""))
+    assert_equal(cache_store_route_refusal("bf16"), String(""))
+    for dtype in ["f16", "fp8", "i8", "fp4"]:
+        var msg = cache_store_route_refusal(dtype)
+        assert_true(
+            msg.find("path_route_unbuilt") == 0,
+            "unbuilt route must refuse path_route_unbuilt, got: " + msg,
+        )
+    for dtype in ["fp32", "", "bf16x"]:
+        var msg = cache_store_route_refusal(dtype)
+        assert_true(
+            msg.find("paths_bad_cache_dtype") == 0,
+            "unknown route must refuse paths_bad_cache_dtype, got: " + msg,
+        )
+
+
+def test_store_placeholders_and_pricing() raises:
+    # The unused-route slot: empty() on both stores.
+    var f32_empty = DeviceKvCache.empty(2, 128, TINY_CONTEXT)
+    assert_equal(f32_empty.layer_count(), 0)
+    assert_equal(f32_empty.total_bytes, 0)
+    assert_equal(f32_empty.cache_dtype(), String("f32"))
+    var bf16_empty = DeviceKvCacheBf16.empty(2, 128, TINY_CONTEXT)
+    assert_equal(bf16_empty.layer_count(), 0)
+    assert_equal(bf16_empty.total_bytes, 0)
+    assert_equal(bf16_empty.cache_dtype(), String("bf16"))
+    # The priced bytes at Glimmer geometry come from the
+    # one bytes-per-element definition, halved.
+    var pattern = glimmer_layer_pattern()
+    var f32_total = kv_total_bytes(pattern, 2, 128, TINY_CONTEXT, "f32")
+    var bf16_total = kv_total_bytes(pattern, 2, 128, TINY_CONTEXT, "bf16")
+    assert_true(f32_total > 0)
+    assert_equal(bf16_total * 2, f32_total)
+
+
+def _plan(budget: Int, dtype: String) raises -> LoadPlan:
+    return plan_load(
+        PLAN_WEIGHTS_BYTES,
+        glimmer_layer_pattern(),
+        2,
+        128,
+        TINY_CONTEXT,
+        TINY_CONTEXT,
+        0,
+        0,
+        0,
+        0,
+        0,
+        PLAN_SCRATCH_BYTES,
+        budget,
+        dtype,
+    )
+
+
+def test_bf16_plan_fits_where_f32_plan_refuses() raises:
+    var f32_plan = _plan(HUGE_BUDGET, "f32")
+    var bf16_plan = _plan(HUGE_BUDGET, "bf16")
+    assert_equal(bf16_plan.kv_bytes * 2, f32_plan.kv_bytes)
+    assert_equal(bf16_plan.weights_bytes, f32_plan.weights_bytes)
+    # A budget that exactly fits the BF16 plan's total:
+    # the BF16 plan stands, the f32 plan refuses by name
+    # (no context yielding: min == requested).
+    var exact = bf16_plan.total_bytes
+    var fit = _plan(exact, "bf16")
+    assert_equal(fit.context_len, TINY_CONTEXT)
+    var refused = String("")
+    try:
+        _ = _plan(exact, "f32")
+        refused = "none"
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("load_plan_over_budget") >= 0,
+        "f32 plan at the bf16 budget must refuse"
+        " load_plan_over_budget, got: "
+        + refused,
+    )
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

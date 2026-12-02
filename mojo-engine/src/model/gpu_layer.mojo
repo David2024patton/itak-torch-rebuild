@@ -887,8 +887,9 @@ def _attention_device[Store: DeviceKvStore](
     # on the f32 route the gather returns the raw buffers
     # themselves and this launch is the standing one,
     # buffer for buffer. On the BF16 route the gather
-    # materializes the widened f32 copy, which is
-    # caller-owned and released after the sync below.
+    # materializes the widened f32 copy into the store's
+    # own widening pair, which is never caller-owned, so
+    # the release below is skipped on that route.
     var gather_owned = kv.gather_is_owned(layer)
     var k_buf = kv.gather_visible(rt, layer, False)
     var v_buf = kv.gather_visible(rt, layer, True)
@@ -1832,7 +1833,8 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     # predicate is the store's own (gpu.kv_store seam): on
     # the f32 route it is gather_needed over the layer's kind
     # and first visible position; on the BF16 route the
-    # widened copy always materializes, so it is always owned.
+    # widened copy materializes into the store's own
+    # widening pair, so it is never owned.
     var gather_owned = kv.gather_is_owned(layer)
     var k_vis = kv.gather_visible(rt, layer, False)
     var v_vis = kv.gather_visible(rt, layer, True)

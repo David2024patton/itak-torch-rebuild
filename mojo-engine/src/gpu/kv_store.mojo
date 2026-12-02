@@ -28,8 +28,12 @@
 #   reading it are enqueued) or a view of the store's own
 #   memory (NEVER release it). The f32 store returns its
 #   raw buffer when the slot order already is the visible
-#   order; the BF16 store always materializes the widened
-#   copy, so its gather is always owned.
+#   order and a pooled copy when a gather is needed; the
+#   BF16 store always materializes the widened copy, but
+#   into its own grow-only widening pair (a pooled
+#   exact-size draw per step pinned a fresh scratch
+#   class per decode step and OOM'd the first card
+#   window), so its gather is never caller-owned.
 # - scatter_row_at_slot / scatter_batch_planned are the
 #   data movement for appends the CALLER has already
 #   planned with _append_slot / _append_commit (the batch

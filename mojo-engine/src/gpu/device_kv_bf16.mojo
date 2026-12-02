@@ -338,6 +338,28 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
     var total_bytes: Int
     var reservation_released: Bool
     var checkpoint_active: Bool
+    # The cast-on-read widening pair (card stage fix,
+    # 2026-12-02): gather_visible materializes into these
+    # two store-owned f32 buffers (one K, one V), grown
+    # only (1.5x steps) to the largest gather the store
+    # has served. The first window's pool-drawn gather
+    # acquired an exact stored x row class from the
+    # runtime scratch pool on every step; the pool parks
+    # by exact size, so a decode whose stored count grows
+    # every step pinned a fresh class per step and the
+    # needle legs OOM'd at ~21.5 GB. The pair is bounded
+    # by 1.5x the largest gather (at full context
+    # 131,072 x 256 floats: <= ~402 MB for the pair,
+    # inside the scratch envelope's accounting), and
+    # reuse is safe on the context's single in-order
+    # queue: a layer's attention launch is enqueued
+    # before the next layer's gather writes, the wave-8
+    # arena's argument. gather_is_owned is therefore
+    # False on this route: the store owns the pair and
+    # callers never release it.
+    var wide_k: List[DeviceBuffer[DType.float32]]
+    var wide_v: List[DeviceBuffer[DType.float32]]
+    var wide_capacity: Int
 
     def __init__(
         out self,
@@ -354,6 +376,9 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
         self.total_bytes = total_bytes
         self.reservation_released = False
         self.checkpoint_active = False
+        self.wide_k = List[DeviceBuffer[DType.float32]]()
+        self.wide_v = List[DeviceBuffer[DType.float32]]()
+        self.wide_capacity = 0
 
     @staticmethod
     def build(
@@ -781,14 +806,47 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
 
     def gather_is_owned(self, layer: Int) raises -> Bool:
         """Whether gather_visible's return for this layer
-        is caller-owned scratch: always True on this
-        route. The BF16 gather always materializes the
-        widened f32 copy (cast-on-read), even when the raw
-        slot order already matches the visible order, so
-        the caller always owns the return and releases it
-        once the reading launches are enqueued."""
+        is caller-owned scratch: never on this route. The
+        BF16 gather always materializes the widened f32
+        copy (cast-on-read), but into the store's own
+        grow-only widening pair (see the wide_k field
+        note: the pool-drawn exact-size gather pinned a
+        fresh scratch class per decode step and OOM'd
+        the first card window's needle legs), so the
+        return is a view of store-owned memory and must
+        NEVER be released."""
         self._check_layer(layer)
-        return True
+        return False
+
+    def _widen_pair(
+        mut self, mut rt: GpuRuntime, need: Int
+    ) raises -> Tuple[
+        DeviceBuffer[DType.float32], DeviceBuffer[DType.float32]
+    ]:
+        """The store's widening pair at >= need elements
+        each, growing both buffers (1.5x steps) when the
+        need passes the pair's capacity. Growth replaces
+        the held buffers; their last readers are launches
+        already enqueued on the single in-order queue,
+        the same replacement the wave-8 arena performs."""
+        if need > self.wide_capacity:
+            var target = need
+            var grown = self.wide_capacity + self.wide_capacity // 2
+            if grown > target:
+                target = grown
+            var fresh_k = rt.ctx.enqueue_create_buffer[DType.float32](target)
+            var fresh_v = rt.ctx.enqueue_create_buffer[DType.float32](target)
+            self.wide_k.clear()
+            self.wide_k.append(fresh_k^)
+            self.wide_v.clear()
+            self.wide_v.append(fresh_v^)
+            self.wide_capacity = target
+            _ = log_debug(
+                "gpu",
+                "kv widen pair grow route=cache_bf16 capacity="
+                + String(target),
+            )
+        return (self.wide_k[0].copy(), self.wide_v[0].copy())
 
     def gather_visible(
         mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
@@ -802,12 +860,14 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
         materializes (cast-on-read): the raw BF16 buffer
         is never handed to an f32 consumer, even when
         its slot order already matches visible order.
-        The buffer is drawn from the runtime's scratch
-        pool (the gather kernel writes every element, so
-        the pool's undefined contents are safe) and the
-        caller owns it until release_f32 with
-        stored_len x row_len elements, exactly the f32
-        gather's materialized-path contract."""
+        The materialization lands in the store's own
+        grow-only widening pair (the gather kernel writes
+        every element of the used span), so the return
+        is store-owned: the caller never releases it
+        (gather_is_owned is False), and the next gather
+        on this store may overwrite it once the reading
+        launches are enqueued, the single-queue order
+        every consumer already follows."""
         self._check_layer(layer)
         var kind = self.layers[layer].kind.copy()
         var first = self.layers[layer].first_visible_position()
@@ -818,7 +878,8 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
             .v_buf.copy() if want_value else self.layers[layer]
             .k_buf.copy()
         )
-        var out = rt.acquire_f32(max(1, stored * row))
+        var pair = self._widen_pair(rt, max(1, stored * row))
+        var out = pair[1].copy() if want_value else pair[0].copy()
         var window = 0 if kind.is_global else kind.window
         var first_slot = kv_visible_slot(kind, first, 0)
         rt.ctx.enqueue_function[kv_visible_gather_bf16_kernel](

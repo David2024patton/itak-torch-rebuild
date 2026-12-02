@@ -291,7 +291,15 @@ def ggml_block_bytes(type_id: Int) -> Int:
         return 66
     if type_id == 17:
         return 74
-    if type_id == 18 or type_id == 19:
+    if type_id == 18:
+        # IQ3_XXS: 2 + 3*QK_K/8 = 98 bytes (ggml block_iq3_xxs
+        # static_assert). This branch previously returned 50,
+        # IQ1_S's size, grouping the two types together; the
+        # grid IQ decoder work (2026-12-02) corrects it
+        # against the ggml type traits, where IQ3_XXS
+        # type_size is sizeof(block_iq3_xxs) = 98.
+        return 98
+    if type_id == 19:
         return 50
     if type_id == 21:
         return 110

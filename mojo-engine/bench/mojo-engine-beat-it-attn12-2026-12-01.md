@@ -16,22 +16,26 @@ lane's 14; registry now 74 knobs, 50 behavior and 24
 memory, the C1 conflict resolution recorded in
 WAVE12-STATUS.md). The window's device proof, stage
 prices, decode arms, route proof, and golden gates are
-filed in "The speed" below. ONE MEASUREMENT IS MISSING,
-named here rather than papered over: the knob-on
-whole-prefill legs (the would-be fingerprints and prefill
-tok/s at 512 and 1,022 with the route engaged) were not
-measured. The campaign timing harness (timing13) predates
-the wave-10/11/12 constructor flags and cannot engage the
-route; a threaded successor (timing14) was built and
-proven to thread the flag, but the card was then held by
-another workstream's active eval through three
-supplementary attempts (full account in "The speed"). The
-staged trees, timing14, and the supplementary driver are
-left in place on the server and in the window dir; the
-resume recipe is in WAVE12-STATUS.md. The CPU-then-GPU
+filed in "The speed" below. The knob-on whole-prefill
+legs (the would-be fingerprints and prefill tok/s at 512
+and 1,022 with the route engaged) were the one missing
+measurement at the first filing: the campaign timing
+harness (timing13) predates the wave-10/11/12 constructor
+flags and cannot engage the route. A threaded successor
+(timing14) was built and proven to thread the flag, the
+card was then held by another workstream's active eval
+through three supplementary attempts, and the legs were
+finally measured in a fourth supplementary run on
+2026-12-02 once that eval finished (full account in
+"The speed"). Headline: with the route engaged, prefill
+runs 500.98 / 501.96 tok/s at 512 (+6.4 / +6.6 percent
+over the same harness's knob-off arm) and 452.41 /
+453.82 tok/s at 1,022 (+10.4 / +10.8 percent), and the
+would-be fingerprint pair is 368.83943708986044 at 512
+and 99.86595419794321 at 1,022. The CPU-then-GPU
 pattern is satisfied by the host drift measures above
-(the CPU side) plus this window (the GPU side), with the
-one missing leg named.
+(the CPU side) plus these windows (the GPU side); no
+leg remains owed.
 
 ## Why this wave exists
 
@@ -241,8 +245,57 @@ the on legs, the off legs, and the base legs alike.
 The knob-on prefill rows above are the grouped route
 measured a third and fourth time. They prove the
 default tree's stability; they say nothing about the
-split-dot route's whole-prefill speed, which remains
-UNMEASURED (the missing leg named in the header).
+split-dot route's whole-prefill speed. That speed was
+measured later the same day under timing14; see
+"Prefill (timing14, supplementary window)" below.
+
+Prefill (timing14, supplementary window 2026-12-02
+14:39-14:46 UTC, lane tree c55835e, golden gate
+TEACHER_FORCED_GPU 8/8 before any timed leg; witness
+736 samples, max busy 100 percent,
+VERIFIED_GPU_EXECUTION). Validation first: timing14
+knob OFF reproduced the standing fingerprints exactly
+on every rep (369.1010090652853 at 512, median
+1,087 ms, 471.02 tok/s; 99.85849310085177 at 1,022,
+median 2,495 ms, 409.62 tok/s), so the threaded
+harness reads the default route identically to
+timing13. Knob ON, the route verifiably engaged:
+the resolved-flag print reads prefill_attn_gqa_
+splitdot 1 in the on legs and 0 in the off legs, the
+splitdot=1 diag marker count is 156 in the on r1 log
+and 0 in the off log, and the layer diag line itself
+carries splitdot=1. Engaged results, two runs per
+shape, hidden sums identical on every rep of both
+runs:
+
+| shape | knob-off tok/s | knob-on r1 | knob-on r2 | delta |
+|---|---|---|---|---|
+| 512 | 471.02 | 500.98 (1,022 ms) | 501.96 (1,020 ms) | +6.4 / +6.6% |
+| 1,022 | 409.62 | 452.41 (2,259 ms) | 453.82 (2,252 ms) | +10.4 / +10.8% |
+
+The would-be fingerprint pair, the pair a landing
+would carry: 368.83943708986044 at 512 (standing
+369.1010090652853; distance -0.26157197542486,
+relative 7.09e-4) and 99.86595419794321 at 1,022
+(standing 99.85849310085177; distance
++0.00746109709144, relative 7.47e-5). Read the
+distances correctly: the fingerprint is a sum over
+the whole hidden vector, so its relative move is
+larger than the per-element drift (worst merged
+5.96e-07 on the device proof); the sum accumulates
+the small signed per-element differences. The
+regrouped arithmetic is deterministic run to run:
+the on sums were bit-identical across all reps and
+both runs at each shape. The predicted next token
+did not move: argmax 301 at 512 and 302 at 1,022 on
+every rep of every arm, off and on alike. Decode
+under timing14 stayed unmoved (off 37.68 tok/s,
+step median 25,070 us; on 37.71, 25,058 us; token
+lists identical, golden_first8_match 1 on both).
+Against the labeled arithmetic estimate filed with
+the stage prices (about +5.8 percent, roughly
+497 tok/s at 512): the measured win at 512 meets it
+and the win at 1,022 exceeds it.
 
 Device proof (server_proof_attention_splitdot, lane
 tree, direct kernel launches, both arms against the
@@ -286,8 +339,10 @@ barriers do NOT eat the win at depth.
 
 Partial MAX exact at every depth. These are batch-1
 stage prices (the decode-shaped call), not the batched
-prefill kernel at 512/1,022 tokens; the batched win is
-the missing leg. Arithmetic from measured inputs,
+prefill kernel at 512/1,022 tokens; the batched win
+was the missing leg at the first filing and is
+measured in "Prefill (timing14, supplementary
+window)" above. Arithmetic from measured inputs,
 labeled as arithmetic and not a measurement: wave 7
 priced the batched partials at 4.987 ms of a
 20.96 ms layer at 512 (the lane-off 512 median,
@@ -326,16 +381,34 @@ that attempt is DISCARDED. (3) Aborted at the drain
 check: the sibling agent had swapped its base-model
 server back in (14.66 GB resident). No legs ran. The
 restore after every attempt verified clean (below).
-The knob-on legs remain owed; the staged trees,
-timing14, and the supplementary driver
-(run_window_beatit12_sup.sh) are in place, and the
-resume recipe is in WAVE12-STATUS.md.
+(4) RUN 2026-12-02 14:39-14:46 UTC, after the sibling
+workstream's eval pipeline finished on its own
+(FINISHER2_DONE 14:36:35 UTC, both arms scored 40/40;
+port 8096 free and no sibling process present,
+verified twice about three minutes apart before the
+launch; nothing was drained by this window). The
+driver re-verified the staging by sha (timing14
+2c8bfa7bee705d2a5c6baafdd1cc84ceabbff26354c2a5c28178
+e0ca5445be85 on both trees), the entry baseline read
+healthy, the drain read 33,247,232 bytes of VRAM, the
+lane golden gate passed 8/8, timing14 knob OFF
+reproduced the standing fingerprints exactly, and
+the knob-on legs engaged and measured (the results
+block under "Prefill (timing14, supplementary
+window)" above). Restore verified clean (below).
+With this run the wave's measurement is complete;
+no leg remains owed.
 
 Restore verification (final window state): restart
 policy unless-stopped restored on
 deploy-glimmer-llama-1, health 200 on 8091, 18098, and
 the glimmer container's 8095, port 8080 down as found,
-final VRAM 25,744,650,240, phase lock FREE. The card
+final VRAM 25,744,650,240, phase lock FREE.
+Supplementary run (attempt 4) restore, read from
+restore-verify_sup.txt: restart policy unless-stopped,
+health 200 on 8091, 18098, and the glimmer container's
+8095, port 8080 down as found, final VRAM
+25,702,846,464, phase lock FREE. The card
 was contended by the glimmer-v2-test workstream (the
 main chat's Glimmer adapter eval, a llama-server on
 port 8096 outside the runbook tenant list): its base
@@ -447,8 +520,17 @@ attention stage itself wins 23.2% at stored 512 and
 20.4% at stored 2,048 on device (batch-1), the two
 extra barriers do not eat the win, and decode is
 untouched. The whole-prefill speed with the route
-engaged, and the would-be fingerprint pair a landing
-would carry, are the two numbers still owed (the
-supplementary legs; WAVE12-STATUS.md carries the
-resume recipe). Until David decides, the default
-did not move and nothing was pushed.
+engaged, measured in the supplementary window: 500.98
+/ 501.96 tok/s at 512 against the same harness's
+471.02 knob-off (+6.4 / +6.6 percent) and 452.41 /
+453.82 at 1,022 against 409.62 (+10.4 / +10.8
+percent). The would-be fingerprint pair a landing
+would carry: 368.83943708986044 at 512 (distance
+-0.26157197542486 from the standing sum, relative
+7.09e-4; the sum's move, not a per-element drift) and
+99.86595419794321 at 1,022 (+0.00746109709144,
+relative 7.47e-5), deterministic across reps and
+runs, with the predicted token (argmax) unchanged at
+both shapes. Both owed numbers are now measured;
+the package is complete. Until David decides, the
+default did not move and nothing was pushed.

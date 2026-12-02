@@ -67,6 +67,7 @@ of it as if present and it is not in the tree.
 | MJ-MAIN | main.mojo entry | module | LIVE |
 | MJ-CONFIG | config | module | LIVE |
 | MJ-DIAG | diag seam | module | LIVE |
+| MJ-TELEM | telemetry exporter (OTLP) | module | LIVE |
 | MJ-GGUF | gguf loader (Mojo) | module | LIVE |
 | MJ-TOK | tokenizer (Mojo) | module | LIVE |
 | MJ-KV | kv cache (Mojo) | module | LIVE |
@@ -139,5 +140,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-89 nodes: 73 LIVE (49 on the live Mojo, support, and external lines, 24 on
+90 nodes: 74 LIVE (50 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT.

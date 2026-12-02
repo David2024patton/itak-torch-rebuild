@@ -61,7 +61,14 @@
 # wave's microbench (tests/server_proof_head_price11.mojo)
 # prices all of them at the real head shape; the bench
 # note bench/mojo-engine-beat-it-head11-2026-12-01.md
-# carries the verdicts.
+# carries the verdicts. Verdict, same day: the header
+# reload was never the cost (loads stub 869.53 against
+# loads_hoist 870.84 GB/s; hoist 666.50 against the VDR
+# kernel's 666.21); the 2-row tile carries the win
+# (r2 779.11) and the composed hoist_r2 kernel is the
+# promoted route (786.74 GB/s, HEAD_CMP 0 mismatches,
+# bit-identical), selected at even row counts with the
+# per-row hoist kernel as the odd-row fallback.
 #
 # Every bad input shape gets a named REFUSAL line and exit 2.
 # Standalone usage mirrors k1_gemv:

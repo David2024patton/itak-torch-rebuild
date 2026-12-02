@@ -526,6 +526,47 @@ def seeded_table() -> DispatchTable:
             " and 3 priced), golden PASS",
         )
     )
+    # Beat-It Wave 11: the Q5_K head GEMV variant, asked
+    # BY NAME ahead of the plain VDR resolution at the
+    # decode.gemv Q5_K row key. The wave-9 pricing put
+    # the head slot at 673 GB/s against 850-946 for the
+    # Q4_K GEMVs; the wave-11 diagnosis instrument
+    # (tests/server_proof_head_price11.mojo) convicted
+    # the per-row thread mapping, not the per-half
+    # header reload the wave was chartered on: the load
+    # stubs price the reload at 0.15 percent and the
+    # plain hoist kernel matches the VDR kernel (666.50
+    # against 666.21 GB/s), while the 2-row tile runs
+    # 779.11 and the composed hoist_r2 kernel 786.74
+    # GB/s, HEAD_CMP 0 mismatches against the VDR
+    # reference (bit-identical). The promoted route is
+    # hoist_r2 at even row counts and the per-row hoist
+    # kernel at odd counts (the r2 kernels read and
+    # write row pairs unconditionally; both kernels are
+    # bit-identical to the VDR kernel). The operator's
+    # explicit MOJO_ENGINE_GEMV_Q5K_HOIST=0 is the
+    # named opt-out that reads the plain VDR route
+    # back, and an operator table without this row
+    # resolves the head exactly as before.
+    entries.append(
+        _entry(
+            SITE_DECODE_GEMV,
+            "Q5_K",
+            SHAPE_ROW,
+            "b1",
+            VARIANT_Q5K_VDR_HOIST,
+            True,
+            True,
+            "bit-identical to the VDR kernel by"
+            " construction; HEAD_CMP 0 mismatches at the"
+            " real head shape on the card",
+            "bench/mojo-engine-beat-it-head11-2026-12-01.md",
+            "head shape 202,048 x 6,656 priced in"
+            " isolation: vdr 666.21 GB/s, hoist 666.50,"
+            " r2 779.11, hoist_r2 786.74 (promoted);"
+            " golden PASS",
+        )
+    )
     # The fused QKV launch on uniformly Q6_K V checkpoints.
     entries.append(
         _entry(

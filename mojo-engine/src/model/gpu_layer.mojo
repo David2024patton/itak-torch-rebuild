@@ -187,9 +187,11 @@ from kernels.q5k_gemv import (
     q5k_gemv_kernel,
     q5k_gemv_kernel_vdr,
     q5k_gemv_kernel_vdr_hoist,
+    q5k_gemv_kernel_vdr_hoist_r2,
     q5k_gemv_kernel_w32,
     THREADS as Q5_THREADS,
     VDR_THREADS as Q5_VDR_THREADS,
+    VDR_R2_ROWS as Q5_VDR_R2_ROWS,
     W32_THREADS as Q5_W32_THREADS,
     ROWS_PER_WG as Q5_ROWS_PER_WG,
 )
@@ -1093,21 +1095,47 @@ def _gemv_u8_buf(
             )
     elif view.type_id == DT_Q5_K:
         if vdr and q5k_hoist:
-            # Beat-It Wave 11: the hoisted-header VDR
-            # kernel (header and qh loaded once per row
-            # instead of once per half; bit-identical to
-            # the VDR kernel). Only the output projection
-            # passes q5k_hoist (via _proj_output_buf); the
-            # layer projection path keeps the plain routes.
-            rt.ctx.enqueue_function[q5k_gemv_kernel_vdr_hoist](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(view.rows),
-                grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
-                block_dim=Q5_VDR_THREADS,
-            )
+            # Beat-It Wave 11, promoted 2026-12-01: the
+            # seeded table's q5k_vdr_hoist variant. The
+            # diagnosis window priced the head shape in
+            # isolation (tests/server_proof_head_price11
+            # .mojo): the plain hoist kernel matches the
+            # VDR kernel (666.50 against 666.21 GB/s; the
+            # per-half header reload was never the cost),
+            # the 2-row tile carries the win (779.11
+            # GB/s), and the composed hoist_r2 kernel is
+            # the fastest arm (786.74 GB/s), HEAD_CMP 0
+            # mismatches against the VDR reference:
+            # bit-identical, like both parent kernels.
+            # The r2 kernels read and write row pairs
+            # unconditionally, so an odd row count falls
+            # back to the per-row hoist kernel (also
+            # bit-identical); the head's 202,048 rows are
+            # even. Only the output projection passes
+            # q5k_hoist (via _proj_output_buf); the layer
+            # projection path keeps the plain routes.
+            if view.rows % 2 == 0:
+                rt.ctx.enqueue_function[
+                    q5k_gemv_kernel_vdr_hoist_r2
+                ](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, Q5_VDR_R2_ROWS),
+                    block_dim=Q5_VDR_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q5k_gemv_kernel_vdr_hoist](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
+                    block_dim=Q5_VDR_THREADS,
+                )
         elif vdr:
             rt.ctx.enqueue_function[q5k_gemv_kernel_vdr](
                 view.buffer,

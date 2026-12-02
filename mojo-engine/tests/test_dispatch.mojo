@@ -1012,13 +1012,21 @@ def test_wave11_q5k_hoist_resolution() raises:
             assert_true(eff.decisions[i].hit)
             saw_hoist = True
     assert_true(saw_hoist)
-    # The seeded table carries no hoist row yet: the
-    # default resolution leaves the head on the plain
-    # VDR kernel (no promotion without card evidence).
+    # The seeded table promotes the hoist variant on
+    # the diagnosis window's card evidence (hoist_r2
+    # 786.74 GB/s against the VDR kernel's 666.21 at
+    # the head shape, HEAD_CMP 0 mismatches): the
+    # default resolution now selects it.
     var cfg_seeded = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
     var eff_seeded = dispatched_flags(cfg_seeded)
     assert_true(eff_seeded.gemv_vdr)
-    assert_false(eff_seeded.gemv_q5k_hoist)
+    assert_true(eff_seeded.gemv_q5k_hoist)
+    var saw_seeded = False
+    for i in range(len(eff_seeded.decisions)):
+        if eff_seeded.decisions[i].variant == String("q5k_vdr_hoist"):
+            assert_true(eff_seeded.decisions[i].hit)
+            saw_seeded = True
+    assert_true(saw_seeded)
     # The variant is a variant OF the VDR route: with
     # the VDR rows absent the ask never runs, even with
     # the hoist row present.
@@ -1039,8 +1047,8 @@ def test_wave11_q5k_hoist_opt_out_and_operator_positions() raises:
     # config carries the _set record) vetoes the table's
     # promotion - the by-name ask never runs and the
     # head resolves to the plain VDR kernel. An
-    # operator-set True stands as set even under the
-    # seeded table (which carries no row).
+    # operator-set True stands as set under the seeded
+    # table as well (the promotion agrees with it).
     var spec = String(
         "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0\n"
         "decode.gemv|Q5_K|row|gfx1100|b1|vdr|1|0\n"
@@ -1138,14 +1146,20 @@ def test_default_config_resolves_exactly_the_proven_set() raises:
     # resolves by name at its one shape-independent
     # ask, with its route.
     assert_true(eff.verify_resident)
-    # 3 GEMV + 1 FFN pair + 2 QKV + 18 prefill asks (the
+    # Beat-It Wave 11 promotion: the Q5_K head variant
+    # row is part of the proven set too - the variant
+    # resolves by name at the decode.gemv Q5_K row ask,
+    # with the VDR route standing under it.
+    assert_true(eff.gemv_q5k_hoist)
+    # 3 GEMV + 1 head GEMV variant ask (Beat-It Wave
+    # 11) + 1 FFN pair + 2 QKV + 18 prefill asks (the
     # dbuf variant ask, the attn_gqa variant ask, the
     # resident variant ask, the kv_append_batch variant
     # ask, the arena variant ask, the fast variant ask,
     # the big variant ask, the dequant variant ask, and
     # the wide/F2 ask per shape) + 1 verify residency
     # ask (Beat-It Wave 10).
-    assert_equal(len(eff.decisions), 25)
+    assert_equal(len(eff.decisions), 26)
     for i in range(len(eff.decisions)):
         assert_true(eff.decisions[i].hit)
         assert_false(eff.decisions[i].loser)

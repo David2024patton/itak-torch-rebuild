@@ -74,10 +74,13 @@ from config import (
     ENGINE_VERSION,
     EngineConfig,
     SettingsWatch,
+    emit_effective,
+    knob_specs,
     load_env_view,
     parse_ipv4,
     plan_reload,
 )
+from telemetry import Telemetry, fnv1a64_hex, report_refusal_oneshot
 from diag import debug_value_enabled, log_debug
 from dispatch.table import dispatched_flags
 from generate.generate import ForwardModel, ResidentForwardModel
@@ -926,7 +929,13 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
 
 
 def run() raises:
-    var config = EngineConfig.load()
+    # The load steps run separately (the same three steps
+    # EngineConfig.load() performs, in the same order) so
+    # the runner holds the env view: the telemetry start
+    # span reports every knob's source from it.
+    var boot_view = load_env_view()
+    var config = EngineConfig.load_from(boot_view)
+    _ = emit_effective(config, boot_view)
     if config.spec.dflash or config.lookup.enabled:
         # Wave PL-SPEC, extended by Wave L1 to the lookup
         # flag: the serve path does not run the speculative
@@ -984,6 +993,41 @@ def run() raises:
         st.config.serve.host + ":" + String(st.config.serve.port),
         "backend=" + ("gpu" if st.gpu else "cpu"),
     )
+    # The OTEL lane: the telemetry sink is built once, at
+    # process start, from the loaded config (which now
+    # lives inside the serve state). Disabled (the
+    # default) it holds nothing and every call in the
+    # accept loop below is a no-op.
+    var tel = Telemetry(
+        st.config.telemetry.endpoint,
+        "mojo-engine",
+        ENGINE_VERSION,
+        st.config.build_sha,
+    )
+    if tel.enabled:
+        var from_default = 0
+        var from_file = 0
+        var from_env = 0
+        var specs = knob_specs()
+        for i in range(len(specs)):
+            var src = boot_view.source(specs[i].env_name)
+            if src == "env":
+                from_env += 1
+            elif src == "file":
+                from_file += 1
+            else:
+                from_default += 1
+        tel.engine_start(
+            fnv1a64_hex(st.config.model.model_path),
+            st.config.model.context_len,
+            len(specs),
+            from_default,
+            from_file,
+            from_env,
+            boot_view.source("MOJO_ENGINE_OTEL_ENDPOINT"),
+            st.config.settings_file,
+        )
+        tel.flush()
     # Settings live reload (settings lane, 2026-11-30):
     # the watch polls the settings file the startup load
     # consulted; at each request boundary a moved stamp
@@ -1016,12 +1060,29 @@ def run() raises:
                     "settings.reload",
                     "settings_reload_refused error=" + String(e),
                 )
+                tel.refusal(String(e), "serve.settings_reload")
+                tel.flush()
         try:
             var raw = read_request(cfd, st.config.serve.max_body_bytes)
             var response = _dispatch(st, raw)
             send_all(cfd, response)
+            if tel.enabled:
+                var method = String("")
+                var req_path = String("")
+                var sp1 = raw.find(" ")
+                if sp1 > 0:
+                    method = String(raw[byte=0:sp1])
+                    var rest = String(raw[byte=sp1 + 1 : raw.byte_length()])
+                    var sp2 = rest.find(" ")
+                    if sp2 > 0:
+                        req_path = String(rest[byte=0:sp2])
+                    else:
+                        req_path = rest
+                tel.serve_request(method, req_path, response.byte_length())
         except e:
             st.note("serve.refusal", "connection: " + String(e))
+            tel.refusal(String(e), "serve.connection")
+            tel.flush()
             try:
                 send_all(
                     cfd,
@@ -1040,5 +1101,16 @@ def main():
     try:
         run()
     except e:
+        # A startup refusal (config load, the spec-flag
+        # refusal, a bind failure) still reaches the
+        # collector through the one-shot path, which reads
+        # the endpoint from the raw environment.
+        report_refusal_oneshot(
+            getenv("MOJO_ENGINE_OTEL_ENDPOINT"),
+            "mojo-engine",
+            ENGINE_VERSION,
+            String(e),
+            "serve_main",
+        )
         print("REFUSAL", e)
         exit(2)

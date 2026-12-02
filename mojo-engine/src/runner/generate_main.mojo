@@ -74,7 +74,16 @@ from std.sys import exit
 from std.time import perf_counter_ns
 
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
+from config import emit_effective, knob_specs, load_env_view
 from diag import debug_value_enabled, log_debug
+from telemetry import (
+    Attr,
+    Telemetry,
+    attr_int,
+    attr_string,
+    fnv1a64_hex,
+    report_refusal_oneshot,
+)
 from dispatch.table import dispatched_flags
 from generate.generate import (
     generate,
@@ -139,11 +148,21 @@ def _use_gpu() -> Bool:
 
 
 def _report_results(
-    tok: Tokenizer, tokens_out: List[Int], generate_ms: Int
+    tok: Tokenizer,
+    tokens_out: List[Int],
+    generate_ms: Int,
+    mut tel: Telemetry,
+    route: String,
+    prompt_tokens: Int,
+    sampler_mode: String,
 ) raises:
     """The result prints shared by both paths, in Wave B
     order and formats: GENERATE_MS, TOKENS_COUNT, TOKENS,
-    TEXT, TEXT_STRICT_OK, GOLDEN_FIRST8_MATCH."""
+    TEXT, TEXT_STRICT_OK, GOLDEN_FIRST8_MATCH. The OTEL
+    lane adds the generate.complete span at the same
+    point (same figures, second throat: the telemetry
+    sink); a disabled sink makes the call a no-op and
+    every print above is unchanged."""
     print("GENERATE_MS", String(generate_ms))
     print("TOKENS_COUNT", String(len(tokens_out)))
     print("TOKENS", _ids_string(tokens_out))
@@ -168,6 +187,10 @@ def _report_results(
         + " tokens, match "
         + String(gmatch),
     )
+    tel.generate_complete(
+        route, prompt_tokens, len(tokens_out), generate_ms, gmatch, sampler_mode
+    )
+    tel.flush()
 
 
 def _report_prefill(prefill_ms: Int, generate_ms: Int):
@@ -380,6 +403,7 @@ def _run_spec(
     tok: Tokenizer,
     prompt: List[Int],
     sampler_cfg: SamplerConfig,
+    mut tel: Telemetry,
 ) raises:
     """The Wave PL-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1): the
     speculative session over the CPU target with the DFlash
@@ -394,6 +418,9 @@ def _run_spec(
     print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var t0 = perf_counter_ns()
     var model = GlimmerModel.open(path)
+    var m_layers = model.cfg.layers
+    var m_hidden = model.cfg.hidden
+    var m_vocab = model.cfg.vocab
     var speculator = DflashSpeculator.open(config.spec.draft_path, model)
     var layers = speculator.model.cfg.target_layers.copy()
     var session = SpecSession[DflashSpeculator].from_engine_config(
@@ -407,19 +434,44 @@ def _run_spec(
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
+    tel.model_load(
+        "cpu_spec_dflash",
+        Int((t_load - t0) // 1_000_000),
+        m_layers,
+        m_hidden,
+        m_vocab,
+        List[Attr](),
+    )
+    tel.flush()
 
     var t_gen0 = perf_counter_ns()
     session.begin(prompt)
     var out = session.generate(MAX_TOKENS, [EOS_ID])
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
-    _report_results(tok, out, generate_ms)
+    _report_results(
+        tok,
+        out,
+        generate_ms,
+        tel,
+        "cpu_spec_dflash",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
+    )
     print("SPEC_ROUNDS", String(session.stats.rounds))
     print("SPEC_PROPOSED", String(session.stats.proposed))
     print("SPEC_ACCEPTED", String(session.stats.accepted))
     print(
         "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
     )
+    tel.spec_verdict(
+        "cpu_spec_dflash",
+        session.stats.rounds,
+        session.stats.proposed,
+        session.stats.accepted,
+        Float64(session.stats.acceptance_rate()),
+    )
+    tel.flush()
 
     var fresh = GlimmerModel.open(path)
     var t_pf0 = perf_counter_ns()
@@ -434,6 +486,7 @@ def _run_lookup(
     path: String,
     tok: Tokenizer,
     prompt: List[Int],
+    mut tel: Telemetry,
 ) raises:
     """The Wave L1 path (MOJO_ENGINE_SPEC_LOOKUP=1): the
     speculative session over the CPU target with the
@@ -445,6 +498,9 @@ def _run_lookup(
     print("SPEC_LOOKUP", "1")
     var t0 = perf_counter_ns()
     var model = GlimmerModel.open(path)
+    var m_layers = model.cfg.layers
+    var m_hidden = model.cfg.hidden
+    var m_vocab = model.cfg.vocab
     var source = LookupDraftSource.open(
         model, LookupConfig.from_engine_config(config)
     )
@@ -454,19 +510,38 @@ def _run_lookup(
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
+    tel.model_load(
+        "cpu_spec_lookup",
+        Int((t_load - t0) // 1_000_000),
+        m_layers,
+        m_hidden,
+        m_vocab,
+        List[Attr](),
+    )
+    tel.flush()
 
     var t_gen0 = perf_counter_ns()
     session.begin(prompt)
     var out = session.generate(MAX_TOKENS, [EOS_ID])
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
-    _report_results(tok, out, generate_ms)
+    _report_results(
+        tok, out, generate_ms, tel, "cpu_spec_lookup", len(prompt), "greedy"
+    )
     print("SPEC_ROUNDS", String(session.stats.rounds))
     print("SPEC_PROPOSED", String(session.stats.proposed))
     print("SPEC_ACCEPTED", String(session.stats.accepted))
     print(
         "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
     )
+    tel.spec_verdict(
+        "cpu_spec_lookup",
+        session.stats.rounds,
+        session.stats.proposed,
+        session.stats.accepted,
+        Float64(session.stats.acceptance_rate()),
+    )
+    tel.flush()
 
     var fresh = GlimmerModel.open(path)
     var t_pf0 = perf_counter_ns()
@@ -482,6 +557,7 @@ def _run_gpu_lookup(
     tok: Tokenizer,
     prompt: List[Int],
     sampler_cfg: SamplerConfig,
+    mut tel: Telemetry,
 ) raises:
     """The Wave L1-GPU path (MOJO_ENGINE_SPEC_LOOKUP=1 with
     MOJO_ENGINE_GPU set): the speculative session over the
@@ -511,8 +587,14 @@ def _run_gpu_lookup(
     print("SPEC_LOOKUP", "1")
     print("SPEC_DEVICE", "1")
     var eff = dispatched_flags(config)
+    tel.dispatch_resolution(eff)
+    tel.flush()
     var t0 = perf_counter_ns()
     var cpu_model = GlimmerModel.open(path)
+    var m_layers = cpu_model.cfg.layers
+    var m_hidden = cpu_model.cfg.hidden
+    var m_vocab = cpu_model.cfg.vocab
+    var plan_attrs = List[Attr]()
     var context_len = config.model.context_len
     if config.load_plan.enabled:
         var plan = plan_for_gpu_model(
@@ -527,6 +609,12 @@ def _run_gpu_lookup(
             config.model.gpu_budget_bytes,
         )
         _ = emit_plan(plan)
+        plan_attrs.append(attr_int("plan.weights_bytes", plan.weights_bytes))
+        plan_attrs.append(attr_int("plan.kv_bytes", plan.kv_bytes))
+        plan_attrs.append(attr_int("plan.total_bytes", plan.total_bytes))
+        plan_attrs.append(attr_int("plan.budget_bytes", plan.budget_bytes))
+        plan_attrs.append(attr_int("plan.context_len", plan.context_len))
+        plan_attrs.append(attr_string("plan.yields", plan.yields))
         context_len = plan.context_len
     var model = GpuGlimmerModel(
         cpu_model^,
@@ -571,6 +659,15 @@ def _run_gpu_lookup(
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
+    tel.model_load(
+        "gpu_spec_lookup",
+        Int((t_load - t0) // 1_000_000),
+        m_layers,
+        m_hidden,
+        m_vocab,
+        plan_attrs^,
+    )
+    tel.flush()
 
     var t_gen0 = perf_counter_ns()
     session.begin(prompt)
@@ -579,13 +676,29 @@ def _run_gpu_lookup(
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
     var begin_ms = (t_begin - t_gen0) // 1_000_000
-    _report_results(tok, out, generate_ms)
+    _report_results(
+        tok,
+        out,
+        generate_ms,
+        tel,
+        "gpu_spec_lookup",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
+    )
     print("SPEC_ROUNDS", String(session.stats.rounds))
     print("SPEC_PROPOSED", String(session.stats.proposed))
     print("SPEC_ACCEPTED", String(session.stats.accepted))
     print(
         "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
     )
+    tel.spec_verdict(
+        "gpu_spec_lookup",
+        session.stats.rounds,
+        session.stats.proposed,
+        session.stats.accepted,
+        Float64(session.stats.acceptance_rate()),
+    )
+    tel.flush()
     _report_prefill(begin_ms, generate_ms)
 
 
@@ -595,6 +708,7 @@ def _run_gpu_spec(
     tok: Tokenizer,
     prompt: List[Int],
     sampler_cfg: SamplerConfig,
+    mut tel: Telemetry,
 ) raises:
     """The Wave GPU-SPEC path (MOJO_ENGINE_SPEC_DFLASH=1 with
     MOJO_ENGINE_GPU set): the speculative session over the
@@ -619,6 +733,7 @@ def _run_gpu_spec(
     print("SPEC_DEVICE", "1")
     print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var eff = dispatched_flags(config)
+    tel.dispatch_resolution(eff)
     var t0 = perf_counter_ns()
     # Wave H2: with the load plan on, BOTH loads are priced
     # before either device build: the draft is opened on the
@@ -631,6 +746,10 @@ def _run_gpu_spec(
     # below; the plan is the earlier, fuller accounting
     # (it also charges the prefix pool reservation).
     var cpu_model = GlimmerModel.open(path)
+    var m_layers = cpu_model.cfg.layers
+    var m_hidden = cpu_model.cfg.hidden
+    var m_vocab = cpu_model.cfg.vocab
+    var plan_attrs = List[Attr]()
     var context_len = config.model.context_len
     var draft_capacity = config.model.context_len
     if config.load_plan.enabled:
@@ -659,6 +778,16 @@ def _run_gpu_spec(
             config.model.gpu_budget_bytes,
         )
         _ = emit_plan(plan)
+        plan_attrs.append(attr_int("plan.weights_bytes", plan.weights_bytes))
+        plan_attrs.append(attr_int("plan.kv_bytes", plan.kv_bytes))
+        plan_attrs.append(attr_int("plan.draft_bytes", plan.draft_bytes))
+        plan_attrs.append(attr_int("plan.total_bytes", plan.total_bytes))
+        plan_attrs.append(attr_int("plan.budget_bytes", plan.budget_bytes))
+        plan_attrs.append(attr_int("plan.context_len", plan.context_len))
+        plan_attrs.append(
+            attr_int("plan.draft_cache_capacity", plan.draft_cache_capacity)
+        )
+        plan_attrs.append(attr_string("plan.yields", plan.yields))
         context_len = plan.context_len
         draft_capacity = plan.draft_cache_capacity
     var model = GpuGlimmerModel(
@@ -709,6 +838,15 @@ def _run_gpu_spec(
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
+    tel.model_load(
+        "gpu_spec_dflash",
+        Int((t_load - t0) // 1_000_000),
+        m_layers,
+        m_hidden,
+        m_vocab,
+        plan_attrs^,
+    )
+    tel.flush()
 
     var t_gen0 = perf_counter_ns()
     session.begin(prompt)
@@ -717,13 +855,29 @@ def _run_gpu_spec(
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
     var begin_ms = (t_begin - t_gen0) // 1_000_000
-    _report_results(tok, out, generate_ms)
+    _report_results(
+        tok,
+        out,
+        generate_ms,
+        tel,
+        "gpu_spec_dflash",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
+    )
     print("SPEC_ROUNDS", String(session.stats.rounds))
     print("SPEC_PROPOSED", String(session.stats.proposed))
     print("SPEC_ACCEPTED", String(session.stats.accepted))
     print(
         "SPEC_ACCEPTANCE_RATE", String(session.stats.acceptance_rate())
     )
+    tel.spec_verdict(
+        "gpu_spec_dflash",
+        session.stats.rounds,
+        session.stats.proposed,
+        session.stats.accepted,
+        Float64(session.stats.acceptance_rate()),
+    )
+    tel.flush()
     _report_prefill(begin_ms, generate_ms)
 
 
@@ -760,6 +914,7 @@ def _run_gpu(
     verify_resident: Bool,
     gemv_q5k_hoist: Bool,
     sampler_cfg: SamplerConfig,
+    mut tel: Telemetry,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -802,7 +957,21 @@ def _run_gpu(
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
-    _report_results(tok, out, phase[2])
+    # The plain GPU arm's load span carries route and time
+    # only: the load plan's figures live inside the phased
+    # constructions on this arm (the spec arms, whose plan
+    # is in scope, carry them in full).
+    tel.model_load("gpu", phase[1], -1, -1, -1, List[Attr]())
+    tel.flush()
+    _report_results(
+        tok,
+        out,
+        phase[2],
+        tel,
+        "gpu",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
+    )
 
     var prefill_ms = _gpu_prefill_phase(
         path,
@@ -841,9 +1010,49 @@ def _run_gpu(
 
 def run() raises:
     print("RUNNER", ENGINE_NAME, ENGINE_VERSION)
-    var config = EngineConfig.load()
+    # The load steps run separately (the same three steps
+    # EngineConfig.load() performs, in the same order) so
+    # the runner holds the env view: the telemetry start
+    # span reports every knob's source from it.
+    var view = load_env_view()
+    var config = EngineConfig.load_from(view)
+    _ = emit_effective(config, view)
     var path = config.model.model_path
     print("MODEL_PATH", path)
+    # The OTEL lane: the telemetry sink is built once, at
+    # process start, from the config the load just
+    # produced. Disabled (the default) it holds nothing
+    # and every call below is a no-op.
+    var tel = Telemetry(
+        config.telemetry.endpoint,
+        ENGINE_NAME,
+        ENGINE_VERSION,
+        config.build_sha,
+    )
+    if tel.enabled:
+        var from_default = 0
+        var from_file = 0
+        var from_env = 0
+        var specs = knob_specs()
+        for i in range(len(specs)):
+            var src = view.source(specs[i].env_name)
+            if src == "env":
+                from_env += 1
+            elif src == "file":
+                from_file += 1
+            else:
+                from_default += 1
+        tel.engine_start(
+            fnv1a64_hex(path),
+            config.model.context_len,
+            len(specs),
+            from_default,
+            from_file,
+            from_env,
+            view.source("MOJO_ENGINE_OTEL_ENDPOINT"),
+            config.settings_file,
+        )
+        tel.flush()
 
     var data = load_tokenizer_data(path)
     var tok = Tokenizer.build(data^)
@@ -873,6 +1082,8 @@ def run() raises:
     # untouched; with it on, the dispatch table has spoken
     # (and logged) before any model is built.
     var eff = dispatched_flags(config)
+    tel.dispatch_resolution(eff)
+    tel.flush()
     # Wave S1: one SamplerConfig per run from the engine
     # config knobs (construction re-validates by name; the
     # config layer already refused the same values at load).
@@ -920,9 +1131,9 @@ def run() raises:
                 print("SAMPLER_TOP_K", String(sampler_cfg.top_k))
                 print("SAMPLER_TOP_P", String(sampler_cfg.top_p))
                 print("SAMPLER_SEED", String(sampler_cfg.seed))
-            _run_gpu_lookup(config, path, tok, prompt, sampler_cfg)
+            _run_gpu_lookup(config, path, tok, prompt, sampler_cfg, tel)
         else:
-            _run_lookup(config, path, tok, prompt)
+            _run_lookup(config, path, tok, prompt, tel)
         return
     if sampler_cfg.is_greedy():
         print("SAMPLER_MODE", "greedy")
@@ -945,9 +1156,9 @@ def run() raises:
             )
         var route = gpu_spec_route(config.spec.dflash, use_gpu)
         if route == "gpu_spec":
-            _run_gpu_spec(config, path, tok, prompt, sampler_cfg)
+            _run_gpu_spec(config, path, tok, prompt, sampler_cfg, tel)
         else:
-            _run_spec(config, path, tok, prompt, sampler_cfg)
+            _run_spec(config, path, tok, prompt, sampler_cfg, tel)
         return
     if use_gpu:
         _run_gpu(
@@ -983,6 +1194,7 @@ def run() raises:
         eff.verify_resident,
         eff.gemv_q5k_hoist,
             sampler_cfg,
+            tel,
         )
         return
 
@@ -990,6 +1202,15 @@ def run() raises:
     var model = GlimmerModel.open(path)
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
+    tel.model_load(
+        "cpu",
+        Int((t_load - t0) // 1_000_000),
+        model.cfg.layers,
+        model.cfg.hidden,
+        model.cfg.vocab,
+        List[Attr](),
+    )
+    tel.flush()
 
     var adapter = GlimmerForwardAdapter(model^)
     var t_gen0 = perf_counter_ns()
@@ -1002,7 +1223,15 @@ def run() raises:
         )
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
-    _report_results(tok, out, generate_ms)
+    _report_results(
+        tok,
+        out,
+        generate_ms,
+        tel,
+        "cpu",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
+    )
 
     # Prefill timing on a second fresh model (see header).
     var fresh = GlimmerModel.open(path)
@@ -1017,5 +1246,17 @@ def main():
     try:
         run()
     except e:
+        # A refusal that escaped run() (config load, model
+        # open, a named arm refusal) still reaches the
+        # collector: the one-shot path reads the endpoint
+        # from the raw environment, since the config that
+        # would name it is the thing that refused.
+        report_refusal_oneshot(
+            getenv("MOJO_ENGINE_OTEL_ENDPOINT"),
+            ENGINE_NAME,
+            ENGINE_VERSION,
+            String(e),
+            "generate_main",
+        )
         print("REFUSAL", e)
         exit(2)

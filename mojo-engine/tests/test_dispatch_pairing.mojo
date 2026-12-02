@@ -50,6 +50,17 @@
 #     A/B exact, the session legs token-identical),
 #     so the walker asserts the identity claim is
 #     stated.
+#   - q5k_vdr_hoist entries (identity=True, added by
+#     Beat-It Wave 11): the promoted head route
+#     (hoist_r2 at even row counts, the per-row hoist
+#     kernel at odd counts) is bit-identical to the
+#     VDR kernel per row; the claim is proven by the
+#     host proof (tests/test_q5k_gpu_helpers.mojo:
+#     block_dot2 matches the block_dot pair exactly)
+#     and the card pricing instrument
+#     (tests/server_proof_head_price11.mojo: HEAD_CMP
+#     0 mismatches at the real head shape), so the
+#     walker asserts the identity claim is stated.
 #   - prefill_kv_append_batch entries (identity=True,
 #     added by Beat-It Wave 7): the batched append
 #     writes each row's elements to the same slot
@@ -111,6 +122,7 @@ from dispatch.table import (
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_DEQUANT_F16_ARENA,
     VARIANT_VERIFY_RESIDENT,
+    VARIANT_Q5K_VDR_HOIST,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -516,6 +528,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var gqa_checked = 0
     var resident_checked = 0
     var verify_resident_checked = 0
+    var hoist_checked = 0
     var kv_append_checked = 0
     var arena_checked = 0
     var card_only = 0
@@ -615,6 +628,12 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "verify_resident entries claim bit identity",
             )
+        elif e.variant == VARIANT_Q5K_VDR_HOIST:
+            hoist_checked += 1
+            assert_true(
+                e.identity,
+                "q5k_vdr_hoist entries claim bit identity",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -644,6 +663,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(gqa_checked, 2)
     assert_equal(resident_checked, 2)
     assert_equal(verify_resident_checked, 1)
+    assert_equal(hoist_checked, 1)
     assert_equal(kv_append_checked, 2)
     assert_equal(arena_checked, 6)
     assert_equal(identity_claims, 3)

@@ -252,3 +252,54 @@ loads, completions, spec verdicts, and refusals as
 OTLP spans to our own collector, disabled by default,
 and a dead or absent collector costs the engine
 nothing.
+
+## Landing: rebase onto Beat-It waves 10 and 11 (2026-12-02)
+
+The lane was built on the wave 9 head (192cafa) and
+landed after waves 10 and 11, rebased onto wave 11's
+head 9d9dabbdd5ae82243fc9cdeeed7973c501e062db. The
+rebase conflicts were the predicted count surface,
+reconciled to the true combined tree, no behavior
+changed:
+
+- Settings registry: 74 knobs total (49 behavior, 25
+  memory). Wave 10's resident verify knob and wave
+  11's GEMV_Q5K_HOIST joined behavior; this lane's
+  OTEL_ENDPOINT is the 25th memory knob. The settings
+  tests now assert the combined counts (74 specs, 75
+  effective lines, knobs=74 in the summary).
+- Relational map: waves 10 and 11 had taken wire ids
+  W128 to W131, so this lane's three telemetry wires
+  were renumbered W132, W133, W134. Combined totals:
+  90 nodes (74 LIVE), 134 wires (117 live).
+
+Host suite on the rebased tree: 615 tests run, 615
+passed, 0 failed (84 test files), run_tests: PASS,
+all config probes pass including
+probe_config_telemetry.sh (600 on the wave 11 tree
+plus this lane's 15).
+
+Delivery re-proof (the rebase re-applied the runner
+wiring over waves 10 and 11, so the proof was re-run):
+the rebased tree staged at ~/otel-lane-stage2 on
+ubuntu-server by git archive, both runners rebuilt
+clean, runs A, B, and C repeated against the
+production collector, read back from
+/home/server/otel-traces/data/telemetry.jsonl:
+
+- Run A (SAMPLE_TOP_P=1.5): engine.refusal, status 2,
+  the identical named config message.
+- Run B (missing model file): engine.start, then
+  engine.refusal with the gguf_io_error text.
+- Run C (real Glimmer, debug on): exporter_started
+  plus three batch_flushed spans=1 status=200 diag
+  lines; read back engine.start (path hash
+  5a4630e22c0a7d20, context 131072, knobs_total 74),
+  dispatch.resolve (26 decisions: the wave 9 tree's
+  24 plus wave 10's residency site and wave 11's head
+  row), model.load (route cpu, 8473 ms, 52 layers,
+  hidden 6656, vocab 202048). Stopped after the load
+  span landed, as in the original proof.
+
+Tenants verified healthy after (health 200 on 8091
+and 18098; port 8080 down, as it must stay).

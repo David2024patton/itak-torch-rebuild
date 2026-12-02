@@ -269,6 +269,12 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # resident: the block lives on device end to end
     # and only the captures and the finish cross.
     var verify_resident: Bool
+    # Beat-It Wave 11: the hoisted-header Q5_K head GEMV
+    # knob (default off; same plumbing and promotion
+    # law). Routes the output projection's Q5_K GEMV
+    # through q5k_gemv_kernel_vdr_hoist when the VDR
+    # route stands; bit-identical to the VDR kernel.
+    var gemv_q5k_hoist: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -303,6 +309,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_kv_append_batch: Bool = False,
         prefill_dequant_f16_arena: Bool = False,
         verify_resident: Bool = False,
+        gemv_q5k_hoist: Bool = False,
     ) raises:
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
@@ -363,6 +370,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_kv_append_batch = prefill_kv_append_batch
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.verify_resident = verify_resident
+        self.gemv_q5k_hoist = gemv_q5k_hoist
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -584,6 +592,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
             hidden_dev^,
             self.gemv_wave32,
             self.gemv_vdr,
+            self.gemv_q5k_hoist,
         )
         var raw_len = self.cpu.output.rows
         var out = download_f32(self.rt, y_dev, raw_len)

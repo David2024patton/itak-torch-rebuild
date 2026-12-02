@@ -36,6 +36,19 @@ comptime DEFAULT_FUSE_QKV_MIXED_V = False
 # recipe: more elements per thread plus the grid-stall pad).
 comptime DEFAULT_GEMV_VDR = False
 
+# Beat-It Wave 11 flag (2026-12-01), under the same law:
+# GEMV_Q5K_HOIST routes the Q5_K head GEMV (the output
+# projection) through the hoisted-header VDR kernel
+# (q5k_gemv_kernel_vdr_hoist: each super-block's header
+# and qh word loaded once per row instead of once per
+# half; bit-identical to the VDR kernel by construction).
+# A variant of the VDR route for Q5_K: it engages only
+# when the Q5_K decode GEMV resolves to VDR. The _set
+# record rides along (the wave-9 pattern) so dispatch
+# can tell an operator's explicit 0 (the named opt-out
+# that vetoes the table's promotion) from the default.
+comptime DEFAULT_GEMV_Q5K_HOIST = False
+
 
 struct KernelsKnobs(Copyable, Movable):
     """The kernels module's values: the variant flags.
@@ -57,6 +70,8 @@ struct KernelsKnobs(Copyable, Movable):
     var fuse_gate_up_set: Bool
     var fuse_qkv_mixed_v: Bool
     var gemv_vdr: Bool
+    var gemv_q5k_hoist: Bool
+    var gemv_q5k_hoist_set: Bool
 
     def __init__(
         out self,
@@ -66,6 +81,8 @@ struct KernelsKnobs(Copyable, Movable):
         fuse_gate_up_set: Bool = False,
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
+        gemv_q5k_hoist: Bool = DEFAULT_GEMV_Q5K_HOIST,
+        gemv_q5k_hoist_set: Bool = False,
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_qkv = fuse_qkv
@@ -73,6 +90,8 @@ struct KernelsKnobs(Copyable, Movable):
         self.fuse_gate_up_set = fuse_gate_up_set
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
+        self.gemv_q5k_hoist = gemv_q5k_hoist
+        self.gemv_q5k_hoist_set = gemv_q5k_hoist_set
 
 
 def parse_gemv_wave32(raw: String) raises -> Bool:
@@ -106,6 +125,14 @@ def parse_gemv_vdr(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_GEMV_VDR")
 
 
+def parse_gemv_q5k_hoist(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GEMV_Q5K_HOIST: run the Q5_K head GEMV
+    through the hoisted-header VDR kernel (Beat-It
+    Wave 11). An explicit 0 is the named opt-out that
+    vetoes the dispatch table's promotion."""
+    return parse_flag(raw, "MOJO_ENGINE_GEMV_Q5K_HOIST")
+
+
 def load_kernels(view: EnvView) raises -> KernelsKnobs:
     """The kernels module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -127,4 +154,8 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     var raw_vdr = view.get("MOJO_ENGINE_GEMV_VDR")
     if raw_vdr:
         knobs.gemv_vdr = parse_gemv_vdr(raw_vdr.value())
+    var raw_q5k_hoist = view.get("MOJO_ENGINE_GEMV_Q5K_HOIST")
+    if raw_q5k_hoist:
+        knobs.gemv_q5k_hoist = parse_gemv_q5k_hoist(raw_q5k_hoist.value())
+        knobs.gemv_q5k_hoist_set = True
     return knobs^

@@ -19,6 +19,7 @@ from config import (
     DEFAULT_FUSE_GATE_UP,
     DEFAULT_FUSE_QKV,
     DEFAULT_FUSE_QKV_MIXED_V,
+    DEFAULT_GEMV_Q5K_HOIST,
     DEFAULT_GEMV_VDR,
     DEFAULT_GEMV_WAVE32,
     EngineConfig,
@@ -28,6 +29,7 @@ from config import (
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_fuse_qkv_mixed_v,
+    parse_gemv_q5k_hoist,
     parse_gemv_vdr,
     parse_gemv_wave32,
     parse_settings_text,
@@ -51,6 +53,11 @@ def test_f1b_flag_defaults_are_off() raises:
     assert_equal(DEFAULT_FUSE_QKV_MIXED_V, False)
     assert_equal(cfg.kernels.gemv_vdr, False)
     assert_equal(DEFAULT_GEMV_VDR, False)
+    # Beat-It Wave 11: the Q5_K hoist flag ships off with
+    # its _set record False (dispatch may advise).
+    assert_equal(cfg.kernels.gemv_q5k_hoist, False)
+    assert_equal(cfg.kernels.gemv_q5k_hoist_set, False)
+    assert_equal(DEFAULT_GEMV_Q5K_HOIST, False)
 
 
 def test_fuse_gate_up_set_records_the_file_layer() raises:
@@ -77,6 +84,42 @@ def test_fuse_gate_up_set_records_the_file_layer() raises:
     var knobs0 = load_kernels(view0)
     assert_equal(knobs0.fuse_gate_up, False)
     assert_equal(knobs0.fuse_gate_up_set, True)
+
+def test_gemv_q5k_hoist_set_records_the_file_layer() raises:
+    # Beat-It Wave 11: the _set record, same law as
+    # fuse_gate_up's. A file value of 0 records set + off
+    # (the dispatch opt-out position: the table's hoist
+    # promotion is vetoed); a file value of 1 records
+    # set + on.
+    var values = parse_settings_text(
+        "[kernels]\nGEMV_Q5K_HOIST = 0\n", String("test-settings.txt")
+    )
+    var view = EnvView.with_file_layer(
+        values^, String("test-settings.txt"), True
+    )
+    var knobs = load_kernels(view)
+    assert_equal(knobs.gemv_q5k_hoist, False)
+    assert_equal(knobs.gemv_q5k_hoist_set, True)
+    var values1 = parse_settings_text(
+        "[kernels]\nGEMV_Q5K_HOIST = 1\n", String("test-settings.txt")
+    )
+    var view1 = EnvView.with_file_layer(
+        values1^, String("test-settings.txt"), True
+    )
+    var knobs1 = load_kernels(view1)
+    assert_equal(knobs1.gemv_q5k_hoist, True)
+    assert_equal(knobs1.gemv_q5k_hoist_set, True)
+    assert_equal(parse_gemv_q5k_hoist(String("1")), True)
+    assert_equal(parse_gemv_q5k_hoist(String("0")), False)
+    try:
+        _ = parse_gemv_q5k_hoist(String("on"))
+        assert_true(False, "bad flag must refuse")
+    except e:
+        assert_true(
+            String(e).find("MOJO_ENGINE_GEMV_Q5K_HOIST") != -1,
+            "refusal must name its env var",
+        )
+
 
 def test_parse_f1b_flags_accept_and_refuse() raises:
     assert_equal(parse_gemv_wave32(String("1")), True)

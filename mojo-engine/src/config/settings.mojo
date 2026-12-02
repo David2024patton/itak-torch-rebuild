@@ -125,6 +125,7 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_GATE_UP", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_MIXED_V", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_VDR", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_GEMV_Q5K_HOIST", "kernels", False))
     # prefill: routing thresholds plus the WMMA selection.
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH", "prefill", False)
@@ -577,6 +578,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.kernels.fuse_qkv_mixed_v)
     if env_name == "MOJO_ENGINE_GEMV_VDR":
         return String(cfg.kernels.gemv_vdr)
+    if env_name == "MOJO_ENGINE_GEMV_Q5K_HOIST":
+        return String(cfg.kernels.gemv_q5k_hoist)
     # prefill
     if env_name == "MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH":
         return String(cfg.prefill.gemm_min_batch)

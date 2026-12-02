@@ -186,6 +186,7 @@ from kernels.q6k_gemv import (
 from kernels.q5k_gemv import (
     q5k_gemv_kernel,
     q5k_gemv_kernel_vdr,
+    q5k_gemv_kernel_vdr_hoist,
     q5k_gemv_kernel_w32,
     THREADS as Q5_THREADS,
     VDR_THREADS as Q5_VDR_THREADS,
@@ -1028,6 +1029,7 @@ def _gemv_u8_buf(
     x_len: Int,
     wave32: Bool = False,
     vdr: Bool = False,
+    q5k_hoist: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     gpu_layer_check_proj(view.name, view.type_id, view.rows, view.cols, x_len)
     var y_dev = _alloc_f32(rt, view.rows)
@@ -1090,7 +1092,23 @@ def _gemv_u8_buf(
                 block_dim=Q6_THREADS,
             )
     elif view.type_id == DT_Q5_K:
-        if vdr:
+        if vdr and q5k_hoist:
+            # Beat-It Wave 11: the hoisted-header VDR
+            # kernel (header and qh loaded once per row
+            # instead of once per half; bit-identical to
+            # the VDR kernel). Only the output projection
+            # passes q5k_hoist (via _proj_output_buf); the
+            # layer projection path keeps the plain routes.
+            rt.ctx.enqueue_function[q5k_gemv_kernel_vdr_hoist](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
+                block_dim=Q5_VDR_THREADS,
+            )
+        elif vdr:
             rt.ctx.enqueue_function[q5k_gemv_kernel_vdr](
                 view.buffer,
                 x_buf,
@@ -1463,6 +1481,7 @@ def _proj_output_buf(
     x_len: Int,
     wave32: Bool = False,
     vdr: Bool = False,
+    q5k_hoist: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     var cpu_type = cpu_model.output.type_id
     var cpu_rows = cpu_model.output.rows
@@ -1489,7 +1508,7 @@ def _proj_output_buf(
         cpu_rows,
         cpu_cols,
     )
-    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr)
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr, q5k_hoist)
 
 
 def _rope_buf(
@@ -1922,6 +1941,7 @@ def gpu_logits_buf(
     var hidden_dev: DeviceBuffer[DType.float32],
     wave32: Bool = False,
     vdr: Bool = False,
+    q5k_hoist: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """The head chain over a RESIDENT hidden row (Wave F,
     Lane F1-A item 1): final rms_norm (grid 1) + head GEMV +
@@ -1945,7 +1965,7 @@ def gpu_logits_buf(
     )
     rt.release_f32(hidden_dev^, cfg.hidden)
     var raw = _proj_output_buf(
-        rt, weights, cpu_model, normed, cfg.hidden, wave32, vdr
+        rt, weights, cpu_model, normed, cfg.hidden, wave32, vdr, q5k_hoist
     )
     rt.release_f32(normed^, cfg.hidden)
     var raw_len = cpu_model.output.rows

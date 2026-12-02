@@ -50,6 +50,7 @@ from config.kernels import (
     DEFAULT_FUSE_GATE_UP,
     DEFAULT_FUSE_QKV,
     DEFAULT_FUSE_QKV_MIXED_V,
+    DEFAULT_GEMV_Q5K_HOIST,
     DEFAULT_GEMV_VDR,
     DEFAULT_GEMV_WAVE32,
     KernelsKnobs,
@@ -57,6 +58,7 @@ from config.kernels import (
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_fuse_qkv_mixed_v,
+    parse_gemv_q5k_hoist,
     parse_gemv_vdr,
     parse_gemv_wave32,
 )

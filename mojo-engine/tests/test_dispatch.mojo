@@ -987,6 +987,100 @@ def test_wave9_gate_up_opt_out_reads_back_the_fused_route() raises:
     assert_true(saw_separate)
 
 
+def test_wave11_q5k_hoist_resolution() raises:
+    # Beat-It Wave 11: the hoisted-header Q5_K variant is
+    # asked by name at the Q5_K decode GEMV key, only
+    # when the VDR route stands. An operator table that
+    # carries the row promotes the head; the seeded
+    # table (no row until the card proof lands) does not.
+    var spec = String(
+        "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|q5k_vdr_hoist|1|0\n"
+        "decode.gemv|Q6_K|row|gfx1100|b1|vdr|1|0"
+    )
+    var cfg = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        dispatch=DispatchKnobs(table_spec=spec),
+    )
+    var eff = dispatched_flags(cfg)
+    assert_true(eff.gemv_vdr)
+    assert_true(eff.gemv_q5k_hoist)
+    var saw_hoist = False
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == String("q5k_vdr_hoist"):
+            assert_true(eff.decisions[i].hit)
+            saw_hoist = True
+    assert_true(saw_hoist)
+    # The seeded table carries no hoist row yet: the
+    # default resolution leaves the head on the plain
+    # VDR kernel (no promotion without card evidence).
+    var cfg_seeded = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    var eff_seeded = dispatched_flags(cfg_seeded)
+    assert_true(eff_seeded.gemv_vdr)
+    assert_false(eff_seeded.gemv_q5k_hoist)
+    # The variant is a variant OF the VDR route: with
+    # the VDR rows absent the ask never runs, even with
+    # the hoist row present.
+    var cfg_novdr = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        dispatch=DispatchKnobs(
+            table_spec="decode.gemv|Q5_K|row|gfx1100|b1|q5k_vdr_hoist|1|0"
+        ),
+    )
+    var eff_novdr = dispatched_flags(cfg_novdr)
+    assert_false(eff_novdr.gemv_vdr)
+    assert_false(eff_novdr.gemv_q5k_hoist)
+
+
+def test_wave11_q5k_hoist_opt_out_and_operator_positions() raises:
+    # Beat-It Wave 11's named opt-out: an operator who
+    # explicitly set MOJO_ENGINE_GEMV_Q5K_HOIST=0 (the
+    # config carries the _set record) vetoes the table's
+    # promotion - the by-name ask never runs and the
+    # head resolves to the plain VDR kernel. An
+    # operator-set True stands as set even under the
+    # seeded table (which carries no row).
+    var spec = String(
+        "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|q5k_vdr_hoist|1|0\n"
+        "decode.gemv|Q6_K|row|gfx1100|b1|vdr|1|0"
+    )
+    var cfg_out = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(
+            gemv_q5k_hoist=False, gemv_q5k_hoist_set=True
+        ),
+        dispatch=DispatchKnobs(table_spec=spec),
+    )
+    var eff_out = dispatched_flags(cfg_out)
+    assert_true(eff_out.gemv_vdr)
+    assert_false(eff_out.gemv_q5k_hoist)
+    for i in range(len(eff_out.decisions)):
+        assert_true(
+            eff_out.decisions[i].variant != String("q5k_vdr_hoist")
+        )
+    var cfg_on = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(
+            gemv_q5k_hoist=True, gemv_q5k_hoist_set=True
+        ),
+    )
+    var eff_on = dispatched_flags(cfg_on)
+    assert_true(eff_on.gemv_q5k_hoist)
+    # Feature off: the config value passes through
+    # untouched, with no decisions at all.
+    var cfg_off = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q5k_hoist=True),
+        dispatch=DispatchKnobs(tuned_dispatch=False),
+    )
+    var eff_off = dispatched_flags(cfg_off)
+    assert_true(eff_off.gemv_q5k_hoist)
+    assert_equal(len(eff_off.decisions), 0)
+
+
 def test_default_config_resolves_exactly_the_proven_set() raises:
     # The promotion proof (dispatch-default wave): a
     # config carrying NO operator choices at all - every

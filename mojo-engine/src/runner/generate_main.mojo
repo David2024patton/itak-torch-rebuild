@@ -550,6 +550,7 @@ def _run_gpu_lookup(
         eff.prefill_kv_append_batch,
         eff.prefill_dequant_f16_arena,
         eff.verify_resident,
+        eff.gemv_q5k_hoist,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -682,6 +683,7 @@ def _run_gpu_spec(
         eff.prefill_kv_append_batch,
         eff.prefill_dequant_f16_arena,
         eff.verify_resident,
+        eff.gemv_q5k_hoist,
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -972,6 +974,7 @@ def run() raises:
         eff.prefill_kv_append_batch,
         eff.prefill_dequant_f16_arena,
         eff.verify_resident,
+        eff.gemv_q5k_hoist,
             sampler_cfg,
         )
         return

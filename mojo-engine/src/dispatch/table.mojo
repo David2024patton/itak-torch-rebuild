@@ -74,6 +74,7 @@ comptime VARIANT_FUSE_GATE_UP = "fuse_gate_up"
 # F1-B fused launch predates the VDR kernels and the
 # wave-9 pricing measured it behind them).
 comptime VARIANT_GATE_UP_SEPARATE_VDR = "gate_up_separate_vdr"
+comptime VARIANT_Q5K_VDR_HOIST = "q5k_vdr_hoist"
 comptime VARIANT_FUSE_QKV = "fuse_qkv"
 comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
 comptime VARIANT_WMMA = "wmma"
@@ -1147,6 +1148,8 @@ struct EffectiveFlags(Copyable, Movable):
     for its dequant provisioning variant rows, plus
     verify_resident, added by Beat-It Wave 10 for its
     device-resident verify route rows), plus
+    gemv_q5k_hoist, added by Beat-It Wave 11 for its
+    hoisted-header Q5_K head GEMV variant), plus
     every decision that produced them (so the caller can
     log or record the full story)."""
 
@@ -1155,6 +1158,7 @@ struct EffectiveFlags(Copyable, Movable):
     var fuse_qkv: Bool
     var fuse_qkv_mixed_v: Bool
     var gemv_vdr: Bool
+    var gemv_q5k_hoist: Bool
     var prefill_wmma: Bool
     var prefill_wmma_wide: Bool
     var prefill_dequant_f16: Bool
@@ -1186,6 +1190,7 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_kv_append_batch: Bool,
         prefill_dequant_f16_arena: Bool,
         verify_resident: Bool,
+        gemv_q5k_hoist: Bool,
         var decisions: List[DispatchDecision],
     ):
         self.gemv_wave32 = gemv_wave32
@@ -1193,6 +1198,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.fuse_qkv = fuse_qkv
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
         self.gemv_vdr = gemv_vdr
+        self.gemv_q5k_hoist = gemv_q5k_hoist
         self.prefill_wmma = prefill_wmma
         self.prefill_wmma_wide = prefill_wmma_wide
         self.prefill_dequant_f16 = prefill_dequant_f16
@@ -1237,6 +1243,8 @@ def apply_dispatch(
     fuse_gate_up_set: Bool = False,
     verify_resident: Bool = False,
     verify_resident_set: Bool = False,
+    gemv_q5k_hoist: Bool = False,
+    gemv_q5k_hoist_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1275,6 +1283,23 @@ def apply_dispatch(
       separate). A table with no separate-pair row (an
       operator table) resolves through the plain ask
       exactly as before this wave.
+    - Beat-It Wave 11 (2026-12-01): the Q5_K head GEMV
+      variant (the hoisted-header VDR kernel) is asked
+      BY NAME at the Q5_K decode GEMV key after the VDR
+      resolution, and only when the VDR route stands
+      (it is a variant OF that route: same assignment,
+      tile, and per-row arithmetic, with each
+      super-block's header loaded once per row instead
+      of once per half; bit-identical by construction).
+      An operator who explicitly set
+      MOJO_ENGINE_GEMV_Q5K_HOIST=0 (gemv_q5k_hoist_set
+      and not gemv_q5k_hoist) has opted out by name: the
+      variant is never asked and the head resolves to
+      the plain VDR kernel exactly as before this wave.
+      An operator-set True stands as set. The flag is
+      consumed at the output projection only (the head
+      is the served model's only Q5_K decode GEMV); a
+      table with no hoist row resolves nothing here.
     - Prefill: both measured shape classes are asked.
       PRECEDENCE RULE (dispatch-default wave): the seeded
       rows carry the wide tile first (it beat the F2 tile
@@ -1428,6 +1453,7 @@ def apply_dispatch(
     var out_kv_append_batch = prefill_kv_append_batch
     var out_dequant_f16_arena = prefill_dequant_f16_arena
     var out_verify_resident = verify_resident
+    var out_q5k_hoist = gemv_q5k_hoist
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -1439,6 +1465,22 @@ def apply_dispatch(
         decisions.append(d^)
     if vdr_all:
         out_vdr = True
+
+    # Beat-It Wave 11: the hoisted-header Q5_K variant is
+    # asked by name at the Q5_K decode GEMV key, only
+    # when the VDR route stands and the operator's
+    # explicit 0 does not veto it.
+    var q5k_hoist_opt_out = gemv_q5k_hoist_set and not gemv_q5k_hoist
+    if out_vdr and not q5k_hoist_opt_out:
+        var dh11 = table.variant_decision(
+            DispatchKey(SITE_DECODE_GEMV, "Q5_K", SHAPE_ROW, arch, "b1"),
+            VARIANT_Q5K_VDR_HOIST,
+        )
+        if dh11.hit:
+            out_q5k_hoist = True
+            decisions.append(dh11^)
+        elif dh11.loser:
+            decisions.append(dh11^)
 
     if gemv_wave32:
         # The wave32 question is variant-shaped: what does
@@ -1767,6 +1809,7 @@ def apply_dispatch(
         out_kv_append_batch,
         out_dequant_f16_arena,
         out_verify_resident,
+        out_q5k_hoist,
         decisions^,
     )
 
@@ -1803,6 +1846,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.prefill.kv_append_batch,
             config.prefill.dequant_f16_arena,
             config.spec.verify_resident,
+            config.kernels.gemv_q5k_hoist,
             List[DispatchDecision](),
         )
     var table: DispatchTable
@@ -1840,6 +1884,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.kernels.fuse_gate_up_set,
         config.spec.verify_resident,
         config.spec.verify_resident_set,
+        config.kernels.gemv_q5k_hoist,
+        config.kernels.gemv_q5k_hoist_set,
     )
 
 

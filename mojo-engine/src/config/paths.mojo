@@ -117,7 +117,7 @@ def parse_path_preset(raw: String) raises -> String:
         "paths_bad_preset: MOJO_ENGINE_PATH_PRESET value '"
         + raw
         + "' is not a preset in the table (earned presets:"
-        + " reference)"
+        + " reference, bf16_cache)"
     )
 
 
@@ -216,18 +216,32 @@ struct PathPreset(Copyable, Movable):
 
 
 def path_presets() -> List[PathPreset]:
-    """The preset table. Today it holds exactly the
-    standing combination: reference (every slot on its
-    standing route). bf16_cache joins this table as data
-    when Stage 1's card window files its proofs and a
-    DECISIONS.md entry records the combination (design
-    Part 3.3); the same door serves bf16_upstream,
-    f16_cache, fp8_economy, i8_economy, hybrid_state."""
+    """The preset table. It holds the standing
+    combination (reference: every slot on its standing
+    route) and the combinations Stage windows have
+    earned as data (design Part 3.3): bf16_cache, earned
+    by the Stage 1 card windows of 2026-12-02 (golden
+    8/8 token-identical, wrap streams identical to the
+    reference, drift bound frozen in the filing
+    bench/mojo-engine-paths-bf16a-2026-12-02.md) and
+    recorded in DECISIONS.md. Earning a row never makes
+    it the default; promotion is a separate decision.
+    The same door serves bf16_upstream, f16_cache,
+    fp8_economy, i8_economy, hybrid_state."""
     var presets = List[PathPreset]()
     presets.append(
         PathPreset(
             "reference",
             DEFAULT_CACHE_DTYPE,
+            DEFAULT_CACHE_LAYOUT,
+            DEFAULT_MATMUL_OPERAND,
+            DEFAULT_ACTIVATION_DTYPE,
+        )
+    )
+    presets.append(
+        PathPreset(
+            "bf16_cache",
+            "bf16",
             DEFAULT_CACHE_LAYOUT,
             DEFAULT_MATMUL_OPERAND,
             DEFAULT_ACTIVATION_DTYPE,

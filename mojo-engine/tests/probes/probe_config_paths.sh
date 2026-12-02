@@ -31,8 +31,18 @@ echo "$out"
 echo "$out" | grep -q "cache_dtype fp8" || fail "probe fp8 loads as config"
 echo "$out" | grep -q "cache_layout paged" || fail "probe paged loads as config"
 
+echo "== config probe: earned preset loads =="
+# The probe prints knob values, not the resolution:
+# the earned preset name loads (resolution itself -
+# preset as base layer, slot knobs overriding - is
+# unit-proven in test_config_paths).
+out=$(env MOJO_ENGINE_PATH_PRESET=bf16_cache \
+    mojo run -I src tests/config_probe.mojo) || fail "probe earned preset"
+echo "$out"
+echo "$out" | grep -q "path_preset bf16_cache" || fail "probe earned preset name"
+
 echo "== config probe: paths bad values refuse by name =="
-if out=$(env MOJO_ENGINE_PATH_PRESET=bf16_cache \
+if out=$(env MOJO_ENGINE_PATH_PRESET=fp8_economy \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe unearned preset exited 0"
 fi

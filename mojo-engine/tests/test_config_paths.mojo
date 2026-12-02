@@ -67,6 +67,7 @@ def test_paths_defaults_are_the_reference_combination() raises:
 
 def test_parsers_accept_the_legal_values() raises:
     assert_equal(parse_path_preset("reference"), String("reference"))
+    assert_equal(parse_path_preset("bf16_cache"), String("bf16_cache"))
     for v in ["f32", "bf16", "f16", "fp8", "i8", "fp4"]:
         assert_equal(parse_cache_dtype(v), v)
     assert_equal(parse_cache_layout("contiguous"), String("contiguous"))
@@ -80,7 +81,7 @@ def test_parsers_accept_the_legal_values() raises:
 def test_parsers_refuse_unknown_values_by_name() raises:
     var refused = List[String]()
     try:
-        _ = parse_path_preset("bf16_cache")
+        _ = parse_path_preset("fp8_economy")
     except e:
         refused.append(String(e))
     try:
@@ -110,14 +111,21 @@ def test_parsers_refuse_unknown_values_by_name() raises:
 
 def test_preset_table_holds_only_earned_presets() raises:
     # Part 3.3: a preset name is data only after its
-    # combination is tested and recorded. Today that is
-    # exactly the standing combination; bf16_cache is
-    # NOT in the table yet, so selecting it refuses as
-    # an unknown preset name.
+    # combination is tested and recorded. The table
+    # holds the standing combination and bf16_cache,
+    # earned by the Stage 1 card windows of 2026-12-02
+    # (golden 8/8 token-identical; DECISIONS.md records
+    # the combination). Unearned names still refuse as
+    # unknown preset names.
     var reference = preset_by_name("reference")
     assert_true(reference)
     assert_equal(reference.value().cache_dtype, String("f32"))
-    assert_true(not preset_by_name("bf16_cache"))
+    var bf16_cache = preset_by_name("bf16_cache")
+    assert_true(bf16_cache)
+    assert_equal(bf16_cache.value().cache_dtype, String("bf16"))
+    assert_equal(bf16_cache.value().cache_layout, String("contiguous"))
+    assert_equal(bf16_cache.value().matmul_operand, String("f32"))
+    assert_equal(bf16_cache.value().activation_dtype, String("f32"))
     assert_true(not preset_by_name("fp8_economy"))
 
 
@@ -174,6 +182,31 @@ def test_resolution_slot_override_wins_over_preset() raises:
             " source=default"
         ),
     )
+
+
+def test_resolution_bf16_cache_preset_is_the_base_layer() raises:
+    # The earned preset as data: selecting it resolves
+    # the recorded combination (cache dtype bf16, every
+    # other slot on its standing route), and an explicit
+    # slot knob still overrides the preset's value.
+    var knobs = PathsKnobs()
+    knobs.preset = "bf16_cache"
+    var resolved = resolve_paths(knobs)
+    assert_equal(resolved.preset, String("bf16_cache"))
+    assert_equal(resolved.cache_dtype, String("bf16"))
+    assert_equal(resolved.cache_layout, String("contiguous"))
+    assert_equal(resolved.matmul_operand, String("f32"))
+    assert_equal(resolved.activation_dtype, String("f32"))
+    assert_equal(
+        resolved.lines[1],
+        String("paths.slot slot=cache_dtype route=cache_bf16 source=preset"),
+    )
+    var overridden = PathsKnobs()
+    overridden.preset = "bf16_cache"
+    overridden.cache_dtype = "f32"
+    overridden.cache_dtype_set = True
+    var resolved2 = resolve_paths(overridden)
+    assert_equal(resolved2.cache_dtype, String("f32"))
 
 
 def test_resolution_refuses_unbuilt_cache_routes_by_name() raises:

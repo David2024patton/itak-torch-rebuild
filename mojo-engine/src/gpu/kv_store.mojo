@@ -1,0 +1,212 @@
+# kv_store.mojo - Pathways Stage 1, card stage (item 11):
+# the device KV store seam.
+#
+# The layer machinery (model/gpu_layer.mojo, model/
+# gpu_layer_batch.mojo, spec/gpu_verify.mojo) consumes a
+# device KV cache through exactly the surface declared
+# here: position state, the append slot/commit pair, the
+# planned-batch scatter, the visible-order gather, and the
+# row read-back. Two stores implement it today:
+#
+#   gpu.device_kv.DeviceKvCache        (route cache_f32)
+#   gpu.device_kv_bf16.DeviceKvCacheBf16 (route cache_bf16)
+#
+# The BF16 store narrows at its write boundary and widens
+# at its read boundary (cast-on-read), so every consumer
+# above this seam sees the same f32 rows, buffers, and
+# refusal names on either route; only the stored bytes
+# and their price differ. The seam exists so the model's
+# construction can pick the store behind the resolved
+# cache route (config/paths.mojo) without the layer files
+# growing a second, smeared copy of every step.
+#
+# Ownership notes that are part of the surface:
+# - gather_visible returns an f32 buffer of stored_len x
+#   row_len floats in visible order. gather_is_owned
+#   answers whether that buffer is caller-owned scratch
+#   (release it with rt.release_f32 once the launches
+#   reading it are enqueued) or a view of the store's own
+#   memory (NEVER release it). The f32 store returns its
+#   raw buffer when the slot order already is the visible
+#   order; the BF16 store always materializes the widened
+#   copy, so its gather is always owned.
+# - scatter_row_at_slot / scatter_batch_planned are the
+#   data movement for appends the CALLER has already
+#   planned with _append_slot / _append_commit (the batch
+#   layer step's wave-7 plan shape): the store moves the
+#   rows with its own kernels (exact copies on the f32
+#   route, the narrowing cast on the BF16 route) and the
+#   device result is bit-identical under either launch
+#   shape the plan selects.
+#
+# Diag: the stores emit their own lines on the gpu phase
+# through src/diag.mojo; this module is declarations only.
+
+from max.gpu.host import DeviceBuffer
+
+from gpu.context import GpuRuntime
+from kv.cache import LayerKind
+
+
+def cache_store_route_refusal(dtype: String) -> String:
+    """The construction switch's validation, pure: the
+    full refusal message for a cache dtype that has no
+    store built behind its slot, or "" for a built route.
+    f32 is the standing reference route and bf16 the
+    Stage 1 cache_bf16 route; the other named slots
+    (design Part 2.2) refuse path_route_unbuilt until
+    their own stages land, and anything else is not a
+    cache dtype at all (paths_bad_cache_dtype, the
+    switchboard's own name). Model construction raises
+    this before any device work exists, and the host
+    tests hold the names here so the card legs and the
+    suite read the same table."""
+    if dtype == "f32" or dtype == "bf16":
+        return String("")
+    if dtype == "f16" or dtype == "fp8" or dtype == "i8" or dtype == "fp4":
+        return (
+            "path_route_unbuilt: cache route "
+            + dtype
+            + " is named but unbuilt (built routes: f32, bf16)"
+        )
+    return (
+        "paths_bad_cache_dtype: cache route "
+        + dtype
+        + " (valid: f32, bf16, f16, fp8, i8, fp4)"
+    )
+
+
+trait DeviceKvStore:
+    """The device KV cache surface the layer machinery
+    consumes. Both route stores conform; see the module
+    header for the ownership rules that ride along."""
+
+    def layer_count(self) -> Int:
+        """Layers held by the store."""
+        ...
+
+    def row_len(self) -> Int:
+        """Elements in one position's row (kv_heads *
+        head_dim), the same count on either route: the
+        routes differ in bytes per element, never in
+        elements."""
+        ...
+
+    def cache_dtype(self) -> String:
+        """The cache route this store belongs to
+        ("f32" / "bf16")."""
+        ...
+
+    def layer_kind(self, layer: Int) raises -> LayerKind:
+        """The layer's kind (global or windowed)."""
+        ...
+
+    def capacity_positions(self, layer: Int) raises -> Int:
+        """Positions the layer's ring holds."""
+        ...
+
+    def stored_len(self, layer: Int) raises -> Int:
+        """Positions currently stored (visible)."""
+        ...
+
+    def next_position(self, layer: Int) raises -> Int:
+        """The next position an append must carry."""
+        ...
+
+    def first_visible_position(self, layer: Int) raises -> Int:
+        """Absolute position of the oldest stored entry."""
+        ...
+
+    def gather_is_owned(self, layer: Int) raises -> Bool:
+        """Whether gather_visible's return for this layer
+        is caller-owned scratch (True) or a view of the
+        store's own buffer (False, never release it)."""
+        ...
+
+    def _append_slot(
+        self, layer: Int, position: Int, k_len: Int, v_len: Int
+    ) raises -> Int:
+        """Validate one append and return its storage
+        slot, refusing by the shared gpu_kv_* names."""
+        ...
+
+    def _append_commit(mut self, layer: Int, slot: Int, position: Int):
+        """Book a validated append into the host state."""
+        ...
+
+    def append(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_row: List[Float32],
+        v_row: List[Float32],
+        position: Int,
+    ) raises:
+        """Append one position's rows from the host
+        (synchronizing; proof and staging paths)."""
+        ...
+
+    def append_device(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        position: Int,
+    ) raises:
+        """Append one position's rows from resident f32
+        device buffers, no synchronize (the queue orders
+        the launches). On the BF16 route the rows narrow
+        at this boundary."""
+        ...
+
+    def scatter_row_at_slot(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        src_row: Int,
+        slot: Int,
+    ) raises:
+        """Move row `src_row` of the resident buffers
+        into a KNOWN slot (the caller planned it with
+        _append_slot and owns the commit)."""
+        ...
+
+    def scatter_batch_planned(
+        mut self,
+        mut rt: GpuRuntime,
+        layer: Int,
+        k_buf: DeviceBuffer[DType.float32],
+        v_buf: DeviceBuffer[DType.float32],
+        slots: List[Int],
+    ) raises:
+        """Move a whole planned batch (slots already
+        validated and committed in append order): one
+        launch per K/V when the slots are one consecutive
+        run, per-row launches otherwise; bit-identical
+        under either shape."""
+        ...
+
+    def gather_visible(
+        mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The layer's visible K (or V) rows in
+        absolute-position order as f32: stored_len x
+        row_len floats, the layout the attention kernels
+        consume on every route."""
+        ...
+
+    def read_key_row(
+        mut self, mut rt: GpuRuntime, layer: Int, position: Int
+    ) raises -> List[Float32]:
+        """One position's full K row on the host (proof /
+        debug read-back)."""
+        ...
+
+    def read_value_row(
+        mut self, mut rt: GpuRuntime, layer: Int, position: Int
+    ) raises -> List[Float32]:
+        """One position's full V row on the host."""
+        ...

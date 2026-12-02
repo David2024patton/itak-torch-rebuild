@@ -44,6 +44,25 @@
 # default; the standalone entry takes --w32 to time the
 # variant on the fixture.
 #
+# Beat-It Wave 11 (2026-12-01): the wave-9 decode pricing
+# put this kernel family's VDR shape at 673 GB/s on the
+# head slot (202,048 x 6,656, 924.6 MB, once per token)
+# against 850-946 GB/s for the Q4_K VDR GEMVs. Three
+# exploration variants join the file below the VDR kernel:
+# q5k_gemv_kernel_vdr_hoist (the super-block header loaded
+# and decoded ONCE per row-block instead of once per half;
+# each half's dot expression is evaluated exactly as
+# q5k_block_dot evaluates it, so the route is bit-identical
+# to the VDR kernel by construction), q5k_gemv_kernel_vdr_r2
+# (the VDR shape on the K1 family's 2-row tile), and
+# q5k_gemv_kernel_vdr_g16 (the VDR shape widened to 16
+# groups of 8; its per-row partial structure differs from
+# the VDR kernel's, so it is NOT bit-identical to it). The
+# wave's microbench (tests/server_proof_head_price11.mojo)
+# prices all of them at the real head shape; the bench
+# note bench/mojo-engine-beat-it-head11-2026-12-01.md
+# carries the verdicts.
+#
 # Every bad input shape gets a named REFUSAL line and exit 2.
 # Standalone usage mirrors k1_gemv:
 #   q5k_gemv <fixture_dir> [--rows N] [--cols N] [--iters N]
@@ -453,6 +472,620 @@ def q5k_gemv_kernel_vdr(
             s1 += shared[unsafe_offset=VDR_GROUPS + g]
             s2 += shared[unsafe_offset=2 * VDR_GROUPS + g]
             s3 += shared[unsafe_offset=3 * VDR_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+        y[unsafe_offset=row0 + 2] = s2
+        y[unsafe_offset=row0 + 3] = s3
+
+
+def q5k_half_dot_decoded(
+    d: Float32,
+    dmin: Float32,
+    scales: Tuple[SIMD[DType.float32, 4], SIMD[DType.float32, 4]],
+    bits: Tuple[
+        SIMD[DType.float32, 4],
+        SIMD[DType.float32, 4],
+        SIMD[DType.float32, 4],
+        SIMD[DType.float32, 4],
+    ],
+    w0: UInt32,
+    w1: UInt32,
+    xa: SIMD[DType.float32, 4],
+    xbq: SIMD[DType.float32, 4],
+    xc: SIMD[DType.float32, 4],
+    xd: SIMD[DType.float32, 4],
+    sa: Float32,
+    sb: Float32,
+    sc_: Float32,
+    sd: Float32,
+) -> Float32:
+    # q5k_block_dot's return expression over an already
+    # decoded header: the same terms in the same order, so
+    # a caller that decodes the header once and calls this
+    # per half produces exactly the values q5k_block_dot
+    # produces per half. The loads and the header decode
+    # are the caller's; the arithmetic is shared by
+    # construction (this IS the expression, factored).
+    var qa = unpack4_f32(w0 & 0x0F0F0F0F) + Float32(16.0) * bits[0]
+    var qb = unpack4_f32((w0 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[1]
+    var qc = unpack4_f32(w1 & 0x0F0F0F0F) + Float32(16.0) * bits[2]
+    var qd = unpack4_f32((w1 >> 4) & 0x0F0F0F0F) + Float32(16.0) * bits[3]
+    return d * (
+        scales[0][0] * (qa * xa).reduce_add()
+        + scales[0][1] * (qb * xbq).reduce_add()
+        + scales[1][0] * (qc * xc).reduce_add()
+        + scales[1][1] * (qd * xd).reduce_add()
+    ) - dmin * (
+        scales[0][2] * sa
+        + scales[0][3] * sb
+        + scales[1][2] * sc_
+        + scales[1][3] * sd
+    )
+
+
+def q5k_block_dot2(
+    w32: Pointer[UInt32, MutAnyOrigin],
+    bw: Int,
+    qh_off: Int,
+    w0_off_h0: Int,
+    w0_off_h1: Int,
+    xa: SIMD[DType.float32, 4],
+    xbq: SIMD[DType.float32, 4],
+    xc: SIMD[DType.float32, 4],
+    xd: SIMD[DType.float32, 4],
+    sa: Float32,
+    sb: Float32,
+    sc_: Float32,
+    sd: Float32,
+    xe: SIMD[DType.float32, 4],
+    xf: SIMD[DType.float32, 4],
+    xg: SIMD[DType.float32, 4],
+    xh: SIMD[DType.float32, 4],
+    se: Float32,
+    sf: Float32,
+    sg: Float32,
+    sh: Float32,
+) -> Float32:
+    # One row's contribution from one super-block, BOTH
+    # halves, from one header load (Beat-It Wave 11): the
+    # VDR kernel's per-block work with the header vec4 and
+    # the qh word loaded once instead of once per half
+    # (the halves share them: the header carries both
+    # halves' scales, the qh word carries both halves'
+    # bit planes). Returns dot(half 0) + dot(half 1) with
+    # each half evaluated by q5k_half_dot_decoded, the
+    # factored q5k_block_dot expression, in the VDR
+    # kernel's own order: the sum is bit-identical to the
+    # two q5k_block_dot calls it replaces.
+    var hdr = w32.unsafe_load[width=4](bw)
+    var d = f16_to_f32_gpu(hdr[0] & 0xFFFF)
+    var dmin = f16_to_f32_gpu(hdr[0] >> 16)
+    var qhw = w32.unsafe_load[width=1](bw + qh_off)
+    var dot0 = q5k_half_dot_decoded(
+        d,
+        dmin,
+        q5k_packed_scales(hdr[1], hdr[2], hdr[3], 0),
+        q5k_qh_bit_quads(qhw, 0),
+        w32.unsafe_load[width=1](bw + w0_off_h0),
+        w32.unsafe_load[width=1](bw + w0_off_h0 + 16),
+        xa,
+        xbq,
+        xc,
+        xd,
+        sa,
+        sb,
+        sc_,
+        sd,
+    )
+    var dot1 = q5k_half_dot_decoded(
+        d,
+        dmin,
+        q5k_packed_scales(hdr[1], hdr[2], hdr[3], 1),
+        q5k_qh_bit_quads(qhw, 1),
+        w32.unsafe_load[width=1](bw + w0_off_h1),
+        w32.unsafe_load[width=1](bw + w0_off_h1 + 16),
+        xe,
+        xf,
+        xg,
+        xh,
+        se,
+        sf,
+        sg,
+        sh,
+    )
+    return dot0 + dot1
+
+
+def q5k_gemv_kernel_vdr_hoist(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape with the hoisted header (Beat-It
+    # Wave 11): identical tile, assignment, block order,
+    # butterfly, and shared finish to q5k_gemv_kernel_vdr;
+    # the only change is inside the block loop, where
+    # q5k_block_dot2 loads each super-block's header and
+    # qh word once per row instead of once per half. The
+    # per-row arithmetic is the VDR kernel's, term for
+    # term, so the route is bit-identical to it.
+    var row0 = Int(block_idx.x) * ROWS_PER_WG
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q5k_vdr_assignment(t)
+    var qh_off = 4 + t
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        ROWS_PER_WG * VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    var acc2 = Float32(0.0)
+    var acc3 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var se = xe.reduce_add()
+        var sf = xf.reduce_add()
+        var sg = xg.reduce_add()
+        var sh = xh.reduce_add()
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
+        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        acc0 += q5k_block_dot2(
+            w32,
+            bw0,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+        acc1 += q5k_block_dot2(
+            w32,
+            bw1,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+        acc2 += q5k_block_dot2(
+            w32,
+            bw2,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+        acc3 += q5k_block_dot2(
+            w32,
+            bw3,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    acc2 += shuffle_xor(acc2, UInt32(1))
+    acc2 += shuffle_xor(acc2, UInt32(2))
+    acc2 += shuffle_xor(acc2, UInt32(4))
+    acc3 += shuffle_xor(acc3, UInt32(1))
+    acc3 += shuffle_xor(acc3, UInt32(2))
+    acc3 += shuffle_xor(acc3, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_GROUPS + group] = acc1
+        shared[unsafe_offset=2 * VDR_GROUPS + group] = acc2
+        shared[unsafe_offset=3 * VDR_GROUPS + group] = acc3
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        var s2 = Float32(0.0)
+        var s3 = Float32(0.0)
+        for g in range(VDR_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_GROUPS + g]
+            s2 += shared[unsafe_offset=2 * VDR_GROUPS + g]
+            s3 += shared[unsafe_offset=3 * VDR_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+        y[unsafe_offset=row0 + 2] = s2
+        y[unsafe_offset=row0 + 3] = s3
+
+
+comptime VDR_R2_ROWS = 2
+
+
+def q5k_gemv_kernel_vdr_r2(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape on a 2-row tile (Beat-It Wave 11
+    # exploration arm): the K1 family's tile width, which
+    # the Q4_K VDR GEMVs pair with their 850-946 GB/s.
+    # Per row the math is the VDR kernel's exactly (same
+    # assignment, block order, butterfly, and shared
+    # finish over the same 8 groups), so each row's value
+    # is bit-identical to the 4-row kernel's; only the
+    # workgroup's row count changes. Launch with
+    # vdr_grid(rows, VDR_R2_ROWS) and VDR_THREADS.
+    var row0 = Int(block_idx.x) * VDR_R2_ROWS
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q5k_vdr_assignment(t)
+    var qh_off = 4 + t
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        VDR_R2_ROWS * VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var se = xe.reduce_add()
+        var sf = xf.reduce_add()
+        var sg = xg.reduce_add()
+        var sh = xh.reduce_add()
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        acc0 += q5k_block_dot(
+            w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw0, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc1 += q5k_block_dot(
+            w32, bw1, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw1, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_GROUPS + group] = acc1
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        for g in range(VDR_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+
+
+def q5k_gemv_kernel_vdr_hoist_r2(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The two bit-identical wave-11 levers composed
+    # (exploration arm): the hoisted header on the 2-row
+    # tile. Per row the arithmetic is the VDR kernel's
+    # exactly, through q5k_block_dot2, so each row's value
+    # is bit-identical to the 4-row VDR kernel's. Launch
+    # with vdr_grid(rows, VDR_R2_ROWS) and VDR_THREADS.
+    var row0 = Int(block_idx.x) * VDR_R2_ROWS
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q5k_vdr_assignment(t)
+    var qh_off = 4 + t
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        VDR_R2_ROWS * VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var se = xe.reduce_add()
+        var sf = xf.reduce_add()
+        var sg = xg.reduce_add()
+        var sh = xh.reduce_add()
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        acc0 += q5k_block_dot2(
+            w32,
+            bw0,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+        acc1 += q5k_block_dot2(
+            w32,
+            bw1,
+            qh_off,
+            assign[0],
+            assign[1],
+            xa,
+            xbq,
+            xc,
+            xd,
+            sa,
+            sb,
+            sc_,
+            sd,
+            xe,
+            xf,
+            xg,
+            xh,
+            se,
+            sf,
+            sg,
+            sh,
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_GROUPS + group] = acc1
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        for g in range(VDR_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_GROUPS + g]
+        y[unsafe_offset=row0] = s0
+        y[unsafe_offset=row0 + 1] = s1
+
+
+comptime VDR_G16_THREADS = 128
+comptime VDR_G16_GROUPS = VDR_G16_THREADS // VDR_GROUP_THREADS
+
+
+def q5k_gemv_kernel_vdr_g16(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    rows: Int32,
+):
+    # The VDR shape widened to 16 groups of 8 (Beat-It
+    # Wave 11 exploration arm): 128 threads per workgroup,
+    # the 26 blocks of a row spread over 16 groups instead
+    # of 8. Each thread's per-block math is the VDR
+    # kernel's, but the row's partial structure differs
+    # (16 group partials, a different block-to-thread
+    # assignment), so this kernel's results are NOT
+    # bit-identical to the VDR kernel's; it is an
+    # exploration arm whose promotion would be a numerics
+    # question, exactly as the wave-11 brief's bar states.
+    var row0 = Int(block_idx.x) * ROWS_PER_WG
+    if row0 >= Int(rows):
+        return
+    var lane = Int(thread_idx.x)
+    var group = lane // VDR_GROUP_THREADS
+    var t = lane % VDR_GROUP_THREADS
+    var assign = q5k_vdr_assignment(t)
+    var qh_off = 4 + t
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    var w32 = w.unsafe_bitcast[UInt32]()
+    var shared = stack_allocation[
+        ROWS_PER_WG * VDR_G16_GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc0 = Float32(0.0)
+    var acc1 = Float32(0.0)
+    var acc2 = Float32(0.0)
+    var acc3 = Float32(0.0)
+    for blk in range(group, blocks_per_row, VDR_G16_GROUPS):
+        var xb0 = blk * SB_ELEMS + assign[2] * 4
+        var xa = x.unsafe_load[width=4](xb0)
+        var xbq = x.unsafe_load[width=4](xb0 + 32)
+        var xc = x.unsafe_load[width=4](xb0 + 128)
+        var xd = x.unsafe_load[width=4](xb0 + 160)
+        var xb1 = blk * SB_ELEMS + assign[3] * 4
+        var xe = x.unsafe_load[width=4](xb1)
+        var xf = x.unsafe_load[width=4](xb1 + 32)
+        var xg = x.unsafe_load[width=4](xb1 + 128)
+        var xh = x.unsafe_load[width=4](xb1 + 160)
+        var sa = xa.reduce_add()
+        var sb = xbq.reduce_add()
+        var sc_ = xc.reduce_add()
+        var sd = xd.reduce_add()
+        var se = xe.reduce_add()
+        var sf = xf.reduce_add()
+        var sg = xg.reduce_add()
+        var sh = xh.reduce_add()
+        var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
+        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
+        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        acc0 += q5k_block_dot(
+            w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw0, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc1 += q5k_block_dot(
+            w32, bw1, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw1, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc2 += q5k_block_dot(
+            w32, bw2, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw2, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+        acc3 += q5k_block_dot(
+            w32, bw3, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
+        ) + q5k_block_dot(
+            w32, bw3, 1, qh_off, assign[1], xe, xf, xg, xh, se, sf, sg, sh
+        )
+    acc0 += shuffle_xor(acc0, UInt32(1))
+    acc0 += shuffle_xor(acc0, UInt32(2))
+    acc0 += shuffle_xor(acc0, UInt32(4))
+    acc1 += shuffle_xor(acc1, UInt32(1))
+    acc1 += shuffle_xor(acc1, UInt32(2))
+    acc1 += shuffle_xor(acc1, UInt32(4))
+    acc2 += shuffle_xor(acc2, UInt32(1))
+    acc2 += shuffle_xor(acc2, UInt32(2))
+    acc2 += shuffle_xor(acc2, UInt32(4))
+    acc3 += shuffle_xor(acc3, UInt32(1))
+    acc3 += shuffle_xor(acc3, UInt32(2))
+    acc3 += shuffle_xor(acc3, UInt32(4))
+    if t == 0:
+        shared[unsafe_offset=group] = acc0
+        shared[unsafe_offset=VDR_G16_GROUPS + group] = acc1
+        shared[unsafe_offset=2 * VDR_G16_GROUPS + group] = acc2
+        shared[unsafe_offset=3 * VDR_G16_GROUPS + group] = acc3
+    barrier()
+    if lane == 0:
+        var s0 = Float32(0.0)
+        var s1 = Float32(0.0)
+        var s2 = Float32(0.0)
+        var s3 = Float32(0.0)
+        for g in range(VDR_G16_GROUPS):
+            s0 += shared[unsafe_offset=g]
+            s1 += shared[unsafe_offset=VDR_G16_GROUPS + g]
+            s2 += shared[unsafe_offset=2 * VDR_G16_GROUPS + g]
+            s3 += shared[unsafe_offset=3 * VDR_G16_GROUPS + g]
         y[unsafe_offset=row0] = s0
         y[unsafe_offset=row0 + 1] = s1
         y[unsafe_offset=row0 + 2] = s2

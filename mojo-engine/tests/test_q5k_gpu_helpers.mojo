@@ -25,6 +25,8 @@ from std.testing import TestSuite, assert_true, assert_equal
 from kernels import dequant
 from kernels.q5k_gemv import (
     f16_to_f32_gpu,
+    q5k_block_dot,
+    q5k_block_dot2,
     q5k_gemv_cpu,
     q5k_packed_scales,
     q5k_qh_bit_quads,
@@ -348,6 +350,111 @@ def test_vdr_thread_partials_match_cpu_twin() raises:
         diff / scale <= Float32(1.0e-4),
         "vdr partials must meet the GEMV bar against the CPU twin",
     )
+
+
+def quad_at(
+    x: List[Float32], yv: Int, off: Int
+) -> SIMD[DType.float32, 4]:
+    return SIMD[DType.float32, 4](
+        x[yv * 4 + off],
+        x[yv * 4 + off + 1],
+        x[yv * 4 + off + 2],
+        x[yv * 4 + off + 3],
+    )
+
+
+def test_block_dot2_matches_block_dot_pair() raises:
+    # Beat-It Wave 11: the hoisted-header block dot must
+    # equal the two q5k_block_dot calls it replaces
+    # EXACTLY (same expressions, same order), for every
+    # VDR thread assignment, over randomized super-blocks
+    # with sane headers. This is the host half of the
+    # hoist kernel's bit-identity claim; the card half is
+    # the wave-11 microbench's HEAD_CMP line.
+    var state: UInt32 = 13579
+    for trial in range(24):
+        var w32 = List[UInt32](capacity=44)
+        w32.resize(44, UInt32(0))
+        for i in range(44):
+            state = lcg_next(state)
+            w32[i] = state
+        # Sane header: d = 1.0, dmin = 0.875 as f16 bits
+        # in word 0's low / high halves.
+        w32[0] = UInt32(0x3C00) | (UInt32(0x3B00) << 16)
+        var x = List[Float32](capacity=256)
+        x.resize(256, Float32(0.0))
+        for i in range(256):
+            state = lcg_next(state)
+            x[i] = Float32(Int((state >> 16) & 0xFF) - 128) / Float32(128.0)
+        var p = w32.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+        for t in range(8):
+            var a = q5k_vdr_assignment(t)
+            var qh_off = 4 + t
+            var xa = quad_at(x, a[2], 0)
+            var xbq = quad_at(x, a[2], 32)
+            var xc = quad_at(x, a[2], 128)
+            var xd = quad_at(x, a[2], 160)
+            var xe = quad_at(x, a[3], 0)
+            var xf = quad_at(x, a[3], 32)
+            var xg = quad_at(x, a[3], 128)
+            var xh = quad_at(x, a[3], 160)
+            var expected = q5k_block_dot(
+                p,
+                0,
+                0,
+                qh_off,
+                a[0],
+                xa,
+                xbq,
+                xc,
+                xd,
+                xa.reduce_add(),
+                xbq.reduce_add(),
+                xc.reduce_add(),
+                xd.reduce_add(),
+            ) + q5k_block_dot(
+                p,
+                0,
+                1,
+                qh_off,
+                a[1],
+                xe,
+                xf,
+                xg,
+                xh,
+                xe.reduce_add(),
+                xf.reduce_add(),
+                xg.reduce_add(),
+                xh.reduce_add(),
+            )
+            var got = q5k_block_dot2(
+                p,
+                0,
+                qh_off,
+                a[0],
+                a[1],
+                xa,
+                xbq,
+                xc,
+                xd,
+                xa.reduce_add(),
+                xbq.reduce_add(),
+                xc.reduce_add(),
+                xd.reduce_add(),
+                xe,
+                xf,
+                xg,
+                xh,
+                xe.reduce_add(),
+                xf.reduce_add(),
+                xg.reduce_add(),
+                xh.reduce_add(),
+            )
+            assert_equal(
+                got,
+                expected,
+                "block_dot2 must equal the block_dot pair exactly",
+            )
 
 
 def main() raises:

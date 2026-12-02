@@ -165,6 +165,8 @@ runs today.
 | W132 | MJ-RUNNER | MJ-TELEM | feeds | The runners own the telemetry sink and call its builders at the diag choke points (start after config load, dispatch resolution, model load, generate completion in the shared _report_results, spec verdicts, refusals including the one-shot path in main's catch, serve accept-loop requests); MJ-TELEM turns those events into OTLP spans posted to the configured collector and changes no runner output when disabled |
 | W133 | MJ-TELEM | MJ-DIAG | emits | The exporter's own diagnostics ride the diag seam like every module's (phase telemetry: exporter_started, exporter_disabled, batch_flushed, batch_dropped with the named reason and drop total) |
 | W134 | MJ-CONFIG | MJ-TELEM | configures | MOJO_ENGINE_OTEL_ENDPOINT (config/telemetry.mojo, registered in the settings registry under the [telemetry] section, MEMORY class) decides whether the sink exists at all and where it posts; empty is the disabled default |
+| W135 | SUP-LICENSES | UPSTREAM-NN-SAMPLING | records terms for | The imports ledger (mojo-engine/licenses/IMPORTS.md, landed 2026-12-02) records the Modular MAX kernel library as this tree's one import: the compiled packages the engine binds (max.gpu family across the kernels and runtime, nn.sampling and layout in src/sampler/upstream_gpu.mojo) under the Apache License 2.0 with LLVM Exceptions, license text held at mojo-engine/licenses/modular-apache-2.0.txt; the convention is that no import lands without its license text and its ledger row in the same commit |
+| W136 | SUP-LICENSES | EXT-LLAMA | records terms for | The same ledger records llama.cpp as a reference, not an import: the GGUF format and K-quant block layouts the loader and dequantizers are written against, under the MIT License, text held at mojo-engine/licenses/llama.cpp-mit.txt; its IQ codebook tables are a PLANNED import in the ledger and become an import row the day the tables land |
 
 | W128 | PL-H3 | PL-BEAT10 | promotes | The seeded dispatch table asks for the verify_resident variant BY NAME at the spec.verify_residency site (landed 2026-12-01, Beat-It Wave 10); an operator who explicitly set MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0 is the named opt-out back to the host-chained verify forward (config/spec.mojo's new verify_resident_set record carries the explicitness through dispatched_flags), and an operator table without the row resolves the verify forward exactly as before |
 | W129 | PL-BEAT10 | PL-SPEC | runs | The speculative session's target forwards execute through the resident capturing core when the variant resolves: device gather for the verify embeddings, buffer layer steps with the batched append on the no-wrap route, captures staged on device with one download; the resident proof's leg C holds the session's streams identical to the plain reference across the 2,048 window wrap and the double wrap |
@@ -173,5 +175,5 @@ runs today.
 
 ## Totals
 
-134 wires: 117 live wires between LIVE nodes, 13 planned wires,
+136 wires: 119 live wires between LIVE nodes, 13 planned wires,
 4 absent wires.

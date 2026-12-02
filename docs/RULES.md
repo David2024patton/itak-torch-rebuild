@@ -138,3 +138,13 @@ Patton and apply to every module, every language, every time.
   change to any part of the project, in the same push cycle as the
   change itself. A unit is not fully landed until the diagram
   matches it.
+
+### Third-party licenses
+
+- Every third-party code or data import lands with its license
+  text in mojo-engine/licenses/ and a row in
+  mojo-engine/licenses/IMPORTS.md, in the same commit. No import
+  lands without both.
+- References (read, measured against, or followed as a format,
+  with nothing taken in) are ledger rows too, marked as
+  references; a planned import is marked PLANNED until it lands.

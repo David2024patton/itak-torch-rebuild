@@ -92,6 +92,7 @@ of it as if present and it is not in the tree.
 | SUP-BENCH | bench notes and gate | records | LIVE |
 | SUP-GOLDEN | golden fixtures | records | LIVE |
 | SUP-DOCS | planning docs | docs | LIVE |
+| SUP-LICENSES | third-party licenses | records | LIVE |
 
 ## Planned
 

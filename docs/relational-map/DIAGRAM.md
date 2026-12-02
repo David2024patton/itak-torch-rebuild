@@ -37,6 +37,7 @@ flowchart TD
   SUPBENCH[SUP-BENCH] -. measures .-> RSWGPU
   SUPBENCH -. measures .-> MJGPU
   SUPDOCS[SUP-DOCS] -. informs .-> MJMODEL
+  SUPLICENSES[SUP-LICENSES] -. records terms .-> EXTLAMA
   EXTLAMA[EXT-LLAMA]
   RSENGINE -. compared against .-> EXTLAMA
   EXTREG[EXT-REG]

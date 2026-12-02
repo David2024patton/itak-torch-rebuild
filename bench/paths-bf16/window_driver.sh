@@ -102,11 +102,18 @@ run_leg prefill_bf16 "$OUT/proof" prefill bf16
 # both the target reservation and the draft ledger
 # shrink and the arm runs.
 DRAFT=/mnt/models/Muse-Glimmer-30B/dflash-Muse-Glimmer-30B-Q4_K_M.gguf
+# SPEC_VERIFY_MIN_T=1: at the compiled default (2) the
+# session refuses a T=1 verify at a generate boundary
+# (spec_verify_t_out_of_range) - the standing serve-
+# layer contract question filed by wave 10, David's
+# SPEC_VERIFY_MIN_T call, identical on both routes.
+# The proven value 1 (wave 10's legs) lets the arm run;
+# no default is changed by setting it here.
 run_leg dflash_f32  env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
-    MOJO_ENGINE_CONTEXT_LEN=8192 \
+    MOJO_ENGINE_CONTEXT_LEN=8192 MOJO_ENGINE_SPEC_VERIFY_MIN_T=1 \
     MOJO_ENGINE_SPEC_DRAFT_PATH="$DRAFT" "$OUT/runner"
 run_leg dflash_bf16 env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
-    MOJO_ENGINE_CONTEXT_LEN=8192 \
+    MOJO_ENGINE_CONTEXT_LEN=8192 MOJO_ENGINE_SPEC_VERIFY_MIN_T=1 \
     MOJO_ENGINE_SPEC_DRAFT_PATH="$DRAFT" MOJO_ENGINE_CACHE_DTYPE=bf16 "$OUT/runner"
 
 run_leg needle_56000  "$OUT/proof" needle 56000

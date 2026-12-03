@@ -83,18 +83,31 @@ def header_content_length(raw: String) raises -> Int:
     Case-insensitive name match; a non-numeric value refuses
     serve_http_bad_request by name.
     """
-    var lower = raw.lower()
+    # Cycle-1 fix L90: search only the header block - a
+    # body containing the text "content-length:" used to
+    # match as if it were the header.
+    var hend = find_header_end(raw)
+    var head = raw if hend == -1 else String(raw[byte=0:hend])
+    var lower = head.lower()
     var needle = String("content-length:")
     var at = _find_substring(lower, needle, 0)
     if at == -1:
         return 0
     var i = at + needle.byte_length()
-    var bytes = raw.as_bytes()
+    var bytes = head.as_bytes()
     while i < len(bytes) and bytes[i] == 32:
         i += 1
     var value = 0
     var digits = 0
     while i < len(bytes) and 48 <= Int(bytes[i]) and Int(bytes[i]) <= 57:
+        # Cycle-1 fix L28: checked accumulation (see
+        # json_int_field) - a wrapping Content-Length
+        # would defeat the body cap it feeds.
+        if value > (9223372036854775807 - 9) // 10:
+            raise Error(
+                "serve_number_out_of_range: Content-Length exceeds"
+                " the representable range"
+            )
         value = value * 10 + (Int(bytes[i]) - 48)
         digits += 1
         i += 1

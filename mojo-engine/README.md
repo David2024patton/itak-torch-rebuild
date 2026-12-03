@@ -20,14 +20,26 @@ pixi install
 
 ## Run
 
+Two runners, both under `src/runner/`:
+
 ```sh
-pixi run engine        # hello + config load (foundation scope)
+# one-shot generation (the bench and proof entry point)
+MOJO_ENGINE_GPU=1 mojo run -I src src/runner/generate_main.mojo
+
+# the Mojo-only HTTP API (chat completions, models, stats,
+# history, MCP bridge; see the header of serve_main.mojo)
+MOJO_ENGINE_GPU=1 mojo run -I src src/runner/serve_main.mojo
 ```
 
-Configuration is env over defaults in `src/config.mojo`:
-`MOJO_ENGINE_MODEL_PATH`, `MOJO_ENGINE_CONTEXT_LEN`, and the
-debug seam `MOJO_ENGINE_DEBUG` (any value but "" / "0" enables;
-see `src/diag.mojo`).
+`MOJO_ENGINE_GPU` selects the device model: set to any value
+other than "" and "0", the runners build the GPU model; unset
+or "0", they build the CPU model. Both runners load the same
+configuration: the settings package in `src/config/` layers an
+editable `engine-settings.txt` under the environment (default
+< file < env), and every knob is named in the registry there
+(83 knobs at the current tree). The foundation entry point
+still exists for smoke checks: `pixi run engine` runs
+`src/main.mojo` (hello + config load).
 
 ## Test
 
@@ -45,19 +57,31 @@ proof and which fixture each half used.
 
 ## Layout
 
-- `src/main.mojo` - entry point (hello, config, clean refusals)
-- `src/config.mojo` - config: env over defaults, named refusals
-- `src/diag.mojo` - the debug seam (MOJO_ENGINE_DEBUG)
-- `src/gguf/loader.mojo` - loader interface; named
-  not-implemented refusal until the loader lane lands
-- `src/kernels/k1_gemv.mojo` - K1 Q4_K GEMV (GPU kernel + CPU
-  twin), carried over from the kernel test, untuned by design
+- `src/main.mojo` - foundation entry point (hello, config,
+  clean refusals)
+- `src/runner/` - the two runners: `generate_main.mojo`
+  (one-shot generation) and `serve_main.mojo` (the HTTP API
+  accept loop), each split into per-phase modules under
+  `generate/` and `serve/`
+- `src/config/` - the settings package: one file per knob
+  family, the editable settings file layer, the paths
+  switchboard, and the effective-config record
+- `src/gguf/` - the landed GGUF loader: header, metadata,
+  tensor directory, and the dequantizing readers
+- `src/kernels/` - the GEMV/GEMM kernel families and the IQ
+  decoders, each with its CPU twin
+- `src/attention/` - the attention routes: f32, split-dot,
+  upstream BF16, and the shared scoring core
+- `src/kv/` - the KV cache: f32, bf16, f16, and fp8 storage
+  routes behind the cache-dtype switch
+- `src/model/` - the model assembly: CPU model, GPU model,
+  layer steps, and the load plan
+- `src/gpu/` - the device layer: buffers, residency, and the
+  device KV caches
+- `src/sampler/` - sampling: greedy, temperature, top-k,
+  top-p, and the seeded draws
+- `src/serve/` - the serve layer the API runner dispatches
+  through
+- `src/telemetry/` - the OpenTelemetry exporter (our own
+  collector only) and the diag seam in `src/diag.mojo`
 - `tests/` - the test suite and its runner
-
-## Deliberately not built yet
-
-The GGUF loader (next lane), every kernel past K1, attention,
-the generation loop, the sampler, and any serving front end.
-K1 is present as a correctness citizen, not a speed result:
-its straight-port numbers and the tuning debt are recorded in
-DESIGN.md under the speed law.

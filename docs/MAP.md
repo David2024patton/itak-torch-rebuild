@@ -37,10 +37,12 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 94 nodes and 145 wires at the
-2026-12-02 Pathways Stage 1 Half A landing (lane/paths-bf16):
-nodes PL-PATHS and PL-CACHE-BF16 LIVE, PL-ATTN-UPSTREAM
-PLANNED for Half B, wires W135 to W142.
+exists yet. The full map counts 94 nodes and 147 wires at the
+2026-12-02 Pathways Stage 1 landing (lane/paths-bf16, rebased
+onto the Beat-It Wave 12 landing): nodes PL-PATHS and
+PL-CACHE-BF16 LIVE, PL-ATTN-UPSTREAM PLANNED for Half B,
+pathways wires W139 to W147 (renumbered at the landing:
+W137/W138 are Wave 12's PL-BEAT12 wires on the merged tree).
 
 ## The grid (summary by area)
 
@@ -60,7 +62,7 @@ in memory).
 
 ## Links (summary)
 
-The full wire table (138 wires, each with its backlink) is
+The full wire table (147 wires, each with its backlink) is
 docs/relational-map/WIRES.md. The load bearing wires:
 
 - Client calls both front doors: the Go platform (paused line) and

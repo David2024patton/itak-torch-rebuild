@@ -1,12 +1,14 @@
-# tables.mojo - the grid IQ codebook tables, loaded from
+# tables.mojo - the IQ codebook tables, loaded from
 # data files owned by this module (kernels/iq/tables/).
 #
 # The grid IQ types decode by looking vectors up in
-# codebook grids: the tables ARE the format. They live as
-# raw little-endian data files (extracted from the ggml
-# source by extract_tables.py; provenance and sha256 per
-# table in tables/manifest.tsv), never as constants typed
-# into code. This loader reads the manifest, then each
+# codebook grids, and IQ4_XS decodes by looking its
+# nibbles up in the 16-level kvalues_iq4nl codebook: the
+# tables ARE the format. They live as raw little-endian
+# data files (extracted from the ggml source by
+# extract_tables.py; provenance and sha256 per table in
+# tables/manifest.tsv), never as constants typed into
+# code. This loader reads the manifest, then each
 # table file, and validates every size twice: against the
 # manifest's record and against the format's fixed size
 # (the sizes below are format facts, like block geometry
@@ -35,12 +37,13 @@ comptime IQ_TABLE_IQ2S_BYTES = 8192
 comptime IQ_TABLE_IQ3XXS_BYTES = 1024
 comptime IQ_TABLE_IQ3S_BYTES = 2048
 comptime IQ_TABLE_IQ1S_BYTES = 16384
+comptime IQ_TABLE_KVALUES_BYTES = 16
 
-comptime IQ_TABLES_TOTAL_BYTES = 33928
+comptime IQ_TABLES_TOTAL_BYTES = 33944
 
 
 struct IqTables(Copyable, Movable):
-    """The eight grid/sign tables, as raw bytes."""
+    """The nine grid/sign/codebook tables, as raw bytes."""
 
     var kmask: List[UInt8]
     var ksigns: List[UInt8]
@@ -50,6 +53,7 @@ struct IqTables(Copyable, Movable):
     var iq3xxs: List[UInt8]
     var iq3s: List[UInt8]
     var iq1s: List[UInt8]
+    var kvalues: List[UInt8]
 
     def __init__(
         out self,
@@ -61,6 +65,7 @@ struct IqTables(Copyable, Movable):
         var iq3xxs: List[UInt8],
         var iq3s: List[UInt8],
         var iq1s: List[UInt8],
+        var kvalues: List[UInt8],
     ):
         self.kmask = kmask^
         self.ksigns = ksigns^
@@ -70,6 +75,7 @@ struct IqTables(Copyable, Movable):
         self.iq3xxs = iq3xxs^
         self.iq3s = iq3s^
         self.iq1s = iq1s^
+        self.kvalues = kvalues^
 
     # -- accessors (idx = grid entry, j = element in entry) --
 
@@ -100,6 +106,13 @@ struct IqTables(Copyable, Movable):
         var b = Int(self.iq1s[idx * 8 + j])
         return b - 256 if b >= 128 else b
 
+    def kvalues_at(self, idx: Int) -> Int:
+        """The kvalues_iq4nl codebook holds SIGNED bytes
+        (ggml declares it int8_t): the 16 non-linear levels
+        an IQ4_XS (or IQ4_NL) nibble selects."""
+        var b = Int(self.kvalues[idx])
+        return b - 256 if b >= 128 else b
+
 
 def _read_table_file(path: String, name: String) raises -> List[UInt8]:
     var f: FileHandle
@@ -107,7 +120,7 @@ def _read_table_file(path: String, name: String) raises -> List[UInt8]:
         f = open(path, "r")
     except e:
         raise Error(
-            "iq_tables_file_missing: cannot open grid IQ table "
+            "iq_tables_file_missing: cannot open IQ table "
             + name
             + " at "
             + path
@@ -120,7 +133,7 @@ def _read_table_file(path: String, name: String) raises -> List[UInt8]:
     f.close()
     if len(data) != n:
         raise Error(
-            "iq_tables_bad_size: grid IQ table "
+            "iq_tables_bad_size: IQ table "
             + name
             + " at "
             + path
@@ -193,13 +206,13 @@ def _load_one(
     if recorded == -1:
         raise Error(
             "iq_tables_manifest_malformed: manifest has no row"
-            + " for grid IQ table "
+            + " for IQ table "
             + name
         )
     var data = _read_table_file(dir + "/" + file, name)
     if len(data) != format_bytes or len(data) != recorded:
         raise Error(
-            "iq_tables_bad_size: grid IQ table "
+            "iq_tables_bad_size: IQ table "
             + name
             + " is "
             + String(len(data))
@@ -212,7 +225,7 @@ def _load_one(
 
 
 def load_iq_tables(dir: String) raises -> IqTables:
-    """Load and validate all eight tables from `dir` (the
+    """Load and validate all nine tables from `dir` (the
     directory holding manifest.tsv and the .bin files)."""
     var sizes = _manifest_sizes(dir)
     var kmask = _load_one(
@@ -239,6 +252,9 @@ def load_iq_tables(dir: String) raises -> IqTables:
     var iq1s = _load_one(
         dir, sizes, "iq1s_grid", "iq1s_grid.bin", IQ_TABLE_IQ1S_BYTES
     )
+    var kvalues = _load_one(
+        dir, sizes, "kvalues_iq4nl", "kvalues_iq4nl.bin", IQ_TABLE_KVALUES_BYTES
+    )
     _ = log_debug(
         "iq",
         "tables_loaded dir="
@@ -247,5 +263,5 @@ def load_iq_tables(dir: String) raises -> IqTables:
         + String(IQ_TABLES_TOTAL_BYTES),
     )
     return IqTables(
-        kmask^, ksigns^, iq2xxs^, iq2xs^, iq2s^, iq3xxs^, iq3s^, iq1s^
+        kmask^, ksigns^, iq2xxs^, iq2xs^, iq2s^, iq3xxs^, iq3s^, iq1s^, kvalues^
     )

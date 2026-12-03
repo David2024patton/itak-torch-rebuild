@@ -324,6 +324,16 @@ pub fn correct_sampled(
         });
     }
     for k in 0..n {
+        if p_rows[k].len() != q_rows[k].len() {
+            return Err(SpecError::SamplerContract {
+                entry: "correct_sampled",
+                detail: format!(
+                    "target row at position {k} has {} entries but its draft row has {}; the correction walk judges aligned rows",
+                    p_rows[k].len(),
+                    q_rows[k].len()
+                ),
+            });
+        }
         let token = proposal[k] as usize;
         if token >= p_rows[k].len() || token >= q_rows[k].len() {
             return Err(SpecError::SamplerContract {

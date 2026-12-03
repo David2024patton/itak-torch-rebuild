@@ -134,10 +134,16 @@ pub fn distribution(logits: &[f32], temperature: f32, top_p: f32) -> Result<Vec<
         .map(|&z| ((f64::from(z) - f64::from(max)) / t).exp())
         .collect();
     let sum: f64 = probs.iter().sum();
-    if sum > 0.0 {
-        for p in &mut probs {
-            *p /= sum;
-        }
+    if !sum.is_finite() || sum <= 0.0 {
+        return Err(SpecError::SamplerContract {
+            entry: "distribution",
+            detail: format!(
+                "softmax mass is {sum}; the logit row is degenerate (it carries no finite positive mass to normalize)"
+            ),
+        });
+    }
+    for p in &mut probs {
+        *p /= sum;
     }
     if top_p > 0.0 && top_p < 1.0 {
         nucleus_truncate(&mut probs, f64::from(top_p));

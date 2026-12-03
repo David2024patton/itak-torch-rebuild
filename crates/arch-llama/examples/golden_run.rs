@@ -337,6 +337,9 @@ fn run() -> Result<(), String> {
             .map_err(|e| format!("forward {}: {e}", prompt.id))?;
         let mut completion: Vec<u32> = Vec::new();
         let mut ended_with_eos = false;
+        if !logits.iter().all(|z| z.is_finite()) {
+            return Err(format!("forward {}: non-finite logits", prompt.id));
+        }
         for i in 0..args.max_tokens {
             let next = argmax(&logits);
             completion.push(next);
@@ -352,6 +355,9 @@ fn run() -> Result<(), String> {
                 logits = model
                     .step(next, &mut cache)
                     .map_err(|e| format!("step {}: {e}", prompt.id))?;
+                if !logits.iter().all(|z| z.is_finite()) {
+                    return Err(format!("forward {}: non-finite logits", prompt.id));
+                }
             }
         }
         // The terminal stop token contributes no text in the golden

@@ -154,5 +154,5 @@ Every recorded run of the engine program: what was tried, what the current stats
 | - | CURRENT.md | Current standing stats | see filing | [CURRENT.md](CURRENT.md) |
 | - | RUNS.md | Runs index | see filing | [RUNS.md](RUNS.md) |
 | - | accuracy-prompts.md | Reference = Q5_K_M output on the faster backend. Scored: exact/codable checks + diff vs reference. | see filing | [accuracy-prompts.md](accuracy-prompts.md) |
-| - | sweep landing-final | tuner sweep ledger | combinations recorded: 85 | ledger: tools/tuner/runs/landing-final/ |
+| - | sweep first-card | tuner sweep ledger | combinations recorded: 85 | ledger: tools/tuner/runs/first-card/ |
 

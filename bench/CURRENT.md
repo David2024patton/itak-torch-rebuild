@@ -44,7 +44,12 @@ Named exceptions the gate carries:
 
 | Shape | Best combination | tok/s | Note |
 | :--- | :--- | :--- | :--- |
-| - | - | - | no sweep measurements yet; the first card sweep fills this in |
+| Prefill @512 | default | 508.94632206759445 | the promoted default |
+| Prefill @1,022 | default | 452.8134692069118 | the promoted default |
+| Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | NOT the default; promotion is David's call, never the harness's |
+| Decode at 512 stored | default | 26.515262397157905 | the promoted default |
+| Draft at history 20 | default | 77.05495944982759 | the promoted default |
+| Draft at history 2,100 | default | 30.142569644642652 | the promoted default |
 <!-- END tuner:best_known -->
 
 <!-- BEGIN tuner:cache_prices -->

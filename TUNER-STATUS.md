@@ -1,6 +1,6 @@
 # Tuner lane status (2026-12-02)
 
-State: LANDED 2026-12-02 on mojo-max-engine (rebased from build base 28e060618 onto 6a40c507, the grid IQ decoders head). No card work run. No default changed, no variant seeded, no gate exception granted: the harness measures and ranks only.
+State: LANDED 2026-12-02 on mojo-max-engine (rebased from build base 28e060618 onto 6a40c507, the grid IQ decoders head). FIRST CARD SWEEP RUN 2026-12-02 (window 2026-12-03 04:38–06:12 UTC) on the landed head c9049a11: all 26 canonical tier 0–1 combinations measured and recorded through the harness; filing bench/mojo-engine-tuner-sweep1-2026-12-02.md. No default changed, no variant seeded, no gate exception granted: the harness measures and ranks only.
 
 ## What stands
 
@@ -16,8 +16,14 @@ State: LANDED 2026-12-02 on mojo-max-engine (rebased from build base 28e060618 o
 
 Sweep run directories (`mojo-engine/tools/tuner/runs/`) and the test scratch dir are generated output: regenerable any time with `bash tools/tuner/run_host.sh <sweep-id> <tier>` and `bash tools/tuner/run_tuner_tests.sh`. Their numbers are filed in the design filing's landing note.
 
+## First card sweep (2026-12-02) — DONE
+
+- All 26 canonical combinations measured (110 stage rows recorded through the harness); golden 25 PASS / 1 FAIL (site-decode.qkv-fuse_qkv, named refusal gpu_layer_fuse_qkv_unsupported on its generate-path stages). Default ranks first at prefill @512 (508.95) and @1,022 (452.81) and reproduces the standing fingerprint pair at distance 0.
+- Fingerprint movers flagged for David's gate call, none auto-accepted: the two bf16 combinations (new pair 370.49284974485636 / 99.63919018954039 on this tree, golden PASS), knob-tuned_dispatch-off, site-prefill.gemm-dequant_f16_arena, knob-prefill_attn_gqa-off. The split-dot opt-out reads the old pair back with its drift on record and is not flagged.
+- The battery's named executors predate the wave-12/pathways constructor threads; the window ran staging-only successor harnesses (timing15 / depth15 / spec_time15) with the battery's own methods. Details and the window's own tooling defects in the filing.
+
 ## Next steps (not this landing)
 
-1. The first card sweep: tiers 0–1, 26 canonical combinations on the landed tree, under the prepare-card command in the design filing (RUNBOOK discipline, TUNER_CARD_CONFIRM=1). Re-price from 26 combinations when scheduling; the build tree's 45–90 minute estimate was for 22.
+1. Tier 0–2 card sweep (115 canonical combinations) when a longer window is scheduled; the ledger design carries it unchanged.
 2. Pathways Stage 1 Half B (attn_upstream_bf16) and later path routes enter the sweep as held rows from their lanes until they land, then as combinations, with no harness change.
 3. Value-axis sweeping (sampler/context/draft-depth values) remains a named extension, not built.

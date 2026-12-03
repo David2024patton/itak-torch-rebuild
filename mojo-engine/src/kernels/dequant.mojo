@@ -875,5 +875,19 @@ def dequantize_tensor_tabled(
             return dequant_iq1_s_row(w, elements, tables)
         if type_id == DT_IQ4_XS:
             return dequant_iq4_xs_row(w, elements, tables)
-        return dequant_iq1_m_row(w, elements, tables)
+        if type_id == DT_IQ1_M:
+            return dequant_iq1_m_row(w, elements, tables)
+        # Cycle-1 fix L17: the fallthrough that used to sit
+        # here decoded ANY unmatched tabled id as IQ1_M.
+        # Every tabled type now names its branch; a future
+        # type added to is_tabled_iq without a decoder
+        # refuses by name instead of decoding as garbage.
+        raise Error(
+            "dequant_tabled_type_unhandled: tensor type "
+            + type_name
+            + " (ggml type id "
+            + String(type_id)
+            + ") is a tabled IQ type with no decoder branch"
+            + " in dequantize_tensor_tabled"
+        )
     return dequantize_tensor(type_id, type_name, w, elements)

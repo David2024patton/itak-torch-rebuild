@@ -878,8 +878,12 @@ struct GgufFile(Copyable, Movable):
     def get_f32(self, key: String) raises -> Float32:
         var idx = self.require_metadata(key)
         var tid = self.metadata[idx].value.type_id
-        if tid == META_F32 or tid == META_F64:
+        if tid == META_F32:
             return Float32(self.metadata[idx].value.float_value)
+        # Cycle-1 fix L97: an F64 value used to narrow
+        # silently through this getter. It refuses with
+        # the mismatch error so callers use get_f64
+        # explicitly.
         var _merr = self.mismatch(key, "f32")
         raise _merr
 

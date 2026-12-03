@@ -183,7 +183,7 @@ def encode_segment(
                 var text = _pair_text(text_bytes, sym_start, sym_n, cur, nxt)
                 if text in vocab:
                     var tok = vocab[text]
-                    if tok >= 0 and tok < len(scores):
+                    if tok >= 0:
                         # Offer: record the split for this text,
                         # as try_add_bigram does.
                         var lt = _slice_string(
@@ -194,7 +194,16 @@ def encode_segment(
                         )
                         rev_left[text] = lt
                         rev_right[text] = rt
-                        var score = scores[tok]
+                        # Cycle-1 fix L34: the documented
+                        # rule is "no scores = 0.0" - a
+                        # combined token past the end of a
+                        # short scores array (or with no
+                        # scores array at all) scores 0.0
+                        # and still merges, instead of
+                        # never being offered.
+                        var score = (
+                            scores[tok] if tok < len(scores) else Float64(0.0)
+                        )
                         if not best_found or score > best_score:
                             best_found = True
                             best_left = cur

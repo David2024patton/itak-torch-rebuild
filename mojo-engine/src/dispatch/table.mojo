@@ -57,7 +57,7 @@
 # checks each entry against the reference path under
 # exactly that claim.
 
-from config import EngineConfig, resolve_paths
+from config import EngineConfig, resolve_attn_route, resolve_paths
 from diag import log_debug
 
 # Variant names (the strings the seeded table and operator
@@ -86,6 +86,17 @@ comptime VARIANT_DEQUANT_F16_DBUF = "dequant_f16_dbuf"
 comptime VARIANT_DEQUANT_F16_ARENA = "dequant_f16_arena"
 comptime VARIANT_ATTN_GQA = "attn_gqa"
 comptime VARIANT_ATTN_GQA_SPLITDOT = "attn_gqa_splitdot"
+# Pathways Stage 1 Half B (2026-12-02): the standing
+# attention route family (this engine's own tiled
+# kernels, the reference for the attention slot) and
+# the upstream RDNA flash attention route over the
+# BF16 cache's rows. The upstream variant is NOT
+# seeded in the table (the seeding law: its rows wait
+# for the Half B card filing that measures it); the
+# operator knob MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_
+# BF16 is its only selector until then.
+comptime VARIANT_ATTN_F32 = "attn_f32"
+comptime VARIANT_ATTN_UPSTREAM_BF16 = "attn_upstream_bf16"
 comptime VARIANT_PREFILL_RESIDENT = "prefill_resident"
 comptime VARIANT_PREFILL_KV_APPEND_BATCH = "prefill_kv_append_batch"
 comptime VARIANT_VERIFY_GEMV = "verify_gemv"
@@ -97,6 +108,17 @@ comptime SITE_DECODE_FFN_PAIR = "decode.ffn_pair"
 comptime SITE_DECODE_QKV = "decode.qkv"
 comptime SITE_PREFILL_GEMM = "prefill.gemm"
 comptime SITE_PREFILL_ATTENTION = "prefill.attention"
+# Pathways Stage 1 Half B: the decode attention site
+# exists as a name from this stage (design Part 6).
+# Nothing is seeded at it and no flag resolves there
+# yet: the upstream route landed at prefill.attention
+# only, because upstream attention was spiked and
+# compile-proven at prefill shapes while its batch-1
+# decode service is unmeasured (the design's open
+# question upstream_attn_decode_shape); decode keeps
+# resolving to the standing route until the Half B
+# card stage prices the decode shape.
+comptime SITE_DECODE_ATTENTION = "decode.attention"
 comptime SITE_PREFILL_RESIDENCY = "prefill.residency"
 comptime SITE_PREFILL_KV_APPEND = "prefill.kv_append"
 comptime SITE_SPEC_VERIFY = "spec.verify"
@@ -1286,6 +1308,10 @@ struct EffectiveFlags(Copyable, Movable):
     device-resident verify route rows), plus
     gemv_q5k_hoist, added by Beat-It Wave 11 for its
     hoisted-header Q5_K head GEMV variant), plus
+    prefill_attn_upstream_bf16, added by Pathways
+    Stage 1 Half B for its upstream RDNA attention
+    route (knob-selected only; the table seeds no rows
+    for the variant until its card filing), plus
     every decision that produced them (so the caller can
     log or record the full story), plus the path
     resolution's text fields (Pathways Stage 1): the
@@ -1329,6 +1355,15 @@ struct EffectiveFlags(Copyable, Movable):
     var device_path: String
     var sample_path: String
     var attn_state_layers: String
+    # Pathways Stage 1 Half B: the upstream attention
+    # route's flag (after decisions in the constructor,
+    # defaulted, so every existing positional
+    # construction keeps its meaning) and the resolved
+    # attention route's name, stamped by
+    # dispatched_flags from the paths resolution (the
+    # telemetry combination record reads it).
+    var prefill_attn_upstream_bf16: Bool
+    var attn_route: String
 
     def __init__(
         out self,
@@ -1361,6 +1396,8 @@ struct EffectiveFlags(Copyable, Movable):
         device_path: String = "gpu",
         sample_path: String = "host",
         attn_state_layers: String = "",
+        prefill_attn_upstream_bf16: Bool = False,
+        attn_route: String = "attn_f32",
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_gate_up = fuse_gate_up
@@ -1391,6 +1428,8 @@ struct EffectiveFlags(Copyable, Movable):
         self.device_path = device_path
         self.sample_path = sample_path
         self.attn_state_layers = attn_state_layers
+        self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
+        self.attn_route = attn_route
 
 
 def apply_dispatch(
@@ -1427,6 +1466,8 @@ def apply_dispatch(
     gemv_q5k_hoist_set: Bool = False,
     prefill_attn_gqa_splitdot: Bool = False,
     prefill_attn_gqa_splitdot_set: Bool = False,
+    prefill_attn_upstream_bf16: Bool = False,
+    prefill_attn_upstream_bf16_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -1631,6 +1672,18 @@ def apply_dispatch(
       values; only the block's host crossings
       change). An operator-set verify_resident flag
       stands as set.
+    - Pathways Stage 1 Half B: the upstream RDNA
+      attention variant is NOT asked at all. The table
+      seeds no rows for attn_upstream_bf16 (the seeding
+      law: rows wait for the card filing that measures
+      the route in this engine), so the flag is exactly
+      the operator's knob value: set stands, unset
+      stays off, and no table - seeded or operator -
+      can wake the route in this stage. Its legality is
+      not the table's business either: the combination
+      check against the resolved cache route runs in
+      dispatched_flags, after this function, through
+      the paths resolution.
     A miss never clears an operator-set flag and never
     sets one: dispatch advises from evidence, the operator
     flags remain the floor.
@@ -1654,6 +1707,7 @@ def apply_dispatch(
     var out_dequant_f16_arena = prefill_dequant_f16_arena
     var out_verify_resident = verify_resident
     var out_q5k_hoist = gemv_q5k_hoist
+    var out_attn_upstream = prefill_attn_upstream_bf16
 
     var vdr_all = True
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
@@ -2045,6 +2099,7 @@ def apply_dispatch(
         out_verify_resident,
         out_q5k_hoist,
         decisions^,
+        prefill_attn_upstream_bf16=out_attn_upstream,
     )
 
 
@@ -2094,6 +2149,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.spec.verify_resident,
             config.kernels.gemv_q5k_hoist,
             List[DispatchDecision](),
+            prefill_attn_upstream_bf16=config.prefill.attn_upstream_bf16,
         )
     else:
         var table: DispatchTable
@@ -2135,6 +2191,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.kernels.gemv_q5k_hoist_set,
         config.prefill.attn_gqa_splitdot,
         config.prefill.attn_gqa_splitdot_set,
+        config.prefill.attn_upstream_bf16,
+        config.prefill.attn_upstream_bf16_set,
     )
     # Path resolution (Pathways Stage 1, design Part
     # 2.3): after the standing variant resolutions, the
@@ -2196,6 +2254,20 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
                 "paths",
                 "paths.operand constraint=f16 route=dequant_f16",
             )
+    # The attention slot (Pathways Stage 1 Half B): its
+    # selector is the prefill knob, resolved here
+    # against the combination's cache route, on both
+    # branches like every path legality. The resolution
+    # emits the slot's paths.slot line and refuses the
+    # upstream route on a non-BF16/FP8 cache by name
+    # (path_combo_upstream_attn_needs_bf16_or_fp8_
+    # cache); the resolved route name is stamped on the
+    # record for the telemetry combination event.
+    flags.attn_route = resolve_attn_route(
+        flags.prefill_attn_upstream_bf16,
+        resolved.cache_dtype,
+        "knob" if config.prefill.attn_upstream_bf16_set else "default",
+    )
     return flags^
 
 

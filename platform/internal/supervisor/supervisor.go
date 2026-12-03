@@ -108,6 +108,16 @@ type Supervisor struct {
 	stopOnce   sync.Once
 	stopCh     chan struct{} // closed by Stop
 	monitorDon chan struct{}
+	// monitorStarted records that Start launched the monitor
+	// goroutine, so Stop knows whether monitorDon will ever
+	// close (critic cycle 1, L12).
+	monitorStarted bool
+	// launchCtx bounds every restart launch the monitor makes;
+	// Stop cancels it so a launch in flight during shutdown
+	// aborts its dial and kills its half-started process
+	// instead of completing behind Stop's back (L12).
+	launchCtx    context.Context
+	launchCancel context.CancelFunc
 }
 
 // New applies config defaults. It does not start the process; call
@@ -131,11 +141,14 @@ func New(cfg Config) *Supervisor {
 	if cfg.MaxRestarts < 0 {
 		cfg.MaxRestarts = 0
 	}
+	launchCtx, launchCancel := context.WithCancel(context.Background())
 	return &Supervisor{
-		cfg:        cfg,
-		log:        cfg.Logger,
-		stopCh:     make(chan struct{}),
-		monitorDon: make(chan struct{}),
+		cfg:          cfg,
+		log:          cfg.Logger,
+		stopCh:       make(chan struct{}),
+		monitorDon:   make(chan struct{}),
+		launchCtx:    launchCtx,
+		launchCancel: launchCancel,
 	}
 }
 
@@ -153,6 +166,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	}
 	// The monitor deliberately outlives the Start call's context:
 	// its lifetime is the supervisor's, ended by Stop (stopCh).
+	s.mu.Lock()
+	s.monitorStarted = true
+	s.mu.Unlock()
 	go s.monitor() //nolint:gosec // lifecycle bound by Stop, not the start ctx
 	return nil
 }
@@ -294,8 +310,9 @@ func (s *Supervisor) monitor() {
 	for {
 		s.mu.RLock()
 		inc := s.inc
+		stopping := s.stopping
 		s.mu.RUnlock()
-		if inc == nil {
+		if inc == nil || stopping {
 			return
 		}
 		<-inc.done
@@ -343,7 +360,7 @@ func (s *Supervisor) monitor() {
 		case <-s.stopCh:
 			return
 		}
-		if err := s.launch(context.Background()); err != nil {
+		if err := s.launch(s.launchCtx); err != nil {
 			s.log.Error("engine restart failed to launch", "err", err)
 			// A failed launch is another death for budget
 			// purposes: synthesize an incarnation record so the
@@ -369,14 +386,45 @@ func closedChan() chan struct{} {
 // Stop shuts the supervisor down deliberately: no restart follows,
 // the live client closes, and the engine process is killed. It is
 // safe to call more than once.
+//
+// Stop also settles the monitor (critic cycle 1, L12): it cancels
+// the launch context, so a restart launch in flight aborts its
+// dial and kills its half-started process; it kills the current
+// incarnation, which is what a monitor peacefully watching that
+// incarnation is blocked on; and it then waits for the monitor
+// goroutine to exit before sweeping whatever an in-flight launch
+// managed to install. Before this, Stop killed only the
+// incarnation it happened to snapshot and never waited, so a
+// launch that began after the snapshot could complete behind
+// Stop's back and leave a live engine running under a stopped
+// supervisor.
 func (s *Supervisor) Stop() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
 		s.stopping = true
 		close(s.stopCh)
+		started := s.monitorStarted
 		client := s.client
 		s.client = nil
 		inc := s.inc
+		s.mu.Unlock()
+		s.launchCancel()
+		if client != nil {
+			_ = client.Close()
+		}
+		if inc != nil {
+			s.kill(inc)
+		}
+		if started {
+			<-s.monitorDon
+		}
+		// The monitor is gone, so nothing can launch again; sweep
+		// the incarnation and client a racing launch installed
+		// after the snapshot above.
+		s.mu.Lock()
+		client = s.client
+		s.client = nil
+		inc = s.inc
 		s.mu.Unlock()
 		if client != nil {
 			_ = client.Close()

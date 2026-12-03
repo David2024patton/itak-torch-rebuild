@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,6 +55,17 @@ func runFakeEngine(socketPath string) {
 	if os.Getenv("ITAK_ENGINE_STDERRBURST") == "1" {
 		fmt.Fprintf(os.Stderr, "%s\n", strings.Repeat("x", 200_000))
 		fmt.Fprintln(os.Stderr, "stderr-after-big-line")
+	}
+	// L12 staging: when the file named by ITAK_ENGINE_SLOWFILE
+	// exists, this incarnation announces itself (pid in the
+	// ".started" sibling file) and then hangs before listening,
+	// so a test can catch the supervisor mid-restart-launch: the
+	// process exists but the socket never serves.
+	if slow := os.Getenv("ITAK_ENGINE_SLOWFILE"); slow != "" {
+		if _, err := os.Stat(slow); err == nil {
+			_ = os.WriteFile(slow+".started", []byte(fmt.Sprint(os.Getpid())), 0o600)
+			time.Sleep(30 * time.Second)
+		}
 	}
 	// Like the real engine: a restarted process removes the stale
 	// socket file its previous incarnation left behind.
@@ -256,6 +268,82 @@ func TestSupervisorRestartBudgetExhaustion(t *testing.T) {
 	h, err := sup.Health(ctx)
 	if err != nil || h.OK || !strings.Contains(h.Detail, "restart budget exhausted") {
 		t.Fatalf("Health after exhaustion = %+v, %v; want not-OK naming the budget", h, err)
+	}
+}
+
+// TestSupervisorStopDuringRestartLaunchLeavesNothing is the
+// critic cycle 1 L12 proof: Stop lands while a restart launch is
+// in flight (the child process exists but has not started
+// serving, and the dial budget has ~10s to run). Stop must cancel
+// the launch, wait the monitor out, and return with no running
+// child and no monitor left to resurrect one.
+func TestSupervisorStopDuringRestartLaunchLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	slow := filepath.Join(dir, "slow")
+	// Set before Start: the first incarnation runs fast because
+	// the slow file does not exist yet; creating it arms the
+	// restart to hang mid-launch.
+	t.Setenv("ITAK_ENGINE_SLOWFILE", slow)
+	sup := startSupervisor(t, 3)
+
+	events := generate(t, sup, "The capital of France is")
+	if len(events) != 2 || !events[1].Done {
+		t.Fatalf("first generation events = %+v, want token + done", events)
+	}
+	if err := os.WriteFile(slow, []byte("arm"), 0o600); err != nil {
+		t.Fatalf("arm slow restart: %v", err)
+	}
+	events = generate(t, sup, "die mid-stream")
+	if len(events) != 2 || !errors.Is(events[1].Err, engine.ErrEngineDied) {
+		t.Fatalf("dying generation events = %+v, want token + ErrEngineDied", events)
+	}
+
+	// The restart launch is in flight once the slow child has
+	// announced itself; the supervisor is inside its dial wait.
+	var childPID int
+	waitFor(t, "restart child to start", func() bool {
+		b, err := os.ReadFile(slow + ".started") //nolint:gosec // test's own TempDir marker file
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(b), &childPID)
+		return err == nil && childPID > 0
+	})
+
+	stopped := make(chan struct{})
+	go func() {
+		sup.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return within 5s of landing during a restart launch; the launch was not cancelled")
+	}
+
+	// The in-flight child is dead, not merely unsupervised.
+	proc, err := os.FindProcess(childPID)
+	if err != nil {
+		t.Fatalf("FindProcess(%d): %v", childPID, err)
+	}
+	if err := proc.Signal(syscall.Signal(0)); err == nil {
+		t.Fatalf("restart child %d is still alive after Stop returned", childPID)
+	}
+
+	// And nothing resurrects: the monitor is gone, so no new
+	// incarnation can appear behind Stop's back.
+	if st := sup.State(); st.Running {
+		t.Fatalf("state after Stop = %+v, want not running", st)
+	}
+	time.Sleep(500 * time.Millisecond)
+	st := sup.State()
+	if st.Running || st.Restarts != 1 {
+		t.Fatalf("state after settle = %+v, want not running with exactly the one counted restart", st)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := sup.Generate(ctx, engine.GenerateRequest{Prompt: "hello"}); !errors.Is(err, engine.ErrUnavailable) {
+		t.Fatalf("Generate after Stop err = %v, want ErrUnavailable", err)
 	}
 }
 

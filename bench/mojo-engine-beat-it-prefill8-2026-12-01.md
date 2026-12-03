@@ -173,8 +173,8 @@ spot noise these single readings carry.
 ## Where prefill stands
 
 Promoted defaults at 512 tokens, across the campaign: 65.28 (wave 1
-eve) to 134.91 (W1) to 209.58 (W2) to 237.26 (W3) to 293.41 (W4) to
-about 333 (W5) to 412.57 (W6) to 466.30 (W7) to 468.86 (W8). At
+eve) to 135.56 (W1) to 209.58 (W2) to 235.62 (W3) to 293.41 (W4) to
+334.42 (W5) to 412.57 (W6) to 466.30 (W7) to 468.86 (W8). At
 1,022: 408.64 (W7) to 409.46 (W8). Llama's bar at the baseline shape
 (735 to 932 at 512) is still ahead. What is priced and left, in the
 order this wave leaves it:

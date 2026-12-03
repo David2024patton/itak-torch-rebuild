@@ -19,6 +19,7 @@ from gpu.context import (
     GpuRuntime,
     create_zero_f32,
 )
+from gpu.device_kv import kv_append_batch_plan
 from gpu.kv_store import DeviceKvStore
 from gpu.weights import (
     DeviceSlotF32,
@@ -902,11 +903,15 @@ def _kv_append_batch_device[Store: DeviceKvStore](
     what it was before the factor-out.
 
     batched (Beat-It Wave 7): when set, the batch is
-    planned first - every row validated by _append_slot
-    and committed by _append_commit in append order,
-    exactly the per-row route's host state transitions
-    and refusals - and the launches are chosen from the
-    plan: one consecutive slot run moves in ONE launch
+    planned first - kv_append_batch_plan validates every
+    row against the projected appended counts and returns
+    the slots, with _append_slot's exact refusals - the
+    launches are issued from the plan, and the host-side
+    commits (_append_commit, in append order) run only
+    after every launch is built (cycle-1 fix L4: the
+    wave-7 shape committed each row before any launch
+    existed, so a mid-plan refusal left phantom stored
+    rows). One consecutive slot run moves in ONE launch
     per K/V (kv_batch_scatter_rows_kernel); any other
     shape (a windowed batch crossing its ring wrap)
     issues the per-row launches from the same plan, in
@@ -921,15 +926,23 @@ def _kv_append_batch_device[Store: DeviceKvStore](
             )
         return
     var row = kv.row_len()
-    var slots = List[Int](capacity=batch)
-    for i in range(batch):
-        var slot = kv._append_slot(layer, start_position + i, row, row)
-        kv._append_commit(layer, slot, start_position + i)
-        slots.append(slot)
+    var slots = kv_append_batch_plan(
+        layer,
+        kv.layer_kind(layer),
+        kv.capacity_positions(layer),
+        kv.next_position(layer),
+        start_position,
+        batch,
+        row,
+        row,
+        row,
+    )
     # The movement is the store's own (gpu.kv_store seam):
     # it picks the same launch shapes from the same plan
     # and emits the same diag lines.
     kv.scatter_batch_planned(rt, layer, k_buf, v_buf, slots)
+    for i in range(batch):
+        kv._append_commit(layer, slots[i], start_position + i)
 
 
 def _attention_batch_tiled_buf[Store: DeviceKvStore](

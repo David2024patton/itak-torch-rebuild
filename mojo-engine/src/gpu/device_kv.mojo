@@ -242,6 +242,68 @@ def kv_append_refusal(
     return ""
 
 
+def kv_append_batch_plan(
+    layer: Int,
+    kind: LayerKind,
+    capacity: Int,
+    appended: Int,
+    start_position: Int,
+    batch: Int,
+    k_len: Int,
+    v_len: Int,
+    row_len: Int,
+) raises -> List[Int]:
+    """The batched append's plan (cycle-1 fix L4): validate
+    EVERY row of a batch against the projected appended
+    counts (appended + i for row i) and return the rows'
+    slots, raising _append_slot's refusal names and
+    messages for the first bad row. Pure over host-side
+    layer state, so the refusal surface is VM-testable
+    without a device. The caller issues the scatter
+    launches from the plan and commits the host state
+    (_append_commit) only after every launch is built,
+    so a refusal here or in launch construction leaves
+    zero phantom stored rows."""
+    if k_len != row_len or v_len != row_len:
+        raise Error(
+            "gpu_kv_shape_mismatch: k/v rows have "
+            + String(k_len)
+            + "/"
+            + String(v_len)
+            + " elements, expected "
+            + String(row_len)
+            + " (num_kv_heads * head_dim)"
+        )
+    var slots = List[Int](capacity=batch)
+    for i in range(batch):
+        var position = start_position + i
+        var refusal = kv_append_refusal(
+            kind, capacity, appended + i, position, k_len, v_len, row_len
+        )
+        if refusal == "gpu_kv_out_of_order_position":
+            raise Error(
+                "gpu_kv_out_of_order_position: layer "
+                + String(layer)
+                + " appends must be in order: expected position "
+                + String(appended + i)
+                + ", got "
+                + String(position)
+            )
+        if refusal == "gpu_kv_capacity_exceeded":
+            raise Error(
+                "gpu_kv_capacity_exceeded: layer "
+                + String(layer)
+                + " position "
+                + String(position)
+                + " is past the configured capacity "
+                + String(capacity)
+            )
+        if refusal != "":
+            raise Error(refusal + ": layer " + String(layer))
+        slots.append(kv_slot_of(kind, position))
+    return slots^
+
+
 def kv_visible_slot(
     kind: LayerKind, first_visible: Int, visible_index: Int
 ) -> Int:
@@ -1044,9 +1106,9 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         slots: List[Int],
     ) raises:
         """Move a whole planned batch into this layer:
-        `slots` are the caller's _append_slot results,
-        already committed in append order (the wave-7 plan
-        shape, kept in model/gpu_layer_batch.mojo). One
+        `slots` are the caller's kv_append_batch_plan
+        results; the caller commits the host state after
+        every launch here is built (cycle-1 fix L4). One
         consecutive run moves in ONE
         kv_batch_scatter_rows_kernel launch per K/V; any
         other shape issues the per-row launches from the

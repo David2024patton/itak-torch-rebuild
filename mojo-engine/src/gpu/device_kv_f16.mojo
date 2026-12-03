@@ -782,8 +782,9 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
     ) raises:
         """Move a whole planned batch into this layer,
         narrowing at the boundary: `slots` are the
-        caller's _append_slot results, already committed
-        in append order. One consecutive run moves in ONE
+        caller's kv_append_batch_plan results; the caller
+        commits the host state after every launch here is
+        built (cycle-1 fix L4). One consecutive run moves in ONE
         kv_scatter_rows_f16_kernel launch per K/V; any
         other shape takes per-row narrowing launches from
         the same plan, in row order. The device result is

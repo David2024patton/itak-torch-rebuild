@@ -43,8 +43,9 @@
 #   caller-owned.
 # - scatter_row_at_slot / scatter_batch_planned are the
 #   data movement for appends the CALLER has already
-#   planned with _append_slot / _append_commit (the batch
-#   layer step's wave-7 plan shape): the store moves the
+#   planned (kv_append_batch_plan for the batch; the
+#   batch caller commits the host state only after the
+#   launches are built, cycle-1 fix L4): the store moves the
 #   rows with its own kernels (exact copies on the f32
 #   route, the narrowing cast on the BF16 route) and the
 #   device result is bit-identical under either launch

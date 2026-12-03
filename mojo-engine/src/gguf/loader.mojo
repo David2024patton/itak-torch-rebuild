@@ -1263,6 +1263,15 @@ def parse_gguf(path: String) raises -> GgufFile:
             var d = u64_to_int_checked(
                 reader.read_u64("tensor dimension"), "tensor dimension"
             )
+            # Cycle-1 fix L39: a zero dimension refuses
+            # at parse - it used to sail through and
+            # produce a zero-element tensor downstream.
+            if d == 0:
+                raise Error(
+                    "gguf_tensor_zero_dimension: tensor "
+                    + name
+                    + " declares a zero dimension"
+                )
             dims.append(d)
             if d != 0 and elements > 4611686018427387904 // d:
                 raise Error(

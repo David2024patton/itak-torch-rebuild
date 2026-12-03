@@ -54,7 +54,16 @@ def _do_chat(
         source = source_override
     var text = effective_prompt(req)
     var prompt_ids = List[Int]()
-    prompt_ids.append(st.tok.bos_id())
+    # Cycle-1 fix L36: prepend the BOS only when the
+    # GGUF carries one (bos_id() >= 0); a missing BOS is
+    # logged through the diag seam, never fed as -1.
+    if st.tok.bos_id() >= 0:
+        prompt_ids.append(st.tok.bos_id())
+    else:
+        st.note(
+            "serve.chat",
+            "no bos_token_id in the GGUF; prompt runs without a BOS",
+        )
     var body_ids = st.tok.encode(text)
     for i in range(len(body_ids)):
         prompt_ids.append(body_ids[i])

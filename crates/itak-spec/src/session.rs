@@ -232,6 +232,23 @@ impl<D: TargetDriver> SpecSession<D> {
         if config.grammar_active {
             return Err(refuse(SpecError::GrammarConflict));
         }
+        // Sampling parameters must be finite: a NaN or infinite
+        // temperature/top_p would otherwise flow into the sampler
+        // and silently corrupt every distribution this session
+        // builds. Refused by name, field and value stated.
+        for (field, value) in [
+            ("temperature", Some(config.temperature)),
+            ("top_p", Some(config.top_p)),
+            ("draft_temperature", config.draft_temperature),
+        ] {
+            if let Some(v) = value {
+                if !v.is_finite() {
+                    return Err(refuse(SpecError::SessionState {
+                        detail: format!("{field} must be finite, got {v}"),
+                    }));
+                }
+            }
+        }
         if config.mode == SpecMode::Medusa {
             return Err(refuse(SpecError::ModeUnavailable {
                 mode: config.mode.name(),

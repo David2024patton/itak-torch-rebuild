@@ -130,8 +130,8 @@ pub struct LayerWeights {
     /// `attn_gate.weight`: projection producing the gate that scales the
     /// attention output (gated attention, present in the real file).
     pub attn_gate: TensorView,
-    /// `post_attention_norm.weight`: RMSNorm after the attention
-    /// residual add.
+    /// `post_attention_norm.weight`: RMSNorm applied to the attention
+    /// branch output BEFORE the residual add.
     pub post_attention_norm: TensorView,
     /// `ffn_norm.weight`: pre-FFN RMSNorm.
     pub ffn_norm: TensorView,
@@ -142,7 +142,8 @@ pub struct LayerWeights {
     /// `ffn_down.weight`: FFN down projection (75 percent of the model's
     /// bytes live in the FFN tensors; this is the large one).
     pub ffn_down: TensorView,
-    /// `post_ffw_norm.weight`: RMSNorm after the FFN residual add.
+    /// `post_ffw_norm.weight`: RMSNorm applied to the FFN branch
+    /// output BEFORE the residual add.
     pub post_ffw_norm: TensorView,
 }
 

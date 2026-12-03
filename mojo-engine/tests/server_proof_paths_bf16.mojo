@@ -96,8 +96,10 @@ def _build(
 ) raises -> GpuGlimmerModel:
     """The runner's construction with the resolved
     flags, the verify residency overridden per leg, and
-    the cache route as the LAST argument (the model's
-    positional law)."""
+    every flag in its positional slot in the model's
+    current constructor order (wave 12's splitdot flag
+    before the cache route, the Half B upstream flag
+    after it)."""
     var eff = dispatched_flags(config)
     eff.verify_resident = resident
     return GpuGlimmerModel(
@@ -127,7 +129,9 @@ def _build(
         eff.prefill_dequant_f16_arena,
         eff.verify_resident,
         eff.gemv_q5k_hoist,
+        eff.prefill_attn_gqa_splitdot,
         dtype,
+        eff.prefill_attn_upstream_bf16,
     )
 
 
@@ -166,6 +170,10 @@ def _median(mut values: List[Int]) -> Int:
 
 
 def _leg_construct(config: EngineConfig, path: String) raises:
+    # The verdict is computed, not printed by rote: the load
+    # plan's KV price per route must equal the figures the
+    # Stage 1 filing recorded at full context (f32
+    # 3,653,238,784 B; bf16 exactly half, 1,826,619,392 B).
     var cpu = GlimmerModel.open(path)
     for dtype in ["f32", "bf16"]:
         var plan = plan_for_gpu_model(
@@ -190,6 +198,17 @@ def _leg_construct(config: EngineConfig, path: String) raises:
             + " total_bytes="
             + String(plan.total_bytes)
         )
+        var expected_kv = 3653238784 if dtype == "f32" else 1826619392
+        if plan.kv_bytes != expected_kv:
+            print(
+                "PATHS_BF16 construct FAIL dtype="
+                + dtype
+                + " kv_bytes="
+                + String(plan.kv_bytes)
+                + " expected="
+                + String(expected_kv)
+            )
+            exit(1)
     print("PATHS_BF16 construct PASS")
 
 
@@ -213,6 +232,26 @@ def _leg_construct_one(
         + " kv_bf16_layers="
         + String(model.kv_bf16.layer_count())
     )
+    # Computed verdict (Stage 1 filing, item 11): the built
+    # store prices at the filed figure for the route, all 52
+    # layers sit on the route's own slot, and the other
+    # route's slot is empty.
+    var expected_kv = 3653238784 if dtype == "f32" else 1826619392
+    var own_layers = (
+        model.kv.layer_count() if dtype == "f32" else model.kv_bf16.layer_count()
+    )
+    var other_layers = (
+        model.kv_bf16.layer_count() if dtype == "f32" else model.kv.layer_count()
+    )
+    if (
+        model.cache_dtype != dtype
+        or model.kv_total_bytes() != expected_kv
+        or own_layers != 52
+        or other_layers != 0
+    ):
+        print("PATHS_BF16 construct_one FAIL dtype=" + dtype)
+        model.release_reservations()
+        exit(1)
     model.release_reservations()
     print("PATHS_BF16 construct_one PASS")
 
@@ -255,7 +294,9 @@ def _leg_construct_refusal(config: EngineConfig, path: String) raises:
             eff.prefill_dequant_f16_arena,
             eff.verify_resident,
             eff.gemv_q5k_hoist,
+            eff.prefill_attn_gqa_splitdot,
             "bf16",
+            eff.prefill_attn_upstream_bf16,
         )
         refused = "none"
     except e:
@@ -388,6 +429,16 @@ def _leg_drift(config: EngineConfig, path: String) raises:
         + " argmax_bf16="
         + String(greedy_argmax(got_logits))
     )
+    # The frozen drift bound from the Stage 1 filing: worst
+    # logit diff <= 0.02 at this shape, and the argmax must
+    # agree across the two routes. Anything past either bar
+    # fails the leg instead of filing as a pass.
+    if worst > Float32(0.02) or greedy_argmax(ref_logits) != greedy_argmax(
+        got_logits
+    ):
+        print("PATHS_BF16 drift FAIL")
+        exit(1)
+    print("PATHS_BF16 drift PASS")
 
 
 # ----------------------------------------------------------------
@@ -760,7 +811,9 @@ def _leg_needle(
         eff.prefill_dequant_f16_arena,
         eff.verify_resident,
         eff.gemv_q5k_hoist,
+        eff.prefill_attn_gqa_splitdot,
         "bf16",
+        eff.prefill_attn_upstream_bf16,
     )
     var t0 = perf_counter_ns()
     var hidden = model.step(prompt[0], 0)

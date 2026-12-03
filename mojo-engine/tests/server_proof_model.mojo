@@ -19,6 +19,7 @@
 # RUNG3 pos=<consumed position> pred=<id> golden=<id> ok=<0/1>
 # plus the winning logit, and RUNG3 DONE pass=<count>/8.
 
+from std.sys import exit
 from std.time import perf_counter_ns
 
 from model.model import GlimmerModel
@@ -156,3 +157,5 @@ def main() raises:
         + "/8 total_ms="
         + String((perf_counter_ns() - t3) // 1_000_000)
     )
+    if passed != len(golden):
+        exit(1)

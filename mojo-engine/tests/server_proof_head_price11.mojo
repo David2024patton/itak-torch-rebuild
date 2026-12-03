@@ -50,10 +50,14 @@
 # by construction; g16 is not (its partial structure
 # differs), and its HEAD_CMP line says by how much.
 #
-# Prints HEAD_PRICE / HEAD_CMP lines only. End-to-end
-# correctness of any promoted route is gated by the
-# golden gate in the wave's A/B window, not here.
+# Prints HEAD_PRICE / HEAD_CMP lines; the HEAD_CMP arms
+# whose bit-identity this header claims (hoist, r2,
+# hoist_r2) are GATED at mismatch == 0 and exit 1 on any
+# mismatch. End-to-end correctness of any promoted route
+# is gated by the golden gate in the wave's A/B window,
+# not here.
 
+from std.sys import exit
 from std.time import perf_counter_ns
 from max.gpu import thread_idx, block_idx, barrier
 from max.gpu.host import DeviceBuffer, DeviceContext
@@ -520,6 +524,7 @@ def main() raises:
     cmp_names.append("r2")
     cmp_names.append("hoist_r2")
     cmp_names.append("g16")
+    var cmp_ok = True
     for ci in range(len(cmp_arms)):
         bench.launch(cmp_arms[ci])
         bench.ctx.synchronize()
@@ -551,6 +556,24 @@ def main() raises:
             "maxdiff",
             maxd,
         )
+        # The header claims bit-identity only for the hoist, r2, and
+        # hoist_r2 arms (and their composition): gate exactly those at
+        # mism == 0. base/w32/g16 stay printed-only, as documented.
+        if (
+            cmp_names[ci] == "hoist"
+            or cmp_names[ci] == "r2"
+            or cmp_names[ci] == "hoist_r2"
+        ) and mism != 0:
+            print(
+                "HEAD_CMP FAIL arm",
+                cmp_names[ci],
+                "claims bit-identity but mismatch is",
+                mism,
+            )
+            cmp_ok = False
+
+    if not cmp_ok:
+        exit(1)
 
     # ---- amortized timing per arm
     bench.price(ARM_STREAM, "stream", TOTAL_BYTES, 10)

@@ -18,7 +18,16 @@
 #    (global) at position 0, each on a FRESH DeviceKvCache,
 #    input = the model's own embedding of token 13796 + plain
 #    rms_norm at rms_eps (the rung-2 construction of
-#    server_proof_model.mojo). Two comparisons:
+#    server_proof_model.mojo). Scope, stated plainly (critic
+#    cycle 1, L63/L4): the sliding layer is driven at
+#    position 0 only here, where its window has not wrapped;
+#    this proof does NOT exercise a wrapped sliding window.
+#    Wrapped-window sliding behavior is proven on host by
+#    test_model_layer.mojo's sliding eviction test (window 4,
+#    positions 4-5 attend the wrapped window) and at model
+#    level on card by the long-context needle legs that step
+#    the full model far past the 2,048 window. Two
+#    comparisons:
 #    (a) the in-process CPU twin's layer_step row is checked
 #        against the COUNTED rung-2 record (sum and first 8,
 #        Wave B spot-check counted those rows at ~1e-6), and
@@ -239,6 +248,8 @@ def main() raises:
             and cmp[1] <= 1.0e-4
             and sum_rel_cpu <= 1.0e-4
             and sum_rel_gpu <= 1.0e-4
+            and f8_worst_cpu <= 1.0e-5
+            and f8_worst_gpu <= 1.0e-4
         )
         ok = ok and lok
         print(

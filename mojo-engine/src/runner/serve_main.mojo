@@ -285,7 +285,11 @@ def run() raises:
                 tel.refusal(String(e), "serve.settings_reload")
                 tel.flush()
         try:
-            var raw = read_request(cfd, st.config.serve.max_body_bytes)
+            var raw = read_request(
+                cfd,
+                st.config.serve.max_body_bytes,
+                st.config.serve.request_timeout_ms,
+            )
             var response = _dispatch(st, raw)
             send_all(cfd, response)
             if tel.enabled:

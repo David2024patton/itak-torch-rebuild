@@ -31,6 +31,7 @@ comptime _AF_INET = 2
 comptime _SOCK_STREAM = 1
 comptime _SOL_SOCKET = 1
 comptime _SO_REUSEADDR = 2
+comptime _SO_RCVTIMEO = 20
 comptime _MSG_NOSIGNAL = 0x4000
 comptime _HEADER_ALLOWANCE_BYTES = 16384
 comptime _RECV_CHUNK = 8192
@@ -132,14 +133,31 @@ def _recv_chunk(fd: Int32, mut out: List[UInt8]) raises -> Int:
     return n
 
 
-def read_request(fd: Int32, max_body_bytes: Int) raises -> String:
+def read_request(
+    fd: Int32, max_body_bytes: Int, request_timeout_ms: Int = 0
+) raises -> String:
     """Read one full HTTP request from a connection.
 
     Reads until the header block is complete, refuses
     serve_body_too_large when the declared Content-Length is
     past the cap, then reads until the body is complete or
     the peer closes. A request whose headers alone outgrow
-    the allowance also refuses serve_body_too_large."""
+    the allowance also refuses serve_body_too_large.
+
+    Cycle-1 fix L29: when request_timeout_ms is positive
+    the connection carries an SO_RCVTIMEO deadline (the
+    telemetry client's pattern), so a peer that stalls
+    mid-request fails its recv by name
+    (serve_socket_recv) instead of holding the serial
+    accept loop forever; 0 keeps no deadline."""
+    if request_timeout_ms > 0:
+        var tv = alloc[Int64](2)
+        tv[0] = Int64(request_timeout_ms // 1000)
+        tv[1] = Int64((request_timeout_ms % 1000) * 1000)
+        _ = external_call["setsockopt", Int32](
+            fd, Int32(_SOL_SOCKET), Int32(_SO_RCVTIMEO), tv, Int32(16)
+        )
+        tv.free()
     var bytes = List[UInt8]()
     var header_end = -1
     var content_length = 0

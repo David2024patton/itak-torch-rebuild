@@ -90,7 +90,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 84 editable knobs, in module
+    """The registry: all 85 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -240,6 +240,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_SERVE_PORT", "serve", True))
     specs.append(
         KnobSpec("MOJO_ENGINE_SERVE_MAX_BODY_BYTES", "serve", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_REQUEST_TIMEOUT_MS", "serve", False)
     )
     specs.append(
         KnobSpec("MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS", "serve", False)
@@ -719,6 +722,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.serve.port)
     if env_name == "MOJO_ENGINE_SERVE_MAX_BODY_BYTES":
         return String(cfg.serve.max_body_bytes)
+    if env_name == "MOJO_ENGINE_SERVE_REQUEST_TIMEOUT_MS":
+        return String(cfg.serve.request_timeout_ms)
     if env_name == "MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS":
         return String(cfg.serve.default_max_tokens)
     if env_name == "MOJO_ENGINE_SERVE_MAX_TOKENS":

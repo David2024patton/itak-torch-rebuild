@@ -9,7 +9,12 @@
 # bandwidth knob rides here: it is an operator fact the
 # serve layer stamps onto every run record.
 
-from config.core import EnvView, _parse_positive, parse_serve_dir
+from config.core import (
+    EnvView,
+    _parse_nonnegative,
+    _parse_positive,
+    parse_serve_dir,
+)
 
 # The default port is deliberately NOT 8080: production
 # Glimmer stays down and port 8080 stays clear. The host
@@ -22,6 +27,13 @@ from config.core import EnvView, _parse_positive, parse_serve_dir
 comptime DEFAULT_SERVE_HOST = "127.0.0.1"
 comptime DEFAULT_SERVE_PORT = 18767
 comptime DEFAULT_SERVE_MAX_BODY_BYTES = 65536
+# Cycle-1 fix L29: the per-connection request read
+# deadline. A client that connects and never finishes
+# its request used to hold its connection forever; the
+# accept loop is serial, so one stalled client starved
+# every later one. 0 disables the deadline (the named
+# opt-out, reading back the pre-fix behavior).
+comptime DEFAULT_SERVE_REQUEST_TIMEOUT_MS = 30000
 comptime DEFAULT_SERVE_DEFAULT_MAX_TOKENS = 64
 comptime DEFAULT_SERVE_MAX_TOKENS = 512
 comptime DEFAULT_SERVE_DEBUG_RING_LINES = 200
@@ -58,6 +70,7 @@ struct ServeKnobs(Copyable, Movable):
     var host: String
     var port: Int
     var max_body_bytes: Int
+    var request_timeout_ms: Int
     var default_max_tokens: Int
     var max_tokens: Int
     var debug_ring_lines: Int
@@ -73,6 +86,7 @@ struct ServeKnobs(Copyable, Movable):
         host: String = DEFAULT_SERVE_HOST,
         port: Int = DEFAULT_SERVE_PORT,
         max_body_bytes: Int = DEFAULT_SERVE_MAX_BODY_BYTES,
+        request_timeout_ms: Int = DEFAULT_SERVE_REQUEST_TIMEOUT_MS,
         default_max_tokens: Int = DEFAULT_SERVE_DEFAULT_MAX_TOKENS,
         max_tokens: Int = DEFAULT_SERVE_MAX_TOKENS,
         debug_ring_lines: Int = DEFAULT_SERVE_DEBUG_RING_LINES,
@@ -86,6 +100,7 @@ struct ServeKnobs(Copyable, Movable):
         self.host = host
         self.port = port
         self.max_body_bytes = max_body_bytes
+        self.request_timeout_ms = request_timeout_ms
         self.default_max_tokens = default_max_tokens
         self.max_tokens = max_tokens
         self.debug_ring_lines = debug_ring_lines
@@ -111,6 +126,13 @@ def parse_serve_port(raw: String) raises -> Int:
 def parse_serve_max_body_bytes(raw: String) raises -> Int:
     """MOJO_ENGINE_SERVE_MAX_BODY_BYTES: request body cap."""
     return _parse_positive(raw, "MOJO_ENGINE_SERVE_MAX_BODY_BYTES")
+
+
+def parse_serve_request_timeout_ms(raw: String) raises -> Int:
+    """MOJO_ENGINE_SERVE_REQUEST_TIMEOUT_MS: per-connection
+    request read deadline in milliseconds; 0 disables the
+    deadline (the pre-fix behavior, by name)."""
+    return _parse_nonnegative(raw, "MOJO_ENGINE_SERVE_REQUEST_TIMEOUT_MS")
 
 
 def parse_serve_default_max_tokens(raw: String) raises -> Int:
@@ -254,6 +276,11 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
     var raw_body = view.get("MOJO_ENGINE_SERVE_MAX_BODY_BYTES")
     if raw_body:
         knobs.max_body_bytes = parse_serve_max_body_bytes(raw_body.value())
+    var raw_timeout = view.get("MOJO_ENGINE_SERVE_REQUEST_TIMEOUT_MS")
+    if raw_timeout:
+        knobs.request_timeout_ms = parse_serve_request_timeout_ms(
+            raw_timeout.value()
+        )
     var raw_dmt = view.get("MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS")
     if raw_dmt:
         knobs.default_max_tokens = parse_serve_default_max_tokens(

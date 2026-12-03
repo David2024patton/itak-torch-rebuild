@@ -25,7 +25,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::ExitCode;
 
-use tokenizer::{TokenType, Tokenizer, TokenizerData};
+use tokenizer::{TokenType, Tokenizer, TokenizerData, TokenizerFamily};
 
 /// Line-and-frame reader shared by the `.tokdata` and `.tokref`
 /// formats: header lines are ASCII, string payloads are framed as a
@@ -270,7 +270,17 @@ fn run(vocab_path: &Path, ref_path: &Path) -> Result<bool, String> {
         let ours = tok.encode(prompt).map_err(|e| e.to_string())?;
         let decoded = tok.decode(reference).map_err(|e| e.to_string())?;
         let ids_match = ours == *reference;
-        let text_match = decoded == *prompt;
+        // The round-trip expectation is family-aware (critic
+        // cycle 1, L70/L11): SentencePiece encoding prefixes
+        // one dummy space, whose marker decodes back to a
+        // leading space the prompt never had, so for the SPM
+        // family the correct expectation is the prompt with
+        // at most that one prefix space stripped. The
+        // byte-level family round-trips byte-exactly and
+        // keeps the strict expectation.
+        let text_match = decoded == *prompt
+            || (tok.family() == TokenizerFamily::SentencePiece
+                && decoded.strip_prefix(' ').is_some_and(|rest| rest == prompt));
         exact += usize::from(ids_match);
         roundtrip_ok += usize::from(text_match);
         println!(

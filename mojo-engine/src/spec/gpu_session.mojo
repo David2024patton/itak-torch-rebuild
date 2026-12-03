@@ -530,13 +530,17 @@ struct GpuSpecSession[S: DraftSource](Movable):
         if accepted < len(proposal):
             self.stats.rollbacks += 1
         self.stats.tokens_emitted += len(emitted)
-        self.depth = burst_next(
+        # Cycle-1 fix L23: the verify band check runs on
+        # the grown depth too (see spec.session).
+        var next_depth = burst_next(
             self.depth,
             first_rejection < 0,
             first_rejection,
             self.burst_min,
             self.burst_max,
         )
+        _ = verify_check_t(next_depth + 1, self.verify_min_t, self.verify_max_t)
+        self.depth = next_depth
         _ = log_debug(
             "spec.round.accept",
             "accepted="

@@ -434,13 +434,22 @@ struct SpecSession[S: DraftSource](Movable):
         if accepted < len(proposal):
             self.stats.rollbacks += 1
         self.stats.tokens_emitted += len(emitted)
-        self.depth = burst_next(
+        # Cycle-1 fix L23: creation checks the verify
+        # band for the initial depth; the grown depth was
+        # never re-checked, so a burst could push the
+        # verify width past the priced band mid-session.
+        # The same check (verify_check_t, refusing
+        # spec_verify_t_out_of_range) now runs on the
+        # candidate depth before it is committed.
+        var next_depth = burst_next(
             self.depth,
             first_rejection < 0,
             first_rejection,
             self.burst_min,
             self.burst_max,
         )
+        _ = verify_check_t(next_depth + 1, self.verify_min_t, self.verify_max_t)
+        self.depth = next_depth
         _ = log_debug(
             "spec.round.accept",
             "accepted="

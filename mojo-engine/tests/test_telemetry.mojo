@@ -176,7 +176,23 @@ def test_oneshot_refusal_never_raises() raises:
     report_refusal_oneshot(
         "http://127.0.0.1:1", "mojo-engine", "1.07", "x", "test"
     )
-    assert_true(True)
+    # The one-shot's product, asserted (this test used to
+    # end in assert_true(True), critic cycle 1 L64/L5):
+    # the body the one-shot POSTs for these inputs is a
+    # recorded expectation - 737 bytes carrying the
+    # engine.refusal span (the mod-runners filing's
+    # 888-byte capture is the same shape from the binary's
+    # longer config-refusal text). Building it here goes
+    # through the same Telemetry + refusal + payload_json
+    # path the one-shot's flush posts.
+    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.07", "")
+    tel.refusal("x", "test")
+    var body = payload_json(tel.batch, tel._resource_attrs(), tel.version)
+    assert_equal(body.byte_length(), 737)
+    assert_true(
+        String("engine.refusal") in body,
+        "one-shot body carries the engine.refusal span",
+    )
 
 
 def main() raises:

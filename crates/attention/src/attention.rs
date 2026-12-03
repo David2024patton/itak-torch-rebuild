@@ -84,8 +84,14 @@ fn attends(kp: usize, p: usize, window: Option<usize>) -> bool {
     }
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+/// Dot product accumulated in f64: this crate is the workspace's
+/// reference attention, and the reference standard accumulates in
+/// f64 even though the stored rows are f32.
+fn dot(a: &[f32], b: &[f32]) -> f64 {
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| (*x as f64) * (*y as f64))
+        .sum()
 }
 
 /// Run grouped-query attention for one or more query positions
@@ -146,6 +152,11 @@ pub fn gqa_attention(
     }
     let group = num_q_heads / num_kv_heads;
     let scale = params.scale_for(head_dim);
+    if !scale.is_finite() {
+        return Err(AttentionError::NonFinite {
+            what: "attention scale",
+        });
+    }
     let window = view.window();
     crate::diag!(
         "gqa_attention queries={} q_heads={} kv_heads={} view_len={} window={:?} scale={}",
@@ -157,8 +168,10 @@ pub fn gqa_attention(
         scale
     );
 
-    let mut out = vec![0.0; q.len()];
-    let mut scores: Vec<f32> = Vec::with_capacity(view.len());
+    // Scores, softmax, and the output accumulation all run in f64
+    // (the reference standard); only the returned rows are f32.
+    let mut out = vec![0.0f64; q.len()];
+    let mut scores: Vec<f64> = Vec::with_capacity(view.len());
 
     for (qi, &p) in query_positions.iter().enumerate() {
         // The mask depends only on the query position, so resolve the
@@ -181,14 +194,14 @@ pub fn gqa_attention(
             let qh = &q[q_off..q_off + head_dim];
 
             scores.clear();
-            let mut max = f32::NEG_INFINITY;
+            let mut max = f64::NEG_INFINITY;
             for &vi in &visible {
                 // Invariant: vi < view.len() and kv_head <
                 // num_kv_heads, so the view always has this key.
                 let k = view
                     .key(vi, kv_head)
                     .expect("visible index and kv head are in range by construction");
-                let s = dot(qh, k) * scale;
+                let s = dot(qh, k) * (scale as f64);
                 if s > max {
                     max = s;
                 }
@@ -196,7 +209,7 @@ pub fn gqa_attention(
             }
 
             // Softmax in place, max-subtracted for stability.
-            let mut sum = 0.0f32;
+            let mut sum = 0.0f64;
             for s in &mut scores {
                 *s = (*s - max).exp();
                 sum += *s;
@@ -209,10 +222,10 @@ pub fn gqa_attention(
                     .value(vi, kv_head)
                     .expect("visible index and kv head are in range by construction");
                 for d in 0..head_dim {
-                    out[o_off + d] += w * v[d];
+                    out[o_off + d] += w * (v[d] as f64);
                 }
             }
         }
     }
-    Ok(out)
+    Ok(out.iter().map(|&x| x as f32).collect())
 }

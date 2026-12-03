@@ -12,6 +12,13 @@ pub enum AttentionError {
         /// Which dimension was zero.
         what: &'static str,
     },
+    /// A caller-supplied floating-point parameter was NaN or
+    /// infinite: the math below cannot run on it, so it is refused
+    /// by name instead of silently producing NaN outputs.
+    NonFinite {
+        /// Which parameter was non-finite.
+        what: &'static str,
+    },
     /// A sliding-window layer was given a window of zero.
     InvalidWindow {
         /// The offending window size.
@@ -131,6 +138,9 @@ impl fmt::Display for AttentionError {
         match self {
             Self::ZeroDimension { what } => {
                 write!(f, "{what} must be positive, got 0")
+            }
+            Self::NonFinite { what } => {
+                write!(f, "{what} must be finite, got a NaN or infinite value")
             }
             Self::InvalidWindow { window } => {
                 write!(f, "sliding window must be positive, got {window}")

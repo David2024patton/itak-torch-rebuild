@@ -66,6 +66,10 @@ from kernels.q6k_gemv import (
     q6k_gemv_kernel_vdr,
     q6k_gemv_kernel_w32,
 )
+from kernels.q6k_gemv_r2 import (
+    Q6K_R2_ROWS,
+    q6k_gemv_kernel_vdr_r2,
+)
 from max.gpu import block_dim
 from max.gpu.host import DeviceBuffer
 from model.gpu_layer.gate import attn_gate_kernel
@@ -174,6 +178,7 @@ def _gemv_u8_buf(
     wave32: Bool = False,
     vdr: Bool = False,
     q5k_hoist: Bool = False,
+    q6k_r2: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     gpu_layer_check_proj(view.name, view.type_id, view.rows, view.cols, x_len)
     var y_dev = _alloc_f32(rt, view.rows)
@@ -207,7 +212,41 @@ def _gemv_u8_buf(
                 block_dim=K1_THREADS,
             )
     elif view.type_id == DT_Q6_K:
-        if vdr:
+        if vdr and q6k_r2:
+            # Critic cycle-1 lane (group L172): the r2
+            # variant (kernels/q6k_gemv_r2.mojo): one
+            # workgroup serves a row pair, each
+            # super-block's scales staged in shared
+            # memory once per row instead of re-fetched
+            # per thread from global memory. Per-row
+            # arithmetic is the VDR kernel's exactly, so
+            # the route is bit-identical to it. The r2
+            # kernel reads and writes row pairs
+            # unconditionally, so an odd row count falls
+            # back to the per-row VDR kernel (the wave-11
+            # pattern); Glimmer's Q6_K row counts (19,968
+            # down, 1,024 V) are both even.
+            if view.rows % Q6K_R2_ROWS == 0:
+                rt.ctx.enqueue_function[q6k_gemv_kernel_vdr_r2](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, Q6K_R2_ROWS),
+                    block_dim=Q6_VDR_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q6k_gemv_kernel_vdr](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, 1),
+                    block_dim=Q6_VDR_THREADS,
+                )
+        elif vdr:
             rt.ctx.enqueue_function[q6k_gemv_kernel_vdr](
                 view.buffer,
                 x_buf,
@@ -327,10 +366,14 @@ def _gemv_u8_buf(
         "gemv resident "
         + view.name
         + (
-            " variant=vdr" if vdr
-            and view.type_id != DT_F16 else (
-                " variant=wave32" if wave32
-                and view.type_id != DT_F16 else " variant=tuned"
+            " variant=vdr_r2" if vdr
+            and q6k_r2
+            and view.type_id == DT_Q6_K else (
+                " variant=vdr" if vdr
+                and view.type_id != DT_F16 else (
+                    " variant=wave32" if wave32
+                    and view.type_id != DT_F16 else " variant=tuned"
+                )
             )
         ),
     )
@@ -366,6 +409,7 @@ def _proj_layer_buf(
     x_len: Int,
     wave32: Bool = False,
     vdr: Bool = False,
+    q6k_r2: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
     if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
@@ -396,7 +440,7 @@ def _proj_layer_buf(
     _check_view(
         name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
     )
-    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr)
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr, False, q6k_r2)
 
 
 def _proj_output_buf(

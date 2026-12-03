@@ -52,6 +52,7 @@ def _gpu_generate_phase(
     sampler_cfg: SamplerConfig,
     cache_dtype: String,
     prefill_attn_upstream_bf16: Bool,
+    gemv_q6k_r2: Bool,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -115,6 +116,7 @@ def _gpu_generate_phase(
         prefill_attn_gqa_splitdot,
         cache_dtype,
         prefill_attn_upstream_bf16,
+        gemv_q6k_r2,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -167,6 +169,7 @@ def _gpu_prefill_phase(
     dequant_iq_grid: Bool,
     iq_tables_dir: String,
     prefill_attn_upstream_bf16: Bool,
+    gemv_q6k_r2: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -223,6 +226,7 @@ def _gpu_prefill_phase(
         prefill_attn_gqa_splitdot,
         cache_dtype,
         prefill_attn_upstream_bf16,
+        gemv_q6k_r2,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())

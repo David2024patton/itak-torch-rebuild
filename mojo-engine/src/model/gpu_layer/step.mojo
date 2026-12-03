@@ -315,6 +315,7 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
     fuse_qkv: Bool = False,
     fuse_qkv_mixed_v: Bool = False,
     gemv_vdr: Bool = False,
+    gemv_q6k_r2: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -403,13 +404,13 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         v = triple.v
     else:
         q_proj = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32, gemv_vdr
+            rt, weights, cpu_model, layer, 1, h, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
         k_proj = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32, gemv_vdr
+            rt, weights, cpu_model, layer, 2, h, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
         v = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32, gemv_vdr
+            rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
     var q = _rms_norm_buf(
         rt,
@@ -466,14 +467,14 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
     )
     rt.release_f32(q^, q_w)
     var gate = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 7, h, cfg.hidden, wave32, gemv_vdr
+        rt, weights, cpu_model, layer, 7, h, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
     )
     rt.release_f32(h^, cfg.hidden)
     var gated = _attn_gate_buf(rt, attn, gate, q_w)
     rt.release_f32(attn^, q_w)
     rt.release_f32(gate^, q_w)
     var out_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 6, gated, q_w, wave32, gemv_vdr
+        rt, weights, cpu_model, layer, 6, gated, q_w, wave32, gemv_vdr, gemv_q6k_r2
     )
     rt.release_f32(gated^, q_w)
     var out = _rms_norm_buf(
@@ -506,17 +507,17 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         up_ffn = pair.up
     else:
         gate_ffn = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32, gemv_vdr
+            rt, weights, cpu_model, layer, 10, h2, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
         up_ffn = _proj_layer_buf(
-            rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32, gemv_vdr
+            rt, weights, cpu_model, layer, 11, h2, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
     rt.release_f32(h2^, cfg.hidden)
     var act = _swiglu_buf(rt, gate_ffn, up_ffn, ffn_w)
     rt.release_f32(gate_ffn^, ffn_w)
     rt.release_f32(up_ffn^, ffn_w)
     var ffn_proj = _proj_layer_buf(
-        rt, weights, cpu_model, layer, 12, act, ffn_w, wave32, gemv_vdr
+        rt, weights, cpu_model, layer, 12, act, ffn_w, wave32, gemv_vdr, gemv_q6k_r2
     )
     rt.release_f32(act^, ffn_w)
     var ffn = _rms_norm_buf(
@@ -550,6 +551,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
     fuse_qkv: Bool = False,
     fuse_qkv_mixed_v: Bool = False,
     gemv_vdr: Bool = False,
+    gemv_q6k_r2: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -609,6 +611,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
         fuse_qkv,
         fuse_qkv_mixed_v,
         gemv_vdr,
+        gemv_q6k_r2,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

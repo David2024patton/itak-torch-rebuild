@@ -56,6 +56,7 @@ def _run_gpu(
     mut tel: Telemetry,
     cache_dtype: String,
     prefill_attn_upstream_bf16: Bool,
+    gemv_q6k_r2: Bool,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -100,6 +101,7 @@ def _run_gpu(
         sampler_cfg,
         cache_dtype,
         prefill_attn_upstream_bf16,
+        gemv_q6k_r2,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -155,5 +157,6 @@ def _run_gpu(
         dequant_iq_grid,
         iq_tables_dir,
         prefill_attn_upstream_bf16,
+        gemv_q6k_r2,
     )
     _report_prefill(prefill_ms, phase[2])

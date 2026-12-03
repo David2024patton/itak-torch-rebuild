@@ -344,6 +344,7 @@ def run() raises:
             tel,
             eff.cache_dtype,
             eff.prefill_attn_upstream_bf16,
+            eff.gemv_q6k_r2,
         )
         return
 

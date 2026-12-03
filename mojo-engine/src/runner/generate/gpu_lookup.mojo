@@ -127,6 +127,7 @@ def _run_gpu_lookup(
         eff.prefill_attn_gqa_splitdot,
         eff.cache_dtype,
         eff.prefill_attn_upstream_bf16,
+        eff.gemv_q6k_r2,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)

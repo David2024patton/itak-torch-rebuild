@@ -320,6 +320,13 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # through q5k_gemv_kernel_vdr_hoist when the VDR
     # route stands; bit-identical to the VDR kernel.
     var gemv_q5k_hoist: Bool
+    # Critic cycle-1 lane (group L172): the Q6_K r2
+    # route's knob (default off; same plumbing and
+    # promotion law). Routes the layer projections'
+    # Q6_K GEMVs through q6k_gemv_kernel_vdr_r2 when
+    # the VDR route stands and the knob is on;
+    # bit-identical to the VDR kernel.
+    var gemv_q6k_r2: Bool
     # Wave F: the resident ones row for the embedding norm
     # (step_device's plain rms_norm weight), built lazily on
     # the first resident step and held for the model's life;
@@ -358,6 +365,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_attn_gqa_splitdot: Bool = False,
         cache_dtype: String = "f32",
         prefill_attn_upstream_bf16: Bool = False,
+        gemv_q6k_r2: Bool = False,
     ) raises:
         # Pathways Stage 1 (card stage, item 11): the
         # cache route is validated BEFORE anything is
@@ -541,6 +549,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.verify_resident = verify_resident
         self.gemv_q5k_hoist = gemv_q5k_hoist
+        self.gemv_q6k_r2 = gemv_q6k_r2
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
@@ -834,6 +843,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv,
                     self.fuse_qkv_mixed_v,
                     self.gemv_vdr,
+                    self.gemv_q6k_r2,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_buf(
@@ -852,6 +862,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv,
                     self.fuse_qkv_mixed_v,
                     self.gemv_vdr,
+                    self.gemv_q6k_r2,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_buf(
@@ -870,6 +881,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv,
                     self.fuse_qkv_mixed_v,
                     self.gemv_vdr,
+                    self.gemv_q6k_r2,
                 )
             else:
                 x = gpu_layer_step_buf(
@@ -888,6 +900,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv,
                     self.fuse_qkv_mixed_v,
                     self.gemv_vdr,
+                    self.gemv_q6k_r2,
                 )
         _ = log_debug(
             "model",

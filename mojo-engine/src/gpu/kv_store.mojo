@@ -6,19 +6,21 @@
 # device KV cache through exactly the surface declared
 # here: position state, the append slot/commit pair, the
 # planned-batch scatter, the visible-order gather, and the
-# row read-back. Two stores implement it today:
+# row read-back. Three stores implement it today:
 #
 #   gpu.device_kv.DeviceKvCache        (route cache_f32)
 #   gpu.device_kv_bf16.DeviceKvCacheBf16 (route cache_bf16)
+#   gpu.device_kv_f16.DeviceKvCacheF16  (route cache_f16)
 #
-# The BF16 store narrows at its write boundary and widens
-# at its read boundary (cast-on-read), so every consumer
-# above this seam sees the same f32 rows, buffers, and
-# refusal names on either route; only the stored bytes
-# and their price differ. The seam exists so the model's
-# construction can pick the store behind the resolved
-# cache route (config/paths.mojo) without the layer files
-# growing a second, smeared copy of every step.
+# The 16-bit stores narrow at their write boundary and
+# widen at their read boundary (cast-on-read), so every
+# consumer above this seam sees the same f32 rows,
+# buffers, and refusal names on every route; only the
+# stored bytes and their rounding differ. The seam
+# exists so the model's construction can pick the store
+# behind the resolved cache route (config/paths.mojo)
+# without the layer files growing a second, smeared
+# copy of every step.
 #
 # Ownership notes that are part of the surface:
 # - gather_visible returns an f32 buffer of stored_len x
@@ -29,11 +31,12 @@
 #   memory (NEVER release it). The f32 store returns its
 #   raw buffer when the slot order already is the visible
 #   order and a pooled copy when a gather is needed; the
-#   BF16 store always materializes the widened copy, but
-#   into its own grow-only widening pair (a pooled
+#   16-bit stores always materialize the widened copy,
+#   but into their own grow-only widening pair (a pooled
 #   exact-size draw per step pinned a fresh scratch
-#   class per decode step and OOM'd the first card
-#   window), so its gather is never caller-owned.
+#   class per decode step and OOM'd the BF16 route's
+#   first card window), so their gathers are never
+#   caller-owned.
 # - scatter_row_at_slot / scatter_batch_planned are the
 #   data movement for appends the CALLER has already
 #   planned with _append_slot / _append_commit (the batch
@@ -56,8 +59,9 @@ def cache_store_route_refusal(dtype: String) -> String:
     """The construction switch's validation, pure: the
     full refusal message for a cache dtype that has no
     store built behind its slot, or "" for a built route.
-    f32 is the standing reference route and bf16 the
-    Stage 1 cache_bf16 route; the other named slots
+    f32 is the standing reference route, bf16 the
+    Stage 1 cache_bf16 route, and f16 the Stage 2
+    cache_f16 route; the other named slots
     (design Part 2.2) refuse path_route_unbuilt until
     their own stages land, and anything else is not a
     cache dtype at all (paths_bad_cache_dtype, the
@@ -65,13 +69,13 @@ def cache_store_route_refusal(dtype: String) -> String:
     this before any device work exists, and the host
     tests hold the names here so the card legs and the
     suite read the same table."""
-    if dtype == "f32" or dtype == "bf16":
+    if dtype == "f32" or dtype == "bf16" or dtype == "f16":
         return String("")
-    if dtype == "f16" or dtype == "fp8" or dtype == "i8" or dtype == "fp4":
+    if dtype == "fp8" or dtype == "i8" or dtype == "fp4":
         return (
             "path_route_unbuilt: cache route "
             + dtype
-            + " is named but unbuilt (built routes: f32, bf16)"
+            + " is named but unbuilt (built routes: f32, bf16, f16)"
         )
     return (
         "paths_bad_cache_dtype: cache route "
@@ -98,7 +102,7 @@ trait DeviceKvStore:
 
     def cache_dtype(self) -> String:
         """The cache route this store belongs to
-        ("f32" / "bf16")."""
+        ("f32" / "bf16" / "f16")."""
         ...
 
     def layer_kind(self, layer: Int) raises -> LayerKind:

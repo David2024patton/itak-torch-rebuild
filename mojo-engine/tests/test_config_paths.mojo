@@ -13,6 +13,12 @@
 # the law's refusal text is upstream_attn_combo_error
 # verbatim, asserted below (one law, one text).
 #
+# Pathways Stage 3 (2026-12-02) moves cache_fp8 out of
+# the unbuilt set: it resolves, and its combination is
+# bound by the read-route rule
+# (path_combo_fp8_needs_read_route), proved below
+# against the closed capability table.
+#
 # The runner executes this suite in a clean environment
 # (no MOJO_ENGINE_* vars set), so load() must return
 # the recorded defaults.
@@ -23,7 +29,9 @@ from config import (
     EngineConfig,
     EnvView,
     PathsKnobs,
+    attention_route_fp8_read,
     cache_bytes_per_element,
+    check_fp8_read_route,
     check_upstream_attn_combination,
     knob_value,
     upstream_attn_combo_error,
@@ -218,9 +226,10 @@ def test_resolution_bf16_cache_preset_is_the_base_layer() raises:
 
 
 def test_resolution_refuses_unbuilt_cache_routes_by_name() raises:
-    # f16 left this list at Stage 2 (the route is
-    # built); fp8 / i8 / fp4 still refuse by name.
-    for dtype in ["fp8", "i8", "fp4"]:
+    # f16 left this list at Stage 2 and fp8 at Stage 3
+    # (both routes are built); i8 / fp4 still refuse by
+    # name.
+    for dtype in ["i8", "fp4"]:
         var refused = _refusal_of_cache_dtype(dtype)
         assert_true(refused.find("path_route_unbuilt") != -1)
         assert_true(refused.find("slot=cache_dtype") != -1)
@@ -245,6 +254,71 @@ def test_resolution_builds_the_f16_cache_route() raises:
     var resolved2 = resolve_paths(knobs2)
     assert_equal(resolved2.cache_dtype, String("f16"))
     assert_equal(resolved2.preset, String("bf16_cache"))
+
+
+def test_resolution_fp8_resolves_through_the_standing_route() raises:
+    # Stage 3: cache_fp8 is built. Resolution succeeds
+    # against the standing attention route (attn_f32,
+    # the dequantize-on-read route), and the slot line
+    # names the route.
+    var knobs = PathsKnobs()
+    knobs.cache_dtype = "fp8"
+    knobs.cache_dtype_set = True
+    var resolved = resolve_paths(knobs)
+    assert_equal(resolved.cache_dtype, String("fp8"))
+    assert_equal(
+        resolved.lines[1],
+        String("paths.slot slot=cache_dtype route=cache_fp8 source=knob"),
+    )
+    # The fp8_economy preset is NOT seeded by the build:
+    # Tier 2 presets earn seeding from card proof, which
+    # is owed (design Part 3.3).
+    assert_true(not preset_by_name("fp8_economy"))
+
+
+def test_fp8_read_route_capability_table_is_closed() raises:
+    # Design Part 3.2: exactly two routes carry an FP8
+    # read path after stage 3.
+    assert_true(attention_route_fp8_read("attn_f32"))
+    assert_true(attention_route_fp8_read("attn_upstream_bf16"))
+    assert_true(not attention_route_fp8_read("attn_state"))
+    assert_true(not attention_route_fp8_read("attn_f16"))
+    assert_true(not attention_route_fp8_read(""))
+
+
+def test_fp8_read_route_rule_refuses_by_name() raises:
+    # cache_fp8 through a route with no FP8 reader
+    # refuses with the combination name, naming both
+    # routes.
+    var refused = String("")
+    try:
+        check_fp8_read_route("fp8", "attn_state")
+    except e:
+        refused = String(e)
+    assert_true(refused.find("path_combo_fp8_needs_read_route") != -1)
+    assert_true(refused.find("cache_fp8") != -1)
+    assert_true(refused.find("attn_state") != -1)
+    # The two legal routes pass, and the rule binds the
+    # fp8 combination only: another dtype with the same
+    # attention route is untouched by it.
+    check_fp8_read_route("fp8", "attn_f32")
+    check_fp8_read_route("fp8", "attn_upstream_bf16")
+    check_fp8_read_route("f32", "attn_state")
+    check_fp8_read_route("bf16", "attn_state")
+    # Resolution itself enforces the rule when a
+    # non-standing attention route is supplied (the
+    # Half B selector's future call shape).
+    var knobs = PathsKnobs()
+    knobs.cache_dtype = "fp8"
+    knobs.cache_dtype_set = True
+    var refused2 = String("")
+    try:
+        _ = resolve_paths(knobs, String("attn_state"))
+    except e:
+        refused2 = String(e)
+    assert_true(refused2.find("path_combo_fp8_needs_read_route") != -1)
+    var resolved = resolve_paths(knobs, String("attn_upstream_bf16"))
+    assert_equal(resolved.cache_dtype, String("fp8"))
 
 
 def test_resolution_refuses_paged_layout_by_its_combo_name() raises:
@@ -390,7 +464,11 @@ def test_dispatched_flags_record_the_combination() raises:
 
 
 def test_dispatched_flags_refuse_illegal_combinations() raises:
-    var view = _view_from("[paths]\nCACHE_DTYPE = fp8\n")
+    # i8 is still unbuilt (stage 4): the refusal
+    # survives the whole resolution path. (The example
+    # was fp8 at Stage 1, f16 on this lane's base;
+    # Stages 2 and 3 built those routes.)
+    var view = _view_from("[paths]\nCACHE_DTYPE = i8\n")
     var cfg = EngineConfig.load_from(view)
     var refused = String("")
     try:
@@ -494,6 +572,16 @@ def test_upstream_attn_combination_law() raises:
         _upstream_refusal("attn_upstream_bf16", "f32"),
         upstream_attn_combo_error("f32"),
     )
+def test_dispatched_flags_record_the_fp8_combination() raises:
+    # Stage 3: CACHE_DTYPE=fp8 resolves end to end and
+    # the combination lands on the flags as text, like
+    # every other route.
+    var view = _view_from("[paths]\nCACHE_DTYPE = fp8\n")
+    var cfg = EngineConfig.load_from(view)
+    var eff = dispatched_flags(cfg)
+    assert_equal(eff.cache_dtype, String("fp8"))
+    assert_equal(eff.preset, String("reference"))
+    assert_equal(eff.cache_layout, String("contiguous"))
 
 
 def main() raises:

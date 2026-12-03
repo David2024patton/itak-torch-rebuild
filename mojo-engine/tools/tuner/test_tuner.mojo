@@ -263,10 +263,34 @@ def test_paths_combinations_resolve() raises:
     var fp8 = _combo_by_id(combos, "path-cache_dtype-fp8")
     assert_true(Bool(fp8), "the fp8 cache single must enumerate")
     var fp8_result = resolve_combination(fp8.value(), inv)
-    assert_true(not fp8_result.ok, "the fp8 route is unbuilt; must refuse")
     assert_true(
-        fp8_result.refusal == "path_route_unbuilt",
-        "fp8 must refuse as path_route_unbuilt, got " + fp8_result.refusal,
+        fp8_result.ok,
+        "the fp8 route is built (Pathways Stage 3); must resolve: "
+        + fp8_result.detail,
+    )
+    assert_true(
+        fp8_result.signature != default.signature,
+        "the fp8 route must sign differently from the default",
+    )
+    var f16 = _combo_by_id(combos, "path-cache_dtype-f16")
+    assert_true(Bool(f16), "the f16 cache single must enumerate")
+    var f16_result = resolve_combination(f16.value(), inv)
+    assert_true(
+        f16_result.ok,
+        "the f16 route is built (Pathways Stage 2); must resolve: "
+        + f16_result.detail,
+    )
+    assert_true(
+        f16_result.signature != default.signature,
+        "the f16 route must sign differently from the default",
+    )
+    var i8 = _combo_by_id(combos, "path-cache_dtype-i8")
+    assert_true(Bool(i8), "the i8 cache single must enumerate")
+    var i8_result = resolve_combination(i8.value(), inv)
+    assert_true(not i8_result.ok, "the i8 route is unbuilt; must refuse")
+    assert_true(
+        i8_result.refusal == "path_route_unbuilt",
+        "i8 must refuse as path_route_unbuilt, got " + i8_result.refusal,
     )
     var paged = _combo_by_id(combos, "path-cache_layout-paged")
     assert_true(Bool(paged), "the paged layout single must enumerate")

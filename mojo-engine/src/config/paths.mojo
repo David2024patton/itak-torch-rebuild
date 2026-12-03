@@ -33,10 +33,14 @@
 #   paths_bad_activation_dtype: an unknown value at parse.
 # - path_route_unbuilt: a legal value whose route has no
 #   built module yet, naming the slot, the route, and the
-#   stage that builds it (cache_fp8 stage 3, cache_i8
-#   stage 4, cache_fp4 parked, act_bf16 / act_f16
-#   parked, matmul bf16: the dequant_bf16 kernel pair,
-#   the owed follow-on priced in the stage 2 filing).
+# - path_route_unbuilt: a legal value whose route has no
+#   built module yet, naming the slot, the route, and the
+#   stage that builds it (cache_i8 stage 4, cache_fp4
+#   parked, act_bf16 / act_f16 parked, matmul bf16: the
+#   dequant_bf16 kernel pair, the owed follow-on priced
+#   in the stage 2 filing). cache_fp8 left this set in
+#   stage 3 (2026-12-02): its route is built
+#   (kv/cache_fp8.mojo, gpu/device_kv_fp8.mojo).
 # - path_combo_upstream_attn_needs_bf16_or_fp8_cache:
 #   the upstream-attention combination law (design Part
 #   3.2): the attn_upstream_bf16 route selected while
@@ -49,6 +53,20 @@
 #   its refusal text is upstream_attn_combo_error, the
 #   same text the route's construction and pre-append
 #   gates raise.
+# - path_combo_fp8_needs_read_route: cache_fp8 selected
+#   with an attention route that has no FP8 read path
+#   (design Part 3.2). After stage 3 the combination is
+#   legal through exactly two routes: his F32 kernels
+#   (attn_f32, dequantize-on-read at the KV store seam,
+#   built by stage 3) and upstream attention
+#   (attn_upstream_bf16, which reads FP8 natively; the
+#   route is Half B's, landed, and the pairing is
+#   governed by the upstream-attention law above). The
+#   capability table and the check live below
+#   (attention_route_fp8_read, check_fp8_read_route);
+#   resolution runs the check against the standing
+#   attention route; the upstream pairing is enforced
+#   separately by resolve_attn_route.
 # - path_combo_paged_needs_trigger: layout_paged before
 #   one of the KV study's four named triggers is on
 #   record (design Parts 3.2 and 7.3; Part 2.4 groups the
@@ -308,7 +326,10 @@ def cache_bytes_per_element(cache_dtype: String) raises -> Int:
 
     fp8 and i8 price their element byte only; their
     scale side data is priced by their own stages
-    (design Part 6, stages 3 and 4). fp4 is a half-byte
+    (design Part 6, stages 3 and 4): fp8's by
+    kv_fp8_scale_bytes in kv/cache_fp8.mojo (stage 3,
+    per-head F32 scales in side buffers), i8's by its
+    stage when it lands. fp4 is a half-byte
     format whose route is parked: it refuses as
     path_route_unbuilt rather than rounding a price.
     An unknown dtype refuses as paths_bad_cache_dtype."""
@@ -390,8 +411,6 @@ def _combo_refuse(name: String, slot: String, route: String) -> String:
 def _unbuilt_stage(cache_dtype: String) -> String:
     """The stage that builds an unbuilt cache route,
     for the path_route_unbuilt refusal text."""
-    if cache_dtype == "fp8":
-        return "stage 3"
     if cache_dtype == "i8":
         return "stage 4"
     return "parked (design stage 5)"
@@ -441,7 +460,72 @@ def check_upstream_attn_combination(
     raise Error(upstream_attn_combo_error(cache_dtype))
 
 
-def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
+# ---------------------------------------------------------------------------
+# The FP8 read-route rule (design Part 3.2, stage 3)
+# ---------------------------------------------------------------------------
+
+comptime STANDING_ATTENTION_ROUTE = "attn_f32"
+
+
+def attention_route_fp8_read(route: String) -> Bool:
+    """Whether a named attention route carries an FP8
+    read path. The table is CLOSED (design Part 3.2:
+    after stage 3 the cache_fp8 combination is legal
+    through exactly two routes):
+
+    - attn_f32: his F32 attention kernels, through the
+      dequantize-on-read boundary stage 3 builds at the
+      KV store seam (the stores widen FP8 to F32; the
+      kernels never see a code byte). Built.
+    - attn_upstream_bf16: upstream attention reads FP8
+      natively, so the route needs no widening from the
+      store. The route is Half B's, landed; its pairing
+      with cache_fp8 is governed by the one
+      upstream-attention law above
+      (check_upstream_attn_combination), which admits
+      cache_fp8 by name.
+
+    Every other named route answers False: the state
+    route (attn_state) reads no stored rows at all, and
+    any future route joins this table only by gaining a
+    reader, never by default."""
+    return route == "attn_f32" or route == "attn_upstream_bf16"
+
+
+def check_fp8_read_route(
+    cache_dtype: String, attention_route: String
+) raises:
+    """The combination rule of design Part 3.2, enforced:
+    cache_fp8 with an attention route that has no FP8
+    read path refuses path_combo_fp8_needs_read_route,
+    naming both routes, with the paths.combo diag line
+    emitted first. Any other cache dtype passes
+    untouched (the rule binds the fp8 combination only).
+    """
+    if cache_dtype != "fp8":
+        return
+    if attention_route_fp8_read(attention_route):
+        return
+    _ = _combo_refuse(
+        "path_combo_fp8_needs_read_route",
+        "attention",
+        attention_route,
+    )
+    raise Error(
+        "path_combo_fp8_needs_read_route: cache route"
+        " cache_fp8 selected with attention route "
+        + attention_route
+        + ", which has no FP8 read path; cache_fp8 is"
+        " legal only through attn_f32 (dequantize on"
+        " read, stage 3) or attn_upstream_bf16 (native"
+        " FP8 read, Half B)"
+    )
+
+
+def resolve_paths(
+    knobs: PathsKnobs,
+    attention_route: String = STANDING_ATTENTION_ROUTE,
+) raises -> ResolvedPaths:
     """Resolve a loaded PathsKnobs into a combination:
     the preset's slot values as the base layer, each
     explicitly set slot knob overriding its slot, then
@@ -453,10 +537,14 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
 
     Legality scope (design Part 3.2, the refusals this
     resolution raises): the unbuilt cache routes
-    (fp8, i8, fp4; f16 built by stage 2 and bf16 by
-    stage 1 resolve), the unbuilt activation routes,
-    the bf16 matmul operand, and the paged layout's
-    trigger gate. The upstream-attention combination
+    (i8, fp4; bf16 built by stage 1, f16 by stage 2,
+    and fp8 by stage 3 resolve), the unbuilt activation
+    routes, the bf16 matmul operand, the paged layout's
+    trigger gate, and - since stage 3 - the FP8
+    read-route rule, checked against `attention_route`,
+    which defaults to the standing attn_f32 route;
+    dispatched_flags may pass the resolved route so the
+    rule binds it. The upstream-attention combination
     refusal is check_upstream_attn_combination above,
     the one law for that combination: its selector is
     the prefill module's knob, not a slot this module
@@ -489,8 +577,7 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
 
     # Legality, refused by name before anything is built.
     if (
-        cache_dtype == "fp8"
-        or cache_dtype == "i8"
+        cache_dtype == "i8"
         or cache_dtype == "fp4"
     ):
         _ = _combo_refuse(
@@ -544,6 +631,10 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
             " explicit f32 or f16 setting binds the"
             " prefill.gemm selection today)"
         )
+    # The FP8 read-route rule (stage 3): cache_fp8 is
+    # built, and its combination is legal only through
+    # an attention route with an FP8 read path.
+    check_fp8_read_route(cache_dtype, attention_route)
 
     # The selection record: one paths.select line, then
     # one paths.slot line per slot this module owns.
@@ -665,10 +756,9 @@ def resolve_attn_route(
     through the diag seam and refuse the illegal
     combination by name. The upstream route is legal
     only over a BF16 or FP8 cache route (the upstream
-    kernel's dtype gate); the FP8 cache route itself
-    refuses as path_route_unbuilt in resolve_paths
-    until stage 3, so today the legal partner is
-    cache_bf16 exactly. Called from dispatched_flags
+    kernel's dtype gate); since stage 3 built the FP8
+    cache route, the legal partners are cache_bf16 and
+    cache_fp8 exactly. Called from dispatched_flags
     after resolve_paths, on both dispatch branches, so
     the combination refuses by name even with tuned
     dispatch off. The refusal itself is the one law,

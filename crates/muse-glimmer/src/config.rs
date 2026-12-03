@@ -191,6 +191,39 @@ impl GlimmerConfig {
             })?;
 
         let rope_freq_base = required_f32(meta, KEY_ROPE_FREQ_BASE)?;
+        if !rope_freq_base.is_finite() || rope_freq_base <= 1.0 {
+            return Err(invalid(
+                KEY_ROPE_FREQ_BASE,
+                "rope frequency base must be finite and greater than 1",
+            ));
+        }
+        let rope_freq_base_swa = meta
+            .get_f32(KEY_ROPE_FREQ_BASE_SWA)
+            .unwrap_or(rope_freq_base);
+        if !rope_freq_base_swa.is_finite() || rope_freq_base_swa <= 1.0 {
+            return Err(invalid(
+                KEY_ROPE_FREQ_BASE_SWA,
+                "rope frequency base (swa) must be finite and greater than 1",
+            ));
+        }
+        let rms_eps = required_f32(meta, KEY_RMS_EPS)?;
+        if !rms_eps.is_finite() || rms_eps <= 0.0 {
+            return Err(invalid(
+                KEY_RMS_EPS,
+                "rms epsilon must be finite and greater than 0",
+            ));
+        }
+        let logit_softcap = required_f32(meta, KEY_LOGIT_SOFTCAP)?;
+        if !logit_softcap.is_finite() {
+            return Err(invalid(
+                KEY_LOGIT_SOFTCAP,
+                "final logit softcap must be finite",
+            ));
+        }
+        let logit_scale = required_f32(meta, KEY_LOGIT_SCALE)?;
+        if !logit_scale.is_finite() {
+            return Err(invalid(KEY_LOGIT_SCALE, "logit scale must be finite"));
+        }
 
         Ok(GlimmerConfig {
             name: meta.get_string(KEY_NAME),
@@ -203,13 +236,11 @@ impl GlimmerConfig {
             key_length,
             value_length,
             rope_freq_base,
-            rope_freq_base_swa: meta
-                .get_f32(KEY_ROPE_FREQ_BASE_SWA)
-                .unwrap_or(rope_freq_base),
-            rms_eps: required_f32(meta, KEY_RMS_EPS)?,
+            rope_freq_base_swa,
+            rms_eps,
             sliding_window,
-            logit_softcap: required_f32(meta, KEY_LOGIT_SOFTCAP)?,
-            logit_scale: required_f32(meta, KEY_LOGIT_SCALE)?,
+            logit_softcap,
+            logit_scale,
             vocab_size: u32::try_from(vocab)
                 .map_err(|_| invalid(KEY_VOCAB_TOKENS, "vocabulary size does not fit in u32"))?,
             layers,

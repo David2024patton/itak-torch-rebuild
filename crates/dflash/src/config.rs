@@ -241,12 +241,53 @@ impl DflashConfig {
             ));
         }
 
+        let context_length = required_u32(meta, KEY_CONTEXT_LENGTH)?;
+        if context_length == 0 {
+            return Err(invalid(KEY_CONTEXT_LENGTH, "context length is zero"));
+        }
+        let hidden = required_u32(meta, KEY_HIDDEN)?;
+        if hidden == 0 {
+            return Err(invalid(KEY_HIDDEN, "hidden size is zero"));
+        }
+        let ffn_hidden = required_u32(meta, KEY_FFN_HIDDEN)?;
+        if ffn_hidden == 0 {
+            return Err(invalid(KEY_FFN_HIDDEN, "ffn hidden size is zero"));
+        }
+        // The four width products size projection rows and cache
+        // rows downstream; computed checked here so an overflowing
+        // pair is refused by name at parse instead of wrapping at
+        // first use (the muse-glimmer config's standing pattern).
+        if q_heads.checked_mul(key_length).is_none() {
+            return Err(invalid(
+                KEY_Q_HEADS,
+                "query head count times key length overflows u32, so the query row width is unrepresentable",
+            ));
+        }
+        if kv_heads.checked_mul(key_length).is_none() {
+            return Err(invalid(
+                KEY_KV_HEADS,
+                "KV head count times key length overflows u32, so the key row width is unrepresentable",
+            ));
+        }
+        if kv_heads.checked_mul(value_length).is_none() {
+            return Err(invalid(
+                KEY_KV_HEADS,
+                "KV head count times value length overflows u32, so the value row width is unrepresentable",
+            ));
+        }
+        if q_heads.checked_mul(value_length).is_none() {
+            return Err(invalid(
+                KEY_Q_HEADS,
+                "query head count times value length overflows u32, so the attention output width is unrepresentable",
+            ));
+        }
+
         Ok(DflashConfig {
             name: meta.get_string(KEY_NAME),
             block_count,
-            context_length: required_u32(meta, KEY_CONTEXT_LENGTH)?,
-            hidden: required_u32(meta, KEY_HIDDEN)?,
-            ffn_hidden: required_u32(meta, KEY_FFN_HIDDEN)?,
+            context_length,
+            hidden,
+            ffn_hidden,
             q_heads,
             kv_heads,
             key_length,

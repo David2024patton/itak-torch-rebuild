@@ -328,7 +328,16 @@ struct RunRecord(Copyable, Movable):
         self.prompt_tokens = prompt_tokens
         self.prompt_bucket = prompt_bucket_of(prompt_tokens)
         self.prefill_ms = prefill_ms
-        if prefill_ms > 0:
+        # Cycle-1 fix L88: the rate derives from the
+        # nanosecond record when the record carries one
+        # - the millisecond figure is truncated, so the
+        # ms formula understates fast prefills. Legacy
+        # records (prefill_ns == 0) keep the ms formula.
+        if prefill_ns > 0:
+            self.prefill_tok_s = (
+                Float64(prompt_tokens) * 1.0e9 / Float64(prefill_ns)
+            )
+        elif prefill_ms > 0:
             self.prefill_tok_s = (
                 Float64(prompt_tokens) * 1000.0 / Float64(prefill_ms)
             )

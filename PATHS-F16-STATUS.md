@@ -1,8 +1,42 @@
 # Pathways Stage 2 (FP16 cache + matmul operand slot): STATUS, 2026-12-02
 
-Stage 2's HOST stage is built in lane/paths-f16. The
-card stage is OWED and named; it has not run. Nothing
-is pushed; the landing rebase is the parent's step.
+State: LANDED (2026-12-03). Stage 2's HOST stage was
+built in lane/paths-f16, rebased onto the relational-
+map visual landing 522c521d, and pushed on
+mojo-max-engine in the parent's serial landing. The
+landing commit is the commit that carries this file's
+landed-state update. The card stage is OWED and named;
+it has not run.
+
+Verified at landing:
+- Rebase: lane head e32d22da (3 commits over base
+  6440d0a0) replayed onto 522c521d; the only conflict
+  was docs/relational-map/DIAGRAM.md, reconciled to
+  the merged truth - the relmap corrections stand
+  (W151/W152 drawn MJ-TUNER outward per WIRES.md, the
+  13 restored nodes, the sorted wires table, the
+  673-test MJ-TESTS figure, the UPSTREAM-NN-SAMPLING
+  inventory row, the updated stamps) and the lane's
+  additions stand (PL-CACHE-F16, wires W155-W160).
+  One stale count the merge exposed was corrected:
+  docs/MAP.md's wire-table line now reads 160 wires.
+- Map on the merged tree, counted by the repo's own
+  validator (tools/relmap/relmap.py): VALIDATION
+  clean, 98 nodes (81 LIVE incl. 24 paused, 13
+  PLANNED, 4 ABSENT), 160 wires (141 live, 15
+  planned, 4 absent); visuals regenerated from the
+  merged data by render.sh, zero hand edits.
+- Registry on the merged tree: 82 knobs (52
+  behavior / 30 memory), 14 sections - the lane
+  added none, asserted in tests/test_config_
+  settings.mojo (knobs=82).
+- Full host suite on the rebased tree under
+  `pixi run`: run_tests: PASS, exit 0; 695 tests
+  summed (692 TestSuite + 3 diag seam-on), 0 failed -
+  the lane's own count exactly; the two filing
+  commits between base and landing head (tuner sweep
+  50be30c6, relmap visual 522c521d) carry no suite
+  delta.
 
 - Lane: lane/paths-f16 over base 6440d0a0 (the
   autotune harness landing c9049a11 plus the IQ

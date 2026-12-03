@@ -329,8 +329,9 @@ README when its proof exists, not before.
   path until Stage 4 proves the new stack; the version-lock fix for it
   (making the llama_params_fit prep optional) is old-tree maintenance,
   tracked outside this blueprint.
-- ROCm and HIP stay parked per DECISIONS (2026-10-26); Vulkan via wgpu
-  is the GPU path.
+- ROCm was remediated on 2026-10-28 (DECISIONS, recorded late): a
+  single Ubuntu ROCm 7.1 stack with HIP proven end to end; Vulkan via
+  wgpu remains the serving pick on decode speed.
 - Multi-GPU, tensor parallelism, and disaggregated serving are designed
   at the seam (the IPC contract does not forbid them) and built only if
   the single-card path proves out (PLAN S7).

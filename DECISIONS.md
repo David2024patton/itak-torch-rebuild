@@ -140,6 +140,8 @@ RULES:
 - **Supersedes:** nothing; the 2026-10-26 serving pick and its measured basis stand, with the harness caveat attached
 - **By:** Lulu, from the 2026-10-30 sweep evidence, during David's approved pause window
 
+## 2026-10-28: ROCm remediated: single Ubuntu ROCm 7.1 stack; HIP proven end to end; Vulkan remains the serving pick on decode speed (recorded late)
+- **Decided:** The mixed ROCm install was reduced to Ubuntu's ROCm 7.1 alone (53 packages purged, TODO T-P.2, done 2026-10-28 on David's order) and HIP is proven end to end on the RX 7900 XTX: a HIP hello-world compiles, links, and runs a kernel, and the llama.cpp HIP build (master a7af149) benches Glimmer Q4_K_M at pp512 1157.9 t/s and tg128 41.1 t/s against Vulkan's pp 991.9 and tg 44.2 on the same build. HIP wins prefill; Vulkan keeps generation and stays the serving pick. This entry supersedes the parking half of the 2026-10-26 entry below (the part that left ROCm/HIP parked and unscheduled); that entry's serving decision (Vulkan is the production backend) stands, now on decode speed rather than on a broken ROCm userland.
 ## 2026-10-27: Models live on a dedicated NVMe drive in the server
 - **Decided:** Model weights get their own NVMe drive in the server (the Kingston NV3 1 TB David bought for this purpose), mounted as the models volume. Downloads, re-downloads, and the streaming experiments all target that drive.
 - **Why:** Serving loads a model once and runs it from VRAM, but the MoE streaming work reads experts constantly, and NVMe reads run roughly ten times SATA speed. The array is bulk storage and the wrong tier for hot model data. David's words: models on the NVMe is exactly why he got it.

@@ -157,6 +157,16 @@ fn main() -> ExitCode {
         }
     };
 
+    // zip() stops at the shorter side: without this, a
+    // truncated output compares equal on its prefix.
+    if got.len() != expected.len() {
+        eprintln!(
+            "length mismatch: gpu produced {} outputs, cpu expected {}",
+            got.len(),
+            expected.len()
+        );
+        return ExitCode::from(2);
+    }
     let mut max_abs = 0.0f32;
     let mut scale = 0.0f32;
     let mut dot = 0.0f64;

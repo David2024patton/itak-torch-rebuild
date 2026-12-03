@@ -2,9 +2,27 @@
 # table's correctness-pairing test mode.
 #
 # Every seeded entry makes a correctness claim (its
-# identity flag and tolerance text). This suite walks the
-# seeded table and checks each entry against the reference
-# path under EXACTLY the claim it makes:
+# identity flag and tolerance text). This suite walks
+# the seeded table in two tiers, and the tiers are not
+# the same kind of proof (critic cycle 1, L46/M40,
+# rescoped the claim to what the walker does):
+#
+#   EXECUTED pairings: entries with a host twin (the
+#   WMMA family, the dequant compositions, the Q4_K
+#   verify entry) run here against the reference path
+#   under EXACTLY the claim they make, element for
+#   element or at the declared bar.
+#
+#   CLAIM BOOKKEEPING: entries whose twins are device
+#   kernels (the identity routes below) cannot execute
+#   on host by construction. For those the walker checks
+#   the TABLE's bookkeeping only: the identity flag is
+#   stated, the tolerance text states the bit-identity
+#   basis, and a filed citation exists. That is a check
+#   that the claim is honestly recorded, NOT a proof of
+#   the claim: each such entry's execution proof lives
+#   in the named host mirror or device proof file, and
+#   this suite does not re-prove it.
 #
 #   - WMMA entries (identity=False, fp16-class): the WMMA
 #     CPU mirrors run against the f32 GEMM twins on
@@ -619,6 +637,10 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "attn_gqa entries claim bit identity",
             )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "attn_gqa tolerance states the bit-identity basis",
+            )
         elif e.variant == VARIANT_ATTN_GQA_SPLITDOT:
             splitdot_checked += 1
             assert_true(
@@ -636,11 +658,19 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "prefill_resident entries claim bit identity",
             )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "prefill_resident tolerance states the bit-identity basis",
+            )
         elif e.variant == VARIANT_PREFILL_KV_APPEND_BATCH:
             kv_append_checked += 1
             assert_true(
                 e.identity,
                 "prefill_kv_append_batch entries claim bit identity",
+            )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "kv_append tolerance states the bit-identity basis",
             )
         elif e.variant == VARIANT_DEQUANT_F16_ARENA:
             arena_checked += 1
@@ -648,11 +678,19 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "dequant_f16_arena entries claim bit identity",
             )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "arena tolerance states the bit-identity basis",
+            )
         elif e.variant == VARIANT_VERIFY_RESIDENT:
             verify_resident_checked += 1
             assert_true(
                 e.identity,
                 "verify_resident entries claim bit identity",
+            )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "verify_resident tolerance states the bit-identity basis",
             )
         elif e.variant == VARIANT_Q5K_VDR_HOIST:
             hoist_checked += 1
@@ -660,10 +698,19 @@ def test_pairing_walks_every_seeded_entry() raises:
                 e.identity,
                 "q5k_vdr_hoist entries claim bit identity",
             )
+            assert_true(
+                "bit-identical" in e.tolerance,
+                "hoist tolerance states the bit-identity basis",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
                 e.identity, "verify entries claim byte identity"
+            )
+            assert_true(
+                "bit-identical" in e.tolerance
+                or "byte-identical" in e.tolerance,
+                "verify tolerance states the identity basis",
             )
         elif (
             e.variant == VARIANT_VDR

@@ -283,6 +283,14 @@ def sampler_minp_filter(
     always survives (its probability is the threshold's
     base), so the kept mass is positive on any row with
     positive mass."""
+    # Cycle-1 fix L40: NaN passed the range check below
+    # (every comparison with NaN is false) and silently
+    # filtered nothing. Non-finite refuses by name.
+    if isnan(Float64(min_p)) or isinf(Float64(min_p)):
+        raise Error(
+            "sampler_min_p_not_finite: min_p must be finite, got "
+            + String(min_p)
+        )
     if min_p < Float32(0.0) or min_p > Float32(1.0):
         raise Error(
             "sampler_bad_min_p: min_p must be in [0, 1] (0 disables"

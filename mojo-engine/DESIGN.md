@@ -1,7 +1,13 @@
 # Mojo/MAX engine: design
 
 Status: Waves A, B, C, D, and E landed, 2026-11-07/08, branch
-`mojo-max-engine`, engine version 1.6. Wave E is CLOSED:
+`mojo-max-engine`, engine version 1.6 at Wave E. Since then the
+Beat-It waves 1-12, Pathways stages 1-3, the grid IQ decoders
+with the IQ4_XS follow-on, the autotune sweep harness, the
+OpenTelemetry exporter, and the module splits have landed on
+the same branch; the tree stands frozen at dcb07789
+(2026-12-03) for the five-critic loop. The wave-by-wave record
+is bench/RUNS.md and bench/CURRENT.md. Wave E is CLOSED:
 the batch (GEMM) prefill step now runs the resident chain
 and the tiled split-KV attention (E1: 1,022-token batch arm
 34,852 ms against the per-row arm's 45,042 ms on the final

@@ -8,19 +8,25 @@
 # run is believed (the test_k1_gpu_helpers.mojo pattern):
 #
 # 1. f16_to_f32_gpu (bit-trick decode) must equal
-#    kernels.dequant.f16_to_f32 on every f16 pattern except
-#    the inf/NaN class (standing note: the two deliberately
-#    differ in payload handling there and weight files never
-#    carry them).
+#    kernels.dequant.f16_to_f32 on every one of the
+#    65,536 f16 patterns, bit for bit, including the
+#    inf/NaN class: cycle-1 fix T17 aligned the host
+#    decode to the GPU bit-trick semantics there (Inf
+#    stays Inf, NaN stays NaN), where the two previously
+#    diverged by design. The IQ copy
+#    (kernels.iq.common.iq_f16_to_f32) carries the same
+#    semantics and is swept the same way.
 # 2. f16_quad_from_words must decode a quad's four halves,
 #    in order, exactly as the exact decode does, over
 #    randomized word pairs (normals, subnormals, zero, and
 #    signed values all appear in an LCG sweep).
 
+from std.memory import bitcast
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels import dequant
 from kernels.f32_gemv import f16_to_f32_gpu, f16_quad_from_words
+from kernels.iq.common import iq_f16_to_f32
 
 
 def lcg_next(state: UInt32) -> UInt32:
@@ -28,20 +34,34 @@ def lcg_next(state: UInt32) -> UInt32:
 
 
 def test_f16_gpu_matches_exact_decode() raises:
+    # All 65,536 patterns, compared as BITS (NaN != NaN
+    # as a value): the host decode and the GPU bit-trick
+    # must be bit-identical everywhere, 0x7C00 -> +Inf
+    # and 0xFC00 -> -Inf included.
     var checked = 0
     for bits in range(65536):
-        var exp = (bits >> 10) & 0x1F
-        if exp == 31:
-            continue  # inf/NaN class: see the header note
         var exact = dequant.f16_to_f32(UInt16(bits))
         var fast = f16_to_f32_gpu(UInt32(bits))
         assert_equal(
-            fast,
-            exact,
+            bitcast[DType.uint32, 1](fast)[0],
+            bitcast[DType.uint32, 1](exact)[0],
             "f16 bit-trick disagrees with the exact decode",
         )
         checked += 1
-    assert_true(checked > 60000, "f16 sweep must cover the space")
+    assert_equal(checked, 65536)
+
+
+def test_f16_iq_copy_matches_gpu_semantics() raises:
+    # The IQ host copy carries the same decode: swept
+    # against the GPU bit-trick over all patterns.
+    for bits in range(65536):
+        var iq = iq_f16_to_f32(UInt16(bits))
+        var fast = f16_to_f32_gpu(UInt32(bits))
+        assert_equal(
+            bitcast[DType.uint32, 1](iq)[0],
+            bitcast[DType.uint32, 1](fast)[0],
+            "iq f16 decode disagrees with the GPU semantics",
+        )
 
 
 def test_f16_quad_from_words_matches_exact_decode() raises:

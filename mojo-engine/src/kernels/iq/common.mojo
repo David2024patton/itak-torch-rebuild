@@ -9,16 +9,26 @@
 # (dequant_bad_shape), so a malformed IQ tensor refuses
 # identically whichever decoder it reaches.
 
+from std.memory import bitcast
+
 
 def iq_f16_to_f32(bits: UInt16) -> Float32:
-    # Exact f16 -> f32, identical to kernels/dequant.mojo.
+    # Exact f16 -> f32, identical to kernels/dequant.mojo,
+    # including the exp == 31 class (GPU bit-trick
+    # semantics: Inf stays Inf, NaN stays NaN; cycle-1
+    # fix T17).
     var sign: Float32 = -1.0 if (bits >> 15) & 1 == 1 else 1.0
     var exp = Int((bits >> 10) & 0x1F)
     var frac = Int(bits & 0x3FF)
     if exp == 0:
         return sign * Float32(frac) * 5.9604644775390625e-08
     if exp == 31:
-        return Float32(0.0) / Float32(0.0)
+        var sign_bit = UInt32((bits >> 15) & 1)
+        return bitcast[DType.float32, 1](
+            SIMD[DType.uint32, 1](
+                (sign_bit << 31) | 0x7F800000 | (UInt32(frac) << 13)
+            )
+        )
     var v = Float32(1.0) + Float32(frac) / Float32(1024.0)
     var e = exp - 15
     var scale = Float32(1.0)

@@ -8,9 +8,11 @@
 #
 # 1. f16_to_f32_gpu (bit-trick decode) must equal f16_to_f32
 #    (the exact arithmetic decode the CPU twin uses) on every
-#    one of the 65,536 f16 patterns except the inf/NaN class,
-#    where the two deliberately differ in payload handling and
-#    weight files never carry them.
+#    one of the 65,536 f16 patterns, bit for bit, including
+#    the inf/NaN class: cycle-1 fix T17 aligned the host
+#    decode to the GPU bit-trick semantics there (Inf stays
+#    Inf, NaN stays NaN), where the two previously diverged
+#    by design.
 # 2. The packed scale extraction (3 header words -> the two
 #    (scale, scale, min, min) quads per block half, llama.cpp's
 #    construction as shipped in the wgpu r2sg kernel) must equal
@@ -19,6 +21,7 @@
 # 3. unpack_q_f32 / unpack4_f32 byte and nibble order: low byte
 #    first, low nibble first, matching ggml's layout order.
 
+from std.memory import bitcast
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels.k1_gemv import (
@@ -40,21 +43,21 @@ def lcg_next(state: UInt32) -> UInt32:
 
 
 def test_f16_gpu_matches_exact_decode() raises:
+    # All 65,536 patterns, compared as BITS (NaN != NaN
+    # as a value): host and GPU decodes bit-identical
+    # everywhere after the T17 alignment.
     var checked = 0
     for bits in range(65536):
         var b = UInt16(bits)
-        var exp = (bits >> 10) & 0x1F
-        if exp == 31:
-            continue  # inf/NaN class: see the header note
         var exact = f16_to_f32(b)
         var fast = f16_to_f32_gpu(UInt32(bits))
         assert_equal(
-            fast,
-            exact,
+            bitcast[DType.uint32, 1](fast)[0],
+            bitcast[DType.uint32, 1](exact)[0],
             "f16 bit-trick disagrees with the exact decode",
         )
         checked += 1
-    assert_true(checked > 60000, "f16 sweep must cover the space")
+    assert_equal(checked, 65536)
 
 
 def sb_word(sb: List[UInt8], sb_off: Int, off: Int) -> UInt32:

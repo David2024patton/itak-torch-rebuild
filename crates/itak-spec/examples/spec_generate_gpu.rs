@@ -99,6 +99,15 @@ const DEFAULT_BAR_TOK_S: f64 = 88.6;
 const DEFAULT_DEPTH: usize = 1;
 
 fn main() -> ExitCode {
+    // Honor the backend's debug env at startup: when
+    // WGPU_COMPUTE_DEBUG is set, turn the wgpu-compute diag
+    // channel on explicitly so the construction lines (the
+    // flash staged config line among them) are emitted by
+    // this harness instead of depending on the library's
+    // per-call env check alone.
+    if wgpu_compute::diag::debug_enabled() {
+        wgpu_compute::diag::set_debug(true);
+    }
     let args: Vec<String> = std::env::args().collect();
     let (Some(target_path), Some(draft_path)) = (args.get(1), args.get(2)) else {
         eprintln!(
@@ -108,6 +117,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let n_tokens: usize = args.get(3).map_or(64, |a| a.parse().unwrap_or(64));
+    if n_tokens == 0 {
+        eprintln!("FAIL: n_tokens must be at least 1");
+        return ExitCode::from(2);
+    }
     let depth: usize = args
         .get(4)
         .map_or(DEFAULT_DEPTH, |a| a.parse().unwrap_or(DEFAULT_DEPTH));
@@ -518,7 +531,14 @@ fn run(
         let stats = session.finish();
         // Effective rate: tokens the generate phase emitted past
         // the prefill's pending token, over the generate wall.
-        let effective = (stream.len() - 1) as f64 / generate_s.max(f64::MIN_POSITIVE);
+        // A stream shorter than 2 tokens has no generate-phase
+        // tokens to rate: 0.0, never a fabricated rate (and no
+        // usize underflow on an empty stream).
+        let effective = if stream.len() >= 2 {
+            (stream.len() - 1) as f64 / generate_s.max(f64::MIN_POSITIVE)
+        } else {
+            0.0
+        };
         let all_in = stream.len() as f64 / (prefill_s + generate_s).max(f64::MIN_POSITIVE);
         println!("spec stream: {stream:?}");
         println!(

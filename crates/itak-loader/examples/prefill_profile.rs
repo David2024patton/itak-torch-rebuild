@@ -77,6 +77,15 @@ fn resolve_slice_rows(raw: Option<&str>) -> usize {
 }
 
 fn main() -> ExitCode {
+    // Honor the backend's debug env at startup: when
+    // WGPU_COMPUTE_DEBUG is set, turn the wgpu-compute diag
+    // channel on explicitly so the construction lines (the
+    // flash staged config line among them) are emitted by
+    // this harness instead of depending on the library's
+    // per-call env check alone.
+    if wgpu_compute::diag::debug_enabled() {
+        wgpu_compute::diag::set_debug(true);
+    }
     let args: Vec<String> = std::env::args().collect();
     let (Some(path), Some(prompt)) = (args.get(1), args.get(2)) else {
         eprintln!("usage: prefill_profile <path-to-gguf> <prompt>");

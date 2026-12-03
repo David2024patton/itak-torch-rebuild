@@ -249,10 +249,13 @@ arguments parse and behave exactly as before):
   unparsable fallbacks now use a named `DEFAULT_DEPTH: usize
   = 1` in each file, documented as the T-9.7 winner and
   SpecConfig's default. The GPU runner's bar comment keeps
-  its depth-6 reference deliberately: the 88.6 tok/s bar IS
-  the recorded llama-server operating point at depth 6, a
-  fact about the bar's provenance, not about this runner's
-  default.
+  its depth-6 reference deliberately: the 88.6 tok/s bar is
+  the 2026-10-28 model-suite run's DFlash figure at depth 4
+  (bench/record-rewrite-2026-11-07.md item 5); the
+  llama-server /completion sweep's depth-6 operating point
+  is a different figure, 107.39 tok/s
+  (bench/spec-sweep-2026-11-03.md). The bar's provenance is
+  the model-suite run, not this runner's default.
 - `crates/itak-spec/src/sweep.rs`: the candidate-set doc no
   longer calls 6 "the standing default that sweep picked".
   It now states the set is the 2026-10-30 llama.cpp sweep's

@@ -156,6 +156,11 @@ the sweep reads llama-server /completion: plain 41.64, depth 4 =
   harness names, a sweep-harness row was added with the 2026-10-30
   numbers and its proof note, and a lead-in sentence states the
   anchors are harness-relative per DECISIONS.md (2026-10-30).
+- A third DFlash bar joined the set later and is named here so
+  the three never circulate as one: the 2026-12-01 head-to-head
+  harness (llama-server /completion, neutral prompt shape,
+  bench/mojo-engine-head-to-head-2026-12-01.md) measured
+  llama + DFlash at 68.70 tok/s.
 
 ## Item 6 [MEDIUM]: TODO.md session.rs split size
 

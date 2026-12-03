@@ -5,6 +5,7 @@ test_q5k_cpu.mojo
 test_f32_cpu.mojo
 test_k1_gpu_helpers.mojo
 test_q6k_gpu_helpers.mojo
+test_q6k_r2_helpers.mojo
 test_q5k_gpu_helpers.mojo
 test_f32_gpu_helpers.mojo
 test_gate_up_gpu_helpers.mojo

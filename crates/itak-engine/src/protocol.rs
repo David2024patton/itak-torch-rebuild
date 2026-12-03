@@ -99,9 +99,13 @@ pub struct GenerateRequest {
     pub frequency_penalty: f64,
 }
 
-/// Parse a generate frame. A missing or mistyped prompt is the only
-/// hard failure; the numeric fields fall back to their documented
-/// defaults so an older platform frame still generates.
+/// Parse a generate frame. A missing or mistyped prompt is a hard
+/// failure; absent numeric fields fall back to their documented
+/// defaults so an older platform frame still generates, but a
+/// field that is PRESENT and malformed refuses by name
+/// (`loader_generate_field_invalid`): silently defaulting a field
+/// the caller explicitly set would run a different request than
+/// the one they sent, with no sign of it in any output.
 pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
     let prompt = frame
         .get("prompt")
@@ -126,22 +130,38 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
         ),
         None => None,
     };
-    let temperature = frame
-        .get("temperature")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let top_p = frame.get("top_p").and_then(Value::as_f64).unwrap_or(0.0);
-    let stop = frame
-        .get("stop")
-        .and_then(Value::as_arr)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    // A present-but-malformed sampling field refuses by name; only
+    // an absent field takes its default.
+    let f64_field = |name: &str| -> Result<Option<f64>, String> {
+        match frame.get(name) {
+            None => Ok(None),
+            Some(value) => value.as_f64().map(Some).ok_or_else(|| {
+                format!("loader_generate_field_invalid: {name} is not a number")
+            }),
+        }
+    };
+    let temperature = f64_field("temperature")?.unwrap_or(0.0);
+    let top_p = f64_field("top_p")?.unwrap_or(0.0);
+    let stop = match frame.get("stop") {
+        None => Vec::new(),
+        Some(value) => {
+            let items = value.as_arr().ok_or_else(|| {
+                "loader_generate_field_invalid: stop is not an array".to_string()
+            })?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(
+                    item.as_str()
+                        .ok_or_else(|| {
+                            "loader_generate_field_invalid: stop entries must be strings"
+                                .to_string()
+                        })?
+                        .to_string(),
+                );
+            }
+            out
+        }
+    };
     let seed = match frame.get("seed") {
         Some(value) => Some(
             value
@@ -150,15 +170,14 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
         ),
         None => None,
     };
-    let top_k = frame.get("top_k").and_then(Value::as_usize);
-    let presence_penalty = frame
-        .get("presence_penalty")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let frequency_penalty = frame
-        .get("frequency_penalty")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
+    let top_k = match frame.get("top_k") {
+        None => None,
+        Some(value) => Some(value.as_usize().ok_or_else(|| {
+            "loader_generate_field_invalid: top_k is not a valid count".to_string()
+        })?),
+    };
+    let presence_penalty = f64_field("presence_penalty")?.unwrap_or(0.0);
+    let frequency_penalty = f64_field("frequency_penalty")?.unwrap_or(0.0);
     // Non-finite sampling parameters (reachable through ordinary
     // JSON overflow literals like 1e999) silently corrupt sampling
     // downstream; refuse them by name.
@@ -292,6 +311,44 @@ mod tests {
         assert_eq!(req.model, "");
         assert_eq!(req.max_tokens, None);
         assert_eq!(req.temperature, 0.0);
+        assert!(req.stop.is_empty());
+    }
+
+    #[test]
+    fn malformed_sampling_fields_refuse_by_name() {
+        // One malformed value per field: each must refuse through
+        // loader_generate_field_invalid naming the field, where the
+        // old parser silently substituted the default.
+        for (field, frame_json) in [
+            (
+                "temperature",
+                r#"{"op":"generate","prompt":"x","temperature":"hot"}"#,
+            ),
+            ("top_p", r#"{"op":"generate","prompt":"x","top_p":"wide"}"#),
+            (
+                "presence_penalty",
+                r#"{"op":"generate","prompt":"x","presence_penalty":true}"#,
+            ),
+            (
+                "frequency_penalty",
+                r#"{"op":"generate","prompt":"x","frequency_penalty":[1]}"#,
+            ),
+            ("top_k", r#"{"op":"generate","prompt":"x","top_k":-1}"#),
+            ("stop", r#"{"op":"generate","prompt":"x","stop":"END"}"#),
+            ("stop", r#"{"op":"generate","prompt":"x","stop":[1]}"#),
+        ] {
+            let frame = parse(frame_json).expect("frame");
+            let err = parse_generate(&frame).expect_err("malformed field must refuse");
+            assert!(
+                err.contains("loader_generate_field_invalid") && err.contains(field),
+                "error names the field: {err}"
+            );
+        }
+        // Absent fields still take their defaults.
+        let frame = parse(r#"{"op":"generate","prompt":"x"}"#).expect("frame");
+        let req = parse_generate(&frame).expect("absent fields default");
+        assert_eq!(req.temperature, 0.0);
+        assert_eq!(req.top_k, None);
         assert!(req.stop.is_empty());
     }
 

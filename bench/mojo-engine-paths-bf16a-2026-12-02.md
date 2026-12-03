@@ -355,3 +355,323 @@ Filed here so the window dispatch carries them verbatim:
 
 Until that window files, cache_bf16 is held to Tier 1 and
 the bf16_cache preset stays out of the preset table.
+
+## Card stage: the construction switch and the Stage 1 window (2026-12-02)
+
+Half A stopped at the construction boundary: the layer
+machinery consumed DeviceKvCache's raw f32 buffers
+concretely, so construction built the f32 caches whatever
+the resolution said. The card stage removes that boundary
+and runs the owed list. Lane commits over the Half A head
+(e413ad3, itself rebased onto 28e060618, the wave 10 A/B
+filing head):
+
+- C1 (a093dbb): the device KV store seam.
+  src/gpu/kv_store.mojo declares DeviceKvStore, the exact
+  surface the layer machinery consumes (position state,
+  the append slot/commit pair, the planned-batch scatter,
+  the visible-order gather, the row read-back), plus
+  cache_store_route_refusal, the construction switch's
+  validation table (f32 and bf16 built; f16/fp8/i8/fp4
+  refuse path_route_unbuilt; anything else
+  paths_bad_cache_dtype). src/gpu/kv_checkpoint_route.mojo
+  is the route-blind session checkpoint handle (the two
+  stores snapshot into different checkpoint types; the
+  speculative session holds the handle, the model's
+  wrappers are its only producers and consumers).
+- C2 (5ca7d61): both stores conform. DeviceKvCache and
+  DeviceKvCacheBf16 gain cache_dtype(), empty() (the
+  unbuilt placeholder for the model's unused-route slot),
+  and gather_is_owned(); the batch scatter kernels and
+  the consecutive-slot rule move from
+  model/gpu_layer_batch.mojo into gpu/device_kv.mojo as
+  the f32 store's own scatter_row_at_slot /
+  scatter_batch_planned (pure copies, moved verbatim;
+  gpu_layer_batch re-exports the names for its standing
+  importers), and the BF16 store's planned-batch scatter
+  is extracted into the same two methods (launch shapes
+  unchanged).
+- C3 (910cab6): the layer machinery goes generic over
+  the seam: gpu_layer_step (hostchain, buf, cfg,
+  resident), gpu_layer_step_batch (buf, cfg),
+  gpu_layer_step_verify (host, buf), the resident and
+  verify attention entries, and the batch append helpers
+  all take [Store: DeviceKvStore]. The host-chained
+  attention now reads its K/V through the store's
+  visible-order gather (at first_vis == 0 the f32 gather
+  returns the raw buffers themselves, so the standing
+  launch is buffer-for-buffer); ownership is the store's
+  own predicate.
+- C4 (4e73ab2): the construction switch itself (item
+  11). GpuGlimmerModel gains cache_dtype (last
+  constructor parameter, default "f32") and a second
+  store slot. __init__ validates the route through
+  cache_store_route_refusal BEFORE any device work, then
+  builds exactly one store at its own repriced
+  reservation and parks the other route's empty()
+  placeholder. Every forward branches per layer loop and
+  hands the generic machinery the built store; on the
+  f32 route the branch always takes the standing side.
+  kv_total_bytes() / kv_next_position() read the built
+  store; the session checkpoint, rewind, and release
+  wrappers (kv_checkpoint_session / kv_rewind_session /
+  kv_release_session_checkpoint) route through the
+  handle, and spec/gpu_session.mojo calls only those.
+  Construction emits its route line on the diag seam
+  (gpu model cache route=<dtype> kv_bytes=<built
+  store's total>).
+- C5 (83fc48b): the runners thread the resolved route:
+  generate_main's phases and serve_main pass
+  eff.cache_dtype into plan calls and construction;
+  serve reads the built store's bytes via
+  kv_total_bytes().
+- C6 (0548c63): host proof and the card harness.
+  tests/test_gpu_model_route_vm.mojo (the route
+  validation table, both stores' placeholders and
+  halved pricing, the bf16 plan fitting where the f32
+  plan refuses load_plan_over_budget) joins the model
+  test list; tests/server_proof_paths_bf16.mojo is the
+  card harness (one leg per process per item);
+  bench/paths-bf16/window_driver.sh is the window
+  driver. Host suite on the C6 tree: run_tests PASS,
+  652 summed tests, 0 failed (649 Half A + 3 new).
+
+### Window 1 (tree 0548c63, 2026-12-02 16:57-17:17Z)
+
+Full RUNBOOK discipline: phase lock, git-archive staging
+with sha256 spot-verification, tenants drained (VRAM
+33,247,232 B), witness sampling throughout, restore
+verified after (8091 and 18098 health 200, glimmer
+container up, 8080 down, lock free). The port-8096
+adapter-eval server was not active; nothing of it was
+drained.
+
+What window 1 proved before it hurt itself:
+
+- Item 1, golden_bf16_token_identity: PASS, 8/8 under
+  cache_bf16 ([13796, 26, 1573, 373, 290, 2167, 26899,
+  1212]), win logits within ~2e-4 of the f32 arm's.
+  The f32 arm in the same window: 8/8.
+- Item 2, fingerprints: the f32 arm reproduced the
+  standing pair EXACTLY (369.1010090652853 at 512,
+  99.85849310085177 at 1,022), so the default
+  combination is bit-identical on the card with the
+  wiring in. The bf16 pair: 370.1548028867692 at 512
+  (distance +1.0537938214839, relative 2.86e-3) and
+  100.05427617952228 at 1,022 (distance
+  +0.19578307867051, relative 1.96e-3). These are
+  whole-vector sums over the 6,656-wide last row; the
+  per-element scale is item 3's drift.
+- Item 3, drift: worst logit diff 0.016389608 (at
+  index 9588), worst hidden-element diff 0.08312988,
+  argmax identical (301 on both arms) at the 512-token
+  prefill. FROZEN BOUND for the route, from this
+  measurement: worst logit diff at the filed shape
+  <= 0.02 with argmax identity and the golden gate at
+  8/8; a future window past the bound has moved.
+- Item 10, codec agreement: PASS, 0 mismatches on all
+  four checks (append + append_device, K and V;
+  append_batch_device, K and V), over adversarial rows
+  carrying exact BF16 halfway ties at several scales,
+  subnormal-scale tinies, large magnitudes, and both
+  infinities. The host round-to-nearest-even codec and
+  the device scatter kernels' hardware cast agree row
+  for row.
+- Item 8, wrap legs: PASS at both histories. At 2,100
+  (one wrap) and 4,300 (two wraps): BF16 resident
+  verify == BF16 host-chained (identical), the BF16
+  token stream == the f32 resident stream, and
+  proposed=12 / accepted=12 on every arm.
+- Items 4 and 5 (partial): prefill level with the
+  reference (below, window 2's complete table); decode
+  f32 36.84 at 18 stored and 26.51 at 512; bf16 34.09
+  at 18, 26.02 at 512, 21.25 at 2,048.
+
+Window 1's three failures, all diagnosed from its own
+logs:
+
+1. The combined construct leg OOM'd on its SECOND
+   in-process full-context build (the MAX allocator's
+   cached 21.55 GB chunk fragments; largest free block
+   3.39 GB against a 71.30 MB request). The leg broke
+   the RUNBOOK's one-model-build-per-process rule.
+   Split into construct (plan lines only),
+   construct_one <dtype>, and construct_refusal in C8.
+   The plan lines themselves printed fine and are
+   item 7's read-back (below).
+2. The combined decode leg OOM'd the same way on its
+   THIRD in-process build (f32 at 2,048 stored). Split
+   per depth in C8.
+3. BOTH needle legs OOM'd at ~2,400 steps with 21.54
+   GB in use. This one is an ENGINE defect the wiring
+   introduced, not a harness fault: the BF16
+   gather_visible drew an exact-size buffer from the
+   runtime scratch pool on every call (stored x row
+   elements). The pool parks buffers by EXACT size
+   (gpu/scratch.mojo), so a decode whose stored count
+   grows every step pinned a fresh size class per step
+   and memory grew quadratically until the card filled.
+   The f32 route never materializes on the common path,
+   which is why only the BF16 legs died. Fixed in C7:
+   the BF16 store owns a grow-only WIDENING PAIR (one K
+   buffer, one V buffer, 1.5x growth steps; peak
+   <= ~402 MB for the pair at full context, inside the
+   scratch envelope's accounting), gather_visible
+   materializes into it, and gather_is_owned is False
+   on the BF16 route (store-owned, never released;
+   reuse is safe on the context's single in-order
+   queue, the wave-8 arena's argument). The same fix
+   covers the batched-prefill attention site, which
+   gathers per layer and never released the pool draw.
+   Values are unchanged: the widening kernel writes the
+   same widened rows; window 2's golden win logits are
+   bit-identical to window 1's.
+   Also in window 1: both DFlash runner legs refused
+   spec_dflash_device_budget (the draft's device ledger
+   is 8,667,880,448 B at the default context 131,072,
+   over the 3,762,384,896 B remainder after the
+   target's reservation). The legs now pin
+   MOJO_ENGINE_CONTEXT_LEN=8192, which shrinks both the
+   target reservation and the draft capacity (C8).
+
+### Window 2 (tree 8c0be23, 2026-12-02 17:33-23:50Z)
+
+Same discipline, staged and verified the same way;
+host suite on the tree: run_tests PASS, 652 summed,
+0 failed. Every leg of window 1 re-ran on the fixed
+tree; the record below is window 2's unless a line says
+window 1.
+
+- Item 7, load-plan read-back: plan kv_bytes
+  3,653,238,784 (f32) -> 1,826,619,392 (bf16) at
+  context 131,072, weights 16,743,567,360 both, totals
+  20,933,677,056 -> 19,107,057,664. Read back from the
+  BUILT models (construct_one): f32 kv_total_bytes
+  3,653,238,784 with 52 f32 layers and the bf16 slot
+  empty; bf16 kv_total_bytes 1,826,619,392 with 52
+  bf16 layers and the f32 slot empty. Item 11's
+  construction switch is thereby proven end to end:
+  construction builds exactly the store the resolved
+  route names, at its repriced reservation.
+- Item 11's refusal side: a bf16 build at one byte
+  under its plan total refuses at construction's own
+  reservation: "gpu_budget_exceeded: resident total
+  19107057664 B (weights 16743567360 + kv 1826619392 +
+  scratch 536870912) exceeds the cap 19107057663 B".
+- Item 1: golden 8/8 under bf16 again, win logits
+  bit-identical to window 1 (the C7 fix moved no
+  values). Item 2: window 2 reproduced window 1
+  exactly: the f32 arm at the standing pair, the bf16
+  pair at 370.1548028867692 / 100.05427617952228 with
+  the same FNV hashes (14226644033721898876 at 512,
+  2616772786465081156 at 1,022). Item 3: drift
+  identical (worst logit diff 0.016389608 at 9588,
+  worst hidden 0.08312988, argmax 301 both). Item 10:
+  PASS again. Item 8: PASS again (2,100 and 4,300,
+  identical verdicts, 12/12 on every arm).
+- Item 4, decode tok/s (this harness's shape: logits +
+  step per token, host argmax; medians of 12 after 3
+  warmups):
+    stored   f32     bf16
+    18       36.86   34.01
+    512      26.56   26.14
+    2,048    21.18   21.29
+  The BF16 route costs ~8% at 18 stored and ~1.6% at
+  512 (the widening gather's work), and is level at
+  2,048 stored where attention dominates. Against
+  wave 9's attention curve the shape is the same: the
+  cache route is not the decode wall at depth.
+- Item 5, prefill tok/s (prefill_batch, steady reps):
+  f32 468.62 / 467.46 at 512 and ~408 at 1,022; bf16
+  466.07 / 465.15 at 512 and ~408 at 1,022. Level
+  within noise; the f32 arm re-confirms the standing
+  default's 468.86 at 512.
+- Item 9, draft acceptance: window 2's DFlash legs
+  cleared the budget refusal at CONTEXT_LEN=8192 and
+  then hit spec_verify_t_out_of_range at the compiled
+  SPEC_VERIFY_MIN_T default of 2 (the runner's T=1
+  verify), identically on both routes; that boundary
+  is wave 10's filed contract question, not a cache
+  defect, and no default was changed for it. The
+  supplementary window (2026-12-03 00:00-00:02Z,
+  queued behind another lane's window on the phase
+  lock; driver change C9 pins
+  MOJO_ENGINE_SPEC_VERIFY_MIN_T=1, wave 10's proven
+  value) ran both legs clean: DFlash with the target
+  cache at f32: 11 rounds, 22 proposed, 4 accepted
+  (0.1818); with the target cache at bf16: 11 rounds,
+  22 proposed, 4 accepted (0.1818). Identical counts:
+  the BF16 target cache does not move DFlash
+  acceptance in this run. The lookup draft source's
+  acceptance under the BF16 target cache is the wrap
+  legs': 12/12 proposed and accepted, streams
+  identical to f32. The DFlash draft cache itself has
+  NO dtype route in this build: the speculator's
+  cache is its own f32 store, untouched by the
+  combination, so draft_cache_dtype files as: the
+  draft cache stays f32 in Stage 1; its repricing
+  under a combination is unbuilt and unmeasured, a
+  named follow-on, not a silent default.
+- Item 6, needles under cache_bf16: depth 56,000
+  PASS (pass=1, generated " 73914. The quick",
+  prefill 4,559 s) and depth 123,000 PASS (pass=1,
+  same generated text, prefill 16,863 s). The vault
+  code buried at the claimed depth is recalled
+  correctly at both depths through BF16 storage, and
+  the witness log shows VRAM flat at 23,412,707,328 B
+  across both legs (the C7 fix's signature: no
+  per-step growth at any depth).
+- Restore, window 2: verified after the window (8091
+  and 18098 health 200, 8080 down, lock free), with
+  one incident owned here: during the 6.3-hour window
+  another workstream removed the
+  deploy-glimmer-llama-1 container and its locally
+  built image (deploy-critics-llama:local) and
+  recreated cortex-cortex-1 and
+  cortex-cortex-surrealdb-1. The wrapper's restore
+  start therefore failed on the missing container.
+  The tenant was restored by hand from its own stack
+  definition: the image rebuilt from
+  critic-workbench/deploy/Dockerfile.llama and the
+  service recreated with docker compose up -d
+  glimmer-llama; verified Up with restart policy
+  unless-stopped, model loaded, listening on 8095,
+  /health ok, and a live completion answered as
+  glimmer-30b. The supplementary window's own restore
+  then cycled it normally.
+
+### Verdict
+
+TIER 1 HOLDS for cache_bf16. The golden gate is 8/8
+token-identical in both windows, the speculative
+streams are token-identical to the reference at both
+wrap histories, the drift leg's argmax is identical,
+and the route's own record is frozen: fingerprint pair
+370.1548028867692 at 512 / 100.05427617952228 at
+1,022, drift bound worst-logit-diff <= 0.02 at the
+filed shape. Per design Part 3.3 the bf16_cache preset
+is therefore EARNED AS DATA and seeded in the preset
+table (C10: cache_dtype bf16, every other slot on its
+standing route; resolution-as-base-layer and the slot
+override proven in test_config_paths, 17/17, and the
+process probe's unearned case now names fp8_economy).
+The preset is NOT the default: the reference
+combination remains the default, the fallback, and the
+referee, and promoting bf16_cache is David's call.
+
+Final host suite on the landed tree (C10): run_tests
+PASS, 653 summed tests, 0 failed. The lane was rebased
+onto f5cc68cb (the licenses landing) before push; the
+rebase renumbered this stage's map wires W135-W142 to
+W137-W144 (the licenses wires hold W135-W136) and the
+card stage adds W145, for merged totals of 94 nodes
+and 145 wires.
+
+Named follow-ons from this stage: the DFlash draft
+cache's own dtype route (item 9's unbuilt half);
+Half B (attn_upstream_bf16 at the attention sites) is
+the next stage; the verify forward's T=1 boundary
+refusal at the compiled SPEC_VERIFY_MIN_T default
+(wave 10's filed contract question) fired in window
+2's DFlash legs at the default and is recorded there,
+not fixed here.

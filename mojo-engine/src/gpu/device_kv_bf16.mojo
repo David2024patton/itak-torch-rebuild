@@ -52,6 +52,7 @@ from max.gpu.host import DeviceBuffer
 from config.paths import cache_bytes_per_element
 from diag import log_debug
 from gpu.context import (
+    GPU_SCRATCH_ENVELOPE_BYTES,
     GpuRuntime,
     create_zero_f32,
     download_f32,
@@ -903,6 +904,24 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
             var grown = self.wide_capacity + self.wide_capacity // 2
             if grown > target:
                 target = grown
+            # Cycle-1 fix L83: the pairs grow outside the
+            # budget ledger; their COMBINED post-growth
+            # bytes are charged against the scratch
+            # envelope here, refusing by name past it
+            # (the envelope figure itself is the standing
+            # constant; raising it is a gate call, not
+            # this fix).
+            var combined = target * 4 * 2 + self.native_capacity * 2 * 2
+            if combined > GPU_SCRATCH_ENVELOPE_BYTES:
+                raise Error(
+                    "gpu_budget_exceeded: cache_bf16 gather pairs"
+                    " would hold "
+                    + String(combined)
+                    + " B after this growth, past the scratch"
+                    " envelope "
+                    + String(GPU_SCRATCH_ENVELOPE_BYTES)
+                    + " B"
+                )
             var fresh_k = rt.ctx.enqueue_create_buffer[DType.float32](target)
             var fresh_v = rt.ctx.enqueue_create_buffer[DType.float32](target)
             self.wide_k.clear()
@@ -987,6 +1006,19 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
             var grown = self.native_capacity + self.native_capacity // 2
             if grown > target:
                 target = grown
+            # Cycle-1 fix L83: the combined-pairs envelope
+            # check, mirrored from _widen_pair.
+            var combined = self.wide_capacity * 4 * 2 + target * 2 * 2
+            if combined > GPU_SCRATCH_ENVELOPE_BYTES:
+                raise Error(
+                    "gpu_budget_exceeded: cache_bf16 gather pairs"
+                    " would hold "
+                    + String(combined)
+                    + " B after this growth, past the scratch"
+                    " envelope "
+                    + String(GPU_SCRATCH_ENVELOPE_BYTES)
+                    + " B"
+                )
             var fresh_k = rt.ctx.enqueue_create_buffer[DType.bfloat16](target)
             var fresh_v = rt.ctx.enqueue_create_buffer[DType.bfloat16](target)
             self.native_k.clear()

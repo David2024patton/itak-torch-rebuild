@@ -48,6 +48,13 @@
 #   record (design Parts 3.2 and 7.3; Part 2.4 groups the
 #   paged route with the unbuilt set, and the dedicated
 #   combination name is the one resolution raises).
+# - path_combo_upstream_attn_needs_bf16_or_fp8_cache:
+#   the attn_upstream_bf16 route selected while the
+#   cache route is not cache_bf16 or cache_fp8 (Half B,
+#   design Part 3.2). The upstream kernel's dtype gate
+#   is the fact; the check lives in resolve_attn_route
+#   below, called from dispatched_flags once the cache
+#   slot has resolved.
 # Every resolution refusal emits its paths.combo line
 # through the diag seam (phase "paths") before the raise,
 # the dispatch alarm pattern.
@@ -449,11 +456,14 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
     stage 1 resolve), the unbuilt activation routes,
     the bf16 matmul operand, and the paged layout's
     trigger gate. The upstream-attention combination
-    refusal is check_upstream_attn_combination above:
-    its selector lands with Half B, so no combination
-    this resolution can form reaches it yet; the state
-    combination refusals belong to the attention axis
-    for the same reason."""
+    refusal is check_upstream_attn_combination above,
+    the one law for that combination: its selector is
+    the prefill module's knob, not a slot this module
+    owns, so it is enforced by the separate
+    resolve_attn_route below, which dispatched_flags
+    calls with this resolution's cache route. The
+    state combination refusals belong to the
+    attention axis for the same reason."""
     var found = preset_by_name(knobs.preset)
     if not found:
         raise Error(
@@ -594,6 +604,85 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
         activation_dtype,
         lines^,
     )
+
+
+def attn_route_name(upstream_selected: Bool) -> String:
+    """The dispatch route name for the attention slot:
+    attn_f32 (the standing route family: this engine's
+    own tiled kernels over f32 rows, the grouped and
+    split-dot variants included) or attn_upstream_bf16
+    (Half B: Modular's compiled RDNA flash attention
+    over the BF16 cache's rows). One name per route,
+    used in the table's vocabulary, the diag lines, the
+    telemetry combination record, and the filings."""
+    if upstream_selected:
+        return "attn_upstream_bf16"
+    return "attn_f32"
+
+
+def upstream_attn_combo_error(cache_dtype: String) -> String:
+    """The full refusal text for the upstream-attention
+    combination on an illegal cache route (design Part
+    3.2), one definition: resolution raises it (via
+    resolve_attn_route), model construction raises it,
+    and the layer step's pre-append gate raises it, so
+    every door names the same facts."""
+    return (
+        "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
+        " route=attn_upstream_bf16 needs the cache route"
+        " cache_bf16 or cache_fp8 (the upstream RDNA"
+        " kernel's dtype gate accepts BF16 or FP8"
+        " operands only); the resolved cache route is "
+        + cache_route_name(cache_dtype)
+        + " (set MOJO_ENGINE_CACHE_DTYPE=bf16, or the"
+        " bf16_cache preset, or drop"
+        " MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16)"
+    )
+
+
+def attn_slot_line(upstream_selected: Bool, source: String) -> String:
+    """The paths.slot line for the attention slot (design
+    Part 2.5): one line per construction, so a run's
+    full combination is readable from its log head. The
+    attention slot's selector lives in the prefill
+    module (its knob), so this line is built here, with
+    the other slots' lines, by the resolution that owns
+    the combination record."""
+    return (
+        "paths.slot slot=attention route="
+        + attn_route_name(upstream_selected)
+        + " source="
+        + source
+    )
+
+
+def resolve_attn_route(
+    upstream_selected: Bool, cache_dtype: String, source: String
+) raises -> String:
+    """Resolve the attention slot (Half B, design Parts
+    2.3 and 3.2): emit the slot's paths.slot line
+    through the diag seam and refuse the illegal
+    combination by name. The upstream route is legal
+    only over a BF16 or FP8 cache route (the upstream
+    kernel's dtype gate); the FP8 cache route itself
+    refuses as path_route_unbuilt in resolve_paths
+    until stage 3, so today the legal partner is
+    cache_bf16 exactly. Called from dispatched_flags
+    after resolve_paths, on both dispatch branches, so
+    the combination refuses by name even with tuned
+    dispatch off. Returns the resolved route name for
+    the flags' record (and the telemetry combination
+    event built from it)."""
+    var line = attn_slot_line(upstream_selected, source)
+    _ = log_debug("paths", line)
+    if upstream_selected and cache_dtype != "bf16" and cache_dtype != "fp8":
+        _ = _combo_refuse(
+            "path_combo_upstream_attn_needs_bf16_or_fp8_cache",
+            "attention",
+            attn_route_name(upstream_selected),
+        )
+        raise Error(upstream_attn_combo_error(cache_dtype))
+    return attn_route_name(upstream_selected)
 
 
 def load_paths(view: EnvView) raises -> PathsKnobs:

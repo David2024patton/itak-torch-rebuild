@@ -234,7 +234,7 @@ comptime DEFAULT_PREFILL_ATTN_GQA_SPLITDOT = False
 # variant) instead of this engine's own tiled kernels.
 # The upstream family accepts BF16 (or FP8) operands
 # only, so the route exists only on the cache_bf16
-# combination: the K/V operands are the BF16 store's
+# or cache_fp8 combinations: the K/V operands are the BF16 store's
 # own rows (native, no hot-path conversion of the KV
 # span; Q narrows at the call and the output widens
 # back, both O(batch x hidden) elementwise passes in
@@ -580,8 +580,9 @@ def parse_prefill_attn_upstream_bf16(raw: String) raises -> Bool:
     RDNA flash attention over the BF16 cache's own rows
     (the attn_upstream_bf16 route, Pathways Stage 1
     Half B) instead of this engine's tiled kernels.
-    Legal only on the cache_bf16 combination: selecting
-    it with another cache route refuses at resolution
+    Legal only on the cache_bf16 or cache_fp8
+    combinations: selecting it with another cache route
+    refuses at resolution
     as path_combo_upstream_attn_needs_bf16_or_fp8_cache.
     Not seeded in the dispatch table; this knob is the
     route's only selector until its card filing."""

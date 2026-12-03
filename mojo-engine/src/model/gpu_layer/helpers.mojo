@@ -163,6 +163,17 @@ def gpu_layer_check_fuse_gate_up(
             + " elements, the pair expects "
             + String(gate_cols)
         )
+    # Cycle-1 fix L77: the unfused validator's
+    # 256-element super-block column rule (the fused
+    # kernels step whole super-blocks too).
+    if gate_cols % 256 != 0:
+        raise Error(
+            "gpu_layer_fuse_gate_up_unsupported: "
+            + gate_name
+            + " cols "
+            + String(gate_cols)
+            + " is not a multiple of the 256-element kernel step"
+        )
     if gate_rows % GU_ROWS_PER_WG != 0:
         raise Error(
             "gpu_layer_fuse_gate_up_unsupported: "
@@ -248,6 +259,16 @@ def gpu_layer_check_fuse_qkv(
             + ", input "
             + String(x_len)
             + "); the fused launch reads one shared row"
+        )
+    # Cycle-1 fix L77: the unfused validator's
+    # 256-element super-block column rule.
+    if q_cols % 256 != 0:
+        raise Error(
+            "gpu_layer_fuse_qkv_unsupported: "
+            + q_name
+            + " cols "
+            + String(q_cols)
+            + " is not a multiple of the 256-element kernel step"
         )
     if q_rows % QK_ROWS_PER_WG != 0 or k_rows % QK_ROWS_PER_WG != 0:
         raise Error(

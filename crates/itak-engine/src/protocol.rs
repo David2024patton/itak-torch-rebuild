@@ -142,10 +142,14 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let seed = frame
-        .get("seed")
-        .and_then(Value::as_usize)
-        .map(|n| n as u64);
+    let seed = match frame.get("seed") {
+        Some(value) => Some(
+            value
+                .as_u64()
+                .ok_or_else(|| "seed is not a valid u64 seed".to_string())?,
+        ),
+        None => None,
+    };
     let top_k = frame.get("top_k").and_then(Value::as_usize);
     let presence_penalty = frame
         .get("presence_penalty")
@@ -276,6 +280,25 @@ mod tests {
         assert_eq!(req.max_tokens, None);
         assert_eq!(req.temperature, 0.0);
         assert!(req.stop.is_empty());
+    }
+
+    #[test]
+    fn seed_above_u32_max_is_kept_and_invalid_seeds_refuse() {
+        // A seed above u32::MAX is a lawful u64 seed now, not a
+        // value to silently drop (dropping it clock-seeded a run
+        // the caller asked to be reproducible).
+        let frame = parse(r#"{"op":"generate","prompt":"x","seed":4294967296}"#).expect("frame");
+        let req = parse_generate(&frame).expect("request");
+        assert_eq!(req.seed, Some(4_294_967_296));
+        for bad in [
+            r#"{"op":"generate","prompt":"x","seed":18446744073709551616}"#,
+            r#"{"op":"generate","prompt":"x","seed":-1}"#,
+            r#"{"op":"generate","prompt":"x","seed":1.5}"#,
+        ] {
+            let frame = parse(bad).expect("frame");
+            let err = parse_generate(&frame).expect_err("invalid seed must refuse");
+            assert!(err.contains("seed"), "error names the seed: {err}");
+        }
     }
 
     #[test]

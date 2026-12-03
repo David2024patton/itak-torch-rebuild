@@ -68,6 +68,17 @@ impl Value {
         }
     }
 
+    /// The numeric value as u64, if it is a non-negative integer
+    /// exactly representable in f64 (at or below 2^53).
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Value::Num(n) if *n >= 0.0 && n.fract() == 0.0 && *n <= 9_007_199_254_740_992.0 => {
+                Some(*n as u64)
+            }
+            _ => None,
+        }
+    }
+
     /// The elements, if this value is an array.
     pub fn as_arr(&self) -> Option<&[Value]> {
         match self {

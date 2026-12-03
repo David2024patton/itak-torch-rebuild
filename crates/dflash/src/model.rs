@@ -294,6 +294,17 @@ impl DflashModel {
                     actual: table.shape.clone(),
                 });
             }
+            // A borrowed target table is never length-checked at
+            // load (it is not ours), so check it here: a right shape
+            // over short data would otherwise slice out of bounds
+            // in the embedding gather below.
+            if table.data.len() as u64 != table.elements() {
+                return Err(DflashError::TensorDataLength {
+                    name: table.name.clone(),
+                    expected: table.elements(),
+                    actual: table.data.len(),
+                });
+            }
         }
         self.diag.event(
             "forward_block.begin",
@@ -703,6 +714,35 @@ mod tests {
                 data: head,
             },
         )
+    }
+
+    #[test]
+    fn short_target_table_data_refuses_tensor_data_length() {
+        // A borrowed table with the right shape but short data must
+        // refuse by name before the embedding gather can slice past
+        // the end of it.
+        let (model, cfg) = analytic_model();
+        let (mut emb, head) = analytic_target();
+        emb.data.truncate(64);
+        let target = TargetTensors {
+            embedding: Some(&emb),
+            output: Some(&head),
+        };
+        let cache = DflashCache::new(&cfg);
+        let err = model
+            .forward_block(&cache, &[1], 0, &target)
+            .expect_err("short table data must refuse");
+        assert!(
+            matches!(
+                err,
+                DflashError::TensorDataLength {
+                    expected: 128,
+                    actual: 64,
+                    ..
+                }
+            ),
+            "expected TensorDataLength, got {err:?}"
+        );
     }
 
     #[test]

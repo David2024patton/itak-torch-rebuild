@@ -21,9 +21,9 @@
 //! token-identical to non-speculative greedy generation from the same
 //! target. The sampled arm implements the spec's rejection-sampling
 //! correction exactly, so sampled emission matches the target's
-//! distribution. Depth defaults to 6, the operating point the llama.cpp
-//! sweep measured on 2026-10-30 (`bench/gpu-proof-2026-10-30.md`), and is
-//! configuration, never a constant. Diagnostics and cumulative stats are
+//! distribution. Depth defaults to 1, the winner of this stack's own
+//! T-9.7 sweep on 2026-11-04 (`bench/spec-sweep-gpu-fixed-2026-11-04.md`),
+//! and is configuration, never a constant. Diagnostics and cumulative stats are
 //! built in from birth ([`diag`], [`SpecStats`]).
 //!
 //! Known gaps, named rather than papered over: Medusa drafting
@@ -32,11 +32,10 @@
 //! loop drives its target through the [`driver::TargetDriver`] seam:
 //! the CPU driver ([`CpuTarget`]) proves the mechanism, and the
 //! GPU-resident driver ([`ResidentTarget`], TODO T-9.6) runs the
-//! identical loop against the resident GPU forward. The draft model
-//! has no GPU path in this workspace, so drafting runs on the CPU
-//! stack behind the same `Speculator` seam on both drivers (the
-//! bench note `bench/spec-gpu-port-2026-11-03.md` records what that
-//! costs the speed bar).
+//! identical loop against the resident GPU forward. The draft runs
+//! behind the same `Speculator` seam on both arms: the CPU reference
+//! (`dflash::DflashModel`) and the GPU-resident draft session
+//! (`wgpu_compute::DflashSession`, selected by `DraftBackend::Gpu`).
 
 #![forbid(unsafe_code)]
 

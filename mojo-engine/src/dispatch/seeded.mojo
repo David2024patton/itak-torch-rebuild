@@ -232,13 +232,17 @@ def seeded_table() -> DispatchTable:
             True,
             True,
             "bit-identical to the VDR kernel by"
-            " construction; HEAD_CMP against the VDR"
+            " construction; Q6K_CMP against the VDR"
             " kernel at the real down shape is the"
             " instrument's gate",
             "bench/mojo-engine-q6k-r2-2026-12-03.md",
-            "priced by tests/server_proof_q6k_price.mojo"
-            " at the down shape 6,656 x 19,968 in the"
-            " landing filing; knob-gated, not promoted",
+            "837.85 GB/s against the standing VDR kernel's"
+            " 703.96 at the down shape 6,656 x 19,968 (stream"
+            " ceiling 888.81), Q6K_CMP 0 mismatches,"
+            " whole-model decode +1.0 to +1.5 percent at"
+            " stored depths 18/512/2,048, tokens identical,"
+            " both fingerprint readings unchanged (card"
+            " window 2026-12-03); knob-gated, not promoted",
         )
     )
     # The plain fused QKV launch (VARIANT_FUSE_QKV) is

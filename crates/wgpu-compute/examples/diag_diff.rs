@@ -16,7 +16,9 @@
 //!   first record whose kind, value count, fingerprint,
 //!   argmax, or accepted count differs is the divergence,
 //!   printed with both runs' records. Everything before it
-//!   provably computed the same values.
+//!   agrees on every compared field (kind, value count,
+//!   fingerprint, argmax, accepted count); that is
+//!   fingerprint-level agreement, not a value-by-value proof.
 //!
 //! Exit codes: 0 when the runs are identical, 1 when any
 //! manifest field or capture record differs, 2 on a usage

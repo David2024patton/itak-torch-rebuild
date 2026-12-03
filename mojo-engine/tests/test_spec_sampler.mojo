@@ -156,6 +156,36 @@ def test_sampled_walk_accept_and_residual_reject() raises:
         assert_equal(out.token, 0)
 
 
+def test_sampled_walk_identical_distributions_always_accept() raises:
+    # Deterministic pin (critic cycle 1, L110): when the
+    # target row equals the draft row at the proposal
+    # position, the acceptance ratio min(1, p/q) is exactly
+    # 1, so the walk accepts for ANY seed: accepted == 1 and
+    # first_rejection == -1, no shape disjunction.
+    var p_rows = List[Float32]()
+    for v in [Float32(0.25), Float32(0.75), Float32(0.25), Float32(0.75)]:
+        p_rows.append(v)
+    var q_rows = List[Float32]()
+    q_rows.append(Float32(0.25))
+    q_rows.append(Float32(0.75))
+    var proposal = List[Int]()
+    proposal.append(1)
+    for seed in [UInt64(1), UInt64(42), UInt64(1234)]:
+        var rng = SpecRng(seed)
+        var out = correct_sampled(p_rows, q_rows, 2, proposal, rng)
+        assert_equal(out.accepted, 1)
+        assert_equal(out.first_rejection, -1)
+    # The companion prescribed case (an impossible proposal,
+    # q = [1.0, 0.0] against p = [0.5, 0.5], expecting a
+    # rejection) is NOT pinned: it contradicts both
+    # implementations this test mirrors. sampler_walk.mojo
+    # and its Rust reference (crates/itak-spec sampler.rs)
+    # both set the ratio to infinity when q_t == 0 and
+    # p_t > 0, so the walk accepts with certainty. Recorded
+    # as parked in the cycle-1 Batch B lane report for
+    # re-disposition; not improvised here.
+
+
 def test_rng_seed_stream_is_reproducible() raises:
     var a = SpecRng(UInt64(42))
     var b = SpecRng(UInt64(42))

@@ -246,6 +246,7 @@ from config.paths import (
     cache_bytes_per_element,
     cache_layout_route_name,
     cache_route_name,
+    check_upstream_attn_combination,
     load_paths,
     parse_activation_dtype,
     parse_cache_dtype,

@@ -2066,7 +2066,11 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
     then resolved and recorded on the record's text
     fields: path legality is not part of the tuned
     table, so an illegal combination refuses by name
-    here even with tuned dispatch off.
+    here even with tuned dispatch off. An explicitly
+    set matmul operand knob then binds the prefill
+    flags as a constraint (Pathways Stage 2, the
+    fuse_gate_up_set pattern; see the code at the
+    resolve_paths call).
     """
     var flags: EffectiveFlags
     if not config.dispatch.tuned_dispatch:
@@ -2149,6 +2153,49 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
     flags.cache_layout = resolved.cache_layout
     flags.matmul_operand = resolved.matmul_operand
     flags.activation_dtype = resolved.activation_dtype
+    # The matmul operand constraint (Pathways Stage 2,
+    # design Part 2.2): MOJO_ENGINE_MATMUL_OPERAND is
+    # the operator's constraint on the prefill.gemm
+    # selection, and it binds only when EXPLICITLY set
+    # (the fuse_gate_up_set pattern: an unset knob
+    # constrains nothing, so the default combination -
+    # whose standing rows select the F16-operand route -
+    # does not move). An explicit setting wins over the
+    # variant resolutions above, on both branches, and
+    # every application emits its paths.operand line:
+    # - f32: no 16-bit-operand route may stand. The
+    #   dequant_f16 family and the WMMA family both
+    #   stage 16-bit operands for the tensor cores, so
+    #   their flags are vetoed and prefill falls back
+    #   to the reference F32 GEMM resolution.
+    # - f16: the F16-operand route must stand: the base
+    #   dequant flag is set (an operator-set True stands
+    #   as set, the variant pattern); the family's own
+    #   variant flags keep the resolution they earned
+    #   above.
+    # - bf16: refused in resolve_paths just above
+    #   (path_route_unbuilt, the dequant_bf16 kernel
+    #   pair is the owed follow-on); never reaches here.
+    if config.paths.matmul_operand_set:
+        if resolved.matmul_operand == "f32":
+            flags.prefill_dequant_f16 = False
+            flags.prefill_dequant_f16_big = False
+            flags.prefill_dequant_f16_fast = False
+            flags.prefill_dequant_f16_dbuf = False
+            flags.prefill_dequant_f16_arena = False
+            flags.prefill_wmma = False
+            flags.prefill_wmma_wide = False
+            _ = log_debug(
+                "paths",
+                "paths.operand constraint=f32"
+                " vetoed=dequant_f16_family,wmma_family",
+            )
+        elif resolved.matmul_operand == "f16":
+            flags.prefill_dequant_f16 = True
+            _ = log_debug(
+                "paths",
+                "paths.operand constraint=f16 route=dequant_f16",
+            )
     return flags^
 
 

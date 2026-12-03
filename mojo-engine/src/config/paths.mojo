@@ -33,9 +33,16 @@
 #   paths_bad_activation_dtype: an unknown value at parse.
 # - path_route_unbuilt: a legal value whose route has no
 #   built module yet, naming the slot, the route, and the
-#   stage that builds it (cache_f16 stage 2, cache_fp8
-#   stage 3, cache_i8 stage 4, cache_fp4 parked,
-#   act_bf16 / act_f16 parked, matmul bf16 stage 2).
+#   stage that builds it (cache_fp8 stage 3, cache_i8
+#   stage 4, cache_fp4 parked, act_bf16 / act_f16
+#   parked, matmul bf16: the dequant_bf16 kernel pair,
+#   the owed follow-on priced in the stage 2 filing).
+# - path_combo_upstream_attn_needs_bf16_or_fp8_cache:
+#   the upstream-attention combination law (design Part
+#   3.2), landed as check_upstream_attn_combination for
+#   the Half B resolution to call: cache_f16 can never
+#   pair with attn_upstream_bf16 (the upstream gate
+#   takes BF16 or FP8, not FP16).
 # - path_combo_paged_needs_trigger: layout_paged before
 #   one of the KV study's four named triggers is on
 #   record (design Parts 3.2 and 7.3; Part 2.4 groups the
@@ -377,13 +384,53 @@ def _combo_refuse(name: String, slot: String, route: String) -> String:
 def _unbuilt_stage(cache_dtype: String) -> String:
     """The stage that builds an unbuilt cache route,
     for the path_route_unbuilt refusal text."""
-    if cache_dtype == "f16":
-        return "stage 2"
     if cache_dtype == "fp8":
         return "stage 3"
     if cache_dtype == "i8":
         return "stage 4"
     return "parked (design stage 5)"
+
+
+def check_upstream_attn_combination(
+    attn_route: String, cache_dtype: String
+) raises:
+    """The upstream-attention combination law (design
+    Part 3.2): attn_upstream_bf16 reads the cache in
+    the format it is stored in, and the upstream
+    kernel's dtype gate accepts BF16 or FP8 only, so
+    the route is legal exactly over cache_bf16 and
+    cache_fp8. Over cache_f32, cache_f16, or cache_i8
+    the combination refuses as
+    path_combo_upstream_attn_needs_bf16_or_fp8_cache,
+    naming both routes (the paths.combo diag line
+    first, the resolution pattern). In particular an
+    FP16 cache can never serve upstream attention:
+    FP16's finer mantissa does not change the gate.
+
+    The attention-route selector itself lands with
+    Half B; this check is the law its resolution will
+    call, landed now (Stage 2) because cache_f16 is
+    the route that makes the refusal reachable in the
+    table of combinations worth testing. Any other
+    attention route (the engine's own F32 family)
+    combines with every cache dtype through the
+    cast-on-read boundary and passes here."""
+    if attn_route != "attn_upstream_bf16":
+        return
+    if cache_dtype == "bf16" or cache_dtype == "fp8":
+        return
+    _ = _combo_refuse(
+        "path_combo_upstream_attn_needs_bf16_or_fp8_cache",
+        "cache_dtype",
+        cache_route_name(cache_dtype),
+    )
+    raise Error(
+        "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
+        " attention route attn_upstream_bf16 requires"
+        " cache route cache_bf16 or cache_fp8 (the"
+        " upstream kernel's dtype gate), got cache route "
+        + cache_route_name(cache_dtype)
+    )
 
 
 def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
@@ -396,15 +443,17 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
     the diag seam (phase "paths") and returns them in
     the result.
 
-    Half A's legality scope (design Part 3.2, the
-    refusals this stage touches): the unbuilt cache
-    routes, the unbuilt activation routes, the bf16
-    matmul operand, and the paged layout's trigger
-    gate. The upstream-attention and state combination
-    refusals belong to the stages that build those
-    routes (Half B and the attention axis); their
-    selectors do not exist yet, so no combination this
-    resolution can form reaches them."""
+    Legality scope (design Part 3.2, the refusals this
+    resolution raises): the unbuilt cache routes
+    (fp8, i8, fp4; f16 built by stage 2 and bf16 by
+    stage 1 resolve), the unbuilt activation routes,
+    the bf16 matmul operand, and the paged layout's
+    trigger gate. The upstream-attention combination
+    refusal is check_upstream_attn_combination above:
+    its selector lands with Half B, so no combination
+    this resolution can form reaches it yet; the state
+    combination refusals belong to the attention axis
+    for the same reason."""
     var found = preset_by_name(knobs.preset)
     if not found:
         raise Error(
@@ -429,8 +478,7 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
 
     # Legality, refused by name before anything is built.
     if (
-        cache_dtype == "f16"
-        or cache_dtype == "fp8"
+        cache_dtype == "fp8"
         or cache_dtype == "i8"
         or cache_dtype == "fp4"
     ):
@@ -477,7 +525,13 @@ def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
         raise Error(
             "path_route_unbuilt: slot=matmul_operand"
             " route=dequant_bf16 has no built module yet"
-            " (priced by stage 2 of the pathways program)"
+            " (the dequant_bf16 kernel pair - the BF16"
+            " dequant pass plus its BF16-operand WMMA"
+            " GEMM - is the owed follow-on, priced in"
+            " bench/mojo-engine-paths-f16-2026-12-02.md;"
+            " the slot itself is formalized there: an"
+            " explicit f32 or f16 setting binds the"
+            " prefill.gemm selection today)"
         )
 
     # The selection record: one paths.select line, then

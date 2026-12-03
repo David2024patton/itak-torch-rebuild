@@ -1,11 +1,15 @@
 # test_config_paths.mojo - the config paths module
-# (Pathways Stage 1, 2026-12-02): defaults (the
-# reference combination), the parsers' named refusals,
-# preset resolution with per-slot overrides, the
-# combination-legality refusals by name, the one
-# bytes-per-element definition and the Glimmer
-# repricing read-back, the settings-file layer, and
-# the live-reload classes.
+# (Pathways Stage 1, 2026-12-02; Stage 2 additions
+# marked): defaults (the reference combination), the
+# parsers' named refusals, preset resolution with
+# per-slot overrides, the combination-legality
+# refusals by name, the one bytes-per-element
+# definition and the Glimmer repricing read-back, the
+# settings-file layer, and the live-reload classes.
+# Stage 2: the f16 cache route resolves, the matmul
+# operand constraint binds the prefill flags in
+# dispatched_flags, and the upstream-attention
+# combination law refuses by name.
 #
 # The runner executes this suite in a clean environment
 # (no MOJO_ENGINE_* vars set), so load() must return
@@ -18,6 +22,7 @@ from config import (
     EnvView,
     PathsKnobs,
     cache_bytes_per_element,
+    check_upstream_attn_combination,
     knob_value,
     parse_activation_dtype,
     parse_cache_dtype,
@@ -210,11 +215,33 @@ def test_resolution_bf16_cache_preset_is_the_base_layer() raises:
 
 
 def test_resolution_refuses_unbuilt_cache_routes_by_name() raises:
-    for dtype in ["f16", "fp8", "i8", "fp4"]:
+    # f16 left this list at Stage 2 (the route is
+    # built); fp8 / i8 / fp4 still refuse by name.
+    for dtype in ["fp8", "i8", "fp4"]:
         var refused = _refusal_of_cache_dtype(dtype)
         assert_true(refused.find("path_route_unbuilt") != -1)
         assert_true(refused.find("slot=cache_dtype") != -1)
         assert_true(refused.find("route=cache_" + dtype) != -1)
+
+
+def test_resolution_builds_the_f16_cache_route() raises:
+    # Stage 2: CACHE_DTYPE=f16 resolves to the built
+    # cache_f16 route (the refusal it replaces named
+    # this stage), on its own and as an override over
+    # the bf16_cache preset.
+    var knobs = PathsKnobs()
+    knobs.cache_dtype = String("f16")
+    knobs.cache_dtype_set = True
+    var resolved = resolve_paths(knobs)
+    assert_equal(resolved.cache_dtype, String("f16"))
+    assert_equal(resolved.preset, String("reference"))
+    var knobs2 = PathsKnobs()
+    knobs2.preset = String("bf16_cache")
+    knobs2.cache_dtype = String("f16")
+    knobs2.cache_dtype_set = True
+    var resolved2 = resolve_paths(knobs2)
+    assert_equal(resolved2.cache_dtype, String("f16"))
+    assert_equal(resolved2.preset, String("bf16_cache"))
 
 
 def test_resolution_refuses_paged_layout_by_its_combo_name() raises:
@@ -286,6 +313,15 @@ def test_glimmer_repricing_readback() raises:
     assert_equal(bf16_acct.total_bytes, 1826619392)
     assert_equal(bf16_acct.bytes_per_position, 1024)
     assert_equal(bf16_acct.total_bytes * 2, f32_acct.total_bytes)
+    # Stage 2: the FP16 route prices through the same
+    # definition at the same 2 bytes per element: the
+    # cache line is IDENTICAL to the BF16 route's
+    # (1,826,619,392 B at context 131,072). The two
+    # 16-bit formats differ in rounding, never in price.
+    var f16_acct = kv_size_accounting(pattern, 2, 128, 131072, "f16")
+    assert_equal(f16_acct.total_bytes, 1826619392)
+    assert_equal(f16_acct.bytes_per_position, 1024)
+    assert_equal(f16_acct.total_bytes, bf16_acct.total_bytes)
 
 
 def test_paths_knobs_load_from_the_settings_file() raises:
@@ -359,6 +395,88 @@ def test_dispatched_flags_refuse_illegal_combinations() raises:
     except e:
         refused = String(e)
     assert_true(refused.find("path_route_unbuilt") != -1)
+
+
+def test_matmul_operand_constraint_binds_prefill() raises:
+    # Stage 2 (design Part 2.2): the operand slot is a
+    # real constraint on the prefill.gemm selection,
+    # applied in dispatched_flags on both branches.
+    # Contrast pair first: with the knob UNSET, the
+    # standing resolution stands untouched (the seeded
+    # table's rows select the F16-operand route).
+    var base = EngineConfig.load()
+    var base_flags = dispatched_flags(base)
+    assert_true(base_flags.prefill_dequant_f16)
+    assert_true(base_flags.prefill_wmma)
+    # Explicit f32: no 16-bit-operand route may stand -
+    # the dequant_f16 family and the WMMA family are
+    # both vetoed, and the record carries the setting.
+    var veto = EngineConfig.load()
+    veto.paths.matmul_operand = String("f32")
+    veto.paths.matmul_operand_set = True
+    var veto_flags = dispatched_flags(veto)
+    assert_true(not veto_flags.prefill_dequant_f16)
+    assert_true(not veto_flags.prefill_dequant_f16_big)
+    assert_true(not veto_flags.prefill_dequant_f16_fast)
+    assert_true(not veto_flags.prefill_dequant_f16_dbuf)
+    assert_true(not veto_flags.prefill_dequant_f16_arena)
+    assert_true(not veto_flags.prefill_wmma)
+    assert_true(not veto_flags.prefill_wmma_wide)
+    assert_equal(veto_flags.matmul_operand, String("f32"))
+    # Explicit f16 with tuned dispatch OFF and the base
+    # dequant knob off: the route must stand (the
+    # constraint sets it), where the same config without
+    # the operand setting leaves it off (the constraint
+    # is inert when unset).
+    var up = EngineConfig.load()
+    up.dispatch.tuned_dispatch = False
+    up.prefill.dequant_f16 = False
+    up.paths.matmul_operand = String("f16")
+    up.paths.matmul_operand_set = True
+    var up_flags = dispatched_flags(up)
+    assert_true(up_flags.prefill_dequant_f16)
+    assert_equal(up_flags.matmul_operand, String("f16"))
+    var inert = EngineConfig.load()
+    inert.dispatch.tuned_dispatch = False
+    inert.prefill.dequant_f16 = False
+    var inert_flags = dispatched_flags(inert)
+    assert_true(not inert_flags.prefill_dequant_f16)
+
+
+def _upstream_refusal(attn_route: String, cache_dtype: String) -> String:
+    try:
+        check_upstream_attn_combination(attn_route, cache_dtype)
+    except e:
+        return String(e)
+    return String("")
+
+
+def test_upstream_attn_combination_law() raises:
+    # Stage 2 (design Part 3.2): the upstream attention
+    # route reads the stored format and its gate takes
+    # BF16 or FP8 only. FP16 refuses BY NAME - an FP16
+    # cache unlocks no upstream attention - as do f32
+    # and i8; bf16 and fp8 pass; the engine's own
+    # attention routes combine with every cache dtype
+    # through cast-on-read.
+    var name = "path_combo_upstream_attn_needs_bf16_or_fp8_cache"
+    assert_true(
+        _upstream_refusal("attn_upstream_bf16", "f16").find(name) != -1
+    )
+    assert_true(
+        _upstream_refusal("attn_upstream_bf16", "f32").find(name) != -1
+    )
+    assert_true(
+        _upstream_refusal("attn_upstream_bf16", "i8").find(name) != -1
+    )
+    assert_equal(
+        _upstream_refusal("attn_upstream_bf16", "bf16"), String("")
+    )
+    assert_equal(
+        _upstream_refusal("attn_upstream_bf16", "fp8"), String("")
+    )
+    assert_equal(_upstream_refusal("attn_f32", "f16"), String(""))
+    assert_equal(_upstream_refusal("attn_f32", "f32"), String(""))
 
 
 def main() raises:

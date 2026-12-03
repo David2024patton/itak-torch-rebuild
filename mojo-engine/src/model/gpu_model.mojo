@@ -41,11 +41,11 @@
 # this file wires: when the CPU model's capture_enabled flag
 # is set, step() records capture_embed (the post-norm
 # embedding row, the CPU step's capture point) into the CPU
-# model, and the per-layer in/out capture points live inside
-# C2's gpu_layer_step against the same flags. A divergence
-# hunt uses CPU captures plus C2's per-layer server proof;
-# stated plainly so nobody expects device-side layer captures
-# from this file.
+# model. The GPU layer step (C2's gpu_layer_step) adds no
+# capture hooks of its own; per-layer captures exist only on
+# the CPU model's step. A divergence hunt uses CPU captures
+# plus C2's per-layer server proof; stated plainly so nobody
+# expects device-side layer captures from this file.
 #
 # logits() is C2's gpu_logits over the resident head weights.
 #

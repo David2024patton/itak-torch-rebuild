@@ -809,7 +809,14 @@ impl<D: TargetDriver> SpecSession<D> {
         if stopped {
             self.ended = true;
         }
-        self.pending = walk.token;
+        // Pending is the last EMITTED token: on a stop-truncated
+        // round walk.token was never emitted, and leaving it in
+        // pending would contradict the loop invariant (the emitted
+        // sequence is the committed prefix plus pending). Identical
+        // to walk.token on non-truncated rounds.
+        if let Some(&last) = emitted.last() {
+            self.pending = last;
+        }
         self.stats.proposed += n;
         self.stats.accepted += accepted;
         if walk.first_rejection.is_some() {

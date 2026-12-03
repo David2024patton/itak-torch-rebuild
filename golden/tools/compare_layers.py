@@ -2,6 +2,13 @@
 """Layer-by-layer activation diff: llama.cpp cb_eval dump vs
 arch-llama forward_traced dump (follow-up to integration run A).
 
+geometry: Qwen2.5-1.5B only (28 layers, 12 Q heads, 2 KV
+heads, head_dim 128, RoPE base 1e6, positions 0-3). The
+geometry constants are baked into this script; deriving
+them from the manifests (with a required --geometry
+override, exit 2 naming this limit when neither works)
+is the recorded follow-up, not yet done.
+
 Usage: compare_layers.py <llama_dir> <rust_dir>
 
 Both directories hold <stem>.bin raw little-endian f32 files in
@@ -108,6 +115,11 @@ def rope(x, positions, base, mode):
 
 
 def main():
+    print(
+        "geometry: Qwen2.5-1.5B only (28 layers, 12 Q heads,"
+        " 2 KV heads, head_dim 128, RoPE base 1e6,"
+        " positions 0-3)"
+    )
     llama_dir, rust_dir = sys.argv[1], sys.argv[2]
     lm = json.loads((Path(llama_dir) / "manifest.json").read_text())
     rm = json.loads((Path(rust_dir) / "manifest.json").read_text())

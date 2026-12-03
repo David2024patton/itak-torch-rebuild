@@ -60,6 +60,7 @@ from diag import log_debug
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
+    create_zero_u8,
     download_f32,
     upload_f32,
 )
@@ -68,6 +69,7 @@ from gpu.device_kv import (
     device_kv_checkpoint_plan,
     device_kv_checkpoint_restore_indices,
     kv_append_refusal,
+    kv_append_slots_consecutive,
     kv_capacity_positions,
     kv_row_copy_kernel,
     kv_slot_of,
@@ -85,7 +87,6 @@ from kv.cache_fp8 import (
 )
 
 comptime _KV_FP8_BLOCK = 256
-comptime _ZERO_FP8_BLOCK = 256
 
 
 # ---------------------------------------------------------------------------
@@ -93,26 +94,14 @@ comptime _ZERO_FP8_BLOCK = 256
 # ---------------------------------------------------------------------------
 
 
-def kv_slots_consecutive_fp8(slots: List[Int]) -> Bool:
-    """True when the planned slots are one consecutive
-    run (slots[i] == slots[0] + i): the batched append's
-    one-launch shape (the bf16 store's plan rule,
-    restated per route so each store module stands
-    alone)."""
-    if len(slots) == 0:
-        return False
-    for i in range(len(slots)):
-        if slots[i] != slots[0] + i:
-            return False
-    return True
-
-
-def device_kv_fp8_bytes_per_position(row_len: Int, num_kv_heads: Int) -> Int:
+def device_kv_fp8_bytes_per_position(
+    row_len: Int, num_kv_heads: Int
+) raises -> Int:
     """One position's cost in one layer under cache_fp8
     (element bytes plus scale bytes): 528 B at
     Glimmer's row of 256 with 2 KV heads. The kv
     module's accounting, re-exported at the device
-    seam."""
+    seam. Cycle-1 fix L95: raises with the kv figure."""
     return device_fp8_bytes_per_position(row_len, num_kv_heads)
 
 
@@ -335,30 +324,6 @@ def kv_row_copy_u8_kernel(
         i += _KV_FP8_BLOCK
 
 
-def zero_u8_kernel(buf: Pointer[UInt8, MutAnyOrigin], n: Int32):
-    var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
-    if idx < Int(n):
-        buf[unsafe_offset=idx] = UInt8(0)
-
-
-def create_zero_u8(
-    mut rt: GpuRuntime, n: Int
-) raises -> DeviceBuffer[DType.uint8]:
-    """A zero-filled device uint8 buffer of n elements
-    (gpu.context's create_zero_f32 shape)."""
-    if n <= 0:
-        raise Error(
-            "gpu_copy_shape: zero uint8 buffer length must be"
-            " positive, got "
-            + String(n)
-        )
-    var dev = rt.ctx.enqueue_create_buffer[DType.uint8](n)
-    var grid = (n + _ZERO_FP8_BLOCK - 1) // _ZERO_FP8_BLOCK
-    rt.ctx.enqueue_function[zero_u8_kernel](
-        dev, Int32(n), grid_dim=grid, block_dim=_ZERO_FP8_BLOCK
-    )
-    _ = log_debug("gpu", "zero_u8 elems=" + String(n))
-    return dev^
 
 
 # ---------------------------------------------------------------------------
@@ -957,7 +922,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         self._check_layer(layer)
         var row = self.row_len()
         var batch = len(slots)
-        if kv_slots_consecutive_fp8(slots):
+        if kv_append_slots_consecutive(slots):
             rt.ctx.enqueue_function[kv_scatter_rows_fp8_kernel](
                 self.layers[layer].k_codes,
                 self.layers[layer].k_scales,

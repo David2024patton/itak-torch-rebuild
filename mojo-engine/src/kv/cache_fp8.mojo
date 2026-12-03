@@ -346,19 +346,32 @@ def fp8_scales_per_row(num_kv_heads: Int) -> Int:
     return num_kv_heads
 
 
-def fp8_scale_bytes_per_position(num_kv_heads: Int) -> Int:
+def fp8_scale_bytes_per_position(num_kv_heads: Int) raises -> Int:
     """Scale bytes for one position in one layer, K and
     V together: heads x 4 B x 2 = 16 B at Glimmer's two
-    KV heads."""
-    return num_kv_heads * 4 * 2
+    KV heads. Cycle-1 fix L95: checked arithmetic (the
+    kv_size_overflow name), like every other figure in
+    this accounting family."""
+    return checked_mul(
+        checked_mul(num_kv_heads, 4, "fp8 scale bytes per head"),
+        2,
+        "fp8 scale bytes (K and V)",
+    )
 
 
-def device_fp8_bytes_per_position(row_len: Int, num_kv_heads: Int) -> Int:
+def device_fp8_bytes_per_position(
+    row_len: Int, num_kv_heads: Int
+) raises -> Int:
     """One position's total cost in one layer under
     cache_fp8: element bytes (row_len x 1 B x 2 for K
     and V, the paths definition) plus scale bytes:
-    528 B at Glimmer geometry (row 256, 2 heads)."""
-    return row_len * 2 + fp8_scale_bytes_per_position(num_kv_heads)
+    528 B at Glimmer geometry (row 256, 2 heads).
+    Cycle-1 fix L95: raises, checked arithmetic."""
+    return checked_add(
+        checked_mul(row_len, 2, "fp8 element bytes per position"),
+        fp8_scale_bytes_per_position(num_kv_heads),
+        "fp8 bytes per position",
+    )
 
 
 def kv_fp8_scale_bytes(

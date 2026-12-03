@@ -63,13 +63,14 @@ from gpu.device_kv import (
     device_kv_checkpoint_plan,
     device_kv_checkpoint_restore_indices,
     kv_append_refusal,
+    kv_append_slots_consecutive,
     kv_capacity_positions,
     kv_slot_of,
     kv_total_bytes,
     kv_visible_slot,
 )
 from gpu.kv_store import DeviceKvStore
-from kv.cache import LayerKind
+from kv.cache import LayerKind, checked_mul
 
 comptime _KV_BF16_BLOCK = 256
 comptime _ZERO_BF16_BLOCK = 256
@@ -80,25 +81,20 @@ comptime _ZERO_BF16_BLOCK = 256
 # ---------------------------------------------------------------------------
 
 
-def kv_slots_consecutive_bf16(slots: List[Int]) -> Bool:
-    """True when the planned slots are one consecutive
-    run (slots[i] == slots[0] + i): the batched append's
-    one-launch shape (gpu_layer_batch's wave-7 plan rule,
-    restated here so this module does not import the
-    model layer)."""
-    if len(slots) == 0:
-        return False
-    for i in range(len(slots)):
-        if slots[i] != slots[0] + i:
-            return False
-    return True
-
-
 def device_kv_bf16_bytes_per_position(row_len: Int) raises -> Int:
     """One position's cost in one layer under cache_bf16
     (row elements x the paths definition at bf16 x 2 for
-    K and V): 1,024 B at Glimmer's row of 256."""
-    return row_len * cache_bytes_per_element("bf16") * 2
+    K and V): 1,024 B at Glimmer's row of 256. Cycle-1
+    fix L95: checked arithmetic."""
+    return checked_mul(
+        checked_mul(
+            row_len,
+            cache_bytes_per_element("bf16"),
+            "bf16 row byte length",
+        ),
+        2,
+        "bf16 position byte length (keys and values)",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -830,7 +826,7 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
         self._check_layer(layer)
         var row = self.row_len()
         var batch = len(slots)
-        if kv_slots_consecutive_bf16(slots):
+        if kv_append_slots_consecutive(slots):
             rt.ctx.enqueue_function[kv_scatter_rows_bf16_kernel](
                 self.layers[layer].k_buf,
                 k_buf,

@@ -23,9 +23,9 @@ from gpu.device_kv import (
     kv_buffer_bytes,
     kv_total_bytes,
 )
+from gpu.device_kv import kv_append_slots_consecutive
 from gpu.device_kv_fp8 import (
     device_kv_fp8_bytes_per_position,
-    kv_slots_consecutive_fp8,
 )
 from kv.cache import LayerKind, glimmer_layer_pattern
 from kv.cache_fp8 import kv_fp8_scale_bytes, kv_fp8_total_bytes
@@ -59,15 +59,15 @@ def test_slots_consecutive_plan_rule() raises:
     var run = List[Int]()
     for s in [3, 4, 5]:
         run.append(s)
-    assert_true(kv_slots_consecutive_fp8(run))
+    assert_true(kv_append_slots_consecutive(run))
     var wrapped = List[Int]()
     for s in [3, 0, 1]:
         wrapped.append(s)
-    assert_true(not kv_slots_consecutive_fp8(wrapped))
+    assert_true(not kv_append_slots_consecutive(wrapped))
     var single = List[Int]()
     single.append(7)
-    assert_true(kv_slots_consecutive_fp8(single))
-    assert_true(not kv_slots_consecutive_fp8(List[Int]()))
+    assert_true(kv_append_slots_consecutive(single))
+    assert_true(not kv_append_slots_consecutive(List[Int]()))
 
 
 def test_shared_append_refusal_surface() raises:

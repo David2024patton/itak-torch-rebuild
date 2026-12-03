@@ -16,11 +16,11 @@
 from std.testing import TestSuite, assert_equal, assert_true
 
 from gpu.device_kv import device_kv_checkpoint_plan, kv_total_bytes
+from gpu.device_kv import kv_append_slots_consecutive
 from gpu.device_kv_f16 import (
     DeviceKvCacheF16,
     device_kv_f16_bytes_per_position,
     f16_saturate,
-    kv_slots_consecutive_f16,
 )
 from kv.cache import LayerKind, glimmer_layer_pattern
 
@@ -82,13 +82,13 @@ def test_f16_slots_consecutive_rule() raises:
     var run = List[Int]()
     for s in [5, 6, 7, 8]:
         run.append(s)
-    assert_true(kv_slots_consecutive_f16(run))
+    assert_true(kv_append_slots_consecutive(run))
     var gap = List[Int]()
     for s in [5, 6, 9]:
         gap.append(s)
-    assert_true(not kv_slots_consecutive_f16(gap))
+    assert_true(not kv_append_slots_consecutive(gap))
     var empty = List[Int]()
-    assert_true(not kv_slots_consecutive_f16(empty))
+    assert_true(not kv_append_slots_consecutive(empty))
 
 
 def test_f16_store_refusal_surface_is_the_shared_one() raises:

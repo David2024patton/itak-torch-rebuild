@@ -15,17 +15,17 @@ echo "== config probe: defaults (prefix) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "prefix_cache False" || fail "probe default prefix cache flag"
-echo "$out" | grep -q "prefix_block_tokens 16" || fail "probe default prefix block tokens"
-echo "$out" | grep -q "prefix_max_blocks 4096" || fail "probe default prefix max blocks"
-echo "$out" | grep -q "prefix_tool_cache_max 512" || fail "probe default prefix tool cache max"
+echo "$out" | grep -qx "prefix_cache False" || fail "probe default prefix cache flag"
+echo "$out" | grep -qx "prefix_block_tokens 16" || fail "probe default prefix block tokens"
+echo "$out" | grep -qx "prefix_max_blocks 4096" || fail "probe default prefix max blocks"
+echo "$out" | grep -qx "prefix_tool_cache_max 512" || fail "probe default prefix tool cache max"
 
 echo "== config probe: H5 flag override and bad H5 values =="
 out=$(env MOJO_ENGINE_PREFIX_CACHE=1 MOJO_ENGINE_PREFIX_BLOCK_TOKENS=8 \
     mojo run -I src tests/config_probe.mojo) || fail "probe H5 override"
 echo "$out"
-echo "$out" | grep -q "prefix_cache True" || fail "probe H5 override flag"
-echo "$out" | grep -q "prefix_block_tokens 8" || fail "probe H5 override block tokens"
+echo "$out" | grep -qx "prefix_cache True" || fail "probe H5 override flag"
+echo "$out" | grep -qx "prefix_block_tokens 8" || fail "probe H5 override block tokens"
 if out=$(env MOJO_ENGINE_PREFIX_CACHE=yes \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe bad H5 flag exited 0"

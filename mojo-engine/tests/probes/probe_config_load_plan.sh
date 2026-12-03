@@ -15,17 +15,17 @@ echo "== config probe: defaults (load_plan) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "load_plan False" || fail "probe default load plan flag"
-echo "$out" | grep -q "prefix_pool_bytes 0" || fail "probe default prefix pool"
-echo "$out" | grep -q "load_plan_min_context_len 4096" || fail "probe default load plan min ctx"
-echo "$out" | grep -q "load_plan_min_draft_cache_positions 1024" || fail "probe default load plan min draft"
+echo "$out" | grep -qx "load_plan False" || fail "probe default load plan flag"
+echo "$out" | grep -qx "prefix_pool_bytes 0" || fail "probe default prefix pool"
+echo "$out" | grep -qx "load_plan_min_context_len 4096" || fail "probe default load plan min ctx"
+echo "$out" | grep -qx "load_plan_min_draft_cache_positions 1024" || fail "probe default load plan min draft"
 
 echo "== config probe: load plan knobs =="
 out=$(env MOJO_ENGINE_LOAD_PLAN=1 MOJO_ENGINE_PREFIX_POOL_BYTES=1048576 \
     mojo run -I src tests/config_probe.mojo) || fail "probe load plan override"
 echo "$out"
-echo "$out" | grep -q "load_plan True" || fail "probe load plan override flag"
-echo "$out" | grep -q "prefix_pool_bytes 1048576" \
+echo "$out" | grep -qx "load_plan True" || fail "probe load plan override flag"
+echo "$out" | grep -qx "prefix_pool_bytes 1048576" \
     || fail "probe load plan override prefix pool"
 if out=$(env MOJO_ENGINE_LOAD_PLAN=yes \
     mojo run -I src tests/config_probe.mojo 2>&1); then

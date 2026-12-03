@@ -15,11 +15,11 @@ echo "== config probe: defaults (sampler) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "sample_temperature 0.0" || fail "probe default sample temperature"
-echo "$out" | grep -q "sample_top_k 0" || fail "probe default sample top_k"
-echo "$out" | grep -q "sample_top_p 1.0" || fail "probe default sample top_p"
-echo "$out" | grep -q "sample_seed 0" || fail "probe default sample seed"
-echo "$out" | grep -q "sample_min_p 0.0" || fail "probe default sample min_p"
+echo "$out" | grep -qx "sample_temperature 0.0" || fail "probe default sample temperature"
+echo "$out" | grep -qx "sample_top_k 0" || fail "probe default sample top_k"
+echo "$out" | grep -qx "sample_top_p 1.0" || fail "probe default sample top_p"
+echo "$out" | grep -qx "sample_seed 0" || fail "probe default sample seed"
+echo "$out" | grep -qx "sample_min_p 0.0" || fail "probe default sample min_p"
 
 echo "== config probe: sampler knob override and bad sampler values =="
 out=$(env MOJO_ENGINE_SAMPLE_TEMPERATURE=0.7 MOJO_ENGINE_SAMPLE_TOP_K=40 \
@@ -27,11 +27,11 @@ out=$(env MOJO_ENGINE_SAMPLE_TEMPERATURE=0.7 MOJO_ENGINE_SAMPLE_TOP_K=40 \
     MOJO_ENGINE_SAMPLE_MIN_P=0.1 \
     mojo run -I src tests/config_probe.mojo) || fail "probe sampler override"
 echo "$out"
-echo "$out" | grep -q "sample_temperature 0.7" || fail "probe sampler override temperature"
-echo "$out" | grep -q "sample_top_k 40" || fail "probe sampler override top_k"
-echo "$out" | grep -q "sample_top_p 0.9" || fail "probe sampler override top_p"
-echo "$out" | grep -q "sample_seed 42" || fail "probe sampler override seed"
-echo "$out" | grep -q "sample_min_p 0.1" || fail "probe sampler override min_p"
+echo "$out" | grep -qx "sample_temperature 0.7" || fail "probe sampler override temperature"
+echo "$out" | grep -qx "sample_top_k 40" || fail "probe sampler override top_k"
+echo "$out" | grep -qx "sample_top_p 0.9" || fail "probe sampler override top_p"
+echo "$out" | grep -qx "sample_seed 42" || fail "probe sampler override seed"
+echo "$out" | grep -qx "sample_min_p 0.1" || fail "probe sampler override min_p"
 if out=$(env MOJO_ENGINE_SAMPLE_MIN_P=1.5 \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe out-of-range min_p exited 0"

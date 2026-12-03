@@ -100,6 +100,8 @@ echo "$out" | grep -qx "REFUSAL mojo_engine_config: MOJO_ENGINE_SAMPLE_TOP_P mus
 # D: unknown key.
 printf '[sampler]\nSAMPLE_TEMPRATURE = 0.7\n' > "$TMP/unknown-key.txt"
 out="$(run_probe MOJO_ENGINE_SETTINGS_FILE="$TMP/unknown-key.txt" 2>/dev/null)"
+rc=$?
+[ "$rc" -eq 2 ] || fail "leg D: expected probe exit 2, got $rc"
 echo "$out" | grep -q "REFUSAL settings_unknown_key" \
     || fail "leg D: unknown key did not refuse as settings_unknown_key"
 echo "$out" | grep -q "SAMPLE_TEMPRATURE" \
@@ -108,6 +110,8 @@ echo "$out" | grep -q "SAMPLE_TEMPRATURE" \
 # E: unknown section.
 printf '[bogus]\nX = 1\n' > "$TMP/unknown-section.txt"
 out="$(run_probe MOJO_ENGINE_SETTINGS_FILE="$TMP/unknown-section.txt" 2>/dev/null)"
+rc=$?
+[ "$rc" -eq 2 ] || fail "leg E: expected probe exit 2, got $rc"
 echo "$out" | grep -q "REFUSAL settings_unknown_key" \
     || fail "leg E: unknown section did not refuse as settings_unknown_key"
 echo "$out" | grep -q "bogus" \
@@ -116,6 +120,8 @@ echo "$out" | grep -q "bogus" \
 # F: malformed line.
 printf '[sampler]\nthis is not a setting\n' > "$TMP/bad-line.txt"
 out="$(run_probe MOJO_ENGINE_SETTINGS_FILE="$TMP/bad-line.txt" 2>/dev/null)"
+rc=$?
+[ "$rc" -eq 2 ] || fail "leg F: expected probe exit 2, got $rc"
 echo "$out" | grep -q "REFUSAL settings_bad_line" \
     || fail "leg F: bad line did not refuse as settings_bad_line"
 echo "$out" | grep -q "line 2" \

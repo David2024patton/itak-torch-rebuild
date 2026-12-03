@@ -15,17 +15,17 @@ echo "== config probe: defaults (prefill) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "prefill_wmma False" || fail "probe default prefill wmma flag"
-echo "$out" | grep -q "prefill_wmma_wide False" || fail "probe default prefill wmma wide flag"
-echo "$out" | grep -q "prefill_wmma_wide_set False" || fail "probe default prefill wmma wide set flag"
+echo "$out" | grep -qx "prefill_wmma False" || fail "probe default prefill wmma flag"
+echo "$out" | grep -qx "prefill_wmma_wide False" || fail "probe default prefill wmma wide flag"
+echo "$out" | grep -qx "prefill_wmma_wide_set False" || fail "probe default prefill wmma wide set flag"
 
 echo "== config probe: W1 wide-tile flag override and refusals =="
 out=$(env MOJO_ENGINE_PREFILL_WMMA=1 MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
     mojo run -I src tests/config_probe.mojo) || fail "probe w1 override"
 echo "$out"
-echo "$out" | grep -q "prefill_wmma True" || fail "probe w1 override wmma flag"
-echo "$out" | grep -q "prefill_wmma_wide True" || fail "probe w1 override wide flag"
-echo "$out" | grep -q "prefill_wmma_wide_set True" || fail "probe w1 override wide set flag"
+echo "$out" | grep -qx "prefill_wmma True" || fail "probe w1 override wmma flag"
+echo "$out" | grep -qx "prefill_wmma_wide True" || fail "probe w1 override wide flag"
+echo "$out" | grep -qx "prefill_wmma_wide_set True" || fail "probe w1 override wide set flag"
 if out=$(env MOJO_ENGINE_PREFILL_WMMA_WIDE=1 \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe wide-without-wmma exited 0"

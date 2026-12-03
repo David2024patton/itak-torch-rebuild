@@ -13,13 +13,13 @@ echo "== config probe: defaults (telemetry) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "otel_endpoint $" || fail "probe default otel endpoint must be empty"
+echo "$out" | grep -qx "otel_endpoint $" || fail "probe default otel endpoint must be empty"
 
 echo "== config probe: telemetry knob override and bad values =="
 out=$(env MOJO_ENGINE_OTEL_ENDPOINT=http://127.0.0.1:4318 \
     mojo run -I src tests/config_probe.mojo) || fail "probe telemetry override"
 echo "$out"
-echo "$out" | grep -q "otel_endpoint http://127.0.0.1:4318" || fail "probe telemetry override endpoint"
+echo "$out" | grep -qx "otel_endpoint http://127.0.0.1:4318" || fail "probe telemetry override endpoint"
 if out=$(env MOJO_ENGINE_OTEL_ENDPOINT=127.0.0.1:4318 \
     mojo run -I src tests/config_probe.mojo 2>&1); then
     fail "probe scheme-less endpoint exited 0"

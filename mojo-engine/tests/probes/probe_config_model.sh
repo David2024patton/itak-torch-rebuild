@@ -15,14 +15,14 @@ echo "== config probe: defaults (model) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src tests/config_probe.mojo) || fail "probe defaults"
 echo "$out"
-echo "$out" | grep -q "context_len 131072" || fail "probe default ctx"
+echo "$out" | grep -qx "context_len 131072" || fail "probe default ctx"
 
 echo "== config probe: env override =="
 out=$(env MOJO_ENGINE_CONTEXT_LEN=4096 MOJO_ENGINE_MODEL_PATH=/tmp/m.gguf \
     mojo run -I src tests/config_probe.mojo) || fail "probe override"
 echo "$out"
-echo "$out" | grep -q "context_len 4096" || fail "probe override ctx"
-echo "$out" | grep -q "model_path /tmp/m.gguf" || fail "probe override path"
+echo "$out" | grep -qx "context_len 4096" || fail "probe override ctx"
+echo "$out" | grep -qx "model_path /tmp/m.gguf" || fail "probe override path"
 
 echo "== config probe: bad value refused by name =="
 if out=$(env MOJO_ENGINE_CONTEXT_LEN=abc \

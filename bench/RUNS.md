@@ -161,6 +161,6 @@ Every recorded run of the engine program: what was tried, what the current stats
 | 2026-10-28 | torch-runtime-2026-10-28.md | iTaK Torch runtime benchmark, 2026-10-28 | see filing | [torch-runtime-2026-10-28.md](torch-runtime-2026-10-28.md) |
 | - | CURRENT.md | Current standing stats | see filing | [CURRENT.md](CURRENT.md) |
 | - | RUNS.md | Runs index | see filing | [RUNS.md](RUNS.md) |
-| - | accuracy-prompts.md | Reference = Q5_K_M output on the faster backend. Scored: exact/codable checks + diff vs reference. | see filing | [accuracy-prompts.md](accuracy-prompts.md) |
+| - | accuracy-prompts.md | Worked key (hand-checked): 84 / 6 = 14 packs; 14 x $4.50 = $63.00; 15% off: $63.00 x 0.85 = $53.55. | see filing | [accuracy-prompts.md](accuracy-prompts.md) |
 | - | sweep first-card | tuner sweep ledger | combinations recorded: 87; default plain decode 37.94357365629284 tok/s | ledger: tools/tuner/runs/first-card/ |
 

@@ -434,6 +434,7 @@ def _run_generation(
         eff.gemv_q5k_hoist,
         eff.prefill_attn_gqa_splitdot,
         eff.cache_dtype,
+        eff.prefill_attn_upstream_bf16,
         )
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv_total_bytes() // MIB_BYTES

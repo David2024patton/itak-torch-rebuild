@@ -116,6 +116,7 @@ from gpu.device_kv_bf16 import DeviceKvCacheBf16
 from gpu.device_kv_f16 import DeviceKvCacheF16
 from gpu.kv_checkpoint_route import DeviceKvCheckpointRoute
 from gpu.kv_store import cache_store_route_refusal
+from attention.upstream_bf16 import attention_upstream_check_store
 from gpu.weights import DeviceWeights
 from model.gpu_layer import (
     gpu_layer_step_buf,
@@ -271,6 +272,15 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # partials regroup summation against the grouped
     # kernel's.
     var prefill_attn_gqa_splitdot: Bool
+    # Pathways Stage 1 Half B: the upstream RDNA
+    # attention knob (default off; same plumbing and
+    # promotion law). Routes the batched prefill
+    # attention through Modular's compiled flash
+    # attention over the BF16 cache's rows
+    # (attention/upstream_bf16.mojo); its combination
+    # law refuses it over any other cache route at
+    # construction, below.
+    var prefill_attn_upstream_bf16: Bool
     # Beat-It Wave 6: the device-resident prefill
     # knob (default off; same plumbing and promotion
     # law). Routes prefill_batch through
@@ -342,6 +352,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         gemv_q5k_hoist: Bool = False,
         prefill_attn_gqa_splitdot: Bool = False,
         cache_dtype: String = "f32",
+        prefill_attn_upstream_bf16: Bool = False,
     ) raises:
         # Pathways Stage 1 (card stage, item 11): the
         # cache route is validated BEFORE anything is
@@ -356,6 +367,13 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         var route_refusal = cache_store_route_refusal(cache_dtype)
         if route_refusal != "":
             raise Error(route_refusal)
+        # Pathways Stage 1 Half B: the upstream
+        # attention route's combination law, checked at
+        # the same pre-build position (resolution refuses
+        # it first; a direct construction hears the same
+        # name, config.paths owns the text).
+        if prefill_attn_upstream_bf16:
+            attention_upstream_check_store(cache_dtype)
         if prefill_gemm_min_batch <= 0 or gemm_tiled_min_batch <= 0:
             raise Error(
                 "gpu_model_bad_shape: prefill GEMM batch thresholds must"
@@ -477,6 +495,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.verify_resident = verify_resident
         self.gemv_q5k_hoist = gemv_q5k_hoist
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
+        self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -1033,6 +1052,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    self.prefill_attn_upstream_bf16,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_buf_cfg(
@@ -1083,6 +1103,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    self.prefill_attn_upstream_bf16,
                 )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -1163,6 +1184,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    self.prefill_attn_upstream_bf16,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_cfg(
@@ -1213,6 +1235,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    self.prefill_attn_upstream_bf16,
                 )
         _ = log_debug(
             "model",

@@ -240,6 +240,7 @@ def _gpu_generate_phase(
     iq_tables_dir: String,
     sampler_cfg: SamplerConfig,
     cache_dtype: String,
+    prefill_attn_upstream_bf16: Bool,
 ) raises -> Tuple[List[Int], Int, Int]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
@@ -302,6 +303,7 @@ def _gpu_generate_phase(
         gemv_q5k_hoist,
         prefill_attn_gqa_splitdot,
         cache_dtype,
+        prefill_attn_upstream_bf16,
     )
     var t_load = perf_counter_ns()
     var load_ms = Int((t_load - t0) // 1_000_000)
@@ -353,6 +355,7 @@ def _gpu_prefill_phase(
     cache_dtype: String,
     dequant_iq_grid: Bool,
     iq_tables_dir: String,
+    prefill_attn_upstream_bf16: Bool,
 ) raises -> Int:
     """Build a fresh GPU model (the generate model is already
     destroyed), time forward_rows over the prompt ids, and
@@ -408,6 +411,7 @@ def _gpu_prefill_phase(
         gemv_q5k_hoist,
         prefill_attn_gqa_splitdot,
         cache_dtype,
+        prefill_attn_upstream_bf16,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())
@@ -674,6 +678,7 @@ def _run_gpu_lookup(
         eff.gemv_q5k_hoist,
         eff.prefill_attn_gqa_splitdot,
         eff.cache_dtype,
+        eff.prefill_attn_upstream_bf16,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)
@@ -853,6 +858,7 @@ def _run_gpu_spec(
         eff.gemv_q5k_hoist,
         eff.prefill_attn_gqa_splitdot,
         eff.cache_dtype,
+        eff.prefill_attn_upstream_bf16,
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(
@@ -955,6 +961,7 @@ def _run_gpu(
     sampler_cfg: SamplerConfig,
     mut tel: Telemetry,
     cache_dtype: String,
+    prefill_attn_upstream_bf16: Bool,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -998,6 +1005,7 @@ def _run_gpu(
         iq_tables_dir,
         sampler_cfg,
         cache_dtype,
+        prefill_attn_upstream_bf16,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -1052,6 +1060,7 @@ def _run_gpu(
         cache_dtype,
         dequant_iq_grid,
         iq_tables_dir,
+        prefill_attn_upstream_bf16,
     )
     _report_prefill(prefill_ms, phase[2])
 
@@ -1247,6 +1256,7 @@ def run() raises:
             sampler_cfg,
             tel,
             eff.cache_dtype,
+            eff.prefill_attn_upstream_bf16,
         )
         return
 

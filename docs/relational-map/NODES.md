@@ -71,6 +71,7 @@ of it as if present and it is not in the tree.
 | MJ-TELEM | telemetry exporter (OTLP) | module | LIVE |
 | PL-PATHS | precision path switchboard (paths config and resolution) | module | LIVE |
 | PL-CACHE-BF16 | BF16 cache storage route (host and device) | module | LIVE |
+| PL-CACHE-F16 | FP16 cache storage route (host and device) | module | LIVE |
 | MJ-TUNER | autotune sweep harness (tools/tuner) | tool | LIVE |
 | MJ-GGUF | gguf loader (Mojo) | module | LIVE |
 | MJ-TOK | tokenizer (Mojo) | module | LIVE |
@@ -148,7 +149,8 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-97 nodes: 80 LIVE (56 on the live Mojo, support, and external lines, 24 on
+98 nodes: 81 LIVE (57 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 13 PLANNED, 4 ABSENT. (Recounted from the
-rows at the tuner landing, 2026-12-02: the base tree's stated 95 was one
-short of its own 96 rows.)
+rows at the Pathways Stage 2 landing, 2026-12-02: PL-CACHE-F16 joined
+LIVE; the base tree's stated 95 was one short of its own 96 rows,
+found at the tuner landing.)

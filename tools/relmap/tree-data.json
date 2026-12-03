@@ -403,8 +403,8 @@
    "state": "LIVE",
    "state_raw": "LIVE",
    "section": "Mojo engine (live line)",
-   "owns": "The Pathways program's switchboard (Stage 1 Half A, landed 2026-12-02 on lane/paths-bf16): src/config/paths.mojo owns PathsKnobs (the preset selector and the cache dtype, cache layout, matmul operand, and activation dtype selectors, each with its *_set record), the preset table as data (only the earned reference combination today; a name joins the table only after its combination is tested and recorded in DECISIONS.md, per the design's Part 3.3), the ONE bytes-per-element definition every byte-math site consumes, and resolve_paths (preset as base layer, explicit slot knobs overriding, legality refused by name: paths_bad_* at parse, path_route_unbuilt for the legal-but-unbuilt routes, path_combo_paged_needs_trigger for the trigger-gated layout). dispatched_flags runs the resolution after the variant resolutions and records the combination on EffectiveFlags as text fields; the selection lines ride the diag seam under phase paths and the combination rides the dispatch.resolve span as the path.combination event. Five knobs join the settings registry under [paths] (79 total): PATH_PRESET, CACHE_DTYPE, CACHE_LAYOUT, ACTIVATION_DTYPE memory class, MATMUL_OPERAND behavior class. Defaults are the reference combination throughout; no default changed.",
-   "source": "mojo-engine/src/config/paths.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-paths-bf16a-2026-12-02.md",
+   "owns": "The Pathways program's switchboard (Stage 1 Half A, landed 2026-12-02 on lane/paths-bf16): src/config/paths.mojo owns PathsKnobs (the preset selector and the cache dtype, cache layout, matmul operand, and activation dtype selectors, each with its *_set record), the preset table as data (only the earned reference combination today; a name joins the table only after its combination is tested and recorded in DECISIONS.md, per the design's Part 3.3), the ONE bytes-per-element definition every byte-math site consumes, and resolve_paths (preset as base layer, explicit slot knobs overriding, legality refused by name: paths_bad_* at parse, path_route_unbuilt for the legal-but-unbuilt routes, path_combo_paged_needs_trigger for the trigger-gated layout). dispatched_flags runs the resolution after the variant resolutions and records the combination on EffectiveFlags as text fields; the selection lines ride the diag seam under phase paths and the combination rides the dispatch.resolve span as the path.combination event. Five knobs join the settings registry under [paths] (79 total): PATH_PRESET, CACHE_DTYPE, CACHE_LAYOUT, ACTIVATION_DTYPE memory class, MATMUL_OPERAND behavior class. Defaults are the reference combination throughout; no default changed. Stage 2 (2026-12-02, lane/paths-f16) extended the switchboard without new knobs: CACHE_DTYPE=f16 resolves to the built cache_f16 route (PL-CACHE-F16); the matmul operand slot is formalized as a real constraint in dispatched_flags (an explicitly set operand binds the prefill.gemm selection - f32 vetoes the 16-bit-operand families, f16 stands the dequant_f16 route on, unset constrains nothing; bf16 still refuses path_route_unbuilt naming the owed dequant_bf16 kernel pair, priced in the stage filing); and check_upstream_attn_combination lands the upstream-attention combination law (path_combo_upstream_attn_needs_bf16_or_fp8_cache) for the Half B selector to call.",
+   "source": "mojo-engine/src/config/paths.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-paths-bf16a-2026-12-02.md, bench/mojo-engine-paths-f16-2026-12-02.md",
    "family": "paths"
   },
   {
@@ -417,6 +417,17 @@
    "owns": "Route cache_bf16 at site kv.storage (Pathways Stage 1 Half A, 2026-12-02): the BF16 storage path behind MOJO_ENGINE_CACHE_DTYPE=bf16. Host half (src/kv/cache_bf16.mojo): an explicit round-to-nearest-even BF16 codec over bit-pattern storage, KvCacheBf16 mirroring KvCache's surface and refusal family with narrowing at append and widening at every read (cast-on-read at the cache seam), BF16 checkpoint snapshots, and PrefixPoolBf16 storing the stored bits under the shared salted-identity machinery; the prefix pools record their dtype and refuse across it (path_combo_prefix_dtype_mismatch). Device half (src/gpu/device_kv_bf16.mojo): DeviceKvCacheBf16, DeviceKvCache's twin with BF16 device buffers, narrowing scatter kernels for host, device-resident (no-synchronize, wave 10's structure), and batched (wave 7's plan shape) appends, a widening visible-order gather that always materializes f32 for attention, and BF16 checkpoint snapshots over device_kv's shared plan functions. The load plan and both runners' plan calls reprice through the route (Glimmer KV line 3,653,238,784 B at f32 to 1,826,619,392 B at bf16, context 131,072). Card stage (2026-12-02): the construction switch is landed (W147): both device stores conform to the DeviceKvStore seam (src/gpu/kv_store.mojo), the layer machinery is generic over it, GpuGlimmerModel builds exactly the resolved route's store at its repriced reservation, and the session checkpoint routes through the route-blind handle (src/gpu/kv_checkpoint_route.mojo). The card windows proved Tier 1 (golden 8/8 token-identical, speculative streams identical, drift bound frozen at worst logit diff 0.02), needles pass at 56K and 123K under the route, and the bf16_cache preset is seeded in PL-PATHS' table as earned data (not the default).",
    "source": "mojo-engine/src/kv/cache_bf16.mojo, mojo-engine/src/gpu/device_kv_bf16.mojo, mojo-engine/src/gpu/kv_store.mojo, mojo-engine/src/gpu/kv_checkpoint_route.mojo, bench/mojo-engine-paths-bf16a-2026-12-02.md",
    "family": "paths"
+  },
+  {
+   "id": "PL-CACHE-F16",
+   "name": "FP16 cache storage route (host and device)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Route cache_f16 at site kv.storage (Pathways Stage 2, 2026-12-02): the FP16 storage path behind MOJO_ENGINE_CACHE_DTYPE=f16, the same slot as cache_bf16 in a second format. Host half (src/kv/cache_f16.mojo): a saturating FP16 codec over bit-pattern storage (round-to-nearest-even in range, subnormals to 2^-24; overflow and infinities saturate to +-65504 so no infinity is ever stored; NaN narrows to a quiet NaN, sign kept), KvCacheF16 mirroring KvCache's surface and refusal family with narrowing at append and widening at every read (cast-on-read), FP16 checkpoint snapshots, and PrefixPoolF16 under the shared salted-identity machinery and dtype door. The codec is proved bit for bit against an independent exact-arithmetic reference (tests/gen_f16_vectors.py generates tests/fixtures/f16_vectors.bin: 7,364 adversarial vectors - saturation boundary, subnormal ties, NaN payloads - cross-checked against CPython's IEEE half conversion; the Mojo test reads worst diff 0.0). Device half (src/gpu/device_kv_f16.mojo): DeviceKvCacheF16, DeviceKvCache's twin with FP16 device buffers; its scatter kernels clamp each element to the FP16 finite range (f16_saturate) before the hardware cast so device narrowing agrees with the host codec on overflow inputs; widening visible-order gather always materializes f32; FP16 checkpoint snapshots over device_kv's shared plan functions; the grow-only widening pair is inherited from the BF16 store's card-stage fix. Priced through the one bytes-per-element definition at 2 B: the Glimmer KV line is 1,826,619,392 B at context 131,072, IDENTICAL to the BF16 route (the formats differ in rounding - FP16 finer mantissa, narrower range - never in price). Construction switch extended: gpu/kv_store.mojo passes f16 as built, GpuGlimmerModel builds the store behind the route with the session checkpoint handle carrying the FP16 slot. An FP16 cache does NOT unlock upstream attention (BF16/FP8 only; the combination law is PL-PATHS' check_upstream_attn_combination). No f16_cache preset: it earns only from the card stage, which is OWED (golden gate, fingerprint pair, drift bound vs BF16's frozen 0.02, decode at depth, needles, host/device codec agreement on device) and named in the stage filing.",
+   "source": "mojo-engine/src/kv/cache_f16.mojo, mojo-engine/src/gpu/device_kv_f16.mojo, mojo-engine/src/gpu/kv_store.mojo, mojo-engine/src/gpu/kv_checkpoint_route.mojo, bench/mojo-engine-paths-f16-2026-12-02.md",
+   "family": "support"
   },
   {
    "id": "MJ-TUNER",
@@ -2194,7 +2205,7 @@
    "from": "PL-PATHS",
    "to": "MJ-GPU",
    "kind": "prices",
-   "backlink": "The one bytes-per-element definition (config.paths.cache_bytes_per_element) is consumed by the four byte-math sites (kv_size_accounting and KvCheckpoint.snapshot_bytes in kv/cache.mojo; kv_buffer_bytes and DeviceKvCheckpoint.snapshot_bytes in gpu/device_kv.mojo) and threaded through kv_total_bytes and the load plan, so a cache route reprices every KV figure from one definition (Glimmer at context 131,072: 3,653,238,784 B at f32, 1,826,619,392 B at bf16)",
+   "backlink": "The one bytes-per-element definition (config.paths.cache_bytes_per_element) is consumed by the four byte-math sites (kv_size_accounting and KvCheckpoint.snapshot_bytes in kv/cache.mojo; kv_buffer_bytes and DeviceKvCheckpoint.snapshot_bytes in gpu/device_kv.mojo) and threaded through kv_total_bytes and the load plan, so a cache route reprices every KV figure from one definition (Glimmer at context 131,072: 3,653,238,784 B at f32, 1,826,619,392 B at bf16 and identically at f16 - Stage 2)",
    "class": "live"
   },
   {
@@ -2300,32 +2311,80 @@
    "kind": "writes",
    "backlink": "The report stage regenerates bench/RUNS.md from the bench filings and the sweep ledgers and refreshes the generated sections of bench/CURRENT.md between its tuner markers (hand-written notes outside the markers preserved byte for byte); the harness measures and ranks only: it never promotes a combination, never changes a default, and never grants a gate exception (flagged combinations are flagged for David's call)",
    "class": "live"
+  },
+  {
+   "id": "W155",
+   "from": "PL-CACHE-F16",
+   "to": "MJ-KV",
+   "kind": "mirrors",
+   "backlink": "KvCacheF16 and PrefixPoolF16 (src/kv/cache_f16.mojo) mirror KvCache and PrefixPool over FP16 bit-pattern storage: same layer pattern, ring, checkpoint, salted-identity, and refusal semantics; the codec is the stage's own work (round-to-nearest-even in range, SATURATING at 65504 - no infinity is ever stored - quiet NaN with sign kept), proved bit for bit against an independent exact-arithmetic reference (tests/gen_f16_vectors.py, 7,364 vectors, worst diff 0.0); the prefix pools record their dtype and share the dtype door (kv.prefix.check_prefix_cache_dtype, path_combo_prefix_dtype_mismatch)",
+   "class": "live"
+  },
+  {
+   "id": "W156",
+   "from": "PL-CACHE-F16",
+   "to": "MJ-ATTN",
+   "kind": "feeds (cast-on-read)",
+   "backlink": "Every read on both FP16 stores widens to f32 (host reads return f32 rows through the same key/value/key_row/value_row seam the CPU attention twin consumes; the device gather_visible always materializes f32 in visible order), so the f32 attention kernels run unchanged over FP16 storage; an FP16 cache unlocks NO upstream attention (the upstream gate takes BF16 or FP8 - see W160)",
+   "class": "live"
+  },
+  {
+   "id": "W157",
+   "from": "PL-CACHE-F16",
+   "to": "MJ-GPU",
+   "kind": "extends",
+   "backlink": "DeviceKvCacheF16 (src/gpu/device_kv_f16.mojo) is DeviceKvCache's twin with FP16 device buffers: scatter kernels that clamp to the FP16 finite range (f16_saturate, the host codec's saturation rule) before the hardware cast for host, device-resident, and batched appends (wave 7's plan shape, wave 10's no-sync residency rule), widening gather kernels, FP16 checkpoint snapshots over device_kv's shared plan functions, its own grow-only widening pair (the BF16 store's card-stage fix, inherited from birth), and its reservation priced by W141's definition at the same 1,826,619,392 B line as BF16",
+   "class": "live"
+  },
+  {
+   "id": "W158",
+   "from": "MJ-GPU",
+   "to": "PL-CACHE-F16",
+   "kind": "builds behind the route",
+   "backlink": "The construction switch extended by Pathways Stage 2 (2026-12-02): cache_store_route_refusal passes f16 as a built route, GpuGlimmerModel builds DeviceKvCacheF16 when the resolved route names it (the other stores park empty placeholders), the session checkpoint handle (src/gpu/kv_checkpoint_route.mojo) carries the FP16 slot beside the f32 and BF16 slots, and every layer-step branch in the model gains the f16 arm; the card stage that runs the store on the device is owed (named in the stage filing)",
+   "class": "live"
+  },
+  {
+   "id": "W159",
+   "from": "PL-PATHS",
+   "to": "PL-H3",
+   "kind": "constrains",
+   "backlink": "The matmul operand slot formalized (Pathways Stage 2, design Part 2.2): an EXPLICITLY set MOJO_ENGINE_MATMUL_OPERAND binds the prefill.gemm selection inside dispatched_flags on both branches, in the fuse_gate_up_set pattern - f32 vetoes the dequant_f16 family and the WMMA family (both stage 16-bit operands) back to the reference F32 GEMM resolution, f16 stands the base dequant_f16 flag on, and an unset knob constrains nothing, so the default combination does not move; every application emits its paths.operand diag line; operand bf16 still refuses path_route_unbuilt (route dequant_bf16, the kernel pair priced as the owed follow-on in the stage filing)",
+   "class": "live"
+  },
+  {
+   "id": "W160",
+   "from": "PL-PATHS",
+   "to": "PL-ATTN-UPSTREAM",
+   "kind": "constrains (combination law)",
+   "backlink": "check_upstream_attn_combination (src/config/paths.mojo, landed Stage 2 ahead of the Half B selector that will call it): attn_upstream_bf16 over any cache route but cache_bf16 / cache_fp8 refuses path_combo_upstream_attn_needs_bf16_or_fp8_cache by name - in particular cache_f16 can never pair with upstream attention; unit-proved in test_config_paths",
+   "class": "planned"
   }
  ],
  "counts": {
-  "total": 97,
-  "LIVE": 56,
+  "total": 98,
+  "LIVE": 57,
   "PAUSED": 24,
   "PLANNED": 13,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 154,
-  "live": 136,
-  "planned": 14,
+  "total": 160,
+  "live": 141,
+  "planned": 15,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 97,
-   "live_incl_paused": 80,
+   "total": 98,
+   "live_incl_paused": 81,
    "planned": 13,
    "absent": 4
   },
   "wires_stated": {
-   "total": 154,
-   "live": 136,
-   "planned": 14,
+   "total": 160,
+   "live": 141,
+   "planned": 15,
    "absent": 4
   }
  },

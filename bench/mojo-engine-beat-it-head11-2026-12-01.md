@@ -221,11 +221,13 @@ golden_first8_match 1 throughout):
 - lane opt-out (MOJO_ENGINE_GEMV_Q5K_HOIST=0):
   37.30 tok/s (1,584, 25,011)
 
-Promoted default plain decode: 37.71 and 37.81
-tok/s against the base pair's 37.42 and 37.38, a
-gain of about 0.36 tok/s (about 1 percent), with
-the logits stage down 234 us at the median of
-medians (1,485 to 1,251). The opt-out arm
+End-to-end decode in this window: lane 37.71/37.81
+vs base 37.42/37.38 (2 reps per arm), a difference
+inside the ~2.4% run-to-run spread prefill2 measured
+on identical decode code; the promotion rests on the
+instrument table (666.21 to 786.74 GB/s, HEAD_CMP 0)
+and the logits-stage medians (1,485 to 1,251 us),
+not on the end-to-end delta. The opt-out arm
 decomposes the gain honestly: through the host-row
 surface the fixed wiring plus the plain VDR kernel
 reads 1,584 us, slower than the base tree's
@@ -295,8 +297,8 @@ free).
 ## Where decode stands
 
 Plain decode at the promoted defaults: 37.71 to
-37.81 tok/s (this window), up from 37.48 (wave 9)
-and 37.51 at the head-to-head baseline; llama's
+37.81 tok/s (this window), against wave 9's standing
+37.48 and 37.51 at the head-to-head baseline; llama's
 plain bar stands at 43.62. The head GEMV no longer
 runs at 70 percent of the wire: 786.74 GB/s in
 isolation, 1,250 us in situ. The remaining named

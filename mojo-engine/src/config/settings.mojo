@@ -895,6 +895,8 @@ def _copy_memory_knob(
         dst.model.hidden = src.model.hidden
     elif env_name == "MOJO_ENGINE_VOCAB":
         dst.model.vocab = src.model.vocab
+    elif env_name == "MOJO_ENGINE_IQ_TABLES_DIR":
+        dst.kernels.iq_tables_dir = src.kernels.iq_tables_dir
     elif env_name == "MOJO_ENGINE_SPEC_DFLASH":
         dst.spec.dflash = src.spec.dflash
     elif env_name == "MOJO_ENGINE_SPEC_DRAFT_PATH":

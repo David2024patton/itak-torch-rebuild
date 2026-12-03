@@ -16,6 +16,7 @@ from std.testing import TestSuite, assert_true, assert_equal, assert_false
 
 from config import (
     EngineConfig,
+    KernelsKnobs,
     LookupKnobs,
     ModelKnobs,
     SamplerKnobs,
@@ -83,6 +84,37 @@ def test_identical_candidate_is_quiet() raises:
     assert_equal(plan.applied, 0)
     assert_equal(plan.refused, 0)
     assert_equal(len(plan.lines), 0)
+
+
+def test_iq_tables_dir_refuses_and_behavior_applies() raises:
+    # Cycle-1 fix M1: MOJO_ENGINE_IQ_TABLES_DIR is a
+    # memory knob; before the fix _copy_memory_knob had
+    # no branch for it, so a reload silently adopted the
+    # new dir while reporting it restart-required. One
+    # edit changes the dir (memory) and top_k
+    # (behavior): the plan must refuse the dir by name,
+    # keep the running dir in the merged config, and
+    # apply the behavior knob.
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        kernels=KernelsKnobs(iq_tables_dir=String("/elsewhere/tables")),
+        sampler=SamplerKnobs(top_k=40),
+    )
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 1)
+    assert_equal(plan.refused, 1)
+    assert_equal(plan.config.sampler.top_k, 40)
+    assert_equal(
+        plan.config.kernels.iq_tables_dir,
+        running.kernels.iq_tables_dir,
+    )
+    assert_true(
+        _line_with(plan.lines, "settings_reload_restart_required")
+    )
+    assert_true(_line_with(plan.lines, "IQ_TABLES_DIR"))
+    assert_true(
+        _line_with(plan.lines, "requested=/elsewhere/tables")
+    )
 
 
 def test_merged_exclusivity_refuses_whole() raises:

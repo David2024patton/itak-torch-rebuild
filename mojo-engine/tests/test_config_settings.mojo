@@ -145,7 +145,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 84)
+    assert_equal(len(lines), 85)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -159,15 +159,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=83") != -1)
+    assert_true(summary.find("knobs=84") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=81") != -1)
+    assert_true(summary.find("from_default=82") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 83)
+    assert_equal(len(specs), 84)
     var sections = settings_sections()
     assert_equal(len(sections), 14)
     var memory = 0
@@ -185,7 +185,7 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 53 behavior knobs, 30 memory knobs (Beat-It
+    # 54 behavior knobs, 30 memory knobs (Beat-It
     # Wave 10 added the resident verify route knob,
     # Wave 11 added GEMV_Q5K_HOIST, and Wave 12 added
     # PREFILL_ATTN_GQA_SPLITDOT, all to behavior; the
@@ -198,9 +198,33 @@ def test_registry_completeness() raises:
     # DEQUANT_IQ_GRID to behavior and IQ_TABLES_DIR
     # to memory, a path like MODEL_PATH; Pathways
     # Stage 1 Half B added PREFILL_ATTN_UPSTREAM_
-    # BF16 to behavior).
-    assert_equal(behavior, 53)
+    # BF16 to behavior; the cycle-1 critic fix round
+    # registered SAMPLE_MIN_P to behavior, completing
+    # the sampler family the registry had missed).
+    assert_equal(behavior, 54)
     assert_equal(memory, 30)
+
+
+def test_sample_min_p_registered() raises:
+    # Cycle-1 fix M2: MOJO_ENGINE_SAMPLE_MIN_P was
+    # parsed by config/sampler.mojo but missing from
+    # the registry, so a settings file naming it refused
+    # as settings_unknown_key and the effective record
+    # omitted it. Registered as a sampler behavior knob:
+    # the file accepts it, the config carries it, and
+    # the printout gains its line with the value in
+    # force.
+    var view = _view_from("[sampler]\nSAMPLE_MIN_P = 0.05\n")
+    var cfg = EngineConfig.load_from(view)
+    assert_equal(cfg.sampler.min_p, Float32(0.05))
+    var lines = effective_lines(cfg, view)
+    var saw_min_p = False
+    for i in range(len(lines)):
+        if lines[i].find("knob=SAMPLE_MIN_P") != -1:
+            saw_min_p = True
+            assert_true(lines[i].find("value=0.05") != -1)
+            assert_true(lines[i].find("source=file") != -1)
+    assert_true(saw_min_p)
 
 
 def test_absent_file_is_not_an_error() raises:

@@ -16,24 +16,23 @@
 #     every configuration the identity proofs below run
 #     at is accepted, and a depth past the source's
 #     proposal bound refuses by name, naming the lookup;
-#   - token identity on the device twins. GpuSpecSession
-#     is SpecSession with every target call swapped for
-#     its device twin (its module header states the round
-#     logic is statement for statement); the source, the
-#     walk, and the burst rule are the same code on both
-#     sessions. So the stream identity of the CPU session
-#     over this fixture IS the identity the device
-#     session reproduces, and the card window's golden
-#     gate is its device-side confirmation, not a
-#     different claim. The cases are L1's session proof
+#   - token identity of the CPU session
+#     (test_cpu_lookup_* below): the stream the CPU
+#     SpecSession produces over this fixture is
+#     token-identical to a plain step-loop reference.
+#     This file does NOT prove the DEVICE session's
+#     identity: GpuSpecSession is never constructed here
+#     (it needs a card), and CPU identity asserted as
+#     device identity was exactly the overclaim critic
+#     cycle 1 (L45/M39) removed. The device session's
+#     stream identity is the card window's golden gate
+#     (tests/server_proof_gpu_lookup.mojo), owed there,
+#     not claimed here. The cases are L1's session proof
 #     shapes: three prompt shapes token-identical to a
 #     plain step-loop reference at depths 1 to 4, a
 #     repeating-passage case where proposals engage and
 #     are accepted, a guaranteed-silent case (exactly
-#     zero proposals), and sampled seed determinism (the
-#     composition the device session's sampled arm runs:
-#     the source's one-hot proposals through the shared
-#     rejection walk).
+#     zero proposals), and sampled seed determinism.
 #
 # The fixture is the spec wave's tiny 4-layer target,
 # carried over from test_spec_lookup_session unchanged
@@ -450,7 +449,7 @@ def test_device_creation_refuses_past_lookup_bound() raises:
         )
 
 
-def test_lookup_stream_is_token_identical() raises:
+def test_cpu_lookup_stream_is_token_identical() raises:
     build_target(TARGET_PATH)
     var cfg = LookupConfig.defaults()
     var prompts = _prompts()
@@ -487,7 +486,7 @@ def test_lookup_stream_is_token_identical() raises:
     )
 
 
-def test_lookup_engages_on_a_cycle_and_accepts() raises:
+def test_cpu_lookup_engages_on_a_cycle_and_accepts() raises:
     build_target(TARGET_PATH)
     # The cycle search from L1's session proof: find a
     # seed whose plain stream falls into a greedy cycle,
@@ -556,7 +555,7 @@ def test_lookup_engages_on_a_cycle_and_accepts() raises:
     )
 
 
-def test_lookup_stays_silent_without_a_match() raises:
+def test_cpu_lookup_stays_silent_without_a_match() raises:
     build_target(TARGET_PATH)
     # Twelve distinct prompt tokens, match length pinned
     # at 12: no repeated 12-gram can exist inside the run
@@ -578,7 +577,7 @@ def test_lookup_stays_silent_without_a_match() raises:
     assert_equal(session.stats.accepted, 0)
 
 
-def test_lookup_sampled_session_is_seed_deterministic() raises:
+def test_cpu_lookup_sampled_session_is_seed_deterministic() raises:
     build_target(TARGET_PATH)
     # The sampled composition the device session's sampled
     # arm runs: the same source, the same rejection walk,

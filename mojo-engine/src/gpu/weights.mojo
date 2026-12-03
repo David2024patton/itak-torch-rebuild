@@ -203,30 +203,40 @@ struct DeviceWeights(Movable):
         """
         var total = weights_total_bytes(model)
         rt.reserve_weights(total)
-        var norm_meta = DeviceSlotMeta(
-            "output_norm.weight",
-            DT_F32,
-            1,
-            len(model.final_norm),
-            len(model.final_norm) * 4,
-            True,
-            -1,
-        )
-        var norm_buf = upload_f32(rt, model.final_norm)
-        var weights = DeviceWeights(norm_buf^, norm_meta^, total, model.cfg.layers)
-        weights._add_slot(rt, model.embd.copy())
-        weights._add_slot(rt, model.output.copy())
-        for layer in range(model.cfg.layers):
-            for s in range(LAYER_SUFFIX_COUNT):
-                weights._add_slot(rt, model.slot(layer, s))
-        _ = log_debug(
-            "gpu",
-            "device weights built slots="
-            + String(len(weights.metas))
-            + " resident_bytes="
-            + String(weights.total_resident_bytes),
-        )
-        return weights^
+        # Cycle-1 fix T25: everything after the reserve is
+        # covered - a failure mid-build returns the
+        # reservation before the original error propagates,
+        # so a failed build leaks no budget.
+        try:
+            var norm_meta = DeviceSlotMeta(
+                "output_norm.weight",
+                DT_F32,
+                1,
+                len(model.final_norm),
+                len(model.final_norm) * 4,
+                True,
+                -1,
+            )
+            var norm_buf = upload_f32(rt, model.final_norm)
+            var weights = DeviceWeights(
+                norm_buf^, norm_meta^, total, model.cfg.layers
+            )
+            weights._add_slot(rt, model.embd.copy())
+            weights._add_slot(rt, model.output.copy())
+            for layer in range(model.cfg.layers):
+                for s in range(LAYER_SUFFIX_COUNT):
+                    weights._add_slot(rt, model.slot(layer, s))
+            _ = log_debug(
+                "gpu",
+                "device weights built slots="
+                + String(len(weights.metas))
+                + " resident_bytes="
+                + String(weights.total_resident_bytes),
+            )
+            return weights^
+        except e:
+            rt.unreserve_weights(total)
+            raise e
 
     def _add_slot(mut self, mut rt: GpuRuntime, slot: TensorSlot) raises:
         var is_f32 = slot.type_id == DT_F32

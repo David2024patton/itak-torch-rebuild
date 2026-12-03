@@ -536,42 +536,49 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
             pattern, num_kv_heads, head_dim, context_len
         )
         rt.reserve_kv(total)
-        var row = num_kv_heads * head_dim
-        var sp = fp8_scales_per_row(num_kv_heads)
-        var layers = List[DeviceKvLayerFp8](capacity=len(pattern))
-        for i in range(len(pattern)):
-            var kind = pattern[i].copy()
-            var capacity = kv_capacity_positions(kind, context_len)
-            var k_codes = create_zero_u8(rt, capacity * row)
-            var v_codes = create_zero_u8(rt, capacity * row)
-            var k_scales = create_zero_f32(rt, capacity * sp)
-            var v_scales = create_zero_f32(rt, capacity * sp)
-            var slot_position = List[Int]()
-            if not kind.is_global:
-                slot_position.resize(kind.window, -1)
-            layers.append(
-                DeviceKvLayerFp8(
-                    kind,
-                    capacity,
-                    k_codes^,
-                    v_codes^,
-                    k_scales^,
-                    v_scales^,
-                    slot_position^,
+        # Cycle-1 fix T25: a failure after the reserve
+        # returns the reservation before the original
+        # error propagates (the DeviceWeights.build rule).
+        try:
+            var row = num_kv_heads * head_dim
+            var sp = fp8_scales_per_row(num_kv_heads)
+            var layers = List[DeviceKvLayerFp8](capacity=len(pattern))
+            for i in range(len(pattern)):
+                var kind = pattern[i].copy()
+                var capacity = kv_capacity_positions(kind, context_len)
+                var k_codes = create_zero_u8(rt, capacity * row)
+                var v_codes = create_zero_u8(rt, capacity * row)
+                var k_scales = create_zero_f32(rt, capacity * sp)
+                var v_scales = create_zero_f32(rt, capacity * sp)
+                var slot_position = List[Int]()
+                if not kind.is_global:
+                    slot_position.resize(kind.window, -1)
+                layers.append(
+                    DeviceKvLayerFp8(
+                        kind,
+                        capacity,
+                        k_codes^,
+                        v_codes^,
+                        k_scales^,
+                        v_scales^,
+                        slot_position^,
+                    )
                 )
+            _ = log_debug(
+                "gpu",
+                "device kv built route=cache_fp8 layers="
+                + String(len(pattern))
+                + " kv_bytes="
+                + String(total)
+                + " bytes_per_position="
+                + String(device_fp8_bytes_per_position(row, num_kv_heads)),
             )
-        _ = log_debug(
-            "gpu",
-            "device kv built route=cache_fp8 layers="
-            + String(len(pattern))
-            + " kv_bytes="
-            + String(total)
-            + " bytes_per_position="
-            + String(device_fp8_bytes_per_position(row, num_kv_heads)),
-        )
-        return DeviceKvCacheFp8(
-            layers^, num_kv_heads, head_dim, context_len, total
-        )
+            return DeviceKvCacheFp8(
+                layers^, num_kv_heads, head_dim, context_len, total
+            )
+        except e:
+            rt.unreserve_kv(total)
+            raise e
 
     @staticmethod
     def empty(

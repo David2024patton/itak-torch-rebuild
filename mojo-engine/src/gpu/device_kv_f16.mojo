@@ -430,34 +430,41 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
             pattern, num_kv_heads, head_dim, context_len, "f16"
         )
         rt.reserve_kv(total)
-        var row = num_kv_heads * head_dim
-        var layers = List[DeviceKvLayerF16](capacity=len(pattern))
-        for i in range(len(pattern)):
-            var kind = pattern[i].copy()
-            var capacity = kv_capacity_positions(kind, context_len)
-            var elems = capacity * row
-            var k_buf = create_zero_f16(rt, elems)
-            var v_buf = create_zero_f16(rt, elems)
-            var slot_position = List[Int]()
-            if not kind.is_global:
-                slot_position.resize(kind.window, -1)
-            layers.append(
-                DeviceKvLayerF16(
-                    kind, capacity, k_buf^, v_buf^, slot_position^
+        # Cycle-1 fix T25: a failure after the reserve
+        # returns the reservation before the original
+        # error propagates (the DeviceWeights.build rule).
+        try:
+            var row = num_kv_heads * head_dim
+            var layers = List[DeviceKvLayerF16](capacity=len(pattern))
+            for i in range(len(pattern)):
+                var kind = pattern[i].copy()
+                var capacity = kv_capacity_positions(kind, context_len)
+                var elems = capacity * row
+                var k_buf = create_zero_f16(rt, elems)
+                var v_buf = create_zero_f16(rt, elems)
+                var slot_position = List[Int]()
+                if not kind.is_global:
+                    slot_position.resize(kind.window, -1)
+                layers.append(
+                    DeviceKvLayerF16(
+                        kind, capacity, k_buf^, v_buf^, slot_position^
+                    )
                 )
+            _ = log_debug(
+                "gpu",
+                "device kv built route=cache_f16 layers="
+                + String(len(pattern))
+                + " kv_bytes="
+                + String(total)
+                + " bytes_per_position="
+                + String(device_kv_f16_bytes_per_position(row)),
             )
-        _ = log_debug(
-            "gpu",
-            "device kv built route=cache_f16 layers="
-            + String(len(pattern))
-            + " kv_bytes="
-            + String(total)
-            + " bytes_per_position="
-            + String(device_kv_f16_bytes_per_position(row)),
-        )
-        return DeviceKvCacheF16(
-            layers^, num_kv_heads, head_dim, context_len, total
-        )
+            return DeviceKvCacheF16(
+                layers^, num_kv_heads, head_dim, context_len, total
+            )
+        except e:
+            rt.unreserve_kv(total)
+            raise e
 
     @staticmethod
     def empty(

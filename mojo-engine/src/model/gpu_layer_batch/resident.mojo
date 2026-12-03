@@ -1024,6 +1024,17 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
         gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     if attn_splitdot:
         gpu_layer_check_attention_gqa_splitdot(tile)
+    # Cycle-1 fix L20: the plain route's launcher
+    # divides q_heads by kv_heads; refuse a zero count
+    # by name (the grouped routes refuse it above
+    # through their own check).
+    if kv_heads <= 0:
+        raise Error(
+            "attn_kv_heads_zero: batch attention on layer "
+            + String(layer)
+            + " got kv_heads "
+            + String(kv_heads)
+        )
     var splits = attn_split_count(stored_max, split_span, max_splits)
     var y_dev = create_zero_f32(rt, batch * q_heads * head_dim)
     var k_vis = kv.gather_visible(rt, layer, False)

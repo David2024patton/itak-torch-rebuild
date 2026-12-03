@@ -718,6 +718,16 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             + String(layer)
             + " with no stored positions"
         )
+    # Cycle-1 fix L20: the launchers divide q_heads by
+    # kv_heads; a zero KV head count refuses by name here
+    # instead of trapping in the division.
+    if kv_heads <= 0:
+        raise Error(
+            "attn_kv_heads_zero: attention on layer "
+            + String(layer)
+            + " got kv_heads "
+            + String(kv_heads)
+        )
     if q_heads * head_dim <= 0:
         raise Error("gpu_layer_bad_shape: attention Q row shape is empty")
     attn_validate_tile(tile)

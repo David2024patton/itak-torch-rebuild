@@ -391,6 +391,16 @@ def _attention_device[Store: DeviceKvStore](
             + String(layer)
             + " with no stored positions"
         )
+    # Cycle-1 fix L20: kv_heads refuses by name before
+    # the launch divides by it (see
+    # attention_device_resident_cfg).
+    if kv_heads <= 0:
+        raise Error(
+            "attn_kv_heads_zero: attention on layer "
+            + String(layer)
+            + " got kv_heads "
+            + String(kv_heads)
+        )
     var first_vis = kv.first_visible_position(layer)
     if first_vis != 0:
         raise Error(

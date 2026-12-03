@@ -8,10 +8,11 @@
 # back as a PostResult with a named reason, and the
 # exporter drops the batch and moves on: telemetry must
 # never break, hang, or slow the engine it watches. The
-# socket carries send/receive timeouts so a live but
-# silent endpoint costs at most the configured timeout,
-# and sends use MSG_NOSIGNAL so a collector that hangs
-# up cannot kill the engine with SIGPIPE.
+# connect runs non-blocking against a poll deadline, and
+# the socket carries send/receive timeouts, so a live but
+# silent endpoint costs at most the configured timeout at
+# every stage, and sends use MSG_NOSIGNAL so a collector
+# that hangs up cannot kill the engine with SIGPIPE.
 #
 # Scope, stated plainly: plain http only (our collector
 # is a loopback/private address on our own servers; an
@@ -31,6 +32,11 @@ comptime _SO_RCVTIMEO = 20
 comptime _SO_SNDTIMEO = 21
 comptime _MSG_NOSIGNAL = 0x4000
 comptime _RECV_CAP = 8192
+comptime _F_GETFL = 3
+comptime _F_SETFL = 4
+comptime _O_NONBLOCK = 0x800
+comptime _POLLOUT = 0x4
+comptime _SO_ERROR = 4
 
 
 struct Endpoint(Copyable, Movable):
@@ -195,17 +201,6 @@ def post_json(base_url: String, body: String, timeout_ms: Int) -> PostResult:
     )
     if fd < 0:
         return PostResult(False, 0, "telemetry_http_socket")
-    # Timeouts: struct timeval is two i64 lanes.
-    var tv = alloc[Int64](2)
-    tv[0] = Int64(timeout_ms // 1000)
-    tv[1] = Int64((timeout_ms % 1000) * 1000)
-    _ = external_call["setsockopt", Int32](
-        fd, Int32(_SOL_SOCKET), Int32(_SO_RCVTIMEO), tv, Int32(16)
-    )
-    _ = external_call["setsockopt", Int32](
-        fd, Int32(_SOL_SOCKET), Int32(_SO_SNDTIMEO), tv, Int32(16)
-    )
-    tv.free()
     # sockaddr_in: family u16, port u16 (network order),
     # addr u32 (network order), 8 zero bytes (serve's
     # construction, mirrored).
@@ -218,11 +213,74 @@ def post_json(base_url: String, body: String, timeout_ms: Int) -> PostResult:
     addr[3] = UInt8(ep.port & 0xFF)
     for i in range(4):
         addr[4 + i] = UInt8(ep.octets[i])
+    # Connect with a deadline (cycle-1 fix T2): a plain
+    # blocking connect() is NOT bounded by SO_RCVTIMEO /
+    # SO_SNDTIMEO, so a blackhole endpoint (SYN silently
+    # dropped) could hang the exporter for the kernel's
+    # full connect timeout, breaking the header's
+    # at-most-the-configured-timeout contract. Run the
+    # connect non-blocking: on the in-progress outcome,
+    # poll for writability up to timeout_ms, then read
+    # the outcome from SO_ERROR. Deadline expiry is its
+    # own named result, telemetry_http_connect_timeout.
+    var flags = external_call["fcntl", Int32](fd, Int32(_F_GETFL), Int32(0))
+    _ = external_call["fcntl", Int32](
+        fd, Int32(_F_SETFL), Int32(Int(flags) | _O_NONBLOCK)
+    )
     var cr = external_call["connect", Int32](fd, addr, Int32(16))
     addr.free()
     if cr != 0:
-        _ = external_call["close", Int32](fd)
-        return PostResult(False, 0, "telemetry_http_connect")
+        # pollfd: fd i32, events i16, revents i16.
+        var pfd = alloc[UInt8](8)
+        for i in range(8):
+            pfd[i] = UInt8(0)
+        pfd[0] = UInt8(Int(fd) & 0xFF)
+        pfd[1] = UInt8((Int(fd) >> 8) & 0xFF)
+        pfd[2] = UInt8((Int(fd) >> 16) & 0xFF)
+        pfd[3] = UInt8((Int(fd) >> 24) & 0xFF)
+        pfd[4] = UInt8(_POLLOUT & 0xFF)
+        pfd[5] = UInt8((_POLLOUT >> 8) & 0xFF)
+        var pr = external_call["poll", Int32](pfd, Int(1), Int32(timeout_ms))
+        var revents = Int(pfd[6]) | (Int(pfd[7]) << 8)
+        pfd.free()
+        if pr == 0:
+            _ = external_call["close", Int32](fd)
+            return PostResult(False, 0, "telemetry_http_connect_timeout")
+        if pr < 0 or revents == 0:
+            _ = external_call["close", Int32](fd)
+            return PostResult(False, 0, "telemetry_http_connect")
+        var so_error = alloc[Int32](1)
+        var optlen = alloc[Int32](1)
+        so_error[0] = Int32(0)
+        optlen[0] = Int32(4)
+        _ = external_call["getsockopt", Int32](
+            fd,
+            Int32(_SOL_SOCKET),
+            Int32(_SO_ERROR),
+            so_error,
+            optlen,
+        )
+        var connect_failed = so_error[0] != 0
+        so_error.free()
+        optlen.free()
+        if connect_failed:
+            _ = external_call["close", Int32](fd)
+            return PostResult(False, 0, "telemetry_http_connect")
+    # Back to blocking for the send/recv stages, whose
+    # timeouts are the SO_RCVTIMEO / SO_SNDTIMEO pair set
+    # below.
+    _ = external_call["fcntl", Int32](fd, Int32(_F_SETFL), flags)
+    # Timeouts: struct timeval is two i64 lanes.
+    var tv = alloc[Int64](2)
+    tv[0] = Int64(timeout_ms // 1000)
+    tv[1] = Int64((timeout_ms % 1000) * 1000)
+    _ = external_call["setsockopt", Int32](
+        fd, Int32(_SOL_SOCKET), Int32(_SO_RCVTIMEO), tv, Int32(16)
+    )
+    _ = external_call["setsockopt", Int32](
+        fd, Int32(_SOL_SOCKET), Int32(_SO_SNDTIMEO), tv, Int32(16)
+    )
+    tv.free()
 
     var request = String("POST ") + path + " HTTP/1.1\r\n"
     request += "Host: " + ep.host_text + ":" + String(ep.port) + "\r\n"

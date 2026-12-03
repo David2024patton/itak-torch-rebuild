@@ -433,6 +433,26 @@ impl<D: TargetDriver> SpecSession<D> {
                 detail: "begin called twice".to_string(),
             });
         }
+        if let Some(detail) = &self.poisoned {
+            return Err(SpecError::SessionState {
+                detail: format!("session is poisoned by an earlier failure: {detail}"),
+            });
+        }
+        match self.begin_inner(prompt) {
+            Ok(token) => Ok(token),
+            Err(e) => {
+                // A failed begin may already have forwarded the
+                // prompt into the target cache and committed it to
+                // the draft, so the session cannot prove it is
+                // un-advanced. It poisons instead: a retry refuses
+                // by name rather than double-forwarding the prompt.
+                self.poisoned = Some(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
+    fn begin_inner(&mut self, prompt: &[u32]) -> Result<u32> {
         let logits = match self.speculator.as_mut() {
             Some(DraftSource::Dflash(spec)) if self.config.mode == SpecMode::Dflash => {
                 let (logits, captures) = self

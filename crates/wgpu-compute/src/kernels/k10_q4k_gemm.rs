@@ -594,6 +594,17 @@ impl K10Pipeline {
                     .to_string(),
             });
         }
+        // The batch check prepare_inner runs, hoisted above the
+        // (rows - 1) size arithmetic below: at batch 0 that
+        // subtraction underflows before prepare_inner is reached.
+        if batch == 0 || batch > GEMM_MAX_BATCH {
+            return Err(WgpuError::InvalidTensor {
+                name: "k10 act call".to_string(),
+                detail: format!(
+                    "batch {batch} is outside 1..={GEMM_MAX_BATCH} (the batch tile's row count)"
+                ),
+            });
+        }
         let width = weights.in_features;
         let quad = |v: usize| v != 0 && v % 4 == 0;
         if !quad(geom.a_stride_elems) || geom.a_stride_elems < width {

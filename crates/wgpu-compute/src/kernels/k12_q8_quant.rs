@@ -402,6 +402,17 @@ impl K12QuantPipeline {
                     .to_string(),
             });
         }
+        // The batch check prepare_inner runs, hoisted above the
+        // (rows - 1) size arithmetic below: at batch 0 that
+        // subtraction underflows before prepare_inner is reached.
+        if batch == 0 || batch > GEMM_MAX_BATCH {
+            return Err(WgpuError::InvalidTensor {
+                name: "k12 act call".to_string(),
+                detail: format!(
+                    "batch {batch} is outside 1..={GEMM_MAX_BATCH} (the MMQ batch tile's row count)"
+                ),
+            });
+        }
         let quad = |v: usize| v != 0 && v % 4 == 0;
         if !quad(geom.a_stride_elems) || geom.a_stride_elems < width {
             return Err(WgpuError::InvalidTensor {

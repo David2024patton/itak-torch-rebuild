@@ -337,16 +337,22 @@ fn run() -> Result<(), String> {
             .map_err(|e| format!("forward {}: {e}", prompt.id))?;
         let mut completion: Vec<u32> = Vec::new();
         let mut ended_with_eos = false;
-        for _ in 0..args.max_tokens {
+        for i in 0..args.max_tokens {
             let next = argmax(&logits);
             completion.push(next);
             if stop.contains(&next) {
                 ended_with_eos = true;
                 break;
             }
-            logits = model
-                .step(next, &mut cache)
-                .map_err(|e| format!("step {}: {e}", prompt.id))?;
+            // Step only when another iteration will consume the
+            // logits: stepping after the final token wastes a full
+            // pass and can refuse a run that already produced every
+            // token it was asked for (at the context limit).
+            if i + 1 < args.max_tokens {
+                logits = model
+                    .step(next, &mut cache)
+                    .map_err(|e| format!("step {}: {e}", prompt.id))?;
+            }
         }
         // The terminal stop token contributes no text in the golden
         // records (its piece is empty there), so it is excluded from

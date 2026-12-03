@@ -394,6 +394,13 @@ def q5k_gemv_kernel_vdr(
     var row0 = Int(block_idx.x) * ROWS_PER_WG
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
+    var r2 = row0 + 2 if row0 + 2 < Int(rows) else row0
+    var r3 = row0 + 3 if row0 + 3 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -428,9 +435,9 @@ def q5k_gemv_kernel_vdr(
         var sg = xg.reduce_add()
         var sh = xh.reduce_add()
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
-        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
-        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
+        var bw2 = (r2 * blocks_per_row + blk) * SB_WORDS
+        var bw3 = (r3 * blocks_per_row + blk) * SB_WORDS
         acc0 += q5k_block_dot(
             w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
         ) + q5k_block_dot(
@@ -480,9 +487,12 @@ def q5k_gemv_kernel_vdr(
             s2 += shared[unsafe_offset=2 * VDR_GROUPS + g]
             s3 += shared[unsafe_offset=3 * VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
-        y[unsafe_offset=row0 + 2] = s2
-        y[unsafe_offset=row0 + 3] = s3
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
+        if row0 + 2 < Int(rows):
+            y[unsafe_offset=row0 + 2] = s2
+        if row0 + 3 < Int(rows):
+            y[unsafe_offset=row0 + 3] = s3
 
 
 def q5k_half_dot_decoded(
@@ -621,6 +631,13 @@ def q5k_gemv_kernel_vdr_hoist(
     var row0 = Int(block_idx.x) * ROWS_PER_WG
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
+    var r2 = row0 + 2 if row0 + 2 < Int(rows) else row0
+    var r3 = row0 + 3 if row0 + 3 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -655,9 +672,9 @@ def q5k_gemv_kernel_vdr_hoist(
         var sg = xg.reduce_add()
         var sh = xh.reduce_add()
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
-        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
-        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
+        var bw2 = (r2 * blocks_per_row + blk) * SB_WORDS
+        var bw3 = (r3 * blocks_per_row + blk) * SB_WORDS
         acc0 += q5k_block_dot2(
             w32,
             bw0,
@@ -779,9 +796,12 @@ def q5k_gemv_kernel_vdr_hoist(
             s2 += shared[unsafe_offset=2 * VDR_GROUPS + g]
             s3 += shared[unsafe_offset=3 * VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
-        y[unsafe_offset=row0 + 2] = s2
-        y[unsafe_offset=row0 + 3] = s3
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
+        if row0 + 2 < Int(rows):
+            y[unsafe_offset=row0 + 2] = s2
+        if row0 + 3 < Int(rows):
+            y[unsafe_offset=row0 + 3] = s3
 
 
 comptime VDR_R2_ROWS = 2
@@ -806,6 +826,11 @@ def q5k_gemv_kernel_vdr_r2(
     var row0 = Int(block_idx.x) * VDR_R2_ROWS
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -838,7 +863,7 @@ def q5k_gemv_kernel_vdr_r2(
         var sg = xg.reduce_add()
         var sh = xh.reduce_add()
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
         acc0 += q5k_block_dot(
             w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
         ) + q5k_block_dot(
@@ -866,7 +891,8 @@ def q5k_gemv_kernel_vdr_r2(
             s0 += shared[unsafe_offset=g]
             s1 += shared[unsafe_offset=VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
 
 
 def q5k_gemv_kernel_vdr_hoist_r2(
@@ -885,6 +911,11 @@ def q5k_gemv_kernel_vdr_hoist_r2(
     var row0 = Int(block_idx.x) * VDR_R2_ROWS
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -917,7 +948,7 @@ def q5k_gemv_kernel_vdr_hoist_r2(
         var sg = xg.reduce_add()
         var sh = xh.reduce_add()
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
         acc0 += q5k_block_dot2(
             w32,
             bw0,
@@ -981,7 +1012,8 @@ def q5k_gemv_kernel_vdr_hoist_r2(
             s0 += shared[unsafe_offset=g]
             s1 += shared[unsafe_offset=VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
 
 
 comptime VDR_G16_THREADS = 128
@@ -1008,6 +1040,13 @@ def q5k_gemv_kernel_vdr_g16(
     var row0 = Int(block_idx.x) * ROWS_PER_WG
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
+    var r2 = row0 + 2 if row0 + 2 < Int(rows) else row0
+    var r3 = row0 + 3 if row0 + 3 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -1042,9 +1081,9 @@ def q5k_gemv_kernel_vdr_g16(
         var sg = xg.reduce_add()
         var sh = xh.reduce_add()
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
-        var bw2 = ((row0 + 2) * blocks_per_row + blk) * SB_WORDS
-        var bw3 = ((row0 + 3) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
+        var bw2 = (r2 * blocks_per_row + blk) * SB_WORDS
+        var bw3 = (r3 * blocks_per_row + blk) * SB_WORDS
         acc0 += q5k_block_dot(
             w32, bw0, 0, qh_off, assign[0], xa, xbq, xc, xd, sa, sb, sc_, sd
         ) + q5k_block_dot(
@@ -1094,9 +1133,12 @@ def q5k_gemv_kernel_vdr_g16(
             s2 += shared[unsafe_offset=2 * VDR_G16_GROUPS + g]
             s3 += shared[unsafe_offset=3 * VDR_G16_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
-        y[unsafe_offset=row0 + 2] = s2
-        y[unsafe_offset=row0 + 3] = s3
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
+        if row0 + 2 < Int(rows):
+            y[unsafe_offset=row0 + 2] = s2
+        if row0 + 3 < Int(rows):
+            y[unsafe_offset=row0 + 3] = s3
 
 
 comptime W32_THREADS = 128

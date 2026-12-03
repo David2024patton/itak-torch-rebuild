@@ -519,6 +519,11 @@ def k1_gemv_kernel_vdr(
     var row0 = Int(block_idx.x) * ROWS_PER_WG
     if row0 >= Int(rows):
         return
+    # Cycle-1 fix L2: tile rows past the tensor
+    # end clamp to row0 for the loads (in bounds;
+    # the value is discarded) and each tail write
+    # below is guarded by its row predicate.
+    var r1 = row0 + 1 if row0 + 1 < Int(rows) else row0
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
@@ -542,7 +547,7 @@ def k1_gemv_kernel_vdr(
         var xg = x.unsafe_load[width=4](xb1 + 128)
         var xh = x.unsafe_load[width=4](xb1 + 160)
         var bw0 = (row0 * blocks_per_row + blk) * SB_WORDS
-        var bw1 = ((row0 + 1) * blocks_per_row + blk) * SB_WORDS
+        var bw1 = (r1 * blocks_per_row + blk) * SB_WORDS
         acc0 += k1_vdr_block_dot(
             w32, bw0, 0, assign[0], xa, xbq, xc, xd,
             xa.reduce_add(), xbq.reduce_add(), xc.reduce_add(),
@@ -578,7 +583,8 @@ def k1_gemv_kernel_vdr(
             s0 += shared[unsafe_offset=g]
             s1 += shared[unsafe_offset=VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
+        if row0 + 1 < Int(rows):
+            y[unsafe_offset=row0 + 1] = s1
 
 
 def scale_min_k4_list(

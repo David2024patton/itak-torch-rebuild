@@ -529,6 +529,19 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
             )
         rt.unreserve_kv(self.total_bytes)
         self.reservation_released = True
+        # Cycle-1 fix L18: the store-owned gather pairs
+        # (widening + native) are allocated outside the
+        # budget ledger and used to outlive the store -
+        # up to ~600 MB at full context stranded for the
+        # process lifetime. Teardown frees them with the
+        # reservation; capacities reset so a stale pair
+        # can never be read as live.
+        self.wide_k.clear()
+        self.wide_v.clear()
+        self.wide_capacity = 0
+        self.native_k.clear()
+        self.native_v.clear()
+        self.native_capacity = 0
         _ = log_debug(
             "gpu",
             "device kv reservation released route=cache_bf16 bytes="

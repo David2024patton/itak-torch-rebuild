@@ -513,6 +513,12 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
             )
         rt.unreserve_kv(self.total_bytes)
         self.reservation_released = True
+        # Cycle-1 fix L18: free the store-owned widening
+        # gather pair with the reservation (see the BF16
+        # store's note); capacity resets to 0.
+        self.wide_k.clear()
+        self.wide_v.clear()
+        self.wide_capacity = 0
         _ = log_debug(
             "gpu",
             "device kv reservation released route=cache_f16 bytes="

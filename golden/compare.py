@@ -12,13 +12,26 @@ an optional first line {"meta": {...}} followed by one record per prompt:
      "completion_token_ids": [...],
      "completion_text": "..."}
 
+Before any prompt is compared, the two files' meta records are checked
+against each other: when both metas carry model_file, model_sha256, or
+prompts_sha256 and any of them differ, the candidate was produced for a
+different model or a different prompt set and certification is refused
+(exit 1) without comparing prompts. A candidate with no meta record at
+all is compared with a warning. Duplicate prompt ids in either file are
+refused: a record that silently overwrites another can certify a run
+that was never compared.
+
 Per prompt the verdict is one of:
 
     token-identical   completion token ids match the golden ids exactly
     text-identical    ids differ but the completion text matches exactly
     divergent         neither matches; the first divergence is reported
                       in token space (index, golden id vs candidate id)
-                      and in text space (character offset)
+                      and in text space (character offset). A prompt
+                      whose text or prompt_token_ids differ from the
+                      golden record, or whose ended_with_eos flag
+                      differs, is divergent by definition: the candidate
+                      did not answer the golden prompt.
     missing           the candidate has no record for this prompt
 
 Exit code is 0 when every prompt is token-identical or text-identical,
@@ -45,9 +58,28 @@ def load_records(path):
             if "meta" in obj and "id" not in obj:
                 meta = obj["meta"]
                 continue
-            records[obj["id"]] = obj
-            order.append(obj["id"])
+            pid = obj["id"]
+            if pid in records:
+                raise ValueError(
+                    f"{path}: duplicate prompt id {pid!r}; refusing to "
+                    f"certify a file whose records overwrite each other"
+                )
+            records[pid] = obj
+            order.append(pid)
     return meta, records, order
+
+
+META_IDENTITY_FIELDS = ("model_file", "model_sha256", "prompts_sha256")
+
+
+def meta_mismatches(golden_meta, cand_meta):
+    """Identity fields both metas carry whose values differ."""
+    out = []
+    for field in META_IDENTITY_FIELDS:
+        if field in golden_meta and field in cand_meta:
+            if golden_meta[field] != cand_meta[field]:
+                out.append(field)
+    return out
 
 
 def first_token_divergence(golden_ids, cand_ids):
@@ -84,8 +116,33 @@ def main(argv):
         print(__doc__)
         return 2
     golden_path, cand_path = args
-    _, golden, order = load_records(golden_path)
-    _, cand, _ = load_records(cand_path)
+    try:
+        golden_meta, golden, order = load_records(golden_path)
+        cand_meta, cand, _ = load_records(cand_path)
+    except ValueError as e:
+        print(f"refusing to certify: {e}", file=sys.stderr)
+        return 1
+
+    if golden_meta is not None and cand_meta is not None:
+        mismatched = meta_mismatches(golden_meta, cand_meta)
+        if mismatched:
+            detail = ", ".join(
+                f"{field}: golden {golden_meta[field]!r} vs candidate {cand_meta[field]!r}"
+                for field in mismatched
+            )
+            print(
+                f"refusing to certify: candidate meta does not match the golden "
+                f"fixture ({detail}); the candidate was not produced for this "
+                f"model and prompt set",
+                file=sys.stderr,
+            )
+            return 1
+    elif cand_meta is None:
+        print(
+            "warning: candidate has no meta record; model and prompt-set "
+            "identity cannot be verified",
+            file=sys.stderr,
+        )
 
     counts = {"token-identical": 0, "text-identical": 0, "divergent": 0, "missing": 0}
     for pid in order:
@@ -97,15 +154,34 @@ def main(argv):
             continue
 
         notes = []
+        prompt_mismatch = False
+        if c.get("prompt") != g.get("prompt"):
+            prompt_mismatch = True
+            notes.append("prompt text differs from the golden record")
         if c.get("prompt_token_ids") != g["prompt_token_ids"]:
+            prompt_mismatch = True
             div = first_token_divergence(g["prompt_token_ids"], c.get("prompt_token_ids", []))
             notes.append(
                 f"prompt tokenization differs at index {div[0]} "
                 f"(golden {fmt_tok(div[1])} vs candidate {fmt_tok(div[2])})"
             )
+        eos_mismatch = c.get("ended_with_eos") != g.get("ended_with_eos")
+        if eos_mismatch:
+            notes.append(
+                f"ended_with_eos differs (golden {g.get('ended_with_eos')} "
+                f"vs candidate {c.get('ended_with_eos')})"
+            )
 
         g_ids, c_ids = g["completion_token_ids"], c["completion_token_ids"]
-        if g_ids == c_ids:
+        if prompt_mismatch or eos_mismatch:
+            verdict = "divergent"
+            div = first_token_divergence(g_ids, c_ids)
+            if div is not None:
+                notes.append(
+                    f"first token divergence at index {div[0]} "
+                    f"(golden {fmt_tok(div[1])} vs candidate {fmt_tok(div[2])})"
+                )
+        elif g_ids == c_ids:
             verdict = "token-identical"
         elif g["completion_text"] == c["completion_text"]:
             verdict = "text-identical"

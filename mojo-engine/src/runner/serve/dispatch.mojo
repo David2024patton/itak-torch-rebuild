@@ -192,6 +192,51 @@ def _with_serve_fields(body: String, st: ServeState) -> String:
     return trimmed + extra + "}"
 
 
+def _check_ids_csv(csv: String, vocab: Int, idx: Int, field: String) raises:
+    """Cycle-1 fix L30: every ingested token id must
+    name a row of the loaded vocabulary; an out-of-range
+    id refuses the record by name instead of being
+    stored and interpolated raw into later JSON."""
+    if csv == "":
+        return
+    var bytes = csv.as_string_slice()
+    var n = len(bytes)
+    var i = 0
+    while i < n:
+        var neg = False
+        if bytes[i] == "-":
+            neg = True
+            i += 1
+        var value = 0
+        var digits = 0
+        while i < n and bytes[i] != ",":
+            var c = bytes[i]
+            if c < "0" or c > "9":
+                raise Error(
+                    "serve_ingest_bad_record: record "
+                    + String(idx)
+                    + " has a non-numeric token id in "
+                    + field
+                )
+            value = value * 10 + Int(c) - 48
+            digits += 1
+            i += 1
+        if neg:
+            value = -value
+        if digits == 0 or value < 0 or value >= vocab:
+            raise Error(
+                "serve_token_out_of_range: record "
+                + String(idx)
+                + " "
+                + field
+                + " carries token id "
+                + String(value)
+                + " outside the loaded vocabulary 0.."
+                + String(vocab)
+            )
+        i += 1
+
+
 def _do_ingest(mut st: ServeState, body: String) raises -> String:
     var records_raw = parse_bundle(body)
     var accepted = 0
@@ -200,6 +245,15 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
     for i in range(len(records_raw)):
         try:
             var rec = parse_run_record(records_raw[i], i)
+            _check_ids_csv(
+                rec.prompt_ids_csv, st.tok.vocab_size(), i, "prompt_token_ids"
+            )
+            _check_ids_csv(
+                rec.generated_ids_csv,
+                st.tok.vocab_size(),
+                i,
+                "generated_token_ids",
+            )
             # Chain verification before acceptance (gate 3):
             # a record carrying a hash whose inputs do not
             # recompute is refused BY NAME and never stored.

@@ -7,17 +7,18 @@ The engine's current state on one page: the promoted defaults and their speeds, 
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
+| Prefill attention route | attn_gqa_splitdot at prefill.attention (wave 12, promoted 2026-12-02 under David's grant of the gate's second named exception; opt-out MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 reads back the wave-5 grouped route and the old fingerprint pair exactly) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
 | Plain decode FFN route | gate_up_separate_vdr at decode.ffn_pair (wave 9 route re-selection; explicit MOJO_ENGINE_FUSE_GATE_UP=1 is the opt-out) | bench/mojo-engine-beat-it-decode9-2026-12-01.md |
 | Head GEMV route | q5k_vdr_hoist at decode.gemv for Q5_K rows (opt-out MOJO_ENGINE_GEMV_Q5K_HOIST=0, verified live) | bench/mojo-engine-beat-it-head11-2026-12-01.md |
 | Verify residency route | verify_resident at spec.verify_residency (resident verify forward, bit-identical legs incl. wraps at 2,100 and 4,300) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
-| Held, not promoted | attn_gqa_splitdot at prefill.attention: measured, default OFF, awaiting David's grant/deny on the summation-regrouping exception | lane beat-it-attn12: mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md (unlanded) |
+| Grid IQ decode | the seven grid IQ types decode at load through the tabled dispatcher (switch MOJO_ENGINE_DEQUANT_IQ_GRID, default ON; the explicit 0 reads back the pre-decoder refusals byte for byte) | bench/mojo-engine-iq-decoders-2026-12-02.md |
 
 Speeds of the standing default combination:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Prefill @512 | 468.86 tok/s | bench/mojo-engine-beat-it-prefill8-2026-12-01.md |
-| Prefill @1,022 | 409.46 tok/s | bench/mojo-engine-beat-it-prefill8-2026-12-01.md |
+| Prefill @512 | 503.94 tok/s (wave 12 confirmation at the promoted default; reps 503.94/502.45) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Prefill @1,022 | 456.05 tok/s (wave 12 confirmation at the promoted default; reps 456.05/453.82) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
 | Plain decode | 37.81 tok/s (wave 11 A/B best leg; pair 37.81/37.71 against base 37.42/37.38) | bench/mojo-engine-beat-it-head11-2026-12-01.md |
 | Draft effective @history 20 | 77.32 tok/s (resident verify session A/B; base 73.18) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
 | Draft effective @history 2,100 | 30.53 tok/s (resident verify session A/B; base 29.97) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
@@ -28,13 +29,14 @@ Speeds of the standing default combination:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Standing pair | 369.1010090652853 @512 / 99.85849310085177 @1,022 | bench/mojo-engine-beat-it-prefill8-2026-12-01.md |
+| Standing pair | 368.83943708986044 @512 / 99.86595419794321 @1,022 (the split-dot OFF route reads the old pair, 369.1010090652853 / 99.85849310085177) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
 
 Named exceptions the gate carries:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Split-KV attention rounding | worst per-element drift 2.384185791015625e-07 against the 1e-6 gate bound; the gate's one named exception | bench/mojo-engine-wave-batch-invariance-2026-11-30.md |
+| Split-KV attention rounding | worst per-element drift 2.384185791015625e-07 against the 1e-6 gate bound; the gate's first named exception | bench/mojo-engine-wave-batch-invariance-2026-11-30.md |
+| Split-dot summation regrouping | worst per-element drift 5.96e-07 against the 1e-6 gate bound; the gate's second named exception, granted by David 2026-12-02 for the wave-12 attention partials restructure | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
 <!-- END tuner:fingerprints -->
 
 <!-- BEGIN tuner:best_known -->
@@ -50,8 +52,8 @@ Named exceptions the gate carries:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| cache_f32 (standing) | 3,653,238,784 B at context 131,072 (2,048 B per position) | bench/mojo-engine-paths-bf16a-2026-12-02.md (lane paths-bf16, unlanded) |
-| cache_bf16 (built, not default) | 1,826,619,392 B at context 131,072 (1,024 B per position) | bench/mojo-engine-paths-bf16a-2026-12-02.md (lane paths-bf16, unlanded) |
+| cache_f32 (standing) | 3,653,238,784 B at context 131,072 (2,048 B per position) | bench/mojo-engine-paths-bf16a-2026-12-02.md |
+| cache_bf16 (built, preset seeded, not default) | 1,826,619,392 B at context 131,072 (1,024 B per position); the bf16_cache preset is earned data in the paths table since the Stage 1 card windows (Tier 1 held: golden 8/8, drift bound frozen); promotion to default stays David's call | bench/mojo-engine-paths-bf16a-2026-12-02.md |
 <!-- END tuner:cache_prices -->
 
 ## Hand notes

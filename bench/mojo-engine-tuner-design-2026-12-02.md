@@ -1,6 +1,6 @@
 # Tuner: the autotune sweep harness (2026-12-02)
 
-Result: built and host-proven on lane/tuner (base 28e0606); the first card sweep is prepared, not run, and queues behind the pathways BF16 card stage.
+Result: LANDED 2026-12-02 on the grid IQ tree (rebased onto 6a40c507). On the landed tree: inventory 82 knobs / 24 boolean / 9 sites / 20 (site, variant) pairs / 0 held; tiers 0-1 = 85 combinations (26 canonical / 10 refused / 49 duplicates), tiers 0-2 = 1,189 (115 canonical / 56 refused / 1,018 duplicates); tuner self-tests 15/15; engine suite 673/673, unchanged from the base. The first card sweep is prepared, not run. Landing note at the end of this filing.
 
 ## Why this exists
 
@@ -128,3 +128,108 @@ The first card sweep queues behind the pathways BF16 card stage already running;
 - The paths switchboard and the wave-12 splitdot route are not in this base tree (both are unlanded lanes), so their routes enter the sweep as held UNBUILT rows, not combinations. When those lanes land, the same inventory reads them as first-class routes with no harness change: the enumeration base is whatever tree the harness runs on.
 - Value knobs (sampler temperatures, context sizes, draft depths) are inventoried but not swept as combinations in this build: the combination space as specified is the boolean switch surface plus dispatch forces. A value-axis sweep is a named extension, not a silent omission.
 - David's 2026-12-02 compliance convention (a licenses folder plus an imports ledger in every repo that takes in third-party code or data, starting with the engine repo) is noted for the parent: the tuner itself imports no third-party code or data (its facts are David's own filings, its inventory is the engine's own registries), but the repo-level licenses folder for the engine's existing upstreams (Modular Apache-2.0, llama.cpp MIT) is repo work outside this lane's brief and was not started here.
+
+## Landing note (2026-12-02)
+
+The lane was rebased from its build base 28e060618 onto 6a40c507 (the grid IQ
+decoders landing), which carries three landings the build tree did not have:
+the licenses folder (f5cc68cb, docs only), wave 12 (75b41694, split-dot
+promoted to the prefill default), pathways Stage 1 (d3a187d6, the paths
+switchboard and the BF16 cache route in tree), and the IQ decoders
+themselves. Rebase conflicts were confined to the five relational-map files
+and were resolved by re-expressing the tuner node on the merged tree (below).
+
+Reconciliations made for the newer tree, each one a harness correction, not a
+forced fit:
+
+1. Standing fingerprint pair. battery.mojo's REFERENCE_FP512 /
+   REFERENCE_FP1022 now carry the wave-12 promoted pair 368.83943708986044
+   @512 / 99.86595419794321 @1,022. The old pair (369.1010090652853 /
+   99.85849310085177) is not wrong: it is the split-dot OFF route's reading,
+   and the battery now treats that route as a combination like any other.
+   standing_facts.txt and the tuner README carry the new pair with the reason
+   recorded. golden_records.txt is unchanged in substance: the golden record
+   is the first-8 token list, which the promoted default reproduced exactly
+   (8/8) in the wave-12 confirmation window; a header note in that file says
+   so, so nobody reads the unchanged tokens as a stale fact.
+2. The paths switchboard is in the tree, so the inventory now enumerates it.
+   registry.mojo reads the legal slot values and earned preset names out of
+   src/config/paths.mojo's own source (the parse literals and the PathPreset
+   constructor calls), and combine.mojo enumerates path singles and preset
+   combinations at tier 1 like knob singles. The overlay discipline flipped
+   with the landing: read_overlay now drops overlay entries naming in-tree
+   paths routes and presets for every kind, so a landed route can never be
+   double-rowed as held. On the landed tree the held list is empty: every
+   route the lanes name is rowed in the tree now.
+3. The signature grew, because the referee caught a real misclassification:
+   on the merged tree the split-dot opt-out (PREFILL_ATTN_GQA_SPLITDOT=0)
+   signed identically to the default and was recorded as its duplicate,
+   because the signature's dispatch bits did not include the flag. resolve.
+   mojo's signature_of now carries the split-dot bit in declaration order
+   (18 dispatch bits) plus a paths suffix with all ten resolved path fields,
+   so any two combinations the engine itself resolves differently sign
+   differently. The opt-out now resolves as its own canonical combination.
+4. Battery legs for path combinations: a combination whose section is
+   "paths" counts as an attention/cache touch, and paths/preset combinations
+   receive the decode_attn stored-depth legs, so the BF16 cache route's card
+   battery measures decode at depth like the attention routes do.
+5. Self-test expectations updated to the new base's measured outputs, each
+   change forced by the tree, not by preference: the held-routes test was
+   rewritten (planted in-tree names - the split-dot variant, cache_bf16,
+   cache_f32, layout_paged, the bf16_cache preset - must NOT be held; planted
+   genuinely-unbuilt names - attn_upstream_bf16, an fp8 preset - still must
+   be); the paths-absent test became paths-present (all 14 in-tree route
+   names, the reference and bf16_cache presets); a new test resolves paths
+   combinations end to end (bf16 single canonical on its own signature,
+   preset-bf16_cache canonical, fp8 refused path_route_unbuilt, paged
+   refused path_combo_paged_needs_trigger); the standing-variants and
+   boolean-knob expectations gained the split-dot entries the landed table
+   and registry actually carry. Self-tests are 15 (was 14 on the build base).
+6. RUNS.md and CURRENT.md regenerated by the harness's own report stage on
+   the merged tree, never hand-edited: RUNS.md now rows the wave-12 landing,
+   the pathways BF16 card stage, and the IQ decoders filings exactly once
+   each (run_host.sh's lane-copy filing entries for those two filings were
+   removed because both filings live in the tree now and would have been
+   indexed twice; the precision-paths design entry stays, as that filing
+   still lives only in its lane). CURRENT.md's generated sections now name
+   split-dot prefill and the IQ grid decode switch among the promoted
+   defaults, carry the new fingerprint pair and both named gate exceptions,
+   and price the cache lines without the build tree's "unlanded" qualifiers;
+   its hand-notes section is preserved untouched.
+7. Map: MJ-TUNER's wires renumbered W151-W154 (W135-W138 on the build tree
+   collided with the licenses and wave-12 wires), and the totals recomputed
+   from the merged rows: 97 nodes (80 LIVE, 13 PLANNED, 4 ABSENT), 154 wires
+   (136 live / 14 planned / 4 absent). The recount also found the IQ tree's
+   stated node total (95) was one short of its own rows (96); MAP.md and
+   NODES.md record that plainly rather than carrying the error forward.
+
+New outputs on the landed tree (host mode, sweeps landing-t1 / landing-t2):
+inventory 82 knobs (52 behavior / 30 memory), 24 boolean, 9 sites, 20 (site,
+variant) pairs, held = 0. Tiers 0-1: 85 combinations (1 default + 48 knob
+singles + 16 paths/preset singles + 20 site forces); referee 26 canonical,
+10 refused, 49 duplicates. The 10 refusals, all by name: PREFILL_WMMA_WIDE
+alone (the config module's own dependency refusal), cache_dtype f16 / fp8 /
+i8 / fp4 (path_route_unbuilt), cache_layout paged
+(path_combo_paged_needs_trigger), matmul_operand bf16 (path_route_unbuilt,
+route dequant_bf16), activation_dtype bf16 / f16 (path_route_unbuilt), and
+the decode.gemv wave32 force (dispatch_loser). Tiers 0-2: 1,189
+combinations; referee 115 canonical, 56 refused, 1,018 duplicates. One
+standing signature fact, unchanged harness semantics: knobs that are not
+dispatch flags (SPEC_DFLASH, DEQUANT_IQ_GRID, and their kin) sign
+identically on and off and record as duplicates of the default; the sweep
+measures dispatch-distinct combinations, and a knob that moves no dispatch
+bit has no distinct route to measure.
+
+Proof on the landed tree: tuner self-tests 15/15 (bash
+tools/tuner/run_tuner_tests.sh); full engine suite 673 run / 673 passed /
+0 failed (pixi run bash tests/run_tests.sh, read back from the run log),
+identical to the base tree's own recorded count - the harness adds nothing
+under tests/. (An earlier suite attempt in this landing died in the GPU-spec
+compile gate on a full /tmp tmpfs - an environment failure, named here so
+the rerun's clean PASS is not read against a hidden failure; /tmp was
+cleared and the rerun ran serially to run_tests: PASS.)
+
+No card work ran in this landing, no default changed, and the harness still
+only measures and ranks. The first card sweep (26 canonical combinations at
+tiers 0-1) is the next tuner run, under the command in this filing's card
+section, re-priced from those 26 when it is scheduled.

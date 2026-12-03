@@ -319,4 +319,17 @@ fn bulk_restore_refusals_are_named() {
         .restore_bulk(0, 0, &[0.0; 4], &[0.0; 2])
         .expect_err("mismatched row sets must refuse");
     assert!(matches!(err, AttentionError::ShapeMismatch { .. }), "{err}");
+    // An evicted prefix with fewer rows than the window refuses:
+    // the uncovered ring slots would otherwise read as fabricated
+    // zero K/V rows. (Row width here is num_kv_heads * head_dim = 2,
+    // so 4 floats is 2 rows against a window of 4.)
+    let mut evicted = KvCache::new(&pattern, 1, 2).unwrap();
+    let err = evicted
+        .restore_bulk(0, 3, &[0.0; 4], &[0.0; 4])
+        .expect_err("short restore with an evicted prefix must refuse");
+    assert!(matches!(err, AttentionError::ShapeMismatch { .. }), "{err}");
+    // The same row count at first_position == 0 is a plain partial
+    // fill and stays legal.
+    let mut partial = KvCache::new(&pattern, 1, 2).unwrap();
+    partial.restore_bulk(0, 0, &[0.0; 4], &[0.0; 4]).unwrap();
 }

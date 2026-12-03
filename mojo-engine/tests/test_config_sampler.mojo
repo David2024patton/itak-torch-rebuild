@@ -28,6 +28,16 @@ def test_sampler_knob_defaults_are_the_recorded_ones() raises:
     assert_equal(cfg.sampler.top_p, DEFAULT_SAMPLE_TOP_P)
     assert_equal(cfg.sampler.seed, DEFAULT_SAMPLE_SEED)
     assert_equal(cfg.sampler.min_p, DEFAULT_SAMPLE_MIN_P)
+    # The same values stated as literals, copied from the
+    # DEFAULT_* constants in src/config/sampler.mojo: the
+    # comparisons above are circular (load() reads the same
+    # constants), so these pins are what makes a changed
+    # constant fail this test by name.
+    assert_equal(cfg.sampler.temperature, Float32(0.0))
+    assert_equal(cfg.sampler.top_k, 0)
+    assert_equal(cfg.sampler.top_p, Float32(1.0))
+    assert_equal(cfg.sampler.seed, UInt64(0))
+    assert_equal(cfg.sampler.min_p, Float32(0.0))
 
 
 def main() raises:

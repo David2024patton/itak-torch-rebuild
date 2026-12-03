@@ -49,6 +49,23 @@ def test_serve_knob_defaults_are_the_recorded_ones() raises:
     assert_equal(
         cfg.serve.gpu_peak_bandwidth_gbps, DEFAULT_GPU_PEAK_BANDWIDTH_GBPS
     )
+    # The same values stated as literals, copied from the
+    # DEFAULT_* constants in src/config/serve.mojo: the
+    # comparisons above are circular (load() reads the same
+    # constants), so these pins are what makes a changed
+    # constant fail this test by name.
+    assert_equal(cfg.serve.host, String("127.0.0.1"))
+    assert_equal(cfg.serve.port, 18767)
+    assert_equal(cfg.serve.max_body_bytes, 65536)
+    assert_equal(cfg.serve.default_max_tokens, 64)
+    assert_equal(cfg.serve.max_tokens, 512)
+    assert_equal(cfg.serve.debug_ring_lines, 200)
+    assert_equal(cfg.serve.max_context_bytes, 32768)
+    assert_equal(cfg.serve.history_dir, String("serve_history"))
+    assert_equal(cfg.serve.models_dir, String("/mnt/models"))
+    assert_equal(cfg.serve.backend_target, String("gfx1100 / MAX 26.7"))
+    assert_equal(cfg.serve.attach_warn_tokens, 4096)
+    assert_equal(cfg.serve.gpu_peak_bandwidth_gbps, Float64(960.0))
 
 
 def test_serve_validate_refuses_default_over_max() raises:

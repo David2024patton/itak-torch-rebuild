@@ -1,0 +1,12 @@
+format: cache-golden-record v1
+route: cache_fp8
+tier: 2
+source: host codec path (kv/cache_fp8.mojo via tests/probes/probe_fp8_golden.mojo)
+layout: per-head blocks; one f32 scale per (position, k-or-v, kv head); side buffers
+stream: pattern [global, windowed(4)]; kv_heads 2; head_dim 128; generator lcg x2 over salt + p*4096 + i, value ((s>>9) mod 2001 - 1000) / 64, k salt 0x2545F491, v salt 0x9E3779B9; appends 0..5; checkpoint(2); appends 6..7; rewind_to 7; append 7; release
+layer 0 key_hash: 16202937104789549599
+layer 0 value_hash: 16331839587781889286
+layer 1 key_hash: 2347930155098055319
+layer 1 value_hash: 6169878052386057731
+layer 0 position 0 first key bits: 40c04db7 41634493 c11d56dc bfd1c925
+layer 0 position 0 first value bits: 41794000 c1677249 c0d5a492 3f8e6db7

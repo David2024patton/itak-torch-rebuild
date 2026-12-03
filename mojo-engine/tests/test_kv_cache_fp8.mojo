@@ -41,7 +41,12 @@ from kv.cache_fp8 import (
     narrow_row_fp8,
     widen_row_fp8,
 )
-from kv.prefix import PrefixPool, check_prefix_cache_dtype
+from kv.prefix import (
+    FNV1A64_OFFSET,
+    FNV1A64_PRIME,
+    PrefixPool,
+    check_prefix_cache_dtype,
+)
 
 
 def _f32_from_bits(bits: UInt32) -> Float32:
@@ -603,6 +608,118 @@ def test_fp8_prefix_dtype_door_refuses_both_directions() raises:
     except e:
         refused4 = String(e)
     assert_true(refused4.find("path_combo_prefix_dtype_mismatch") != -1)
+
+
+# -- the Tier 2 golden record --------------------------------------------
+#
+# The stream below is the filed stream of
+# tests/probes/probe_fp8_golden.mojo, re-derived here:
+# if the cache's read-back moves off the frozen facts
+# of tests/golden/cache_fp8_record.txt (the four
+# hashes and the first-value bit patterns, copied from
+# the record), this test refuses. Regenerate the
+# record with bench/mojo-engine-paths-fp8-golden-
+# 2026-12-02.sh and copy its facts here in the same
+# pass, or not at all.
+
+
+def _golden_gen(salt: UInt32, p: Int, i: Int) -> Float32:
+    var s = salt + UInt32(p * 4096 + i)
+    s = s * UInt32(1664525) + UInt32(1013904223)
+    s = s * UInt32(1664525) + UInt32(1013904223)
+    var q = Int((s >> 9) % UInt32(2001)) - 1000
+    return Float32(q) / Float32(64.0)
+
+
+def _golden_row(salt: UInt32, p: Int) -> List[Float32]:
+    var out = List[Float32](capacity=256)
+    for i in range(256):
+        out.append(_golden_gen(salt, p, i))
+    return out^
+
+
+def _golden_hash(
+    cache: KvCacheFp8, layer: Int, want_value: Bool
+) raises -> UInt64:
+    var h = FNV1A64_OFFSET
+    var first = cache.first_visible_position(layer)
+    var stored = cache.stored_len(layer)
+    for pos in range(first, first + stored):
+        var row = (
+            cache.value_row(layer, pos)
+            if want_value
+            else cache.key_row(layer, pos)
+        )
+        for i in range(len(row)):
+            var tmp = List[Float32](capacity=1)
+            tmp.append(row[i])
+            var b = tmp.unsafe_ptr().unsafe_bitcast[UInt32]()[
+                unsafe_offset=0
+            ]
+            for k in range(4):
+                var byte = UInt8((b >> UInt32(8 * k)) & UInt32(0xFF))
+                h = (h ^ UInt64(byte)) * FNV1A64_PRIME
+    return h
+
+
+def test_fp8_golden_record_holds() raises:
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(4))
+    var cache = KvCacheFp8.new(pattern^, 2, 128)
+    for pos in range(6):
+        var k = _golden_row(UInt32(0x2545F491), pos)
+        var v = _golden_row(UInt32(0x9E3779B9), pos)
+        for layer in range(2):
+            cache.append(layer, k, v, pos)
+    var cp = cache.checkpoint(2)
+    for pos in range(6, 8):
+        var k = _golden_row(UInt32(0x2545F491), pos)
+        var v = _golden_row(UInt32(0x9E3779B9), pos)
+        for layer in range(2):
+            cache.append(layer, k, v, pos)
+    cache.rewind_to(cp, 7)
+    var k7 = _golden_row(UInt32(0x2545F491), 7)
+    var v7 = _golden_row(UInt32(0x9E3779B9), 7)
+    for layer in range(2):
+        cache.append(layer, k7, v7, 7)
+    cache.release_checkpoint(cp)
+    # The record's frozen facts (cache_fp8_record.txt).
+    assert_equal(_golden_hash(cache, 0, False), UInt64(16202937104789549599))
+    assert_equal(_golden_hash(cache, 0, True), UInt64(16331839587781889286))
+    assert_equal(_golden_hash(cache, 1, False), UInt64(2347930155098055319))
+    assert_equal(_golden_hash(cache, 1, True), UInt64(6169878052386057731))
+    var k0 = cache.key_row(0, 0)
+    var v0 = cache.value_row(0, 0)
+    var want_k = List[UInt32]()
+    for bits in [
+        UInt32(0x40C04DB7),
+        UInt32(0x41634493),
+        UInt32(0xC11D56DC),
+        UInt32(0xBFD1C925),
+    ]:
+        want_k.append(bits)
+    var want_v = List[UInt32]()
+    for bits in [
+        UInt32(0x41794000),
+        UInt32(0xC1677249),
+        UInt32(0xC0D5A492),
+        UInt32(0x3F8E6DB7),
+    ]:
+        want_v.append(bits)
+    for i in range(4):
+        var ktmp = List[Float32](capacity=1)
+        ktmp.append(k0[i])
+        assert_equal(
+            ktmp.unsafe_ptr().unsafe_bitcast[UInt32]()[unsafe_offset=0],
+            want_k[i],
+        )
+        var vtmp = List[Float32](capacity=1)
+        vtmp.append(v0[i])
+        assert_equal(
+            vtmp.unsafe_ptr().unsafe_bitcast[UInt32]()[unsafe_offset=0],
+            want_v[i],
+        )
 
 
 def main() raises:

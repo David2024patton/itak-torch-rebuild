@@ -53,6 +53,11 @@ def test_golden_checker_rejects_flipped_eighth() raises:
     var short = List[Int]()
     short.append(13796)
     assert_false(golden_first_match(short, expected))
+    # An empty expected row never passes: a golden record
+    # that failed to load must not certify vacuously
+    # (golden_first_match_empty_expected).
+    var empty_expected = List[Int]()
+    assert_false(golden_first_match(got, empty_expected))
 
 
 def test_corrupted_fixture_rejected() raises:

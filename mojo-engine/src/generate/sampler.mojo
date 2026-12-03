@@ -56,7 +56,20 @@ def golden_first_match(got: List[Int], expected: List[Int]) -> Bool:
     GOLDEN_FIRST8_MATCH line and the suite's poison gates),
     so a judge defect cannot hide in a private copy of the
     loop: tests/test_poison_gates.mojo feeds this function a
-    flipped 8th token and asserts it answers False."""
+    flipped 8th token and asserts it answers False.
+
+    An EMPTY expected row is never a match: it would make
+    every gate that trusts this checker pass vacuously
+    against a record that was never loaded. The refusal is
+    named golden_first_match_empty_expected on the diag
+    seam and the answer is False."""
+    if len(expected) == 0:
+        _ = log_debug(
+            "generate.sampler",
+            "golden_first_match_empty_expected: refusing to certify"
+            " a golden record with no expected tokens",
+        )
+        return False
     if len(got) < len(expected):
         return False
     for i in range(len(expected)):

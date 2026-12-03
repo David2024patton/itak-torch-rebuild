@@ -334,7 +334,7 @@ impl K17RotateCall {
     /// own compute pass.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("k15 rotate dispatch"),
+            label: Some("k17 rotate dispatch"),
             timestamp_writes: None,
         });
         self.encode_into(&mut pass);
@@ -382,7 +382,7 @@ impl K17AttendCall {
     /// own compute pass.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("k15 attend dispatch"),
+            label: Some("k17 attend dispatch"),
             timestamp_writes: None,
         });
         self.encode_into(&mut pass);
@@ -436,7 +436,7 @@ impl K17Pipeline {
     /// creation itself is lazy in wgpu).
     pub fn new(device: &wgpu::Device) -> Result<Self> {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("k15 dflash shader"),
+            label: Some("k17 dflash shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let build = |entry: &'static str, label: &'static str| {
@@ -449,9 +449,9 @@ impl K17Pipeline {
                 cache: None,
             })
         };
-        let rotate = build("rotate_main", "k15 rotate pipeline");
-        let attend = build("attend_main", "k15 attend pipeline");
-        dbg_log!("k15 pipelines built");
+        let rotate = build("rotate_main", "k17 rotate pipeline");
+        let attend = build("attend_main", "k17 attend pipeline");
+        dbg_log!("k17 pipelines built");
         Ok(K17Pipeline { rotate, attend })
     }
 
@@ -482,9 +482,9 @@ impl K17Pipeline {
         let grid = grid_dims(total.div_ceil(u64::from(ROTATE_WORKGROUP)));
         let params: [u32; 4] = [rows as u32, heads as u32, head_dim as u32, 0];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let params_buf = ctx.uniform_buffer("k15 rotate params", &param_bytes);
+        let params_buf = ctx.uniform_buffer("k17 rotate params", &param_bytes);
         let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("k15 rotate bind group"),
+            label: Some("k17 rotate bind group"),
             layout: &self.rotate.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
@@ -505,7 +505,7 @@ impl K17Pipeline {
                 },
             ],
         });
-        dbg_log!("k15 rotate prepared rows={rows} heads={heads} head_dim={head_dim}");
+        dbg_log!("k17 rotate prepared rows={rows} heads={heads} head_dim={head_dim}");
         Ok(K17RotateCall {
             pipeline: self.rotate.clone(),
             bind_group,
@@ -533,7 +533,7 @@ impl K17Pipeline {
             let exponent = -((2 * i) as f64) / (head_dim as f64);
             freq.push((f64::from(base).powf(exponent)) as f32);
         }
-        ctx.upload_f32("k15 rope inv freq", &freq)
+        ctx.upload_f32("k17 rope inv freq", &freq)
     }
 
     /// Prepare a draft-attention dispatch: `rows` query
@@ -606,9 +606,9 @@ impl K17Pipeline {
             0,
         ];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let params_buf = Arc::new(ctx.uniform_buffer("k15 attend params", &param_bytes));
+        let params_buf = Arc::new(ctx.uniform_buffer("k17 attend params", &param_bytes));
         let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("k15 attend bind group"),
+            label: Some("k17 attend bind group"),
             layout: &self.attend.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
@@ -646,7 +646,7 @@ impl K17Pipeline {
             ],
         });
         dbg_log!(
-            "k15 attend prepared rows={rows} q_heads={q_heads} kv_heads={kv_heads} \
+            "k17 attend prepared rows={rows} q_heads={q_heads} kv_heads={kv_heads} \
              block_rows={block_rows} committed={committed} causal={causal} sliding={sliding:?}"
         );
         Ok(K17AttendCall {

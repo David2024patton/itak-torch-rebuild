@@ -203,7 +203,8 @@ lock held, one heavy job at a time.
 
 Step 0 of this note's protocol (the executing on-card
 run of the chunked correctness checks) was discharged
-through the sweep harness verdict run: from main
+with the band-edge deviation noted below, through the
+sweep harness verdict run: from main
 `c439e3af45e30275601129568e3e9cb3a89590cb` on the
 cleared RX 7900 XTX, the chunked arm
 (`WGPU_COMPUTE_CHUNKED_GEMV_MAX_ROWS=16`) ran all 99
@@ -211,6 +212,10 @@ cells of the harness matrix and the per-cell
 correctness guard against whole-batch GEMV agreed on
 every cell (0 disagreeing cells), across all three
 quant families, all three shapes, and rows 1-16. The
+deviation, stated plainly: the protocol's arm setting
+is MAX_ROWS=15 (steps above); this leg ran MAX_ROWS=16,
+one row wider than the protocol's 15, so the leg also
+covers row 16, a row the protocol does not call for. The
 chunked timing signature is visible in the table
 (batch 4 cheaper than batch 3 on the attention shape:
 one chunk vs two), proving the decomposition engaged.

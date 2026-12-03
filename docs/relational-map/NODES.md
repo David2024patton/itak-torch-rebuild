@@ -100,7 +100,7 @@ of it as if present and it is not in the tree.
 | SUP-DOCS | planning docs | docs | LIVE |
 | SUP-LICENSES | third-party licenses | records | LIVE |
 
-## Planned
+## Planned and landed waves (state per row)
 
 | ID | Node | Kind | State |
 | :--- | :--- | :--- | :--- |

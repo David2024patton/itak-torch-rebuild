@@ -387,6 +387,11 @@ def main():
         print("WARNING: rendering a map with validation findings:")
         for f_ in data["validation"]:
             print("  - " + f_)
+    state_kind = [f_ for f_ in data["validation"]
+                  if "is a state word, not a relation kind" in f_]
+    if state_kind:
+        print("REFUSING to render: %s" % "; ".join(state_kind))
+        sys.exit(1)
     os.makedirs(out_dir, exist_ok=True)
     svg, width, height = build_svg(data)
     with open(os.path.join(out_dir, "tree.svg"), "w", encoding="utf-8") as f:

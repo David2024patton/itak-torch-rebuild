@@ -332,6 +332,10 @@ def main():
             if w[end] not in node_state:
                 findings.append("wire %s endpoint %s=%s is not a node"
                                 % (w["id"], end, w[end]))
+        if w["kind"].strip() in ("LIVE", "PLANNED", "ABSENT", "PAUSED"):
+            findings.append(
+                "wire %s kind %r is a state word, not a relation kind"
+                % (w["id"], w["kind"].strip()))
         w["class"] = wire_class(w, node_state)
 
     for n in nodes:

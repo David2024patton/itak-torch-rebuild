@@ -163,27 +163,35 @@ const BLOCK_ELEMS: usize = 256;
 /// `prepare_with_finish` checks it (the shipped
 /// head's contract, kept identical so the two
 /// pipelines refuse the same requests with the same
-/// words): the mode must be a finishing mode, and a
-/// softcap's cap must be positive. Factored out of
-/// the prepare so the refusals are testable without
-/// a device.
+/// words): the mode must be a finishing mode, a
+/// softcap's cap must be finite and positive, and
+/// the scale must be finite. Factored out of the
+/// prepare so the refusals are testable without a
+/// device.
 ///
 /// # Errors
 ///
 /// [`WgpuError::InvalidTensor`] on an unknown or
-/// non-finishing mode, or a softcap mode with a
-/// non-positive cap.
-fn validate_finish(mode: u32, cap: f32) -> Result<()> {
+/// non-finishing mode, a softcap mode with a
+/// non-positive or non-finite cap, or a non-finite
+/// scale.
+fn validate_finish(mode: u32, scale: f32, cap: f32) -> Result<()> {
     if mode != FINISH_SCALE && mode != FINISH_SOFTCAP {
         return Err(WgpuError::InvalidTensor {
             name: "k21 finish call".to_string(),
             detail: format!("finish mode {mode} is not a finishing mode"),
         });
     }
-    if mode == FINISH_SOFTCAP && cap <= 0.0 {
+    if mode == FINISH_SOFTCAP && !(cap.is_finite() && cap > 0.0) {
         return Err(WgpuError::InvalidTensor {
             name: "k21 finish call".to_string(),
             detail: format!("softcap {cap} is not positive"),
+        });
+    }
+    if !scale.is_finite() {
+        return Err(WgpuError::InvalidTensor {
+            name: "k21 finish call".to_string(),
+            detail: format!("finish scale {scale} is not finite"),
         });
     }
     Ok(())
@@ -474,10 +482,10 @@ impl K21FinishPipeline {
                 ),
             });
         }
-        if shape.workgroup == 0 || shape.workgroup % 16 != 0 || shape.workgroup > 256 {
+        if !matches!(shape.workgroup, 16 | 32 | 64 | 128 | 256) {
             return Err(WgpuError::Pipeline {
                 detail: format!(
-                    "k21 finish shape {}: workgroup size {} is not a multiple of 16 in 16..=256",
+                    "k21 finish shape {}: workgroup size {} is not a power-of-two multiple of 16 in 16..=256 (the workgroup-memory tree reduction requires a power of two)",
                     shape.name(),
                     shape.workgroup
                 ),
@@ -593,7 +601,7 @@ impl K21FinishPipeline {
         scale: f32,
         cap: f32,
     ) -> Result<K21FinishCall> {
-        validate_finish(mode, cap)?;
+        validate_finish(mode, scale, cap)?;
         let pipeline = self.variant(&ctx.device, batch)?;
         let need_in = u64::from(batch) * weights.in_features as u64 * 4;
         let need_out = u64::from(batch) * weights.out_rows as u64 * 4;
@@ -757,12 +765,12 @@ mod tests {
         // this pipeline for it must refuse, as K3's
         // prepare_with_finish refuses, or a routing
         // bug could silently drop the head's finish.
-        let err = validate_finish(FINISH_NONE, 20.0).unwrap_err();
+        let err = validate_finish(FINISH_NONE, 1.0, 20.0).unwrap_err();
         assert!(
             err.to_string().contains("is not a finishing mode"),
             "none-mode refusal names the rule: {err}"
         );
-        let err = validate_finish(7, 20.0).unwrap_err();
+        let err = validate_finish(7, 1.0, 20.0).unwrap_err();
         assert!(
             err.to_string().contains("is not a finishing mode"),
             "unknown-mode refusal names the rule: {err}"
@@ -772,15 +780,39 @@ mod tests {
         // never reads the cap, so any value passes
         // there, as it does for K3.
         for cap in [0.0, -20.0] {
-            let err = validate_finish(FINISH_SOFTCAP, cap).unwrap_err();
+            let err = validate_finish(FINISH_SOFTCAP, 1.0, cap).unwrap_err();
             assert!(
                 err.to_string().contains("is not positive"),
                 "cap {cap} refusal names the rule: {err}"
             );
         }
-        assert!(validate_finish(FINISH_SOFTCAP, 20.0).is_ok());
-        assert!(validate_finish(FINISH_SCALE, 0.0).is_ok());
-        assert!(validate_finish(FINISH_SCALE, 20.0).is_ok());
+        assert!(validate_finish(FINISH_SOFTCAP, 1.0, 20.0).is_ok());
+        assert!(validate_finish(FINISH_SCALE, 1.0, 0.0).is_ok());
+        assert!(validate_finish(FINISH_SCALE, 1.0, 20.0).is_ok());
+        // Non-finite caps and scales refuse by name: a
+        // NaN cap passed the old `cap <= 0.0` check
+        // (every comparison with NaN is false) and an
+        // infinite scale was never checked at all; both
+        // would have produced NaN logits downstream.
+        for cap in [f32::NAN, f32::INFINITY] {
+            let err = validate_finish(FINISH_SOFTCAP, 1.0, cap).unwrap_err();
+            assert!(
+                err.to_string().contains("is not positive"),
+                "cap {cap} refusal names the rule: {err}"
+            );
+        }
+        let err = validate_finish(FINISH_SCALE, f32::NAN, 0.0).unwrap_err();
+        assert!(
+            err.to_string().contains("finish scale"),
+            "scale refusal names the field: {err}"
+        );
+        let err = validate_finish(FINISH_SOFTCAP, f32::INFINITY, 30.0).unwrap_err();
+        assert!(
+            err.to_string().contains("finish scale"),
+            "scale refusal names the field: {err}"
+        );
+        assert!(validate_finish(FINISH_SCALE, 0.196_116_13, 0.0).is_ok());
+        assert!(validate_finish(FINISH_SOFTCAP, 0.196_116_13, 30.0).is_ok());
     }
 
     #[test]

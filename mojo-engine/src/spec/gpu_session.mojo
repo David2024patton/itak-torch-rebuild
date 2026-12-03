@@ -158,27 +158,52 @@ def gpu_spec_check_creation(
             )
 
 
-def spec_begin_chunks(prompt_len: Int, min_t: Int, max_t: Int) -> List[Int]:
+def spec_begin_chunks(
+    prompt_len: Int, min_t: Int, max_t: Int
+) raises -> List[Int]:
     """Split a prompt length into verify-band chunks for
-    begin(): greedy max_t chunks, with a trailing chunk of
-    1 rebalanced to (max_t - 1, 2) so every chunk is inside
-    [min_t, max_t] whenever prompt_len >= min_t. A prompt
-    shorter than min_t comes back whole (the forward's own
-    validator refuses it by name)."""
+    begin(), computed arithmetically before any forward
+    runs (cycle-1 fix T7): n_chunks = ceil(prompt_len /
+    max_t); sizes differ by at most one, larger first, so
+    every chunk is inside [min_t, max_t] - or the split
+    refuses by name (spec_begin_chunk_band) when no
+    in-band split exists (the smallest size, prompt_len
+    // n_chunks, is below min_t). The greedy split this
+    replaces could emit an out-of-band trailing chunk
+    (only a remainder of 1 was rebalanced), and begin()
+    discovered it only after earlier chunks had already
+    advanced the device cache. An empty prompt splits to
+    no chunks; begin() refuses it by name itself."""
     var chunks = List[Int]()
-    if prompt_len < min_t:
-        if prompt_len > 0:
-            chunks.append(prompt_len)
+    if prompt_len <= 0:
         return chunks^
-    var left = prompt_len
-    while left > 0:
-        var take = max_t
-        if take > left:
-            take = left
-        if left - take == 1:
-            take -= 1
-        chunks.append(take)
-        left -= take
+    if max_t < 1 or min_t < 1 or min_t > max_t:
+        raise Error(
+            "spec_begin_chunk_band: verify band ["
+            + String(min_t)
+            + ", "
+            + String(max_t)
+            + "] is not a usable band"
+        )
+    var n_chunks = (prompt_len + max_t - 1) // max_t
+    var base = prompt_len // n_chunks
+    if base < min_t:
+        raise Error(
+            "spec_begin_chunk_band: prompt of "
+            + String(prompt_len)
+            + " cannot split into the verify band ["
+            + String(min_t)
+            + ", "
+            + String(max_t)
+            + "]: smallest chunk would be "
+            + String(base)
+        )
+    var rem = prompt_len % n_chunks
+    for i in range(n_chunks):
+        if i < rem:
+            chunks.append(base + 1)
+        else:
+            chunks.append(base)
     return chunks^
 
 

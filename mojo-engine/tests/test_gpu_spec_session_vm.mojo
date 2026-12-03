@@ -119,30 +119,94 @@ def test_begin_chunks_cover_and_stay_in_band() raises:
 
 
 def test_begin_chunks_exact_splits() raises:
+    # Cycle-1 fix T7: the split is arithmetic - sizes
+    # differ by at most one, larger first.
     var a = spec_begin_chunks(10, 2, 8)
     assert_equal(len(a), 2)
-    assert_equal(a[0], 8)
-    assert_equal(a[1], 2)
+    assert_equal(a[0], 5)
+    assert_equal(a[1], 5)
     var b = spec_begin_chunks(9, 2, 8)
     assert_equal(len(b), 2)
-    assert_equal(b[0], 7)
-    assert_equal(b[1], 2)
+    assert_equal(b[0], 5)
+    assert_equal(b[1], 4)
     var c = spec_begin_chunks(8, 2, 8)
     assert_equal(len(c), 1)
     assert_equal(c[0], 8)
     var d = spec_begin_chunks(17, 2, 8)
     assert_equal(len(d), 3)
-    assert_equal(d[0], 8)
-    assert_equal(d[1], 7)
-    assert_equal(d[2], 2)
+    assert_equal(d[0], 6)
+    assert_equal(d[1], 6)
+    assert_equal(d[2], 5)
 
 
-def test_begin_chunks_short_prompt_passes_through() raises:
-    var a = spec_begin_chunks(1, 2, 8)
-    assert_equal(len(a), 1)
-    assert_equal(a[0], 1)
+def test_begin_chunks_short_prompt_refuses_by_name() raises:
+    # Cycle-1 fix T7: a prompt too short for the band
+    # refuses by name instead of passing through as an
+    # out-of-band chunk; an empty prompt splits empty
+    # (begin refuses it itself).
+    var refused = String("")
+    try:
+        _ = spec_begin_chunks(1, 2, 8)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("spec_begin_chunk_band") != -1)
     var b = spec_begin_chunks(0, 2, 8)
     assert_equal(len(b), 0)
+
+
+def test_begin_chunks_no_in_band_split_refuses() raises:
+    # 6 tokens in band [4, 5]: the only arithmetic split
+    # is 3 + 3, below the band, so it refuses by name.
+    var refused = String("")
+    try:
+        _ = spec_begin_chunks(6, 4, 5)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("spec_begin_chunk_band") != -1)
+    # 10 tokens in band [3, 4] splits 4 + 3 + 3.
+    var ok = spec_begin_chunks(10, 3, 4)
+    assert_equal(len(ok), 3)
+    assert_equal(ok[0], 4)
+    assert_equal(ok[1], 3)
+    assert_equal(ok[2], 3)
+
+
+def test_begin_chunks_property_band_or_refusal() raises:
+    # Property: for every prompt length and band, the
+    # split either refuses by name or covers the length
+    # with every chunk inside the band.
+    var bands = List[Tuple[Int, Int]]()
+    bands.append((2, 8))
+    bands.append((3, 4))
+    bands.append((4, 5))
+    bands.append((1, 16))
+    bands.append((5, 5))
+    for bi in range(len(bands)):
+        var min_t = bands[bi][0]
+        var max_t = bands[bi][1]
+        for n in range(1, 201):
+            var chunks = List[Int]()
+            var refused = False
+            try:
+                chunks = spec_begin_chunks(n, min_t, max_t)
+            except:
+                refused = True
+            if refused:
+                continue
+            var total = 0
+            for i in range(len(chunks)):
+                total += chunks[i]
+                assert_true(
+                    chunks[i] >= min_t and chunks[i] <= max_t,
+                    "chunk out of band for prompt "
+                    + String(n)
+                    + " band ["
+                    + String(min_t)
+                    + ", "
+                    + String(max_t)
+                    + "]",
+                )
+            assert_equal(total, n)
 
 
 def test_route_arms() raises:

@@ -2,7 +2,9 @@
 """extract_tables.py - build the grid IQ codebook data files.
 
 The grid IQ GGUF types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS,
-IQ3_S, IQ1_S, IQ1_M) decode through codebook grid tables.
+IQ3_S, IQ1_S, IQ1_M) decode through codebook grid tables,
+and IQ4_XS decodes through the 16-level kvalues_iq4nl
+scalar codebook (the same table IQ4_NL selects from).
 Those tables are format data, not code: this script reads
 them out of the ggml source text held in David's txt
 archive (ggml/src/ggml-common.h, the GGML_TABLE blocks) and
@@ -14,6 +16,9 @@ file name, entry type, entry count, byte size, sha256, and
 the source table name. The engine's table loader
 (tables.mojo) validates every file against the manifest
 and the format's fixed sizes before any decode runs.
+Signed tables (int8_t) extract with their sign: the
+tokenizer accepts a leading minus, which the unsigned
+tables' bodies never contain.
 
 Provenance: ggml (the llama.cpp project's ggml library),
 file src/ggml-common.h in the txt archive copy at
@@ -49,9 +54,15 @@ TABLES = {
     "iq3xxs_grid": ("uint32_t", 256, "iq3xxs_grid.bin"),
     "iq3s_grid": ("uint32_t", 512, "iq3s_grid.bin"),
     "iq1s_grid": ("uint64_t", 2048, "iq1s_grid.bin"),
+    "kvalues_iq4nl": ("int8_t", 16, "kvalues_iq4nl.bin"),
 }
 
-FMT = {"uint8_t": ("B", 1), "uint32_t": ("I", 4), "uint64_t": ("Q", 8)}
+FMT = {
+    "uint8_t": ("B", 1),
+    "int8_t": ("b", 1),
+    "uint32_t": ("I", 4),
+    "uint64_t": ("Q", 8),
+}
 
 
 def extract_table(text, elem_type, name):
@@ -66,7 +77,7 @@ def extract_table(text, elem_type, name):
         raise SystemExit("table not found in source: " + name)
     body = m.group(1)
     values = []
-    for tok in re.findall(r"0x[0-9a-fA-F]+|\d+", body):
+    for tok in re.findall(r"-?0x[0-9a-fA-F]+|-?\d+", body):
         values.append(int(tok, 0))
     return values
 

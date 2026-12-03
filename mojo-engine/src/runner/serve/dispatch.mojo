@@ -5,23 +5,14 @@
 
 from serve.dashboard import dashboard_html
 from serve.history import (
-    DEBUG_LEVEL_TRACE,
-    MIB_BYTES,
-    ZERO_RECORD_HASH,
-    RunRecord,
     append_record,
     bundle_json,
-    compute_record_sha256,
-    effective_bandwidth_gbps,
-    file_sha256_hex,
     history_json,
-    ids_csv,
     leaderboard_json,
     load_records,
     parse_bundle,
     parse_run_record,
     record_chain_valid,
-    utc_now_seconds,
 )
 from serve.http import (
     ROUTE_ATTACHMENT,
@@ -38,7 +29,6 @@ from serve.http import (
     ROUTE_METHOD_NOT_ALLOWED,
     ROUTE_MODEL_DETAIL,
     ROUTE_MODELS,
-    ROUTE_NOT_FOUND,
     ROUTE_OPENAPI,
     ROUTE_RUNS_INGEST,
     ROUTE_STATS,
@@ -48,25 +38,17 @@ from serve.http import (
     route_request,
 )
 from serve.json import (
-    has_json_key,
     json_escape,
-    json_int_field,
-    json_raw_field,
-    json_string_field,
 )
 from serve.openapi import openapi_json
 from serve.server import (
     attachment_result_json,
-    chat_response_json,
-    effective_prompt,
     error_code_of,
     error_json,
     health_json,
     ingest_result_json,
     mcp_tools_json,
-    model_display_name,
     parse_attachment_request,
-    parse_chat_request,
 )
 from runner.serve.chat import _do_chat
 from runner.serve.mcp import _jsonrpc, _mcp_call

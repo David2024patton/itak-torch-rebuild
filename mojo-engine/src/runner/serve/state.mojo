@@ -4,48 +4,16 @@
 # generation's figures).
 
 from config import (
-    ENGINE_VERSION,
     EngineConfig,
-    SettingsWatch,
-    emit_effective,
-    knob_specs,
-    load_env_view,
-    parse_ipv4,
-    plan_reload,
 )
-from diag import debug_value_enabled, log_debug
-from serve.factsheet import fact_sheet, fact_sheet_json, scan_model_files
+from diag import log_debug
+from serve.factsheet import fact_sheet
 from serve.history import (
-    DEBUG_LEVEL_TRACE,
-    MIB_BYTES,
     ZERO_RECORD_HASH,
-    RunRecord,
-    append_record,
-    bundle_json,
-    compute_record_sha256,
-    effective_bandwidth_gbps,
-    file_sha256_hex,
-    history_json,
-    ids_csv,
-    leaderboard_json,
     load_records,
-    parse_bundle,
-    parse_run_record,
-    record_chain_valid,
-    utc_now_seconds,
 )
 from serve.server import (
-    attachment_result_json,
-    chat_response_json,
-    effective_prompt,
-    error_code_of,
-    error_json,
-    health_json,
-    ingest_result_json,
-    mcp_tools_json,
     model_display_name,
-    parse_attachment_request,
-    parse_chat_request,
 )
 from serve.stats import DebugRing, ServeStats
 from tokenizer.tokenizer import Tokenizer

@@ -13,6 +13,10 @@ WARMUP="${WARMUP:-20}"
 STAGE="$HOME/gpu-mojo-test"
 FIX="$STAGE/fixture"
 BIN="$STAGE/target/release/examples"
+# The drain gate's bar: after the tenants are stopped,
+# VRAM used must be at or under this many bytes or the
+# card is not drained and the race does not run.
+DRAIN_MAX_BYTES=2147483648
 export PATH="$HOME/.cargo/bin:$HOME/mojo-probe/pixi/bin:$PATH"
 export PIXI_HOME="$HOME/mojo-probe/pixi"
 export PIXI_NO_TELEMETRY=1
@@ -24,13 +28,6 @@ echo "race: phase lock held"
 
 vram_used() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | head -1; }
 
-echo "race: VRAM before clear: $(vram_used)"
-echo "race: stopping tenants (cortex-embed.service, cortex-cortex-chat-1, cortex-cortex-embed-1)"
-systemctl --user stop cortex-embed.service
-docker stop cortex-cortex-chat-1 cortex-cortex-embed-1 > /dev/null
-sleep 5
-echo "race: VRAM after clear: $(vram_used)"
-
 restore() {
   echo "race: restoring tenants"
   docker start cortex-cortex-chat-1 cortex-cortex-embed-1 > /dev/null
@@ -41,6 +38,24 @@ restore() {
   docker ps --format '{{.Names}} {{.Status}}' | grep -E 'cortex-cortex-(chat|embed)-1'
 }
 trap restore EXIT
+
+echo "race: VRAM before clear: $(vram_used)"
+echo "race: stopping tenants (cortex-embed.service, cortex-cortex-chat-1, cortex-cortex-embed-1)"
+systemctl --user stop cortex-embed.service
+docker stop cortex-cortex-chat-1 cortex-cortex-embed-1 > /dev/null
+sleep 5
+echo "race: VRAM after clear: $(vram_used)"
+
+# Drain gate: the header's "proves VRAM drained" is this
+# check. Over the bar means a tenant (or another holder)
+# is still on the card; fail before any fixture or race
+# work, and the EXIT trap above restores the tenants.
+used="$(vram_used)"
+if [ "${used:-0}" -gt "$DRAIN_MAX_BYTES" ]; then
+  echo "race: FAIL: VRAM not drained (used=$used)"
+  exit 1
+fi
+echo "race: drain gate PASS (used=$used <= $DRAIN_MAX_BYTES)"
 
 echo "=== fixture dump (wgpu correctness vs CPU reference) ==="
 "$BIN/k1_fixture_dump" --out "$FIX"

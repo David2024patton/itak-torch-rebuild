@@ -120,7 +120,11 @@ def _build(
         eff.prefill_resident,
         eff.prefill_kv_append_batch,
         eff.prefill_dequant_f16_arena,
+        eff.verify_resident,
         eff.gemv_q5k_hoist,
+        eff.prefill_attn_gqa_splitdot,
+        eff.cache_dtype,
+        eff.prefill_attn_upstream_bf16,
     )
 
 

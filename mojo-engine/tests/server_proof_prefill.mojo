@@ -40,6 +40,7 @@ from std.time import perf_counter_ns
 from config import EngineConfig
 from generate.sampler import greedy_argmax
 from model.gpu_model import GpuGlimmerModel
+from model.model import GlimmerModel
 
 comptime PROOF_CONTEXT_LEN = 4096
 comptime N_TOKENS = 1022
@@ -65,14 +66,29 @@ def arm_prefill(
     budget: Int,
     tiled_min: Int,
     min_batch: Int,
+    cache_dtype: String,
     tokens: List[Int],
 ) raises -> Tuple[Int, Int, List[Float32], Int]:
     """One fresh model, one timed forward_rows over the
     prompt. Returns (load_ms, prefill_ms, last_hidden,
-    argmax)."""
+    argmax). The cache route comes from the loaded
+    config (the paths cache_dtype), threaded into the
+    constructor in its positional slot: this executor
+    times the combination the config names, which is
+    the threading the sweep window's timing15 harness
+    added and this in-tree executor now carries
+    (critic cycle 1, groups T39/L119). Every other
+    constructor input matches GpuGlimmerModel.open's
+    defaults, so the two arms differ only in the GEMM
+    minimum batch, exactly as before."""
     var t0 = perf_counter_ns()
-    var model = GpuGlimmerModel.open(
-        path, PROOF_CONTEXT_LEN, budget, min_batch, tiled_min
+    var model = GpuGlimmerModel(
+        GlimmerModel.open(path)^,
+        PROOF_CONTEXT_LEN,
+        budget,
+        prefill_gemm_min_batch=min_batch,
+        gemm_tiled_min_batch=tiled_min,
+        cache_dtype=cache_dtype,
     )
     var load_ms = Int((perf_counter_ns() - t0) // 1_000_000)
     var t1 = perf_counter_ns()
@@ -113,6 +129,7 @@ def run() raises:
     var config = EngineConfig.load()
     var path = config.model.model_path
     print("PREFILL_PROOF model_path", path)
+    print("PREFILL_PROOF cache_dtype", config.paths.cache_dtype)
     print(
         "PREFILL_PROOF tokens",
         String(N_TOKENS),
@@ -135,6 +152,7 @@ def run() raises:
                 config.model.gpu_budget_bytes,
                 config.prefill.gemm_tiled_min_batch,
                 min_batch,
+                config.paths.cache_dtype,
                 tokens,
             )
             print(

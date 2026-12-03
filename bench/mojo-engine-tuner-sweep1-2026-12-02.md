@@ -211,3 +211,30 @@ totals on this server now include other workstreams'
 tenants (the critics stack came up during the window),
 so the restore check is the per-tenant health above,
 not a single VRAM figure.
+
+## CORRECTION (2026-12-03, critic cycle 1, groups L119/T39): the executors are now in-tree; the re-run is owed
+
+This filing's executor adaptation section discloses that
+the sweep's numbers were measured with window-local
+successor harnesses (timing15 / depth15 / spec_time15)
+that were never committed to the tree. That left the
+headline numbers of record irreproducible from the
+repository. The threading those harnesses added is now
+folded into the in-tree executors: tests/
+server_proof_prefill.mojo threads the config's
+cache_dtype into the model construction, tests/
+server_proof_decode_price9.mojo's positional build
+carries the full constructor tail (verify_resident,
+gemv_q5k_hoist, prefill_attn_gqa_splitdot, cache_dtype,
+prefill_attn_upstream_bf16), and tests/
+server_proof_paths_bf16.mojo's three constructions put
+the cache route in its true positional slot.
+
+The re-run that completes this correction - at minimum
+the default combination and the two bf16 combinations,
+in one card window, from the in-tree executors, with
+the figures appended here - has NOT run yet. Until it
+lands, this filing's sweep numbers stand as measured by
+the window-local harnesses and are UNVERIFIED against
+the in-tree executors. The original text above stays
+as written; this note is the correction of record.

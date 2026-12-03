@@ -96,10 +96,10 @@ def _build(
 ) raises -> GpuGlimmerModel:
     """The runner's construction with the resolved
     flags, the verify residency overridden per leg, and
-    every flag in its positional slot in the model's
-    current constructor order (wave 12's splitdot flag
-    before the cache route, the Half B upstream flag
-    after it)."""
+    the constructor's tail in its true positional order:
+    split-dot flag (wave 12), then the cache route, then
+    the upstream-attention flag (Half B) after it (the
+    model's positional law)."""
     var eff = dispatched_flags(config)
     eff.verify_resident = resident
     return GpuGlimmerModel(

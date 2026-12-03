@@ -7,6 +7,13 @@
 # filing supersedes the figure; the CURRENT.md page
 # regenerates from this file plus the sweep ledgers.
 #
+# Disclosure (2026-12-03, critic cycle 1, group
+# L119): the first card sweep's figures were measured
+# with window-local harnesses not in the tree; their
+# threading is now folded into the in-tree executors
+# and the re-run from those executors is owed. The
+# same note stands in bench/CURRENT.md's header.
+#
 # Landing update (2026-12-02): Wave 12, Pathways
 # Stage 1, and the IQ grid decoders have all landed
 # since this file was first written. The split-dot

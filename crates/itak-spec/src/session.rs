@@ -741,19 +741,49 @@ impl<D: TargetDriver> SpecSession<D> {
         }
 
         // Step 4: the correction walk over finished distributions.
+        // A walk failure rolls the target back and releases the
+        // checkpoint before the error propagates, exactly as the
+        // verify-refusal path above does: the checkpoint must not
+        // leak and the cache must not be left sitting at the full
+        // verify position, unpoisoned. (If the rollback itself
+        // fails, rewind_and_release poisons the session, so the
+        // state is defined either way.)
         let vocab = self.driver.config().vocab_size as usize;
-        let walk = if greedy {
+        let walk = match if greedy {
             let p_argmax: Vec<u32> = logits.chunks_exact(vocab).map(sampler::argmax).collect();
-            sampler::correct_greedy(&p_argmax, &proposal.tokens)?
+            sampler::correct_greedy(&p_argmax, &proposal.tokens)
         } else {
-            let p_rows: Vec<Vec<f32>> = logits
+            // No `?` in this arm: a distribution refusal is a walk
+            // failure and must reach the rollback match below, not
+            // propagate straight past it.
+            match logits
                 .chunks_exact(vocab)
                 .map(|row| sampler::distribution(row, self.config.temperature, self.config.top_p))
-                .collect::<Result<Vec<_>>>()?;
-            let p_refs: Vec<&[f32]> = p_rows.iter().map(Vec::as_slice).collect();
-            let q_refs: Vec<&[f32]> = proposal.dists.iter().map(Vec::as_slice).collect();
-            let mut rng = || self.rng.next_f64();
-            sampler::correct_sampled(&p_refs, &q_refs, &proposal.tokens, &mut rng)?
+                .collect::<Result<Vec<_>>>()
+            {
+                Ok(p_rows) => {
+                    let p_refs: Vec<&[f32]> = p_rows.iter().map(Vec::as_slice).collect();
+                    let q_refs: Vec<&[f32]> =
+                        proposal.dists.iter().map(Vec::as_slice).collect();
+                    let mut rng = || self.rng.next_f64();
+                    sampler::correct_sampled(&p_refs, &q_refs, &proposal.tokens, &mut rng)
+                }
+                Err(e) => Err(e),
+            }
+        } {
+            Ok(walk) => walk,
+            Err(e) => {
+                self.rewind_and_release(&checkpoint, base)?;
+                self.stats.rollbacks += 1;
+                self.diag.event(
+                    "spec.cache.rewind",
+                    &format!(
+                        "round={round_no} from={} to={base} reason=walk_refused",
+                        base + n + 1
+                    ),
+                );
+                return Err(e);
+            }
         };
         let accepted = walk.accepted;
         let keep = base + 1 + accepted;

@@ -35,7 +35,7 @@
 # rejection) on the diag seam per call from the session; this
 # module stays pure apart from its own refusal logging.
 
-from std.math import exp
+from std.math import exp, isinf, isnan
 
 from diag import log_debug
 
@@ -154,9 +154,23 @@ def spec_distribution(
         return out^
     var t = Float64(temperature)
     var maxv = Float64(logits[start])
+    var max_idx = 0
     for i in range(1, length):
         if Float64(logits[start + i]) > maxv:
             maxv = Float64(logits[start + i])
+            max_idx = i
+    # Cycle-1 fix L79: a non-finite row maximum would
+    # poison every probability and silently mint
+    # token 0 downstream; refuse by name.
+    if isnan(maxv) or isinf(maxv):
+        raise Error(
+            "spec_sampler_contract: distribution row maximum"
+            " at index "
+            + String(start + max_idx)
+            + " is not finite ("
+            + String(maxv)
+            + "); refusing to sample from a non-finite row"
+        )
     var probs = List[Float64](capacity=length)
     probs.resize(length, Float64(0.0))
     var sum = Float64(0.0)

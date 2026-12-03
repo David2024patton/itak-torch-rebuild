@@ -366,9 +366,23 @@ def sampler_distribution(
         return one_hot^
     var t = Float64(cfg.temperature)
     var maxv = Float64(logits[0])
+    var max_idx = 0
     for i in range(1, n):
         if Float64(logits[i]) > maxv:
             maxv = Float64(logits[i])
+            max_idx = i
+    # Cycle-1 fix L79: the spec walk twin's finiteness
+    # gate (spec_distribution) - a non-finite row
+    # maximum refuses by the shared contract name.
+    if isnan(maxv) or isinf(maxv):
+        raise Error(
+            "spec_sampler_contract: distribution row maximum"
+            " at index "
+            + String(max_idx)
+            + " is not finite ("
+            + String(maxv)
+            + "); refusing to sample from a non-finite row"
+        )
     var weights = List[Float64](capacity=n)
     weights.resize(n, Float64(0.0))
     var total = Float64(0.0)

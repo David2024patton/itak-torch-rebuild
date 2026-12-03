@@ -79,11 +79,13 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     prefill_dequant_f16_fast, prefill_dequant_f16_dbuf,
     prefill_attn_gqa, prefill_attn_gqa_splitdot,
     prefill_resident, prefill_kv_append_batch,
-    prefill_dequant_f16_arena, verify_resident), then
+    prefill_dequant_f16_arena, verify_resident,
+    prefill_attn_upstream_bf16), then
     the path resolution's text fields (preset,
     cache_dtype, cache_layout, matmul_operand,
     activation_dtype, rope_recipe, weight_format,
-    device_path, sample_path, attn_state_layers).
+    device_path, sample_path, attn_state_layers,
+    attn_route).
     Landing note (2026-12-02): the split-dot bit and
     the path fields joined the signature when Wave 12
     and Pathways Stage 1 landed; before that the
@@ -110,6 +112,7 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     bits += _flag_bit(eff.prefill_kv_append_batch)
     bits += _flag_bit(eff.prefill_dequant_f16_arena)
     bits += _flag_bit(eff.verify_resident)
+    bits += _flag_bit(eff.prefill_attn_upstream_bf16)
     var paths = String(":p=")
     paths += eff.preset
     paths += "/" + eff.cache_dtype
@@ -121,6 +124,7 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     paths += "/" + eff.device_path
     paths += "/" + eff.sample_path
     paths += "/" + eff.attn_state_layers
+    paths += "/" + eff.attn_route
     return ("td1:" if tuned else "td0:") + bits + paths
 
 

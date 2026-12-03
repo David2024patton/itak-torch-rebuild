@@ -436,6 +436,24 @@ def test_default_resolves_and_signatures_move() raises:
         " route from the promoted default; its signature must move"
         " (the landing's signature extension exists for this case)",
     )
+    # Cycle-1 fix L6: the upstream-attention single must
+    # sign distinctly from the default - signature_of
+    # omitted the upstream bit and the resolved attn_route,
+    # so the sweep recorded the upstream combinations as
+    # SKIPPED-DUPLICATE of their non-upstream twins and
+    # never timed the route.
+    var upstream = Combination("planted-upstream", 1, "knob", "planted")
+    upstream.set_knob("MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16", "1")
+    upstream.set_knob("MOJO_ENGINE_CACHE_DTYPE", "bf16")
+    var upstream_result = resolve_combination(upstream, inv)
+    assert_true(
+        upstream_result.ok,
+        "the upstream single must resolve: " + upstream_result.detail,
+    )
+    assert_true(
+        upstream_result.signature != first.signature,
+        "the upstream route must sign differently from the default",
+    )
 
 
 def test_ledger_resume_and_malformed() raises:

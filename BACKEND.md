@@ -95,7 +95,7 @@ floating-point weights anywhere.
 | K3 | Q5_K dequant GEMV | The untied output head (6656 to 202,048); 5.5 percent of bytes | Small share but runs every token and produces the logits; the old loader could not even read this type. Includes the dispatch-dimension workaround (202,048 rows) |
 | K4 | RMSNorm fused with residual add | 6656 wide, every layer, twice | Bytes are trivial; the point is fusion so the hidden vector is not re-read from VRAM between kernels |
 | K5 | RoPE plus KV append | Q and K vectors, head dim 128 | Fused into the projection epilogue where the pipeline allows, else standalone; writes K and V into paged (global layers) or ring (sliding layers) slots in the same pass |
-| K6 | GQA decode attention | 32 Q heads over 2 KV heads, head dim 128; ring variant (window 2048) and paged split-K variant for global layers | Attention reads about 78 MiB per token for the 39 sliding layers and up to 1.66 GiB per token for the 13 global layers at the full 131K context. Second-order at chat lengths, real at long context; split-K with online softmax and subgroup reductions |
+| K6 | GQA decode attention | 32 Q heads over 2 KV heads, head dim 128; ring variant (window 2048) and paged split-K variant for global layers | Attention reads about 156 MiB per token for the 39 sliding layers and up to 3.25 GiB per token for the 13 global layers at the full 131K context (f32 KV). Second-order at chat lengths, real at long context; split-K with online softmax and subgroup reductions |
 | K7 | SwiGLU elementwise | 19968 wide | An epilogue of the up projection writing the activated intermediate, in f16 when the down projection will stage it in LDS |
 | K8 | Embedding gather, logit softcap and scale | One row of 6656; 202,048 logits | Trivial kernels; the softcap (20.0) and scale (0.1961) come from the arch module and fuse into the K3 epilogue |
 
@@ -166,8 +166,8 @@ part of every module from birth.
   uploads every tensor of the model (plus companions: DFlash 1.51
   GiB, mmproj 1.30 GiB) into per-tensor storage buffers that live
   until unload. For Glimmer: 15.59 GiB of weights, 2.81 GiB of
-  companions, about 1.7 GiB of KV at the full 131K context, plus
-  workspace; roughly 20.5 GiB against the card's 24 GiB. If the
+  companions, about 3.4 GiB of KV at the full 131K context (f32),
+  plus workspace; roughly 21.8 GiB against the card's 24 GiB. If the
   budget does not fit (budget is sysfs VRAM total minus a configured
   reserve), the load refuses by name with the byte counts. There is
   no partial residency and no host-memory spill path: a weight that

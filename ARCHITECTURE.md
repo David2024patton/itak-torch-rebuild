@@ -263,7 +263,7 @@ assumptions:
 
 | Fact from the file | Design consequence |
 | --- | --- |
-| 52 layers: 39 sliding-window (window 2048), 13 global at indices 3, 7, 11, up to 51 | The KV store is hybrid by construction: 39 fixed rings of 2048 slots, 13 paged global caches. Whole-context KV stays near 1.7 GiB at 131K, so KV work is deliberately minimal; the effort goes to weight streaming |
+| 52 layers: 39 sliding-window (window 2048), 13 global at indices 3, 7, 11, up to 51 | The KV store is hybrid by construction: 39 fixed rings of 2048 slots, 13 paged global caches. Whole-context KV stays near 3.4 GiB at 131K (f32), so KV work is deliberately minimal; the effort goes to weight streaming |
 | Hidden 6656, FFN 19968, FFN is 75 percent of all bytes | The specialized kernels target exactly two shapes first: the FFN GEMV at 6656 by 19968 and the attention projections. Sensitivity-ranked quant handling starts at the FFN |
 | 32 Q heads, 2 KV heads, head dim 128 | GQA at 16 to 1 is a first-class kernel case, not a generic path |
 | RoPE base 500000 | From the arch module's config, read from file metadata |

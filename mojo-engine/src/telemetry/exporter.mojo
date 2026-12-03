@@ -289,6 +289,7 @@ struct Telemetry(Copyable, Movable):
         )
         path_attrs.append(attr_string("path.device", eff.device_path))
         path_attrs.append(attr_string("path.sampler_route", eff.sample_path))
+        path_attrs.append(attr_string("path.attn_route", eff.attn_route))
         span.add_event("path.combination", path_attrs^)
         for i in range(len(eff.decisions)):
             var d = eff.decisions[i].copy()

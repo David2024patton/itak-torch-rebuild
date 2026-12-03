@@ -99,6 +99,8 @@ def build_draft_gguf(
     omit_target_layers: Bool = False,
     duplicate_target_layer: Bool = False,
     mask_token: Int = 201818,
+    rope_base: Float32 = Float32(500000.0),
+    rms_eps: Float32 = Float32(1.0e-5),
 ) raises:
     var meta = List[UInt8]()
     var count = 0
@@ -124,9 +126,9 @@ def build_draft_gguf(
     count += 1
     _meta_u32(meta, "dflash.attention.sliding_window", 2048)
     count += 1
-    _meta_f32(meta, "dflash.attention.layer_norm_rms_epsilon", Float32(1.0e-5))
+    _meta_f32(meta, "dflash.attention.layer_norm_rms_epsilon", rms_eps)
     count += 1
-    _meta_f32(meta, "dflash.rope.freq_base", Float32(500000.0))
+    _meta_f32(meta, "dflash.rope.freq_base", rope_base)
     count += 1
     _meta_u32(meta, "dflash.block_size", 16)
     count += 1
@@ -249,6 +251,46 @@ def test_config_refusals_are_named() raises:
         assert_true(
             String(e).find("spec_dflash_bad_metadata") != -1,
             "mask refusal names itself",
+        )
+
+
+def test_config_nonfinite_scalars_refuse() raises:
+    # Cycle-1 fix T24: NaN and +Inf rope bases and RMS
+    # epsilons refuse by name. The old comparisons
+    # (base <= 1, eps <= 0) are false for NaN, so
+    # non-finite values sailed through checks whose
+    # messages claimed finiteness.
+    var nan = Float32(0.0) / Float32(0.0)
+    var inf = Float32(1.0) / Float32(0.0)
+    var cases = List[Tuple[String, Float32, Float32, String]]()
+    cases.append(("nanrope", nan, Float32(1.0e-5), "dflash.rope.freq_base"))
+    cases.append(("infrope", inf, Float32(1.0e-5), "dflash.rope.freq_base"))
+    cases.append(
+        ("naneps", Float32(500000.0), nan, "layer_norm_rms_epsilon")
+    )
+    cases.append(
+        ("infeps", Float32(500000.0), inf, "layer_norm_rms_epsilon")
+    )
+    for i in range(len(cases)):
+        var path = "/tmp/tiny_spec_dflash_" + cases[i][0] + ".gguf"
+        build_draft_gguf(
+            path,
+            mask_token=3,
+            rope_base=cases[i][1],
+            rms_eps=cases[i][2],
+        )
+        var refused = String("")
+        try:
+            _ = load_dflash_config(parse_gguf(path))
+        except e:
+            refused = String(e)
+        assert_true(
+            refused.find("spec_dflash_bad_metadata") != -1,
+            cases[i][0] + " must refuse as bad metadata, got: " + refused,
+        )
+        assert_true(
+            refused.find(cases[i][3]) != -1,
+            cases[i][0] + " refusal must name its key, got: " + refused,
         )
 
 

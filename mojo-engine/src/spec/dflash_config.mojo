@@ -23,6 +23,8 @@
 # at load from fc.weight's shape (dflash_model), never
 # assumed here.
 
+from std.math import isinf, isnan
+
 from gguf.loader import GgufFile
 
 comptime DFLASH_ARCHITECTURE = "dflash"
@@ -294,13 +296,17 @@ def load_dflash_config(gf: GgufFile) raises -> DflashConfig:
                 )
 
     var rope_freq_base = _required_f32(gf, KEY_ROPE_FREQ_BASE)
-    if rope_freq_base <= Float32(1.0):
+    if (
+        isnan(rope_freq_base)
+        or isinf(rope_freq_base)
+        or rope_freq_base <= Float32(1.0)
+    ):
         raise _invalid(
             KEY_ROPE_FREQ_BASE,
             "rope frequency base must be finite and greater than 1",
         )
     var rms_eps = _required_f32(gf, KEY_RMS_EPS)
-    if rms_eps <= Float32(0.0):
+    if isnan(rms_eps) or isinf(rms_eps) or rms_eps <= Float32(0.0):
         raise _invalid(
             KEY_RMS_EPS, "rms epsilon must be finite and greater than 0"
         )

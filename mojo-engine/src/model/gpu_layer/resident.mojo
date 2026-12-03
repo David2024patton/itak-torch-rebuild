@@ -1,0 +1,859 @@
+# gpu_layer/resident.mojo - the Wave D device-resident launch helpers.
+#
+# One slice of the split of the single file this
+# package replaces (modularity restructure step 4,
+# 2026-12-02). Pure code motion: every def below is
+# byte-identical to its pre-split body, in the same
+# order, with the same names and signatures.
+# Buffer-to-buffer launches; activations stay on device across the layer.
+#
+
+from attention.attention import (
+    ATTN_THREADS,
+    attention_merge_kernel,
+    attention_tiled_direct_kernel,
+    attention_tiled_kernel,
+    attn_split_count,
+    attn_validate_tile,
+)
+from config import (
+    DEFAULT_ATTN_MAX_SPLITS,
+    DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
+    DEFAULT_ATTN_TILE_POSITIONS,
+)
+from diag import log_debug
+from gpu.context import GpuRuntime
+from gpu.kv_store import DeviceKvStore
+from gpu.weights import (
+    DeviceSlotF32,
+    DeviceSlotU8,
+    DeviceWeights,
+)
+from kernels.f32_gemv import (
+    F32_THREADS,
+    ROWS_PER_WG as F_ROWS_PER_WG,
+    THREADS as F_THREADS,
+    f16_gemv_kernel,
+    f32_gemv_kernel,
+)
+from kernels.k1_gemv import (
+    ROWS_PER_WG as K1_ROWS_PER_WG,
+    THREADS as K1_THREADS,
+    VDR_THREADS as K1_VDR_THREADS,
+    W32_THREADS as K1_W32_THREADS,
+    k1_gemv_kernel,
+    k1_gemv_kernel_vdr,
+    k1_gemv_kernel_w32,
+    vdr_grid,
+)
+from kernels.q5k_gemv import (
+    ROWS_PER_WG as Q5_ROWS_PER_WG,
+    THREADS as Q5_THREADS,
+    VDR_R2_ROWS as Q5_VDR_R2_ROWS,
+    VDR_THREADS as Q5_VDR_THREADS,
+    W32_THREADS as Q5_W32_THREADS,
+    q5k_gemv_kernel,
+    q5k_gemv_kernel_vdr,
+    q5k_gemv_kernel_vdr_hoist,
+    q5k_gemv_kernel_vdr_hoist_r2,
+    q5k_gemv_kernel_w32,
+)
+from kernels.q6k_gemv import (
+    THREADS as Q6_THREADS,
+    VDR_THREADS as Q6_VDR_THREADS,
+    W32_THREADS as Q6_W32_THREADS,
+    q6k_gemv_kernel,
+    q6k_gemv_kernel_vdr,
+    q6k_gemv_kernel_w32,
+)
+from max.gpu import block_dim
+from max.gpu.host import DeviceBuffer
+from model.gpu_layer.gate import attn_gate_kernel
+from model.gpu_layer.helpers import (
+    GATE_THREADS,
+    gpu_layer_check_norm,
+    gpu_layer_check_proj,
+    rope_launch_shape,
+)
+from model.gpu_layer.hostchain import _check_view
+from model.model import (
+    DT_F16,
+    DT_F32,
+    DT_Q4_K,
+    DT_Q5_K,
+    DT_Q6_K,
+    GlimmerModel,
+    LAYER_SUFFIX_COUNT,
+)
+from ops.residual import residual_add_kernel
+from ops.rms_norm import (
+    RMS_THREADS,
+    rms_norm_kernel,
+)
+from ops.rope import rope_kernel
+from ops.swiglu import swiglu_kernel
+from std.math import sqrt
+
+
+
+
+# ---- device-resident launch helpers (Wave D) -----------------
+#
+# The same kernels as the host helpers above, chained on
+# DeviceBuffers: no upload, no download, no per-op sync (the
+# context's single queue orders the launches; the one sync
+# happens in download_f32 at the layer boundary). Buffer
+# lengths are carried host-side by the caller (n arguments),
+# exactly as the host helpers carry List lengths.
+
+
+def _alloc_f32(
+    mut rt: GpuRuntime, n: Int
+) raises -> DeviceBuffer[DType.float32]:
+    """A float32 device buffer of n elements for a
+    resident-chain output, drawn from the runtime's SCRATCH
+    POOL (Wave F, Lane F1-A item 3; gpu/scratch.mojo): the
+    first step creates the chain's working set, later steps
+    reuse it - the per-op driver allocation this used to be
+    (a raw enqueue_create_buffer per call, about 21 per
+    layer) is gone after warmup. Contents are UNDEFINED,
+    exactly as the raw create's were: every consumer kernel
+    writes every element before any read. Full-write audit,
+    kernel by kernel: rms_norm_kernel writes every row
+    element; the GEMV family (k1/q6k/q5k/f32/f16) writes
+    every output row its launch grid covers, and
+    gpu_layer_check_proj refuses row counts the tile cannot
+    cover exactly; rope_kernel's launch covers exactly the
+    input's pairs (rope_launch_shape); attention_merge_kernel
+    and the splits==1 direct kernel write every head/channel;
+    attn_gate_kernel, swiglu_kernel, residual_add_kernel and
+    final_logit_kernel write every element under their bounds
+    guard. Any future kernel that ACCUMULATES into its output
+    or writes partially must NOT take its output from here -
+    it needs create_zero_f32. The caller owns the buffer
+    until it is returned with rt.release_f32(buf, n) at its
+    last use or destroyed at scope exit (destruction is the
+    pre-pool behavior and stays correct; release is what
+    makes the next acquire free)."""
+    if n <= 0:
+        raise Error(
+            "gpu_layer_bad_shape: raw alloc length must be positive, got "
+            + String(n)
+        )
+    return rt.acquire_f32(n)
+
+
+def _rms_norm_buf(
+    mut rt: GpuRuntime,
+    x_buf: DeviceBuffer[DType.float32],
+    n: Int,
+    w_buf: DeviceBuffer[DType.float32],
+    row_len: Int,
+    eps: Float32,
+) raises -> DeviceBuffer[DType.float32]:
+    gpu_layer_check_norm(n, row_len, row_len)
+    var rows = n // row_len
+    var y_dev = _alloc_f32(rt, n)
+    rt.ctx.enqueue_function[rms_norm_kernel](
+        x_buf,
+        w_buf,
+        y_dev,
+        Int32(row_len),
+        eps,
+        grid_dim=rows,
+        block_dim=RMS_THREADS,
+    )
+    return y_dev^
+
+
+def _gemv_u8_buf(
+    mut rt: GpuRuntime,
+    view: DeviceSlotU8,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+    wave32: Bool = False,
+    vdr: Bool = False,
+    q5k_hoist: Bool = False,
+) raises -> DeviceBuffer[DType.float32]:
+    gpu_layer_check_proj(view.name, view.type_id, view.rows, view.cols, x_len)
+    var y_dev = _alloc_f32(rt, view.rows)
+    if view.type_id == DT_Q4_K:
+        if vdr:
+            rt.ctx.enqueue_function[k1_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, K1_ROWS_PER_WG),
+                block_dim=K1_VDR_THREADS,
+            )
+        elif wave32:
+            rt.ctx.enqueue_function[k1_gemv_kernel_w32](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows // K1_ROWS_PER_WG,
+                block_dim=K1_W32_THREADS,
+            )
+        else:
+            rt.ctx.enqueue_function[k1_gemv_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows // K1_ROWS_PER_WG,
+                block_dim=K1_THREADS,
+            )
+    elif view.type_id == DT_Q6_K:
+        if vdr:
+            rt.ctx.enqueue_function[q6k_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, 1),
+                block_dim=Q6_VDR_THREADS,
+            )
+        elif wave32:
+            rt.ctx.enqueue_function[q6k_gemv_kernel_w32](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows,
+                block_dim=Q6_W32_THREADS,
+            )
+        else:
+            rt.ctx.enqueue_function[q6k_gemv_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows,
+                block_dim=Q6_THREADS,
+            )
+    elif view.type_id == DT_Q5_K:
+        if vdr and q5k_hoist:
+            # Beat-It Wave 11, promoted 2026-12-01: the
+            # seeded table's q5k_vdr_hoist variant. The
+            # diagnosis window priced the head shape in
+            # isolation (tests/server_proof_head_price11
+            # .mojo): the plain hoist kernel matches the
+            # VDR kernel (666.50 against 666.21 GB/s; the
+            # per-half header reload was never the cost),
+            # the 2-row tile carries the win (779.11
+            # GB/s), and the composed hoist_r2 kernel is
+            # the fastest arm (786.74 GB/s), HEAD_CMP 0
+            # mismatches against the VDR reference:
+            # bit-identical, like both parent kernels.
+            # The r2 kernels read and write row pairs
+            # unconditionally, so an odd row count falls
+            # back to the per-row hoist kernel (also
+            # bit-identical); the head's 202,048 rows are
+            # even. Only the output projection passes
+            # q5k_hoist (via _proj_output_buf); the layer
+            # projection path keeps the plain routes.
+            if view.rows % 2 == 0:
+                rt.ctx.enqueue_function[
+                    q5k_gemv_kernel_vdr_hoist_r2
+                ](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, Q5_VDR_R2_ROWS),
+                    block_dim=Q5_VDR_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q5k_gemv_kernel_vdr_hoist](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(view.rows),
+                    grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
+                    block_dim=Q5_VDR_THREADS,
+                )
+        elif vdr:
+            rt.ctx.enqueue_function[q5k_gemv_kernel_vdr](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                Int32(view.rows),
+                grid_dim=vdr_grid(view.rows, Q5_ROWS_PER_WG),
+                block_dim=Q5_VDR_THREADS,
+            )
+        elif wave32:
+            rt.ctx.enqueue_function[q5k_gemv_kernel_w32](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows // Q5_ROWS_PER_WG,
+                block_dim=Q5_W32_THREADS,
+            )
+        else:
+            rt.ctx.enqueue_function[q5k_gemv_kernel](
+                view.buffer,
+                x_buf,
+                y_dev,
+                Int32(view.cols),
+                grid_dim=view.rows // Q5_ROWS_PER_WG,
+                block_dim=Q5_THREADS,
+            )
+    elif view.type_id == DT_F16:
+        rt.ctx.enqueue_function[f16_gemv_kernel](
+            view.buffer,
+            x_buf,
+            y_dev,
+            Int32(view.cols),
+            grid_dim=view.rows // F_ROWS_PER_WG,
+            block_dim=F_THREADS,
+        )
+    else:
+        raise Error(
+            "gpu_layer_unsupported_dtype: "
+            + view.name
+            + " reached the byte GEMV path with ggml type id "
+            + String(view.type_id)
+        )
+    _ = log_debug(
+        "gpu.layer",
+        "gemv resident "
+        + view.name
+        + (
+            " variant=vdr" if vdr
+            and view.type_id != DT_F16 else (
+                " variant=wave32" if wave32
+                and view.type_id != DT_F16 else " variant=tuned"
+            )
+        ),
+    )
+    return y_dev^
+
+
+def _gemv_f32_buf(
+    mut rt: GpuRuntime,
+    view: DeviceSlotF32,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    gpu_layer_check_proj(view.name, view.type_id, view.rows, view.cols, x_len)
+    var y_dev = _alloc_f32(rt, view.rows)
+    rt.ctx.enqueue_function[f32_gemv_kernel](
+        view.buffer,
+        x_buf,
+        y_dev,
+        Int32(view.cols),
+        grid_dim=view.rows,
+        block_dim=F32_THREADS,
+    )
+    return y_dev^
+
+
+def _proj_layer_buf(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    layer: Int,
+    suffix_index: Int,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+    wave32: Bool = False,
+    vdr: Bool = False,
+) raises -> DeviceBuffer[DType.float32]:
+    var idx = layer * LAYER_SUFFIX_COUNT + suffix_index
+    if layer < 0 or idx < 0 or idx >= len(cpu_model.layer_weights):
+        raise Error(
+            "gpu_layer_bad_shape: layer "
+            + String(layer)
+            + " suffix "
+            + String(suffix_index)
+            + " outside the CPU model's slots"
+        )
+    var cpu_type = cpu_model.layer_weights[idx].type_id
+    var cpu_rows = cpu_model.layer_weights[idx].rows
+    var cpu_cols = cpu_model.layer_weights[idx].cols
+    var name = cpu_model.layer_weights[idx].name.copy()
+    if cpu_type == DT_F32:
+        var fview = weights.slot_f32(layer, suffix_index)
+        _check_view(
+            name,
+            fview.type_id,
+            fview.rows,
+            fview.cols,
+            cpu_type,
+            cpu_rows,
+            cpu_cols,
+        )
+        return _gemv_f32_buf(rt, fview, x_buf, x_len)
+    var view = weights.slot_u8(layer, suffix_index)
+    _check_view(
+        name, view.type_id, view.rows, view.cols, cpu_type, cpu_rows, cpu_cols
+    )
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr)
+
+
+def _proj_output_buf(
+    mut rt: GpuRuntime,
+    weights: DeviceWeights,
+    cpu_model: GlimmerModel,
+    x_buf: DeviceBuffer[DType.float32],
+    x_len: Int,
+    wave32: Bool = False,
+    vdr: Bool = False,
+    q5k_hoist: Bool = False,
+) raises -> DeviceBuffer[DType.float32]:
+    var cpu_type = cpu_model.output.type_id
+    var cpu_rows = cpu_model.output.rows
+    var cpu_cols = cpu_model.output.cols
+    if cpu_type == DT_F32:
+        var fview = weights.output_f32()
+        _check_view(
+            "output.weight",
+            fview.type_id,
+            fview.rows,
+            fview.cols,
+            cpu_type,
+            cpu_rows,
+            cpu_cols,
+        )
+        return _gemv_f32_buf(rt, fview, x_buf, x_len)
+    var view = weights.output_u8()
+    _check_view(
+        "output.weight",
+        view.type_id,
+        view.rows,
+        view.cols,
+        cpu_type,
+        cpu_rows,
+        cpu_cols,
+    )
+    return _gemv_u8_buf(rt, view, x_buf, x_len, wave32, vdr, q5k_hoist)
+
+
+def _rope_buf(
+    mut rt: GpuRuntime,
+    x_buf: DeviceBuffer[DType.float32],
+    n: Int,
+    vectors: Int,
+    head_dim: Int,
+    position: Int,
+    base: Float32,
+) raises -> DeviceBuffer[DType.float32]:
+    if n != vectors * head_dim:
+        raise Error(
+            "gpu_layer_bad_shape: rope input has "
+            + String(n)
+            + " elements, expected "
+            + String(vectors * head_dim)
+        )
+    var shape = rope_launch_shape(vectors * (head_dim // 2))
+    var y_dev = _alloc_f32(rt, n)
+    var pos_dev = rt.rope_positions(position, vectors)
+    rt.ctx.enqueue_function[rope_kernel](
+        x_buf,
+        y_dev,
+        pos_dev,
+        Int32(head_dim),
+        base,
+        grid_dim=shape[0],
+        block_dim=shape[1],
+    )
+    return y_dev^
+
+
+def _launch_tiled(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+) raises:
+    """One attention_tiled_kernel launch at the compiled
+    instantiation for `tile` (attn_validate_tile has already
+    gated the value). Ported from Lane D2's gpu_layer launch
+    helper, unchanged apart from taking resident buffers."""
+    var grid = q_heads * splits
+    if tile == 8:
+        rt.ctx.enqueue_function[attention_tiled_kernel[8]](
+            q_dev,
+            k_buf,
+            v_buf,
+            p_out,
+            p_max,
+            p_sum,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            Int32(splits),
+            grid_dim=grid,
+            block_dim=ATTN_THREADS,
+        )
+    elif tile == 16:
+        rt.ctx.enqueue_function[attention_tiled_kernel[16]](
+            q_dev,
+            k_buf,
+            v_buf,
+            p_out,
+            p_max,
+            p_sum,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            Int32(splits),
+            grid_dim=grid,
+            block_dim=ATTN_THREADS,
+        )
+    elif tile == 32:
+        rt.ctx.enqueue_function[attention_tiled_kernel[32]](
+            q_dev,
+            k_buf,
+            v_buf,
+            p_out,
+            p_max,
+            p_sum,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            Int32(splits),
+            grid_dim=grid,
+            block_dim=ATTN_THREADS,
+        )
+    else:
+        rt.ctx.enqueue_function[attention_tiled_kernel[64]](
+            q_dev,
+            k_buf,
+            v_buf,
+            p_out,
+            p_max,
+            p_sum,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            Int32(splits),
+            grid_dim=grid,
+            block_dim=ATTN_THREADS,
+        )
+
+
+def _launch_tiled_direct(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+) raises:
+    """One attention_tiled_direct_kernel launch at the
+    compiled instantiation for `tile` (attn_validate_tile
+    has already gated the value): the splits == 1 form -
+    one block per Q head, direct normalized output, no
+    partial buffers and no merge launch."""
+    if tile == 8:
+        rt.ctx.enqueue_function[attention_tiled_direct_kernel[8]](
+            q_dev,
+            k_buf,
+            v_buf,
+            y_dev,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            grid_dim=q_heads,
+            block_dim=ATTN_THREADS,
+        )
+    elif tile == 16:
+        rt.ctx.enqueue_function[attention_tiled_direct_kernel[16]](
+            q_dev,
+            k_buf,
+            v_buf,
+            y_dev,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            grid_dim=q_heads,
+            block_dim=ATTN_THREADS,
+        )
+    elif tile == 32:
+        rt.ctx.enqueue_function[attention_tiled_direct_kernel[32]](
+            q_dev,
+            k_buf,
+            v_buf,
+            y_dev,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            grid_dim=q_heads,
+            block_dim=ATTN_THREADS,
+        )
+    else:
+        rt.ctx.enqueue_function[attention_tiled_direct_kernel[64]](
+            q_dev,
+            k_buf,
+            v_buf,
+            y_dev,
+            Int32(stored),
+            Int32(kv_heads),
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(q_heads // kv_heads),
+            scale,
+            grid_dim=q_heads,
+            block_dim=ATTN_THREADS,
+        )
+
+
+def attention_device_resident[Store: DeviceKvStore](
+    mut rt: GpuRuntime,
+    mut kv: Store,
+    q_buf: DeviceBuffer[DType.float32],
+    layer: Int,
+    q_heads: Int,
+    kv_heads: Int,
+    head_dim: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """The resident attention launch with the config-default
+    tile / split knobs; see attention_device_resident_cfg."""
+    return attention_device_resident_cfg(
+        rt,
+        kv,
+        q_buf,
+        layer,
+        q_heads,
+        kv_heads,
+        head_dim,
+        DEFAULT_ATTN_TILE_POSITIONS,
+        DEFAULT_ATTN_MAX_SPLITS,
+        DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
+    )
+
+
+def attention_device_resident_cfg[Store: DeviceKvStore](
+    mut rt: GpuRuntime,
+    mut kv: Store,
+    q_buf: DeviceBuffer[DType.float32],
+    layer: Int,
+    q_heads: Int,
+    kv_heads: Int,
+    head_dim: Int,
+    tile: Int,
+    max_splits: Int,
+    split_span: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """Tiled split-KV attention over the layer's VISIBLE rows
+    in absolute-position order, Q resident (Wave D D2+D4
+    reconciliation). The K/V sources are
+    DeviceKvCache.gather_visible buffers: the raw buffers
+    themselves when their slot order already is the visible
+    order, a device-side visible-order gather past a wrap.
+    LAYOUT AGREEMENT (checked against both lanes): the
+    gather output is flat [stored][kv_heads][head_dim] with
+    row i the visible row at absolute position
+    first_visible + i - exactly the visible-order layout
+    attention_tiled_kernel / attention_merge_kernel consume
+    (and the layout D2's gpu_proof_attention_tiled proof fed
+    them), so the launch needs no adaptation; the kernels'
+    PRE-ROTATED Q/K contract is unchanged (rotation stays
+    the caller's rope step, at write time for K). Each
+    (head, split) block writes an unnormalized partial;
+    the merge kernel combines them with exact logsumexp
+    rescaling. No per-op sync: the context's single queue
+    orders the tiled launch before the merge."""
+    var stored = kv.stored_len(layer)
+    if stored <= 0:
+        raise Error(
+            "gpu_layer_bad_shape: attention on layer "
+            + String(layer)
+            + " with no stored positions"
+        )
+    if q_heads * head_dim <= 0:
+        raise Error("gpu_layer_bad_shape: attention Q row shape is empty")
+    attn_validate_tile(tile)
+    var splits = attn_split_count(stored, split_span, max_splits)
+    var y_dev = _alloc_f32(rt, q_heads * head_dim)
+    # Whether the gather materialized scratch buffers (they
+    # are pool buffers, released below once the launches that
+    # read them are enqueued) or returned the cache's own raw
+    # buffers (NEVER released - the cache owns them). The
+    # predicate is the store's own (gpu.kv_store seam): on
+    # the f32 route it is gather_needed over the layer's kind
+    # and first visible position; on the BF16 route the
+    # widened copy materializes into the store's own
+    # widening pair, so it is never owned.
+    var gather_owned = kv.gather_is_owned(layer)
+    var k_vis = kv.gather_visible(rt, layer, False)
+    var v_vis = kv.gather_visible(rt, layer, True)
+    var scale = Float32(1.0) / sqrt(Float32(head_dim))
+    if splits == 1:
+        # Short regime (Wave E, Lane E2): the direct-output
+        # form - one launch, no partial buffers, no merge.
+        # Its float path is the splits==1 partials path plus
+        # the merge's final divide (see attention.mojo).
+        _launch_tiled_direct(
+            rt,
+            tile,
+            q_buf,
+            k_vis,
+            v_vis,
+            y_dev,
+            stored,
+            kv_heads,
+            q_heads,
+            head_dim,
+            scale,
+        )
+    else:
+        var p_out = _alloc_f32(rt, splits * q_heads * head_dim)
+        var p_max = _alloc_f32(rt, splits * q_heads)
+        var p_sum = _alloc_f32(rt, splits * q_heads)
+        _launch_tiled(
+            rt,
+            tile,
+            q_buf,
+            k_vis,
+            v_vis,
+            p_out,
+            p_max,
+            p_sum,
+            stored,
+            kv_heads,
+            q_heads,
+            head_dim,
+            scale,
+            splits,
+        )
+        rt.ctx.enqueue_function[attention_merge_kernel](
+            p_out,
+            p_max,
+            p_sum,
+            y_dev,
+            Int32(q_heads),
+            Int32(head_dim),
+            Int32(splits),
+            grid_dim=q_heads,
+            block_dim=ATTN_THREADS,
+        )
+        # The partials are dead once the merge is enqueued
+        # (single in-order queue: the merge reads them before
+        # any later launch can rewrite them). Return them to
+        # the pool; before Wave F they were fresh driver
+        # allocations on every long-context layer call.
+        rt.release_f32(p_out^, splits * q_heads * head_dim)
+        rt.release_f32(p_max^, splits * q_heads)
+        rt.release_f32(p_sum^, splits * q_heads)
+    if gather_owned:
+        # The materialized visible-order buffers are dead
+        # once the attention launches above are enqueued.
+        rt.release_f32(k_vis^, stored * kv_heads * head_dim)
+        rt.release_f32(v_vis^, stored * kv_heads * head_dim)
+    _ = log_debug(
+        "gpu.layer",
+        "attention resident tiled stored="
+        + String(stored)
+        + " tile="
+        + String(tile)
+        + " splits="
+        + String(splits),
+    )
+    return y_dev^
+
+
+def _attn_gate_buf(
+    mut rt: GpuRuntime,
+    a_buf: DeviceBuffer[DType.float32],
+    g_buf: DeviceBuffer[DType.float32],
+    n: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    var y_dev = _alloc_f32(rt, n)
+    var grid = (n + GATE_THREADS - 1) // GATE_THREADS
+    rt.ctx.enqueue_function[attn_gate_kernel](
+        a_buf,
+        g_buf,
+        y_dev,
+        Int32(n),
+        grid_dim=grid,
+        block_dim=GATE_THREADS,
+    )
+    return y_dev^
+
+
+def _swiglu_buf(
+    mut rt: GpuRuntime,
+    g_buf: DeviceBuffer[DType.float32],
+    u_buf: DeviceBuffer[DType.float32],
+    n: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    var y_dev = _alloc_f32(rt, n)
+    var grid = (n + GATE_THREADS - 1) // GATE_THREADS
+    rt.ctx.enqueue_function[swiglu_kernel](
+        g_buf,
+        u_buf,
+        y_dev,
+        Int32(n),
+        grid_dim=grid,
+        block_dim=GATE_THREADS,
+    )
+    return y_dev^
+
+
+def _residual_add_buf(
+    mut rt: GpuRuntime,
+    a_buf: DeviceBuffer[DType.float32],
+    b_buf: DeviceBuffer[DType.float32],
+    n: Int,
+) raises -> DeviceBuffer[DType.float32]:
+    """residual_add_kernel on resident buffers: the same
+    plain f32 per-element add residual_add_cpu does on host
+    rows, so the resident chain's arithmetic matches the
+    hostchain's exactly."""
+    var y_dev = _alloc_f32(rt, n)
+    var grid = (n + GATE_THREADS - 1) // GATE_THREADS
+    rt.ctx.enqueue_function[residual_add_kernel](
+        a_buf,
+        b_buf,
+        y_dev,
+        Int32(n),
+        grid_dim=grid,
+        block_dim=GATE_THREADS,
+    )
+    return y_dev^

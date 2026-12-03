@@ -351,9 +351,13 @@ fn mmv_band_env(family: MmvFamily, shape: MmvShape) -> &'static str {
 /// bench/mmv-band-routing-2026-11-06.md: a batch is
 /// in the cell only where the sweep measured the
 /// MMV form beating the GEMV control there (a tie
-/// or a loss falls through to the ladder), so the
-/// ranges are the measured win map and nothing
-/// else.
+/// or a loss falls through to the ladder). Rows the
+/// sweep did not measure (10, 11, 13, 14, 15) are
+/// included only where two measured wins bracket
+/// them, as the
+/// mmv_default_bands_match_the_measured_win_map
+/// test records; no other unmeasured row is in any
+/// cell.
 fn default_mmv_band(family: MmvFamily, shape: MmvShape) -> &'static str {
     match (family, shape) {
         (MmvFamily::Q4K, MmvShape::Attn) => "6-12",

@@ -12,15 +12,22 @@
 # table file, and validates every size twice: against the
 # manifest's record and against the format's fixed size
 # (the sizes below are format facts, like block geometry
-# in the GGUF loader). Any failure refuses BY NAME and no
-# decode ever runs on partial tables:
+# in the GGUF loader) - and, since cycle-1 fix T22, each
+# file's sha256 against the manifest's recorded digest,
+# so a same-size corrupted codebook refuses instead of
+# silently changing every IQ decode. Any failure refuses
+# BY NAME and no decode ever runs on partial tables:
 #   iq_tables_manifest_missing   manifest.tsv cannot open
-#   iq_tables_manifest_malformed a row is unparsable, or a
-#                                required table is absent
+#   iq_tables_manifest_malformed a row is unparsable, a
+#                                required table is absent,
+#                                or a recorded sha256 is
+#                                not 64 lowercase hex chars
 #   iq_tables_file_missing       a table .bin cannot open
 #   iq_tables_bad_size           a file's size disagrees
 #                                with the manifest or the
 #                                format's fixed size
+#   iq_tables_bad_hash           a file's sha256 disagrees
+#                                with the manifest
 #
 # Byte layout: each file is its C array in memory on a
 # little-endian machine. The grid accessors index the
@@ -28,6 +35,8 @@
 # cast the grid pointers to uint8_t* / int8_t*.
 
 from diag import log_debug
+
+from kernels.iq.sha256 import sha256_hex
 
 comptime IQ_TABLE_KMASK_BYTES = 8
 comptime IQ_TABLE_KSIGNS_BYTES = 128
@@ -146,8 +155,11 @@ def _read_table_file(path: String, name: String) raises -> List[UInt8]:
     return data^
 
 
-def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int]]:
-    """(table name, byte size) rows from tables/manifest.tsv."""
+def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
+    """(table name, byte size, sha256 hex) rows from
+    tables/manifest.tsv. A recorded digest that is not
+    exactly 64 lowercase hex characters refuses the
+    manifest as malformed (cycle-1 fix T22)."""
     var path = dir + "/manifest.tsv"
     var text: String
     try:
@@ -161,7 +173,7 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int]]:
             + ": "
             + String(e)
         )
-    var rows = List[Tuple[String, Int]]()
+    var rows = List[Tuple[String, Int, String]]()
     var lines = text.split("\n")
     for li in range(len(lines)):
         var line = lines[li]
@@ -187,21 +199,39 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int]]:
                 + " byte size is not an integer: "
                 + fields[4]
             )
-        rows.append((String(fields[0]), size))
+        var digest = String(fields[5])
+        var digest_ok = digest.byte_length() == 64
+        if digest_ok:
+            var bytes = digest.as_bytes()
+            for bi in range(len(bytes)):
+                var c = Int(bytes[bi])
+                if not ((48 <= c and c <= 57) or (97 <= c and c <= 102)):
+                    digest_ok = False
+                    break
+        if not digest_ok:
+            raise Error(
+                "iq_tables_manifest_malformed: manifest line "
+                + String(li + 1)
+                + " sha256 is not 64 lowercase hex characters: "
+                + digest
+            )
+        rows.append((String(fields[0]), size, digest))
     return rows^
 
 
 def _load_one(
     dir: String,
-    sizes: List[Tuple[String, Int]],
+    sizes: List[Tuple[String, Int, String]],
     name: String,
     file: String,
     format_bytes: Int,
 ) raises -> List[UInt8]:
     var recorded = -1
+    var recorded_hash = String("")
     for i in range(len(sizes)):
         if sizes[i][0] == name:
             recorded = sizes[i][1]
+            recorded_hash = sizes[i][2].copy()
             break
     if recorded == -1:
         raise Error(
@@ -220,6 +250,16 @@ def _load_one(
             + String(format_bytes)
             + " and the manifest records "
             + String(recorded)
+        )
+    var digest = sha256_hex(data)
+    if digest != recorded_hash:
+        raise Error(
+            "iq_tables_bad_hash: IQ table "
+            + name
+            + " hashes to "
+            + digest
+            + "; the manifest records "
+            + recorded_hash
         )
     return data^
 

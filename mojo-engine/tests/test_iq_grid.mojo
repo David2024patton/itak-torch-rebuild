@@ -161,6 +161,19 @@ def test_table_loader_refusals_are_named() raises:
         msg.find("iq_tables_bad_size") != -1,
         "truncated table must refuse as iq_tables_bad_size, got: " + msg,
     )
+    # Cycle-1 fix T22: a same-size table whose bytes no
+    # longer match the manifest's sha256 refuses before
+    # any decode runs on it.
+    msg = String("")
+    try:
+        _ = load_iq_tables("tests/fixtures/iq_tables_badhash")
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("iq_tables_bad_hash") != -1,
+        "byte-flipped table must refuse as iq_tables_bad_hash, got: "
+        + msg,
+    )
 
 
 def test_dispatcher_contract_and_opt_out() raises:

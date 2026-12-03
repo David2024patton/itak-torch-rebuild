@@ -175,3 +175,27 @@ themselves are unchanged.
 - apply_dispatch resolves the prefill WMMA question at
   the 1,022-token shape only; per-shape prefill resolution
   at launch time waits on the per-launch seam above.
+
+## CORRECTION (2026-12-03, critic cycle 1, group L48): one seeded row was not measured
+
+This filing's seeded-table section is headed "every row
+measured on the RX 7900 XTX", and the table's seeding law
+admits a row only where a bench note measures it. One
+row did not meet that law: the plain fuse_qkv row at
+decode.qkv / Q6_K, seeded citing the F1-B filing
+(bench/mojo-engine-wave-f1b-2026-11-29.md). That filing
+records every QKV-fusion configuration as REJECTED by
+named refusal, with no timing taken - a rejection is
+not a measurement, and the row should never have been
+seeded.
+
+The row has been removed from seeded_table() in
+src/dispatch/table.mojo. The plain fused QKV launch
+remains reachable through the operator knob
+(MOJO_ENGINE_FUSE_QKV) only, until a filed measurement
+earns it a row. The measured mixed-V pair rows (the
+tuning wave's 36.64 tok/s, golden PASS) are unaffected,
+and both QKV keys now resolve to that pair. The
+heading's claim stands for the remaining rows. The
+original text above stays as written; this note is
+the correction of record.

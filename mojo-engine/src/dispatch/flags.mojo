@@ -260,10 +260,13 @@ def apply_dispatch(
       with the loser alarm in the decisions. The table can
       never turn wave32 on.
     - Fusions: a hit on the gate/up pair key turns
-      fuse_gate_up on; QKV resolves per V type: uniformly
-      Q6_K keys select the plain fusion, a Q4_K key
-      selects the mixed-V pair (fuse_qkv AND
-      fuse_qkv_mixed_v, the pair the tuning wave proved).
+      fuse_gate_up on; QKV resolves per V type: both the
+      Q6_K and the Q4_K keys select the mixed-V pair
+      (fuse_qkv AND fuse_qkv_mixed_v, the pair the tuning
+      wave proved). The plain fusion has no seeded row
+      (its F1-B citation measured nothing; see the
+      seeded_table note, group L48) and is reached only
+      through the operator knob.
     - Beat-It Wave 9 (2026-12-01): the gate/up pair is
       asked BY NAME for the gate_up_separate_vdr variant
       before the plain pair ask. A hit turns fuse_gate_up

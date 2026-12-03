@@ -203,23 +203,15 @@ def seeded_table() -> DispatchTable:
             " golden PASS",
         )
     )
-    # The fused QKV launch on uniformly Q6_K V checkpoints.
-    entries.append(
-        _entry(
-            SITE_DECODE_QKV,
-            "Q6_K",
-            SHAPE_ROW,
-            "b1",
-            VARIANT_FUSE_QKV,
-            True,
-            False,
-            "golden-gated card proof",
-            "bench/mojo-engine-wave-f1b-2026-11-29.md",
-            "fused QKV is the F1-B fusion leg; on the"
-            " production file its V-type refusal is what the"
-            " mixed-V row below answers",
-        )
-    )
+    # The plain fused QKV launch (VARIANT_FUSE_QKV) is
+    # deliberately NOT seeded here. Its only citation was
+    # the F1-B filing, which recorded every QKV-fusion
+    # configuration as REJECTED by named refusal with no
+    # timing taken, so no measurement earns the row under
+    # the seeding law (critic cycle 1, group L48, removed
+    # 2026-12-03). The plain fusion stays reachable by the
+    # operator knob (MOJO_ENGINE_FUSE_QKV) only, until a
+    # filed measurement earns a row.
     # The mixed-V fused QKV pair on the production file's
     # actual V census (26 Q6_K / 26 Q4_K across 52 layers).
     for t in ["Q4_K", "Q6_K"]:

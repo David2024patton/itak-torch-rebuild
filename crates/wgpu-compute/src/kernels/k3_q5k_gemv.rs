@@ -5,11 +5,14 @@
 //! produce the logits. Its 202,048 rows exceed the
 //! 65,535-workgroup dispatch cap, which is why the grid scheme
 //! here is two-dimensional from birth (the flat workgroup
-//! index wraps over `grid_x`). The logit softcap and scale
-//! fuse into this kernel's epilogue with K8; today the raw
-//! projection is what lands, and `muse-glimmer`'s head math
-//! applies the finishing map after `lm_head` returns, exactly
-//! as it does over the CPU backend.
+//! index wraps over `grid_x`). The finishing map IS in this
+//! kernel: the `finish_mode` uniform selects no map, scale
+//! only, or scale plus the tanh softcap, applied once per
+//! output element at the reduction's final store (the
+//! resident session fuses K8's finish into the head this
+//! way). The plain form (mode 0) lands the raw projection
+//! untouched, for callers that apply the map themselves, as
+//! `muse-glimmer`'s head math does over the CPU backend.
 //!
 //! The shader reads the ggml block layout directly from the
 //! tensor's raw bytes (176 bytes per 256-element super-block:

@@ -2,7 +2,8 @@
 
 Lane: ~/workspace/lanes/iq-decoders, branch lane/iq-decoders,
 base f5cc68cb (mojo-max-engine). Built 2026-12-02 on David's
-order. **NOT PUSHED** — the parent serializes landings.
+order. **LANDED** — the IQ decoders are on mojo-max-engine at
+6a40c507 (the IQ4_XS follow-on at 58328583).
 
 ## State: COMPLETE (host side)
 

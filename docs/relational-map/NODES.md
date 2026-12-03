@@ -118,6 +118,7 @@ of it as if present and it is not in the tree.
 | PL-BEAT10 | Beat-It Wave 10 resident verify forward variant | module | LIVE |
 | PL-BEAT11 | Beat-It Wave 11 Q5_K head GEMV variant | module | LIVE |
 | PL-BEAT12 | Beat-It Wave 12 split-dot attention variant | module | LIVE |
+| PL-Q6K-R2 | Critic cycle-1 Q6_K GEMV r2 variant (L172) | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
 | PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16/FP8 cache | module | LIVE |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
@@ -150,9 +151,11 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-99 nodes: 83 LIVE (59 on the live Mojo, support, and external lines, 24 on
+100 nodes: 84 LIVE (60 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
-rows at the Pathways Stage 3 landing, 2026-12-02: PL-CACHE-FP8 joined
+rows at the critic cycle-1 L172 landing, 2026-12-03: PL-Q6K-R2 joined
+LIVE, one node added; the Pathways Stage 3 landing before it had
+PL-CACHE-FP8 join
 LIVE, one node added; the Pathways Stage 1 Half B landing before it had
 flipped PL-ATTN-UPSTREAM PLANNED to LIVE in place - no node added
 or removed, so the total stood; the Pathways Stage 2 landing before

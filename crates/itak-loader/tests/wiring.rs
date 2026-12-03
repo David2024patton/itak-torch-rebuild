@@ -163,25 +163,58 @@ fn refs(metadata: &[(String, MetadataValue)]) -> Vec<(&str, MetadataValue)> {
         .collect()
 }
 
-/// Every expected tensor of the tiny model. All F32 `[4]` except one
-/// Q4_K tensor, so dtype mapping is exercised on the serve path.
-fn tiny_tensors() -> Vec<TestTensor> {
-    let mut out = vec![
-        tensor("token_embd.weight", &[4], 0, vec![0u8; 16]),
-        tensor("output_norm.weight", &[4], 0, vec![0u8; 16]),
-        tensor("output.weight", &[4], 0, vec![0u8; 16]),
-    ];
-    for layer in 0..2 {
-        for suffix in SUFFIXES {
-            let name = format!("blk.{layer}.{suffix}");
-            if name == "blk.0.attn_q.weight" {
-                out.push(tensor(&name, &[256], 12, vec![0u8; 144]));
-            } else {
-                out.push(tensor(&name, &[4], 0, vec![0u8; 16]));
+/// The shape the tiny config requires for `name`, in GGUF stored
+/// order (hidden 32, FFN 64, 4 Q heads over 2 KV heads, head dim 8,
+/// vocab 128): the loader validates shapes at load, so the fixture
+/// must be honestly shaped.
+fn tiny_shape(name: &str) -> Vec<u64> {
+    match name {
+        "token_embd.weight" | "output.weight" => vec![32, 128],
+        "output_norm.weight" => vec![32],
+        _ => {
+            let suffix = name.splitn(3, '.').nth(2).expect("blk.<n>.<suffix>");
+            match suffix {
+                "attn_norm.weight" | "post_attention_norm.weight" | "ffn_norm.weight"
+                | "post_ffw_norm.weight" => vec![32],
+                "attn_q.weight" | "attn_gate.weight" => vec![32, 32],
+                "attn_k.weight" | "attn_v.weight" => vec![32, 16],
+                "attn_q_norm.weight" | "attn_k_norm.weight" => vec![8],
+                "attn_output.weight" => vec![32, 32],
+                "ffn_gate.weight" | "ffn_up.weight" => vec![32, 64],
+                "ffn_down.weight" => vec![64, 32],
+                other => panic!("no fixture shape for {other}"),
             }
         }
     }
-    out
+}
+
+/// Every expected tensor of the tiny model, honestly shaped for
+/// its name. All F32 except one Q4_K tensor, so dtype mapping is
+/// exercised on the serve path.
+fn tiny_tensors() -> Vec<TestTensor> {
+    let mut names = vec![
+        "token_embd.weight".to_string(),
+        "output_norm.weight".to_string(),
+        "output.weight".to_string(),
+    ];
+    for layer in 0..2 {
+        for suffix in SUFFIXES {
+            names.push(format!("blk.{layer}.{suffix}"));
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            let shape = tiny_shape(name);
+            let elements: u64 = shape.iter().product();
+            if name == "blk.0.attn_q.weight" {
+                // Q4_K: 144 stored bytes per 256-element block.
+                tensor(name, &shape, 12, vec![0u8; (elements / 256 * 144) as usize])
+            } else {
+                tensor(name, &shape, 0, vec![0u8; (elements * 4) as usize])
+            }
+        })
+        .collect()
 }
 
 fn tiny_file() -> GgufFile {
@@ -301,12 +334,12 @@ fn tensor_source_serves_measured_facts() {
     let source = GgufTensorSource::new(&file);
     let q = source.tensor("blk.0.attn_q.weight").expect("q serves");
     assert_eq!(q.dtype, Dtype::Q4K);
-    assert_eq!(q.shape, vec![256]);
-    assert_eq!(q.data.len(), 144);
-    assert_eq!(q.elements(), 256);
+    assert_eq!(q.shape, vec![32, 32]);
+    assert_eq!(q.data.len(), 576);
+    assert_eq!(q.elements(), 1024);
     let norm = source.tensor("output_norm.weight").expect("norm serves");
     assert_eq!(norm.dtype, Dtype::F32);
-    assert_eq!(norm.data.len(), 16);
+    assert_eq!(norm.data.len(), 128);
 }
 
 #[test]

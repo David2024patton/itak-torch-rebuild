@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -942,6 +943,29 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		s.engineError(w, fmt.Errorf("%w: engine returned %d vectors for %d inputs",
 			engine.ErrBadRequest, len(resp.Vectors), len(inputs)))
 		return
+	}
+	// The vectors are served verbatim, so they are validated
+	// before they can reach a client (critic cycle 1, L129):
+	// every vector must share the first vector's dimension, and
+	// every component must be finite. A ragged set or a NaN/Inf
+	// component is a corrupt engine answer, refused by name
+	// instead of serialized into a response no client can use.
+	if len(resp.Vectors) > 0 {
+		dim := len(resp.Vectors[0])
+		for i, v := range resp.Vectors {
+			if len(v) != dim {
+				s.engineError(w, fmt.Errorf("%w: engine returned vector %d with dimension %d, want %d",
+					engine.ErrBadRequest, i, len(v), dim))
+				return
+			}
+			for j, c := range v {
+				if math.IsNaN(float64(c)) || math.IsInf(float64(c), 0) {
+					s.engineError(w, fmt.Errorf("%w: engine returned a non-finite component at vector %d, component %d",
+						engine.ErrBadRequest, i, j))
+					return
+				}
+			}
+		}
 	}
 	data := make([]map[string]any, 0, len(resp.Vectors))
 	for i, v := range resp.Vectors {

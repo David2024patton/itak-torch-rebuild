@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -469,6 +470,47 @@ func TestEmbeddings(t *testing.T) {
 	code, _, body = do(t, ts, http.MethodPost, "/v1/embeddings", `{"model":"glimmer"}`, testKey)
 	if code != http.StatusBadRequest {
 		t.Fatalf("missing input status = %d (%s), want 400", code, body)
+	}
+}
+
+// corruptEmbedEngine returns caller-supplied vectors regardless
+// of the request, to stage malformed engine answers.
+type corruptEmbedEngine struct {
+	*fakeEngine
+	vectors [][]float32
+}
+
+func (e corruptEmbedEngine) Embed(context.Context, engine.EmbedRequest) (engine.EmbedResponse, error) {
+	return engine.EmbedResponse{Model: "glimmer", Vectors: e.vectors}, nil
+}
+
+// TestEmbeddingsRefuseCorruptVectors is the critic cycle 1 L129
+// proof: the embeddings handler serves the engine's vectors
+// verbatim, so a ragged set or a non-finite component must be
+// refused by name (400 invalid_request, the same mapping as the
+// vector-count refusal) instead of reaching the client as a
+// corrupt 200.
+func TestEmbeddingsRefuseCorruptVectors(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	for name, vectors := range map[string][][]float32{
+		"ragged dimensions": {{0.1, 0.2, 0.3}, {0.1, 0.2}},
+		"NaN component":     {{0.1, 0.2, 0.3}, {0.1, nan, 0.3}},
+		"Inf component":     {{0.1, 0.2, 0.3}, {0.1, inf, 0.3}},
+	} {
+		ts := newServer(t, corruptEmbedEngine{&fakeEngine{}, vectors})
+		code, _, body := do(t, ts, http.MethodPost, "/v1/embeddings",
+			`{"model":"glimmer","input":["a","b"]}`, testKey)
+		if code != http.StatusBadRequest || errorCode(t, body) != "invalid_request" {
+			t.Fatalf("%s: status = %d, body = %s; want 400 invalid_request", name, code, body)
+		}
+	}
+	// A consistent, finite answer still serves.
+	ts := newServer(t, corruptEmbedEngine{&fakeEngine{}, [][]float32{{0.1, 0.2}, {0.3, 0.4}}})
+	code, _, body := do(t, ts, http.MethodPost, "/v1/embeddings",
+		`{"model":"glimmer","input":["a","b"]}`, testKey)
+	if code != http.StatusOK {
+		t.Fatalf("valid embeddings status = %d (%s), want 200", code, body)
 	}
 }
 

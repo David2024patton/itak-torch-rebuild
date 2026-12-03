@@ -232,12 +232,16 @@ fn host_quantize(x: &[f32], width: usize) -> (Vec<u32>, Vec<f32>) {
 /// leg: the shipped shape, or the m64 tile directly when
 /// the grant covers it (same math either way; the tile
 /// only changes which workgroup computes a row).
-fn k13_or_skip(backend: &WgpuCompute) -> Option<K13Pipeline> {
+/// Construction errors propagate: the parity leg is a
+/// claim of these tests, never silently optional.
+fn k13_parity(backend: &WgpuCompute) -> K13Pipeline {
     let ctx = backend.context();
     if let Some(shape) = wgpu_compute::kernels::k13_q4k_mmq::shipped_shape(&ctx.device.limits()) {
-        return K13Pipeline::with_shape(&ctx.device, shape).ok();
+        return K13Pipeline::with_shape(&ctx.device, shape)
+            .expect("k13 parity pipeline builds");
     }
-    K13Pipeline::with_shape(&ctx.device, MmqShape::new(64)).ok()
+    K13Pipeline::with_shape(&ctx.device, MmqShape::new(64))
+        .expect("k13 parity pipeline builds")
 }
 
 #[test]
@@ -249,7 +253,7 @@ fn k23_coopmat_matches_reference_and_k13_at_hidden_width() {
         return;
     };
     let ctx = backend.context();
-    let k13 = k13_or_skip(&backend);
+    let k13 = k13_parity(&backend);
     // The protocol's pinned shape: the model's hidden
     // width, a full 64-row prefill chunk. The output
     // width is cut to 512 rows so the host reference
@@ -269,7 +273,7 @@ fn k23_coopmat_matches_reference_and_k13_at_hidden_width() {
             .expect("k23 run");
         let want = reference_mmq_q4k(&bytes, inn, out_rows, &qs, &ds, batch);
         check_close(&format!("k23 vs reference batch {batch}"), &got, &want);
-        if let Some(k13) = &k13 {
+        { let k13 = &k13;
             let shipped = k13
                 .run(ctx, &weights, &qs, &ds, batch as u32)
                 .expect("k13 run");
@@ -287,10 +291,7 @@ fn k23_coopmat_matches_k13_on_the_full_square() {
         return;
     };
     let ctx = backend.context();
-    let Some(k13) = k13_or_skip(&backend) else {
-        eprintln!("skipping k23 full-square parity: no k13 pipeline on this device");
-        return;
-    };
+    let k13 = k13_parity(&backend);
     // The full attention-projection shape: 6656 out x
     // 6656 in at batch 64, K13 parity only (the host
     // reference at this size belongs to the test above).

@@ -204,12 +204,16 @@ fn host_quantize(x: &[f32], width: usize) -> (Vec<u32>, Vec<f32>) {
 /// leg: the shipped shape, or the m64 tile directly when
 /// the grant covers it (same math either way; the tile
 /// only changes which workgroup computes a row).
-fn k13_or_skip(backend: &WgpuCompute) -> Option<K13Pipeline> {
+/// Construction errors propagate: the parity leg is a
+/// claim of these tests, never silently optional.
+fn k13_parity(backend: &WgpuCompute) -> K13Pipeline {
     let ctx = backend.context();
     if let Some(shape) = wgpu_compute::kernels::k13_q4k_mmq::shipped_shape(&ctx.device.limits()) {
-        return K13Pipeline::with_shape(&ctx.device, shape).ok();
+        return K13Pipeline::with_shape(&ctx.device, shape)
+            .expect("k13 parity pipeline builds");
     }
-    K13Pipeline::with_shape(&ctx.device, MmqShape::new(64)).ok()
+    K13Pipeline::with_shape(&ctx.device, MmqShape::new(64))
+        .expect("k13 parity pipeline builds")
 }
 
 #[test]
@@ -219,7 +223,7 @@ fn k23_mmq_matches_reference_and_k13_at_prefill_batches() {
     };
     let ctx = backend.context();
     let k23 = K23Pipeline::new(&ctx.device).expect("k23 pipeline builds");
-    let k13 = k13_or_skip(&backend);
+    let k13 = k13_parity(&backend);
     let (inn, out_rows) = (512usize, 100usize);
     let bytes = synthetic_q4k(inn, out_rows);
     let k1 = K1Pipeline::new(&ctx.device).expect("k1 pipeline");
@@ -234,7 +238,7 @@ fn k23_mmq_matches_reference_and_k13_at_prefill_batches() {
             .expect("k23 run");
         let want = reference_mmq_q4k(&bytes, inn, out_rows, &qs, &ds, batch);
         check_close(&format!("k23 vs reference batch {batch}"), &got, &want);
-        if let Some(k13) = &k13 {
+        { let k13 = &k13;
             let shipped = k13
                 .run(ctx, &weights, &qs, &ds, batch as u32)
                 .expect("k13 run");
@@ -250,7 +254,7 @@ fn k23_mmq_matches_reference_and_k13_on_a_chunk_tail() {
     };
     let ctx = backend.context();
     let k23 = K23Pipeline::new(&ctx.device).expect("k23 pipeline builds");
-    let k13 = k13_or_skip(&backend);
+    let k13 = k13_parity(&backend);
     // The 1,022-token prefill runs fifteen 64-row chunks
     // and one 62-row tail; the tail's partial batch tile
     // (and an out_rows that is not a tile multiple) is
@@ -268,7 +272,7 @@ fn k23_mmq_matches_reference_and_k13_on_a_chunk_tail() {
         .expect("k23 run");
     let want = reference_mmq_q4k(&bytes, inn, out_rows, &qs, &ds, batch);
     check_close("k23 vs reference batch 62", &got, &want);
-    if let Some(k13) = &k13 {
+    { let k13 = &k13;
         let shipped = k13
             .run(ctx, &weights, &qs, &ds, batch as u32)
             .expect("k13 run");

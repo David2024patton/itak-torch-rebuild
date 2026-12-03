@@ -360,6 +360,12 @@ fn shapes(backend: &WgpuCompute) -> Vec<MmqShape> {
             out.push(wide);
         }
     }
+    // An empty list would let every consumer below pass
+    // having run zero shapes: fail loudly instead.
+    assert!(
+        !out.is_empty(),
+        "k13/k14 MMQ: device built zero shapes; the MMQ tests must not pass vacuously"
+    );
     out
 }
 

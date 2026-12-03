@@ -16,9 +16,9 @@
 # key/value length 8, layers 2, block_size 4, target layers
 # [0, 1] with target_hidden 16 (conditioning width 32),
 # vocab 16, mask 15, window 4, pattern [true, false].
-# Bar: the kernel family bar, max rel <= 1e-4 class against
-# the Float64 reference (asserted at 2e-4 with the max
-# printed in the failure message).
+# Bar for this suite: max rel <= 2e-4 against the Float64
+# reference, with the max printed in the failure message.
+# (The kernel family bar is 1e-4; this suite asserts 2e-4.)
 
 from std.testing import TestSuite, assert_true, assert_equal
 from std.math import exp, sqrt, cos, sin, pow

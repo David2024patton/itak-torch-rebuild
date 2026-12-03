@@ -16,6 +16,7 @@
 # the wire; this file owns what a span IS.
 
 from std.ffi import external_call
+from std.math import isinf, isnan
 from std.memory import alloc
 from std.time import perf_counter_ns
 
@@ -174,7 +175,21 @@ struct Attr(Copyable, Movable):
             # OTLP JSON encodes intValue as a string.
             out += "{\"intValue\":\"" + String(self.i) + "\"}"
         elif self.kind == 2:
-            out += "{\"doubleValue\":" + String(self.d) + "}"
+            # Cycle-1 fix L44: a non-finite double has no
+            # JSON number form; the OTLP JSON convention
+            # serializes it as a quoted string. String(d)
+            # used to emit bare inf/nan, invalid JSON that
+            # broke the whole payload's parse.
+            if isnan(self.d):
+                out += "{\"doubleValue\":\"NaN\"}"
+            elif isinf(self.d):
+                out += (
+                    "{\"doubleValue\":\"+Inf\"}"
+                    if self.d > 0
+                    else "{\"doubleValue\":\"-Inf\"}"
+                )
+            else:
+                out += "{\"doubleValue\":" + String(self.d) + "}"
         elif self.kind == 3:
             out += "{\"boolValue\":" + ("true" if self.b else "false") + "}"
         else:

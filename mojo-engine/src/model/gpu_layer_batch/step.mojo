@@ -12,6 +12,10 @@ from attention.attention import (
     attn_split_count,
     attn_validate_tile,
 )
+from attention.upstream_bf16 import (
+    attention_upstream_check_store,
+    gpu_layer_check_attention_upstream,
+)
 from config import (
     DEFAULT_ATTN_MAX_SPLITS,
     DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
@@ -73,6 +77,7 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
     prefill_kv_append_batch: Bool = False,
     prefill_dequant_f16_arena: Bool = False,
     prefill_attn_gqa_splitdot: Bool = False,
+    prefill_attn_upstream_bf16: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """A batch of prompt rows through one layer, RESIDENT
     at both boundaries (Beat-It Wave 6): the input batch
@@ -134,6 +139,15 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
         attn_split_span,
         attn_max_splits,
     )
+    if prefill_attn_upstream_bf16:
+        # Pathways Stage 1 Half B: the upstream route's
+        # gates join the pre-append gate - its geometry
+        # and its store law refuse here, before the
+        # batch's rows land, like every knob above.
+        gpu_layer_check_attention_upstream(
+            cfg.q_heads, cfg.kv_heads, cfg.head_dim
+        )
+        attention_upstream_check_store(kv.cache_dtype())
     _ = log_debug(
         "gpu.layer",
         "step_batch resident layer="
@@ -220,6 +234,7 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
         attn_split_span,
         prefill_attn_gqa,
         prefill_attn_gqa_splitdot,
+        prefill_attn_upstream_bf16,
     )
     var gate = _proj_layer_buf_batch(
         rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16, prefill_dequant_f16_big, prefill_dequant_f16_fast, prefill_dequant_f16_dbuf, prefill_dequant_f16_arena
@@ -292,6 +307,7 @@ def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
     prefill_kv_append_batch: Bool = False,
     prefill_dequant_f16_arena: Bool = False,
     prefill_attn_gqa_splitdot: Bool = False,
+    prefill_attn_upstream_bf16: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -348,6 +364,15 @@ def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
         attn_split_span,
         attn_max_splits,
     )
+    if prefill_attn_upstream_bf16:
+        # Pathways Stage 1 Half B: the upstream route's
+        # gates join the pre-append gate - its geometry
+        # and its store law refuse here, before the
+        # batch's rows land, like every knob above.
+        gpu_layer_check_attention_upstream(
+            cfg.q_heads, cfg.kv_heads, cfg.head_dim
+        )
+        attention_upstream_check_store(kv.cache_dtype())
     var result = gpu_layer_step_batch_buf_cfg(
         rt,
         weights,
@@ -371,6 +396,7 @@ def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
         prefill_kv_append_batch,
         prefill_dequant_f16_arena,
         prefill_attn_gqa_splitdot,
+        prefill_attn_upstream_bf16,
     )
     return download_f32(rt, result, batch * cfg.hidden)
 

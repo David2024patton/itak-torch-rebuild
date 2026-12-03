@@ -13,6 +13,7 @@ from attention.attention import (
     attn_split_count,
     attn_validate_tile,
 )
+from attention.upstream_bf16 import attention_upstream_bf16_buf
 from diag import log_debug
 from gpu.context import (
     GpuRuntime,
@@ -945,6 +946,7 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
     split_span: Int,
     attn_gqa: Bool = False,
     attn_splitdot: Bool = False,
+    attn_upstream: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Batched tiled split-KV attention over the layer's
     visible rows, Q resident: one tiled launch and one
@@ -960,7 +962,17 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
     routes the partials launch
     through the split-dot restructure of the grouped
     kernel instead: same partials layout and merge,
-    regrouped summation inside the partials."""
+    regrouped summation inside the partials.
+    attn_upstream (Pathways Stage 1 Half B) leaves this
+    body entirely: after the shared guards below, the
+    call delegates to attention.upstream_bf16, Modular's
+    compiled RDNA flash attention over the BF16 store's
+    rows in their stored form. The route takes
+    precedence over the grouped routes when it stands
+    (the flags are alternatives at one site; the
+    upstream route is the explicit operator selection,
+    and its combination law refuses it over any store
+    but the BF16 store before a value moves)."""
     var stored_total = kv.stored_len(layer)
     if stored_total <= 0:
         raise Error(
@@ -987,6 +999,11 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
             + String(layer)
             + ", cache holds "
             + String(stored_total)
+        )
+    if attn_upstream:
+        return attention_upstream_bf16_buf(
+            rt, kv, layer, q_buf, batch, start_position, q_heads,
+            kv_heads, head_dim,
         )
     attn_validate_tile(tile)
     if attn_gqa or attn_splitdot:

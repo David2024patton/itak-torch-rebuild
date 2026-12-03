@@ -296,7 +296,7 @@ def _launch_batch_tiled(
             grid_dim=grid,
             block_dim=ATTN_THREADS,
         )
-    else:
+    elif tile == 64:
         rt.ctx.enqueue_function[attention_batch_tiled_kernel[64]](
             q_buf,
             k_buf,
@@ -314,3 +314,10 @@ def _launch_batch_tiled(
             grid_dim=grid,
             block_dim=ATTN_THREADS,
         )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+

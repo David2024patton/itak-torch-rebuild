@@ -214,7 +214,7 @@ struct PrefixBlock(Copyable, Movable):
         self.last_touch = last_touch
 
 
-struct PrefixMatch(Copyable, Movable):
+struct PrefixMatch(Movable):
     """A live match: the pinned prefix a lookup found.
 
     matched_tokens is always a whole number of blocks.
@@ -222,6 +222,12 @@ struct PrefixMatch(Copyable, Movable):
     order; release() consumes the match (live goes False)
     and unpins exactly those blocks. A zero match is born
     not-live: there is nothing to release.
+
+    Cycle-1 fix L32: Movable only, never Copyable. A
+    copied match carried the same live flag and hash
+    list, so two handles could each release the same
+    pins (double-unpin); the type now moves, so exactly
+    one handle owns a match's pins at any time.
     """
 
     var matched_tokens: Int
@@ -469,42 +475,59 @@ struct PrefixPool(Copyable, Movable):
         var content_parent = PREFIX_ROOT_PARENT
         var matched = 0
         var full_blocks = len(tokens) // self.block_tokens
-        for b in range(full_blocks):
-            var start = b * self.block_tokens
-            var hash = prefix_block_hash(
-                parent, salt, tokens, start, self.block_tokens
-            )
-            var idx = self._find(hash)
-            if idx < 0:
-                var content = prefix_content_hash(
+        # Cycle-1 fix L31: the walk pins as it goes; a
+        # collision refusal mid-walk (_verify_block_tokens)
+        # used to leak the pins taken for earlier blocks,
+        # stranding them above the eviction floor forever.
+        # On any raise the pins taken so far come back off
+        # (release()'s rule: decrement only above 1) and
+        # the refusal propagates unchanged.
+        var walk_error = String("")
+        try:
+            for b in range(full_blocks):
+                var start = b * self.block_tokens
+                var hash = prefix_block_hash(
+                    parent, salt, tokens, start, self.block_tokens
+                )
+                var idx = self._find(hash)
+                if idx < 0:
+                    var content = prefix_content_hash(
+                        content_parent, tokens, start, self.block_tokens
+                    )
+                    for j in range(len(self.blocks)):
+                        if (
+                            self.blocks[j].content_hash == content
+                            and self.blocks[j].salt != salt
+                        ):
+                            self.stats.isolation_refusals += 1
+                            _ = log_debug(
+                                "kv.prefix",
+                                "prefix_isolation_refused block="
+                                + String(b)
+                                + " held_salt_len="
+                                + String(self.blocks[j].salt.byte_length())
+                                + " lookup_salt_len="
+                                + String(salt.byte_length()),
+                            )
+                            break
+                    break
+                self._verify_block_tokens(idx, tokens, start, salt)
+                self.blocks[idx].refcount += 1
+                self.blocks[idx].last_touch = self._tick()
+                hashes.append(hash)
+                parent = hash
+                content_parent = prefix_content_hash(
                     content_parent, tokens, start, self.block_tokens
                 )
-                for j in range(len(self.blocks)):
-                    if (
-                        self.blocks[j].content_hash == content
-                        and self.blocks[j].salt != salt
-                    ):
-                        self.stats.isolation_refusals += 1
-                        _ = log_debug(
-                            "kv.prefix",
-                            "prefix_isolation_refused block="
-                            + String(b)
-                            + " held_salt_len="
-                            + String(self.blocks[j].salt.byte_length())
-                            + " lookup_salt_len="
-                            + String(salt.byte_length()),
-                        )
-                        break
-                break
-            self._verify_block_tokens(idx, tokens, start, salt)
-            self.blocks[idx].refcount += 1
-            self.blocks[idx].last_touch = self._tick()
-            hashes.append(hash)
-            parent = hash
-            content_parent = prefix_content_hash(
-                content_parent, tokens, start, self.block_tokens
-            )
-            matched += self.block_tokens
+                matched += self.block_tokens
+        except e:
+            walk_error = String(e)
+        if walk_error != "":
+            for i in range(len(hashes)):
+                var idx = self._find(hashes[i])
+                if idx >= 0 and self.blocks[idx].refcount > 1:
+                    self.blocks[idx].refcount -= 1
+            raise Error(walk_error)
         if matched > 0:
             self.stats.hits += 1
             _ = log_debug(

@@ -77,9 +77,20 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     gemv_q5k_hoist, prefill_wmma, prefill_wmma_wide,
     prefill_dequant_f16, prefill_dequant_f16_big,
     prefill_dequant_f16_fast, prefill_dequant_f16_dbuf,
-    prefill_attn_gqa, prefill_resident,
-    prefill_kv_append_batch, prefill_dequant_f16_arena,
-    verify_resident)."""
+    prefill_attn_gqa, prefill_attn_gqa_splitdot,
+    prefill_resident, prefill_kv_append_batch,
+    prefill_dequant_f16_arena, verify_resident), then
+    the path resolution's text fields (preset,
+    cache_dtype, cache_layout, matmul_operand,
+    activation_dtype, rope_recipe, weight_format,
+    device_path, sample_path, attn_state_layers).
+    Landing note (2026-12-02): the split-dot bit and
+    the path fields joined the signature when Wave 12
+    and Pathways Stage 1 landed; before that the
+    split-dot opt-out single resolved to the default's
+    signature, which misnamed a distinct route (the
+    grouped kernel, on the old fingerprint pair) as a
+    duplicate of the default."""
     var bits = String("")
     bits += _flag_bit(eff.gemv_wave32)
     bits += _flag_bit(eff.fuse_gate_up)
@@ -94,11 +105,23 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     bits += _flag_bit(eff.prefill_dequant_f16_fast)
     bits += _flag_bit(eff.prefill_dequant_f16_dbuf)
     bits += _flag_bit(eff.prefill_attn_gqa)
+    bits += _flag_bit(eff.prefill_attn_gqa_splitdot)
     bits += _flag_bit(eff.prefill_resident)
     bits += _flag_bit(eff.prefill_kv_append_batch)
     bits += _flag_bit(eff.prefill_dequant_f16_arena)
     bits += _flag_bit(eff.verify_resident)
-    return ("td1:" if tuned else "td0:") + bits
+    var paths = String(":p=")
+    paths += eff.preset
+    paths += "/" + eff.cache_dtype
+    paths += "/" + eff.cache_layout
+    paths += "/" + eff.matmul_operand
+    paths += "/" + eff.activation_dtype
+    paths += "/" + eff.rope_recipe
+    paths += "/" + eff.weight_format
+    paths += "/" + eff.device_path
+    paths += "/" + eff.sample_path
+    paths += "/" + eff.attn_state_layers
+    return ("td1:" if tuned else "td0:") + bits + paths
 
 
 def resolve_combination(combo: Combination, inv: Inventory) -> ResolveResult:

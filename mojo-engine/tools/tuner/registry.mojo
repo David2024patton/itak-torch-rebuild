@@ -14,9 +14,18 @@
 #   - dispatch.table.seeded_table(): every dispatch
 #     site, key and variant row, as data.
 #   - the paths switchboard (src/config/paths.mojo)
-#     when the tree carries it: on this base it does
-#     not, and the inventory records that absence by
-#     name instead of pretending the routes exist here.
+#     when the tree carries it: the inventory reads
+#     its legal slot values and earned preset names
+#     from the module's own source (the same extraction
+#     scan_lanes.sh runs over lane worktrees), and
+#     those routes are this tree's own combinations,
+#     never held rows. On a tree without the
+#     switchboard the inventory records that absence
+#     by name instead of pretending the routes exist
+#     there. (Landing note, 2026-12-02: the switchboard
+#     landed with Pathways Stage 1, so this tree takes
+#     the present branch; the absent branch is kept for
+#     older trees the harness may be pointed at.)
 #   - an overlay file (scan_lanes.sh) naming the routes
 #     held in unlanded lane worktrees: variants and path
 #     routes that exist in a lane's registry source but
@@ -32,7 +41,13 @@ from config.settings import knob_specs, settings_sections
 from dispatch.table import DISPATCH_FALLBACK, seeded_table
 
 from tuner.log import tlog
-from tuner.textutil import contains, find_sub, read_file_opt, trim
+from tuner.textutil import (
+    contains,
+    find_sub,
+    lower_ascii,
+    read_file_opt,
+    trim,
+)
 
 
 struct KnobInfo(Copyable, Movable):
@@ -124,6 +139,35 @@ struct HeldRoute(Copyable, Movable):
         self.detail = detail
 
 
+struct PathsSlot(Copyable, Movable):
+    """One paths switchboard slot as this tree's own
+    data: the registry knob that sets it, the legal
+    values its parser accepts (read from the module's
+    own source), and the route each value names. The
+    preset slot's values are the earned preset names
+    from the module's preset table."""
+
+    var key: String
+    var env_name: String
+    var overlay_kind: String
+    var values: List[String]
+    var routes: List[String]
+
+    def __init__(
+        out self,
+        key: String,
+        env_name: String,
+        overlay_kind: String,
+        var values: List[String],
+        var routes: List[String],
+    ):
+        self.key = key
+        self.env_name = env_name
+        self.overlay_kind = overlay_kind
+        self.values = values^
+        self.routes = routes^
+
+
 struct Inventory(Copyable, Movable):
     """The whole switch inventory of one tree."""
 
@@ -132,6 +176,7 @@ struct Inventory(Copyable, Movable):
     var variants: List[VariantInfo]
     var table_rows: Int
     var paths_in_tree: Bool
+    var paths_slots: List[PathsSlot]
     var held: List[HeldRoute]
     var notes: List[String]
 
@@ -141,8 +186,21 @@ struct Inventory(Copyable, Movable):
         self.variants = List[VariantInfo]()
         self.table_rows = 0
         self.paths_in_tree = False
+        self.paths_slots = List[PathsSlot]()
         self.held = List[HeldRoute]()
         self.notes = List[String]()
+
+    def paths_route_names(self) -> List[String]:
+        """Every route the in-tree paths switchboard
+        names: one per legal slot value, plus the
+        earned preset names (a preset stands for a
+        whole combination, and its name is how the
+        overlay would name it)."""
+        var out = List[String]()
+        for i in range(len(self.paths_slots)):
+            for j in range(len(self.paths_slots[i].routes)):
+                out.append(self.paths_slots[i].routes[j])
+        return out^
 
     def boolean_knobs(self) -> List[KnobInfo]:
         var out = List[KnobInfo]()
@@ -225,6 +283,126 @@ def _route_name_for_value(kind: String, value: String) -> String:
     return value
 
 
+def _def_literals(text: String, def_name: String) -> List[String]:
+    """The `raw == "..."` literals inside one top-level
+    def's body, in source order, deduplicated: a paths
+    parser's legal values, read from the module's own
+    source exactly as scan_lanes.sh extracts them from
+    lane worktrees. An absent def yields an empty list.
+    """
+    var values = List[String]()
+    var marker = "def " + def_name + "("
+    var pos = find_sub(text, marker)
+    if pos < 0:
+        return values^
+    var body_start = pos + marker.byte_length()
+    var body_end = find_sub(text, "\ndef ", body_start)
+    if body_end < 0:
+        body_end = text.byte_length()
+    var lit = "raw == \""
+    var cursor = find_sub(text, lit, body_start)
+    while cursor >= 0 and cursor < body_end:
+        var start = cursor + lit.byte_length()
+        var end = find_sub(text, "\"", start)
+        if end < 0 or end > body_end:
+            break
+        var value = String(text[byte=start:end])
+        var seen = False
+        for i in range(len(values)):
+            if values[i] == value:
+                seen = True
+                break
+        if not seen:
+            values.append(value)
+        cursor = find_sub(text, lit, end)
+    return values^
+
+
+def _preset_names(text: String) -> List[String]:
+    """The earned preset names in paths.mojo's preset
+    table: the first string literal of each PathPreset(
+    constructor call in path_presets(), read from the
+    source the same way scan_lanes.sh reads lanes."""
+    var names = List[String]()
+    var marker = "PathPreset(\n"
+    var cursor = find_sub(text, marker)
+    while cursor >= 0:
+        # Only whitespace stands between the call and
+        # its first argument, so the next quote in the
+        # source opens the preset's name literal.
+        var open_q = find_sub(text, "\"", cursor + marker.byte_length())
+        if open_q < 0:
+            break
+        var close_q = find_sub(text, "\"", open_q + 1)
+        if close_q < 0:
+            break
+        var name = String(text[byte=open_q + 1 : close_q])
+        var seen = False
+        for i in range(len(names)):
+            if names[i] == name:
+                seen = True
+                break
+        if not seen:
+            names.append(name)
+        cursor = find_sub(text, marker, close_q)
+    return names^
+
+
+def _overlay_kind_for_slot(slot: String) -> String:
+    """The scan_lanes overlay kind a paths slot's
+    values travel as, by the switchboard's own slot
+    names."""
+    if slot == "cache_dtype":
+        return "cache_value"
+    if slot == "cache_layout":
+        return "layout_value"
+    if slot == "matmul_operand":
+        return "matmul_value"
+    if slot == "activation_dtype":
+        return "act_value"
+    return "preset"
+
+
+def paths_slots_from_source(
+    src_root: String, inv: Inventory
+) -> List[PathsSlot]:
+    """The in-tree paths switchboard's slots, derived
+    from the registry's own [paths] knobs: each knob's
+    key names its slot and its parser (parse_<key> in
+    src/config/paths.mojo), and the parser's legal
+    values are read from that source. The preset knob's
+    values are the preset table's earned names. A
+    paths knob whose parser or table cannot be read
+    lands in the inventory notes via the returned
+    slots' gaps, never silently."""
+    var slots = List[PathsSlot]()
+    var text_opt = read_file_opt(src_root + "/config/paths.mojo")
+    if not text_opt:
+        return slots^
+    var text = text_opt.value()
+    for i in range(len(inv.knobs)):
+        var knob = inv.knobs[i].copy()
+        if knob.section != "paths":
+            continue
+        var slot = lower_ascii(knob.key)
+        var kind = _overlay_kind_for_slot(slot)
+        var values = (
+            _preset_names(text)
+            if kind == "preset"
+            else _def_literals(text, "parse_" + slot)
+        )
+        var routes = List[String]()
+        for v in range(len(values)):
+            if kind == "preset":
+                routes.append(values[v])
+            else:
+                routes.append(_route_name_for_value(kind, values[v]))
+        slots.append(
+            PathsSlot(knob.key, knob.env_name, kind, values^, routes^)
+        )
+    return slots^
+
+
 def read_overlay(path: String, inv: Inventory) raises -> List[HeldRoute]:
     """Read a scan_lanes.sh overlay file and return the
     routes it names that this tree does not have.
@@ -236,10 +414,14 @@ def read_overlay(path: String, inv: Inventory) raises -> List[HeldRoute]:
     its route name here; kind "preset" carries a preset
     name. Lines from the lane named BASE describe this
     tree's own sources and are never held. A variant the
-    seeded table rows is never held. A malformed line
-    refuses by name (tuner_overlay_malformed): an
-    overlay that cannot be read exactly is not read
-    approximately."""
+    seeded table rows is never held. A paths route or
+    preset the in-tree switchboard names is never held
+    either (landing note, 2026-12-02: once Pathways
+    Stage 1 landed, the lanes that still carry the
+    switchboard source would otherwise re-hold this
+    tree's own routes). A malformed line refuses by
+    name (tuner_overlay_malformed): an overlay that
+    cannot be read exactly is not read approximately."""
     var held = List[HeldRoute]()
     if path == "":
         return held^
@@ -251,6 +433,7 @@ def read_overlay(path: String, inv: Inventory) raises -> List[HeldRoute]:
     var base_variants = List[String]()
     for i in range(len(inv.variants)):
         base_variants.append(inv.variants[i].variant)
+    var tree_routes = inv.paths_route_names()
     # The dispatch fallback is a standing route in this
     # tree even though no row names it: resolve() falls
     # back to it by the table's own constant, so a lane
@@ -285,6 +468,11 @@ def read_overlay(path: String, inv: Inventory) raises -> List[HeldRoute]:
         if kind == "variant":
             for i in range(len(base_variants)):
                 if base_variants[i] == route:
+                    already = True
+                    break
+        if not already:
+            for i in range(len(tree_routes)):
+                if tree_routes[i] == route:
                     already = True
                     break
         if not already:
@@ -410,7 +598,17 @@ def build_inventory(src_root: String, overlay_path: String) raises -> Inventory:
     inv.paths_in_tree = Bool(
         read_file_opt(src_root + "/config/paths.mojo")
     )
-    if not inv.paths_in_tree:
+    if inv.paths_in_tree:
+        inv.paths_slots = paths_slots_from_source(src_root, inv)
+        for i in range(len(inv.paths_slots)):
+            if len(inv.paths_slots[i].values) == 0:
+                inv.notes.append(
+                    "paths slot "
+                    + inv.paths_slots[i].key
+                    + " read no legal values from src/config/paths.mojo;"
+                    + " the switchboard source and this reader disagree"
+                )
+    else:
         inv.notes.append(
             "paths switchboard ABSENT on this base: src/config/paths.mojo"
             " is not in the tree (it lives in the unlanded lane/paths-bf16);"
@@ -489,7 +687,33 @@ def inventory_markdown(inv: Inventory) -> String:
     out += "Seeded table rows: " + String(inv.table_rows) + "\n\n"
     out += "## Paths switchboard\n\n"
     if inv.paths_in_tree:
-        out += "Present in this tree (src/config/paths.mojo).\n\n"
+        out += (
+            "Present in this tree (src/config/paths.mojo). Its legal"
+            " slot values and earned presets are read from the"
+            " module's own source; each names a route of this tree,"
+            " swept as a combination, never a held row.\n\n"
+        )
+        out += "| Slot | Knob | Values (route) |\n| :--- | :--- | :--- |\n"
+        for i in range(len(inv.paths_slots)):
+            var slot = inv.paths_slots[i].copy()
+            var cells = List[String]()
+            for v in range(len(slot.values)):
+                cells.append(slot.values[v] + " (" + slot.routes[v] + ")")
+            var joined = String("")
+            for c in range(len(cells)):
+                if c > 0:
+                    joined += ", "
+                joined += cells[c]
+            out += (
+                "| "
+                + slot.key
+                + " | "
+                + slot.env_name
+                + " | "
+                + joined
+                + " |\n"
+            )
+        out += "\n"
     else:
         out += "ABSENT on this base (see notes).\n\n"
     out += "## Held routes (unlanded lanes, UNBUILT here)\n\n"

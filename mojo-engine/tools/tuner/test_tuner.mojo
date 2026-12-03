@@ -13,10 +13,22 @@
 #     modules' own parsers, and every derived name is a
 #     registry knob;
 #   - held routes arrive from the lane overlay by name
-#     (attn_gqa_splitdot, cache_f32, cache_bf16), while
-#     a variant the base table rows is never held;
-#   - the paths switchboard's absence on this base is
-#     recorded, not papered over;
+#     for routes this tree does not carry, while a
+#     variant the base table rows and a paths route
+#     the in-tree switchboard names are never held
+#     (landing update, 2026-12-02: split-dot and the
+#     paths routes landed, so the planted overlay now
+#     proves the drop rule on them, and the genuinely
+#     unlanded names - attn_upstream_bf16, the
+#     unearned fp8_economy preset - prove held still
+#     works);
+#   - the paths switchboard is present on this base
+#     and its slots, values, routes, and earned
+#     presets are read from its own source;
+#   - paths combinations enumerate and the referee
+#     rules on them (the built bf16 route resolves on
+#     its own signature; the unbuilt routes and the
+#     trigger-gated layout refuse by name);
 #   - the enumeration's shape is the derived one
 #     (counts from the inventory, not constants);
 #   - the operator-table serializer round-trips through
@@ -88,6 +100,7 @@ def test_inventory_finds_standing_variants() raises:
     var expected = List[Tuple[String, String]]()
     expected.append(("prefill.gemm", "dequant_f16_dbuf"))
     expected.append(("prefill.attention", "attn_gqa"))
+    expected.append(("prefill.attention", "attn_gqa_splitdot"))
     expected.append(("prefill.residency", "prefill_resident"))
     expected.append(("prefill.kv_append", "prefill_kv_append_batch"))
     expected.append(("decode.ffn_pair", "gate_up_separate_vdr"))
@@ -112,6 +125,7 @@ def test_boolean_knobs_derived_from_parsers() raises:
     for name in [
         "MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF",
         "MOJO_ENGINE_PREFILL_ATTN_GQA",
+        "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT",
         "MOJO_ENGINE_PREFILL_RESIDENT",
         "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH",
         "MOJO_ENGINE_SPEC_VERIFY_RESIDENT",
@@ -130,34 +144,139 @@ def test_boolean_knobs_derived_from_parsers() raises:
 
 
 def test_overlay_held_routes() raises:
+    # The planted overlay names routes from the lanes
+    # that built them. Since the landings this tree
+    # carries those routes itself, so they must NOT
+    # read as held; the names no landing brought in
+    # (the Half B attention route, the unearned
+    # fp8_economy preset) must still read as held.
     write_file(
         SCRATCH + "/overlay.tsv",
         "beat-it-attn12\tvariant\tattn_gqa_splitdot\ttest\n"
         "paths-bf16\tcache_value\tbf16\ttest\n"
         "paths-bf16\tcache_value\tf32\ttest\n"
         "paths-bf16\tlayout_value\tpaged\ttest\n"
+        "paths-bf16\tpreset\tbf16_cache\ttest\n"
+        "paths-bf16\tpreset\tfp8_economy\ttest\n"
+        "other-lane\tvariant\tattn_upstream_bf16\ttest\n"
         "other-lane\tvariant\tvdr\ttest\n",
     )
     var names = _held_names()
-    assert_true(list_contains(names, "attn_gqa_splitdot"), "splitdot not held")
-    assert_true(list_contains(names, "cache_bf16"), "cache_bf16 not held")
-    assert_true(list_contains(names, "cache_f32"), "cache_f32 not held")
-    assert_true(list_contains(names, "layout_paged"), "layout_paged not held")
+    assert_true(
+        not list_contains(names, "attn_gqa_splitdot"),
+        "splitdot is seeded in this tree; it must not be held",
+    )
+    assert_true(
+        not list_contains(names, "cache_bf16"),
+        "cache_bf16 is an in-tree route; it must not be held",
+    )
+    assert_true(
+        not list_contains(names, "cache_f32"),
+        "cache_f32 is an in-tree route; it must not be held",
+    )
+    assert_true(
+        not list_contains(names, "layout_paged"),
+        "layout_paged is an in-tree route; it must not be held",
+    )
+    assert_true(
+        not list_contains(names, "bf16_cache"),
+        "bf16_cache is an earned preset in this tree; not held",
+    )
+    assert_true(
+        list_contains(names, "fp8_economy"),
+        "fp8_economy is an unearned preset name; it must be held",
+    )
+    assert_true(
+        list_contains(names, "attn_upstream_bf16"),
+        "attn_upstream_bf16 (Half B) is unbuilt; it must be held",
+    )
     assert_true(not list_contains(names, "vdr"), "vdr must not be held")
 
 
-def test_paths_absent_on_this_base() raises:
+def test_paths_present_on_this_base() raises:
     var inv = build_inventory(SRC, "")
     assert_true(
-        not inv.paths_in_tree,
-        "base 28e0606 predates the paths landing; paths.mojo"
-        " must read absent here (it lives in lane/paths-bf16)",
+        inv.paths_in_tree,
+        "Pathways Stage 1 landed the switchboard; paths.mojo"
+        " must read present here",
     )
     var noted = False
     for i in range(len(inv.notes)):
         if find_sub(inv.notes[i], "paths switchboard ABSENT") >= 0:
             noted = True
-    assert_true(noted, "the absence must be noted by name")
+    assert_true(not noted, "no absence note may stand on this base")
+    var routes = inv.paths_route_names()
+    for expected in [
+        "cache_f32",
+        "cache_bf16",
+        "cache_f16",
+        "cache_fp8",
+        "cache_i8",
+        "cache_fp4",
+        "layout_contiguous",
+        "layout_paged",
+        "act_f32",
+        "act_bf16",
+        "act_f16",
+        "dequant_bf16",
+        "reference",
+        "bf16_cache",
+    ]:
+        assert_true(
+            list_contains(routes, expected),
+            "in-tree paths route missing: " + expected,
+        )
+
+
+def _combo_by_id(
+    combos: List[Combination], id: String
+) -> Optional[Combination]:
+    for i in range(len(combos)):
+        if combos[i].id == id:
+            return Optional[Combination](combos[i].copy())
+    return Optional[Combination](None)
+
+
+def test_paths_combinations_resolve() raises:
+    var inv = build_inventory(SRC, "")
+    var combos = enumerate_combinations(inv, 1)
+    var default = resolve_combination(combos[0], inv)
+    assert_true(default.ok, "the default must resolve: " + default.detail)
+    var bf16 = _combo_by_id(combos, "path-cache_dtype-bf16")
+    assert_true(Bool(bf16), "the bf16 cache single must enumerate")
+    var bf16_result = resolve_combination(bf16.value(), inv)
+    assert_true(
+        bf16_result.ok,
+        "the built bf16 route must resolve: " + bf16_result.detail,
+    )
+    assert_true(
+        bf16_result.signature != default.signature,
+        "the bf16 route must sign differently from the default",
+    )
+    var preset = _combo_by_id(combos, "preset-bf16_cache")
+    assert_true(Bool(preset), "the earned preset must enumerate")
+    var preset_result = resolve_combination(preset.value(), inv)
+    assert_true(
+        preset_result.ok,
+        "the bf16_cache preset must resolve: " + preset_result.detail,
+    )
+    var fp8 = _combo_by_id(combos, "path-cache_dtype-fp8")
+    assert_true(Bool(fp8), "the fp8 cache single must enumerate")
+    var fp8_result = resolve_combination(fp8.value(), inv)
+    assert_true(not fp8_result.ok, "the fp8 route is unbuilt; must refuse")
+    assert_true(
+        fp8_result.refusal == "path_route_unbuilt",
+        "fp8 must refuse as path_route_unbuilt, got " + fp8_result.refusal,
+    )
+    var paged = _combo_by_id(combos, "path-cache_layout-paged")
+    assert_true(Bool(paged), "the paged layout single must enumerate")
+    var paged_result = resolve_combination(paged.value(), inv)
+    assert_true(not paged_result.ok, "the paged layout must refuse")
+    assert_true(
+        paged_result.refusal == "path_combo_paged_needs_trigger",
+        "paged must refuse as path_combo_paged_needs_trigger, got "
+        + paged_result.refusal,
+    )
 
 
 def test_enumeration_shape() raises:
@@ -280,6 +399,18 @@ def test_default_resolves_and_signatures_move() raises:
         moved.signature != first.signature,
         "an explicit arena opt-out must move the signature"
         " (the table promotes the arena route by default)",
+    )
+    var splitdot_out = Combination(
+        "planted-splitdot-out", 1, "knob", "planted"
+    )
+    splitdot_out.set_knob("MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT", "0")
+    var grouped = resolve_combination(splitdot_out, inv)
+    assert_true(grouped.ok, "the split-dot opt-out must resolve")
+    assert_true(
+        grouped.signature != first.signature,
+        "the split-dot opt-out runs the grouped kernel, a distinct"
+        " route from the promoted default; its signature must move"
+        " (the landing's signature extension exists for this case)",
     )
 
 

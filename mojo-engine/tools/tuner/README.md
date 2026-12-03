@@ -30,7 +30,7 @@ The harness measures and ranks. It never promotes, never changes a default, and 
 
 1. **resolve** (host): the combination resolves through the engine's own loaders, or refuses by name.
 2. **golden** (card): teacher-forced first-8 against the combination's applicable golden record. No record + divergence = NUMERICS-REVIEW with the divergence recorded; never auto-passed.
-3. **fingerprint** (card): the fingerprint pair at 512 and 1,022, distances from the reference pair (369.1010090652853 / 99.85849310085177), worst per-element drift.
+3. **fingerprint** (card): the fingerprint pair at 512 and 1,022, distances from the reference pair (368.83943708986044 / 99.86595419794321, the standing pair since Wave 12's landing; the split-dot OFF route reads the old pair, 369.1010090652853 / 99.85849310085177), worst per-element drift.
 4. **prefill** (card): tok/s at 512 and 1,022.
 5. **decode** (card): plain decode tok/s.
 6. **decode_attn** (card): decode tok/s at 18 / 512 / 2,048 stored, only for combinations touching attention or the cache.

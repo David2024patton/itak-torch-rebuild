@@ -13,3 +13,14 @@
 #
 # Standing record (also in code, battery.reference_first8):
 # reference | 13796,26,1573,373,290,2167,26899,1212 | the standing golden record (repo golden/ and the wave filings' teacher-forced gate)
+#
+# Landing note (2026-12-02): re-checked against the
+# Wave 12 landing. The promoted split-dot default
+# reproduces this same first-8 (the confirmation
+# window's golden gate passed 8/8 and its decode spot
+# opens with these tokens), so the record stands
+# unchanged. What moved at that landing is the
+# fingerprint pair (now 368.83943708986044 /
+# 99.86595419794321, in battery.REFERENCE_FP* and
+# standing_facts.txt); the golden record is tokens,
+# not fingerprints, and the tokens did not move.

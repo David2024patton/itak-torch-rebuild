@@ -16,10 +16,19 @@
 #     default combination itself, and explicitness is
 #     itself an operator state in this engine (the
 #     *_set records steer dispatch by name). For every
-#     (site, variant) rowed in the seeded table, one
-#     site force, losers included: a loser force is a
-#     combination the resolution refuses by name, and
-#     the sweep records exactly that.
+#     legal value of every paths switchboard slot, one
+#     paths single setting that slot's knob to the
+#     value, and one combination per earned preset
+#     (landing note, 2026-12-02: the switchboard landed
+#     with Pathways Stage 1, so its routes are this
+#     tree's own combinations now; the built ones
+#     resolve, the named-but-unbuilt ones refuse at
+#     resolution by name, and the sweep records exactly
+#     that). For every (site, variant) rowed in the
+#     seeded table, one site force, losers included: a
+#     loser force is a combination the resolution
+#     refuses by name, and the sweep records exactly
+#     that.
 #   tier 2: pairs. For every unordered pair of distinct
 #     boolean knobs, the four explicit state pairs.
 #     Pairs are enumerated, counted and resolvable on
@@ -42,7 +51,7 @@ struct Combination(Copyable, Movable):
 
     var id: String
     var tier: Int
-    var kind: String  # default | knob | site | pair
+    var kind: String  # default | knob | path | preset | site | pair
     var description: String
     var knob_env: List[String]
     var knob_values: List[String]
@@ -189,7 +198,9 @@ def enumerate_combinations(
     """The combination space of this tree's inventory,
     tiers 0..max_tier. Order is the sweep order:
     default first, then knob singles in registry order,
-    then site forces in table order, then pairs."""
+    then paths singles and presets in switchboard
+    order, then site forces in table order, then
+    pairs."""
     var combos = List[Combination]()
     combos.append(
         Combination(
@@ -215,6 +226,28 @@ def enumerate_combinations(
             )
             c.set_knob(knob.env_name, value)
             combos.append(c^)
+    if inv.paths_in_tree:
+        for i in range(len(inv.paths_slots)):
+            var slot = inv.paths_slots[i].copy()
+            for v in range(len(slot.values)):
+                var is_preset = slot.overlay_kind == "preset"
+                var c = Combination(
+                    "preset-" + slot.values[v] if is_preset else "path-"
+                    + lower_ascii(slot.key)
+                    + "-"
+                    + slot.values[v],
+                    1,
+                    "preset" if is_preset else "path",
+                    "explicit "
+                    + slot.env_name
+                    + "="
+                    + slot.values[v]
+                    + " (paths route "
+                    + slot.routes[v]
+                    + ")",
+                )
+                c.set_knob(slot.env_name, slot.values[v])
+                combos.append(c^)
     var table = seeded_table()
     for s in range(len(inv.sites)):
         var site = inv.sites[s].copy()

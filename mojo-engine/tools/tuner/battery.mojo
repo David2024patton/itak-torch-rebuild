@@ -48,8 +48,19 @@ comptime STAGE_DECODE = "decode"
 comptime STAGE_DECODE_ATTN = "decode_attn"
 comptime STAGE_DRAFT = "draft"
 
-comptime REFERENCE_FP512 = 369.1010090652853
-comptime REFERENCE_FP1022 = 99.85849310085177
+# The standing fingerprint pair of the promoted
+# default. Landing note (2026-12-02): the pair moved
+# with Beat-It Wave 12's landing, which promoted the
+# split-dot attention route to the prefill default
+# under David's grant of the gate's second named
+# exception. The previous pair (369.1010090652853 /
+# 99.85849310085177) is now the reading of the
+# split-dot OFF route (the wave-5 grouped kernel),
+# which the battery treats as a combination like any
+# other: its distance from this reference is its
+# recorded fact, not an error.
+comptime REFERENCE_FP512 = 368.83943708986044
+comptime REFERENCE_FP1022 = 99.86595419794321
 comptime GATE_DRIFT_BOUND = 1e-6
 
 
@@ -112,6 +123,10 @@ def reference_first8() -> List[Int]:
 def _touches_attention_or_cache(combo: Combination, inv: Inventory) -> Bool:
     if combo.kind == "default":
         return True
+    if combo.kind == "path" or combo.kind == "preset":
+        # A paths combination moves the cache storage,
+        # layout, or activation routes by construction.
+        return True
     if combo.kind == "site":
         return (
             combo.forced_site == "prefill.attention"
@@ -122,7 +137,11 @@ def _touches_attention_or_cache(combo: Combination, inv: Inventory) -> Bool:
         var info = inv.knob_named(combo.knob_env[i])
         if info:
             var section = info.value().section
-            if section == "attention" or section == "prefix":
+            if (
+                section == "attention"
+                or section == "prefix"
+                or section == "paths"
+            ):
                 return True
     return False
 

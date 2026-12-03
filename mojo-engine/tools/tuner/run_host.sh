@@ -34,14 +34,17 @@ done
 bash tools/tuner/scan_lanes.sh > "$OUT/overlay.tsv"
 
 # The filings list for the RUNS.md index: every bench
-# filing in this repo, plus the filings still living
-# in lanes (wave 12, the pathways pair) while they
-# are unlanded.
+# filing in this repo (the repo-root bench/ and the
+# wave-12 filing's home under mojo-engine/bench/),
+# plus the precision-paths design filing, which still
+# lives only in its lane. (Landing update, 2026-12-02:
+# the wave-12 and pathways filings the lane entries
+# used to point at have landed in this tree; pointing
+# at the lane copies now would index them twice.)
 {
     for f in ../bench/*.md; do echo "$f"; done
+    for f in bench/*.md; do echo "$f"; done
     for f in \
-        ../../beat-it-attn12/mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md \
-        ../../paths-bf16/bench/mojo-engine-paths-bf16a-2026-12-02.md \
         ../../precision-paths/bench/mojo-engine-precision-paths-design-2026-12-01.md
     do
         if [ -f "$f" ]; then echo "$f"; fi

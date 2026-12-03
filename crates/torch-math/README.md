@@ -20,8 +20,10 @@ Rules this crate lives by:
 - No panics on shape mismatch or bad config: everything fallible returns
   `Result` with a named `MathError`.
 - No dependencies.
-- Debug logging behind `set_debug(true)`: every public function logs its
-  shapes and config to stderr under a `[torch-math]` prefix.
+- Debug logging behind `set_debug(true)`: every public vector and
+  fallible function logs its shapes and config to stderr under a
+  `[torch-math]` prefix (the scalar activations `silu` and `gelu_tanh`
+  are logged once per call by the gated drivers that call them).
 - Tests are hand-computed vectors (published constants, exact identities,
   and independent-route recomputation), never snapshots of the code's own
   output.

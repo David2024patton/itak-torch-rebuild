@@ -23,8 +23,10 @@
 //!   this crate's contract is the opposite: misuse is loud and named.)
 //! - Dependency-free on purpose: the reference crate stays auditable.
 //!
-//! Debug logging: every public function logs its shapes and config to
-//! stderr when the flag set by [`set_debug`] is on. Off by default.
+//! Debug logging: every public vector and fallible function logs its
+//! shapes and config to stderr (the scalar activations `silu` and
+//! `gelu_tanh` are logged once per call by the gated drivers that call
+//! them) when the flag set by [`set_debug`] is on. Off by default.
 
 #![forbid(unsafe_code)]
 // The module carries its own gates (David's rule: linting built in
@@ -138,8 +140,10 @@ static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Enable or disable structured debug logging to stderr.
 ///
-/// When on, every public function logs its operation name, shapes, and
-/// configuration values under a `[torch-math]` prefix. Off by default;
+/// When on, every public vector and fallible function logs its
+/// operation name, shapes, and configuration values; the scalar
+/// activations are covered by their gated drivers' lines. The logging
+/// runs under a `[torch-math]` prefix. Off by default;
 /// this is the crate's diagnostic seam, per the project rule that every
 /// module ships with a way to pull its bug information out. The
 /// `TORCH_MATH_DEBUG` environment variable is the flag's env twin

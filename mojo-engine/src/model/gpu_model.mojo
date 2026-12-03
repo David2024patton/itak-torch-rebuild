@@ -1384,21 +1384,23 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         minimum token count (config.prefill_uses_batch -
         the measured crossover knob,
         MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS); below either,
-        the per-row resident step loop from position 0 -
-        which for a fresh model (generate()'s construction,
-        the only caller that mixes prefill with decode
-        steps) is the same start the batched path takes.
+        the per-row resident step loop. Both arms start at
+        the cache's next position (kv_next_position), so a
+        prefill on a non-empty cache continues where the
+        cache stands; an empty prompt refuses by name.
         Returns the last hidden row either way."""
+        if len(prompt_ids) == 0:
+            raise Error("gpu_model_bad_shape: prefill prompt is empty")
+        var pos = self.kv_next_position()
         if prefill_uses_batch(
             len(prompt_ids),
             self.prefill_gemm_min_batch,
             self.prefill_batch_min_tokens,
         ):
-            var pos = self.kv_next_position()
             return self.prefill_batch(prompt_ids, pos)
-        var hidden = self.step(prompt_ids[0], 0)
+        var hidden = self.step(prompt_ids[0], pos)
         for i in range(1, len(prompt_ids)):
-            hidden = self.step(prompt_ids[i], i)
+            hidden = self.step(prompt_ids[i], pos + i)
         return hidden^
 
     def forward_rows(mut self, tokens: List[Int]) raises -> List[Float32]:

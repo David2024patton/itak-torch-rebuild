@@ -38,15 +38,24 @@ State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
 exists yet. The full map counts 98 nodes and 160 wires at the
+2026-12-02 Pathways Stage 1 Half B landing (lane/paths-halfb,
+rebased onto the Pathways Stage 2 landing): node
+PL-ATTN-UPSTREAM flipped PLANNED to LIVE in place and wires
+W146 and W160 with it - the upstream RDNA attention route
+(attn_upstream_bf16) built at prefill.attention over the
+BF16 cache, host-proven, its card stage owed and named in
+bench/mojo-engine-paths-halfb-2026-12-02.md; no node or
+wire was added, so the counts stand at 98 and 160 (82 LIVE
+nodes, 143 live wires). The prior landing was the
 2026-12-02 Pathways Stage 2 landing (lane/paths-f16, built on
 the autotune sweep harness landing): node PL-CACHE-F16 LIVE,
-Stage 2 wires W155 to W160. The prior landing was the
+Stage 2 wires W155 to W160; the landing before that was the
 2026-12-02 autotune sweep harness landing (lane/tuner,
 rebased onto the grid IQ decoders landing): node MJ-TUNER
 LIVE, tuner wires W151 to W154 (renumbered at the landing
 rebase; they were W135 to W138 on the build tree, and the
 recount found the IQ landing's stated 95 nodes one short of
-its own 96 rows). The landing before was the grid IQ decoders
+its own 96 rows). The landing before that was the grid IQ decoders
 (lane/iq-decoders, rebased onto the Pathways Stage 1
 landing): node PL-IQ LIVE,
 IQ wires W148 to W150 (renumbered at the landing rebase;

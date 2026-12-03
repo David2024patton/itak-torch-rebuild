@@ -118,7 +118,7 @@ of it as if present and it is not in the tree.
 | PL-BEAT11 | Beat-It Wave 11 Q5_K head GEMV variant | module | LIVE |
 | PL-BEAT12 | Beat-It Wave 12 split-dot attention variant | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
-| PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16/FP8 cache | module | PLANNED |
+| PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16/FP8 cache | module | LIVE |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |
@@ -149,8 +149,10 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-98 nodes: 81 LIVE (57 on the live Mojo, support, and external lines, 24 on
-the paused Rust and Go lines), 13 PLANNED, 4 ABSENT. (Recounted from the
-rows at the Pathways Stage 2 landing, 2026-12-02: PL-CACHE-F16 joined
-LIVE; the base tree's stated 95 was one short of its own 96 rows,
-found at the tuner landing.)
+98 nodes: 82 LIVE (58 on the live Mojo, support, and external lines, 24 on
+the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
+rows at the Pathways Stage 1 Half B landing, 2026-12-02:
+PL-ATTN-UPSTREAM flipped PLANNED to LIVE in place - no node added
+or removed, so the total stands; the Pathways Stage 2 landing before
+it had PL-CACHE-F16 join LIVE; the base tree's stated 95 was one
+short of its own 96 rows, found at the tuner landing.)

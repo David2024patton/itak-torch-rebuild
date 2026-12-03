@@ -106,6 +106,12 @@ def test_checkpoint_plan_bf16_snapshot_bytes() raises:
     var row = 256
     var bf16_snapshot_bytes = plan.entries() * row * 2 * 2
     var f32_snapshot_bytes = plan.entries() * row * 2 * 4
+    # Literal pins beside the ratio: the ratio alone is a
+    # tautology (any wrong absolute size satisfies it), so
+    # the fixture's absolute prices are pinned outright
+    # (3 entries x 256 row x K+V: 3072 at bf16, 6144 at f32).
+    assert_equal(bf16_snapshot_bytes, 3072)
+    assert_equal(f32_snapshot_bytes, 6144)
     assert_equal(bf16_snapshot_bytes * 2, f32_snapshot_bytes)
 
 

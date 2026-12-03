@@ -257,3 +257,38 @@ windows closed.
 d7d9bef mojo format pass (staged for window 1)
 af77035 GEMM proof two-gate revision (staged for window 2)
 plus this note.
+
+## CORRECTION (2026-12-03, critic cycle 1, group L9): the gate-T bar WAS moved
+
+This filing's correctness section states the gate-T bar as
+"k3-class bar rel <= 1e-4" and the rejected-iteration
+section closes with "this lane did not move any kernel's
+bar." Read together, those sentences claim the D1 proof
+passed at an unmoved bar. That is not what the filing's
+own run record shows, and the claim is corrected here.
+
+The record, from this filing's own rejected-iteration
+section: window 1 gated every shape against the CPU twin
+at K1's absolute recorded bar, rel <= 1.267e-07, and
+FAILED on exactly four checks, all Q4_K fixture B
+(cols 6656): batch 64 rel 1.4420996624982054e-07 and
+batch 256 rel 1.2287723982866891e-06, both structures.
+The proof was then revised (commit af77035) to the
+two-gate form, whose gate T stands at rel <= 1e-4 -
+about 790x looser than 1.267e-07 - and window 2 passed
+all 80 checks at that bar.
+
+Verdict restated against both bars: FAIL at
+rel <= 1.267e-07; PASS at rel <= 1e-4. The D1 GEMM proof
+is evidence at the 1e-4 class, not the 1e-7 class, and
+any later citation of it must carry that class.
+
+What did not move is K1's own recorded bar for K1's
+proof. The D1 proof's own comparison bar moved, for the
+reason recorded in the rejected-iteration section: gate
+K proved the GEMM outputs bit-identical to the GEMV
+kernel's own outputs on identical inputs, so the
+fixture-B distance is the GEMV family's own
+kernel-vs-CPU-twin distance at cols 6656, not a GEMM
+defect. The original text above stays as written; this
+note is the correction of record.

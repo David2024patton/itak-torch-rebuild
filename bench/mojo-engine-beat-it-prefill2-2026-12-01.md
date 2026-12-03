@@ -222,10 +222,17 @@ base commit, not in any code this wave touched.
 
 ## What remains of the gap
 
-llama.cpp prefill on this card and model: 735-932
-tok/s. The engine now reads 209.58 at 512 and
-188.01 at 1,022: a 3.5-4.4x gap at 512, 3.9-5.0x at
-1,022 (was 5.4-6.9x after wave 1). Next suspects,
+llama.cpp prefill on this card and model, head-to-head
+harness (llama-server /completion, production Vulkan):
+839.67 tok/s at 512
+(bench/mojo-engine-head-to-head-2026-12-01.md;
+llama-bench pp512 for reference: 995.99 Vulkan /
+1150.89 HIP, bench/baseline-session-2026-11-06.md leg
+1(a)). The engine now reads 209.58 at 512 and
+188.01 at 1,022: a 4.0x gap at 512 and 4.5x at 1,022,
+both stated against the 512-token bar (no llama
+1,022-token prefill figure is on record in this set);
+the gap at 512 was 6.2x after wave 1. Next suspects,
 in the order the evidence now ranks them:
 
 1. The dequantize-once pass itself. At 138 GB/s it

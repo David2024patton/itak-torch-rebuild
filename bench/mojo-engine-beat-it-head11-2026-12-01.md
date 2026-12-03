@@ -3,9 +3,14 @@
 Standing numbers this wave started from: promoted plain
 decode 37.48 tok/s (wave 9), prefill 468.86 at 512 and
 409.46 at 1,022 (wave 8, confirmed by waves 9 and 10),
-llama's bars at 43.62 plain decode and 735 to 932 prefill
-at 512 (the head-to-head baseline,
-bench/mojo-engine-head-to-head-2026-12-01.md). Wave 10
+llama's bars at 43.62 plain decode and 839.67 prefill
+at 512 (head-to-head harness, llama-server /completion,
+production Vulkan build; the head-to-head baseline,
+bench/mojo-engine-head-to-head-2026-12-01.md; the fork
+build's 931.92 at the same shape is a separate bar, and
+llama-bench pp512 for reference reads 995.99 Vulkan /
+1150.89 HIP, bench/baseline-session-2026-11-06.md leg
+1(a)). Wave 10
 landed between this wave's start and its finish; the
 lane is rebased on wave 10's head bd2d3c2, and every
 number below is measured on the combined tree.
@@ -301,4 +306,4 @@ is built, CPU-proved, and waiting on David's gate
 exception call), and attention at serving depths.
 Prefill stands at 468.86 at 512 (wave 8's confirmed
 read; this window's spots 468.44 lane, 470.59 base)
-against llama's 735 to 932.
+against llama's 839.67 (head-to-head harness at 512).

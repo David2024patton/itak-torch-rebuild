@@ -525,18 +525,30 @@ impl DiagRecorder {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        device
+        // Every error exit from here on must unmap the staging
+        // buffer first: map_async leaves it in the mapped/pending
+        // state, and a drain that returns without clearing it
+        // wedges the recorder — every later drain's map fails
+        // against the stale mapping, forever.
+        let map_result = device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| WgpuError::Readback {
                 detail: e.to_string(),
-            })?;
-        rx.recv()
-            .map_err(|_| WgpuError::Readback {
-                detail: "diag map callback never fired".to_string(),
-            })?
-            .map_err(|e| WgpuError::Readback {
-                detail: e.to_string(),
-            })?;
+            })
+            .and_then(|_| {
+                rx.recv().map_err(|_| WgpuError::Readback {
+                    detail: "diag map callback never fired".to_string(),
+                })
+            })
+            .and_then(|fired| {
+                fired.map_err(|e| WgpuError::Readback {
+                    detail: e.to_string(),
+                })
+            });
+        if let Err(e) = map_result {
+            self.staging.unmap();
+            return Err(e);
+        }
         let mapped = slice.get_mapped_range();
         let ticks: Vec<u64> = mapped
             .chunks_exact(8)
@@ -1021,21 +1033,24 @@ pub fn fingerprint_hex(hash: u64) -> String {
 /// on an exact tie: the host twin of the device argmax rule
 /// `forward_argmax` documents, so a forward's recorded argmax
 /// is the token the greedy path would have picked. `None` on
-/// an empty slice. NaN never wins a comparison (every `>`
-/// against it is false), so a NaN can only be reported when
-/// it sits at index 0 and nothing later is strictly greater.
+/// an empty slice. NaN elements are skipped outright — the
+/// device rule is that a NaN can never win — so a slice of
+/// nothing but NaN also yields `None`, never index 0 by
+/// default.
 #[must_use]
 pub fn argmax_of(values: &[f32]) -> Option<u32> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut best = 0usize;
-    for (i, &v) in values.iter().enumerate().skip(1) {
-        if v > values[best] {
-            best = i;
+    let mut best: Option<usize> = None;
+    for (i, &v) in values.iter().enumerate() {
+        if v.is_nan() {
+            continue;
+        }
+        match best {
+            None => best = Some(i),
+            Some(b) if v > values[b] => best = Some(i),
+            _ => {}
         }
     }
-    Some(best as u32)
+    best.map(|b| b as u32)
 }
 
 /// The model-file fingerprint method, stated wherever the
@@ -1086,25 +1101,38 @@ pub fn fingerprint_model_file(path: &Path) -> std::io::Result<ModelFileInfo> {
     let mut h = Fnv1a64::new();
     h.update_u64(size);
     let mut chunk = vec![0u8; 64 * 1024];
-    let mut feed = |file: &mut std::fs::File, want: u64, h: &mut Fnv1a64| -> std::io::Result<()> {
-        let mut left = want;
-        while left > 0 {
-            let take = left.min(chunk.len() as u64) as usize;
+    // Returns the bytes actually fed: a read that ends early (the
+    // file shrank after its size was stated) must not silently
+    // certify the stated size with a hash over fewer bytes.
+    let mut feed = |file: &mut std::fs::File, want: u64, h: &mut Fnv1a64| -> std::io::Result<u64> {
+        let mut fed = 0_u64;
+        while fed < want {
+            let take = (want - fed).min(chunk.len() as u64) as usize;
             let n = file.read(&mut chunk[..take])?;
             if n == 0 {
                 break;
             }
             h.update_bytes(&chunk[..n]);
-            left -= n as u64;
+            fed += n as u64;
         }
-        Ok(())
+        Ok(fed)
     };
-    if size <= 2 * MIB {
-        feed(&mut file, size, &mut h)?;
+    let (want, fed) = if size <= 2 * MIB {
+        (size, feed(&mut file, size, &mut h)?)
     } else {
-        feed(&mut file, MIB, &mut h)?;
+        let head = feed(&mut file, MIB, &mut h)?;
         file.seek(SeekFrom::Start(size - MIB))?;
-        feed(&mut file, MIB, &mut h)?;
+        let tail = feed(&mut file, MIB, &mut h)?;
+        (2 * MIB, head + tail)
+    };
+    if fed != want {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!(
+                "fingerprint_short_read: {}: read {fed} of the {want} bytes the fingerprint covers (file size {size})",
+                path.display()
+            ),
+        ));
     }
     Ok(ModelFileInfo {
         path: path.display().to_string(),
@@ -1325,18 +1353,20 @@ impl CaptureDiff {
 }
 
 /// Diff two capture record sequences position by position:
-/// the first record whose kind, value count, fingerprint,
-/// argmax, or accepted count differs is the divergence, and
-/// a length mismatch diverges at the first record only one
-/// run has. This is the mechanical answer to "where did the
-/// wrong run go wrong": everything before the named step
-/// provably computed the same values.
+/// the first record whose sequence number, kind, value count,
+/// fingerprint, argmax, or accepted count differs is the
+/// divergence, and a length mismatch diverges at the first
+/// record only one run has. This is the mechanical answer to
+/// "where did the wrong run go wrong": everything before the
+/// named step provably computed the same values.
 #[must_use]
 pub fn diff_capture_records(a: &[CaptureRecord], b: &[CaptureRecord]) -> CaptureDiff {
     let shared = a.len().min(b.len());
     for i in 0..shared {
         let (x, y) = (&a[i], &b[i]);
-        let field = if x.kind != y.kind {
+        let field = if x.seq != y.seq {
+            Some("seq")
+        } else if x.kind != y.kind {
             Some("kind")
         } else if x.values != y.values {
             Some("values")
@@ -2332,6 +2362,12 @@ mod tests {
         assert_eq!(argmax_of(&[3.0]), Some(0));
         assert_eq!(argmax_of(&[1.0, 9.0, 9.0, 2.0]), Some(1));
         assert_eq!(argmax_of(&[-5.0, -1.0, -9.0]), Some(1));
+        // NaN can never win: skipped wherever it sits, and an
+        // all-NaN slice has no winner at all.
+        assert_eq!(argmax_of(&[f32::NAN, 1.0, 0.5]), Some(1));
+        assert_eq!(argmax_of(&[2.0, f32::NAN, 1.0]), Some(0));
+        assert_eq!(argmax_of(&[f32::NAN, f32::NAN]), None);
+        assert_eq!(argmax_of(&[f32::NAN]), None);
     }
 
     #[test]
@@ -2452,6 +2488,14 @@ mod tests {
         let div = diff_capture_records(&a, &c).divergence.expect("divergence");
         assert_eq!(div.seq, 2);
         assert_eq!(div.field, "accepted");
+        // A sequence-number change is its own field too: two
+        // runs whose records agree in content but not in seq
+        // are not record-for-record equal.
+        let mut d = a.clone();
+        d[1].seq = 7;
+        let div = diff_capture_records(&a, &d).divergence.expect("divergence");
+        assert_eq!(div.field, "seq");
+        assert_eq!(div.seq, 1);
         // A run that stops early diverges by presence at the
         // first record it lacks.
         let div = diff_capture_records(&a, &a[..2])

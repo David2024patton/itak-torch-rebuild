@@ -42,14 +42,14 @@ Named exceptions the gate carries:
 <!-- BEGIN tuner:best_known -->
 ## Best-known per shape (all measured combinations)
 
-| Shape | Best combination | tok/s | Note |
-| :--- | :--- | :--- | :--- |
-| Prefill @512 | default | 508.94632206759445 | the promoted default |
-| Prefill @1,022 | default | 452.8134692069118 | the promoted default |
-| Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | NOT the default; promotion is David's call, never the harness's |
-| Decode at 512 stored | default | 26.515262397157905 | the promoted default |
-| Draft at history 20 | default | 77.05495944982759 | the promoted default |
-| Draft at history 2,100 | default | 30.142569644642652 | the promoted default |
+| Shape | Best combination | tok/s | Source filing | Note |
+| :--- | :--- | :--- | :--- | :--- |
+| Prefill @512 | default | 508.94632206759445 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default |
+| Prefill @1,022 | default | 456.05 | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md | the promoted default |
+| Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | NOT the default; promotion is David's call, never the harness's |
+| Decode at 512 stored | default | 26.515262397157905 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default |
+| Draft at history 20 | default | 77.32 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
+| Draft at history 2,100 | default | 30.53 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
 <!-- END tuner:best_known -->
 
 <!-- BEGIN tuner:cache_prices -->
@@ -59,6 +59,8 @@ Named exceptions the gate carries:
 | :--- | :--- | :--- |
 | cache_f32 (standing) | 3,653,238,784 B at context 131,072 (2,048 B per position) | bench/mojo-engine-paths-bf16a-2026-12-02.md |
 | cache_bf16 (built, preset seeded, not default) | 1,826,619,392 B at context 131,072 (1,024 B per position); the bf16_cache preset is earned data in the paths table since the Stage 1 card windows (Tier 1 held: golden 8/8, drift bound frozen); promotion to default stays David's call | bench/mojo-engine-paths-bf16a-2026-12-02.md |
+| cache_f16 (built, not default) | 1,826,619,392 B at context 131,072 (1,024 B per position); the FP16 storage route, byte-identical in price to cache_bf16 (the formats differ in rounding only); no preset seeded; card stage owed | bench/mojo-engine-paths-f16-2026-12-02.md |
+| cache_fp8 (built, not default) | 941,850,624 B at context 131,072 (913,309,696 B of E4M3 elements + 28,540,928 B of per-head scales in side buffers); the FP8 storage route, Tier 2 with its own golden record; no preset seeded; card stage owed | bench/mojo-engine-paths-fp8-2026-12-02.md |
 <!-- END tuner:cache_prices -->
 
 ## Hand notes

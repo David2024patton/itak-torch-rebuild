@@ -52,6 +52,7 @@ struct RankedRow(Copyable, Movable):
     var dist512: String
     var dist1022: String
     var flags: String
+    var source: String
 
     def __init__(
         out self,
@@ -64,6 +65,7 @@ struct RankedRow(Copyable, Movable):
         dist512: String,
         dist1022: String,
         flags: String,
+        source: String,
     ):
         self.combo = combo
         self.speed = speed
@@ -74,6 +76,16 @@ struct RankedRow(Copyable, Movable):
         self.dist512 = dist512
         self.dist1022 = dist1022
         self.flags = flags
+        self.source = source
+
+
+def sweep_source(sweep: String) -> String:
+    """The filing of record for one sweep's ledger
+    rows. A sweep with its own bench filing cites it;
+    any other sweep cites its ledger directly."""
+    if sweep == "first-card":
+        return "bench/mojo-engine-tuner-sweep1-2026-12-02.md"
+    return "tools/tuner/runs/" + sweep + "/ledger.jsonl"
 
 
 def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
@@ -166,6 +178,7 @@ def _ranked_rows(
                 dist512,
                 dist1022,
                 join_strings(combo_flags(rows, combo), ", "),
+                sweep_source(row_opt.value().sweep),
             )
         )
     # Rank by speed, fastest first (insertion sort: the
@@ -548,48 +561,115 @@ def _facts_table(facts: Dict[String, List[String]], section: String) -> String:
     return out
 
 
-def best_known_section(rows: List[LedgerRow], combos: List[Combination]) -> String:
+def _fact_candidate(
+    facts: Dict[String, List[String]], key: String
+) -> Optional[Tuple[Float64, String, String]]:
+    """The standing-facts speed figure for one shape,
+    as a best-known candidate for the DEFAULT
+    combination: (speed, speed text, source filing).
+    The facts rows are the rendered table rows
+    load_facts produced (`| key | value | filing |`);
+    the figure is the value's leading number, so the
+    best-known table and the defaults table print the
+    same number for the same combination."""
+    var got = facts.get("speed")
+    if not got:
+        return Optional[Tuple[Float64, String, String]](None)
+    var rows = got.value().copy()
+    for i in range(len(rows)):
+        var fields = rows[i].split("|")
+        if len(fields) != 5:
+            continue
+        if trim(String(fields[1])) != key:
+            continue
+        var value = trim(String(fields[2]))
+        var filing = trim(String(fields[3]))
+        var token = String(value.split(" ")[0])
+        var parsed = parse_number_opt(token)
+        if not parsed:
+            return Optional[Tuple[Float64, String, String]](None)
+        return Optional[Tuple[Float64, String, String]](
+            Tuple[Float64, String, String](parsed.value(), token, filing)
+        )
+    return Optional[Tuple[Float64, String, String]](None)
+
+
+def best_known_section(
+    rows: List[LedgerRow],
+    combos: List[Combination],
+    facts: Dict[String, List[String]],
+) -> String:
     """Best-known per shape across all measured
     combinations in the given ledgers, each flagged
     when the best is not the default and why (its
-    flags)."""
-    var shapes = List[Tuple[String, String, String]]()
-    shapes.append(Tuple[String, String, String]("Prefill @512", "prefill", "prefill512"))
-    shapes.append(Tuple[String, String, String]("Prefill @1,022", "prefill", "prefill1022"))
-    shapes.append(Tuple[String, String, String]("Plain decode", "decode", "decode"))
-    shapes.append(Tuple[String, String, String]("Decode at 512 stored", "decode_attn", "attn512"))
-    shapes.append(Tuple[String, String, String]("Draft at history 20", "draft", "draft20"))
-    shapes.append(Tuple[String, String, String]("Draft at history 2,100", "draft", "draft2100"))
+    flags), and each carrying the filing its figure
+    came from. The standing-facts figure for the
+    default combination competes with the sweep
+    figures on equal footing: a shape carries ONE
+    number per combination, so this table can never
+    sit below (or silently beside) the defaults
+    table's figure for the same combination."""
+    var shapes = List[Tuple[String, String, String, String]]()
+    shapes.append(Tuple[String, String, String, String]("Prefill @512", "prefill", "prefill512", "Prefill @512"))
+    shapes.append(Tuple[String, String, String, String]("Prefill @1,022", "prefill", "prefill1022", "Prefill @1,022"))
+    shapes.append(Tuple[String, String, String, String]("Plain decode", "decode", "decode", "Plain decode"))
+    shapes.append(Tuple[String, String, String, String]("Decode at 512 stored", "decode_attn", "attn512", ""))
+    shapes.append(Tuple[String, String, String, String]("Draft at history 20", "draft", "draft20", "Draft effective @history 20"))
+    shapes.append(Tuple[String, String, String, String]("Draft at history 2,100", "draft", "draft2100", "Draft effective @history 2,100"))
     var out = String(
-        "| Shape | Best combination | tok/s | Note |\n| :--- | :--- | :--- | :--- |\n"
+        "| Shape | Best combination | tok/s | Source filing | Note |\n| :--- | :--- | :--- | :--- | :--- |\n"
     )
     var any_row = False
     for si in range(len(shapes)):
         var shape = shapes[si]
         var ranked = _ranked_rows(rows, combos, shape[1], shape[2])
-        if len(ranked) == 0:
+        var win_combo = String("")
+        var win_text = String("")
+        var win_source = String("")
+        var win_flags = String("")
+        var win_speed = Float64(0)
+        var have_win = False
+        if len(ranked) > 0:
+            var best = ranked[0].copy()
+            win_combo = best.combo
+            win_text = best.speed_text
+            win_source = best.source
+            win_flags = best.flags
+            win_speed = best.speed
+            have_win = True
+        if shape[3] != "":
+            var fact = _fact_candidate(facts, shape[3])
+            if fact and (not have_win or fact.value()[0] > win_speed):
+                win_combo = "default"
+                win_text = fact.value()[1]
+                win_source = fact.value()[2]
+                win_flags = ""
+                win_speed = fact.value()[0]
+                have_win = True
+        if not have_win:
             continue
         any_row = True
-        var best = ranked[0].copy()
         var note = String("the promoted default")
-        if best.combo != "default":
+        if win_combo != "default":
             note = "NOT the default"
-            if best.flags != "":
-                note += "; flags: " + best.flags
+            if win_flags != "":
+                note += "; flags: " + win_flags
             note += "; promotion is David's call, never the harness's"
         out += (
             "| "
             + shape[0]
             + " | "
-            + best.combo
+            + win_combo
             + " | "
-            + best.speed_text
+            + win_text
+            + " | "
+            + win_source
             + " | "
             + note
             + " |\n"
         )
     if not any_row:
-        out += "| - | - | - | no sweep measurements yet; the first card sweep fills this in |\n"
+        out += "| - | - | - | - | no sweep measurements yet; the first card sweep fills this in |\n"
     return out
 
 
@@ -614,7 +694,7 @@ def current_sections(
     fp += _facts_table(facts, "exception")
     sections["fingerprints"] = fp
     var best = String("## Best-known per shape (all measured combinations)\n\n")
-    best += best_known_section(rows, combos)
+    best += best_known_section(rows, combos, facts)
     sections["best_known"] = best
     var cache = String("## Cache price per path\n\n")
     cache += _facts_table(facts, "cache")

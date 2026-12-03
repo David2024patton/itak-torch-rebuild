@@ -675,3 +675,69 @@ refusal at the compiled SPEC_VERIFY_MIN_T default
 (wave 10's filed contract question) fired in window
 2's DFlash legs at the default and is recorded there,
 not fixed here.
+
+## Landing note: rebased onto the Wave 12 head (2026-12-03)
+
+The lane (12 commits: Half A, card stage C1-C10, and the
+filing commit) was rebased from f5cc68cb onto 75b41694,
+the Beat-It Wave 12 landing, and pushed. Rebase
+conflicts and their resolutions: DECISIONS.md (both
+2026-12-02 entries kept, Wave 12 first, then this
+stage's card-stage and Half A records); dispatch/
+table.mojo (the split-dot arguments stay in
+apply_dispatch and the path resolution runs after it
+on both branches, as each side designed); model/
+gpu_layer_batch.mojo (Wave 12's split-dot section
+kept whole, and the card stage's scatter-kernel move
+into gpu/device_kv.mojo applied beside it); model/
+gpu_model.mojo and both runners (the constructor and
+call lists carry BOTH new trailing arguments, in the
+order prefill_attn_gqa_splitdot then cache_dtype);
+tests/test_config_settings.mojo (count assertions
+updated per the reconciliation below).
+
+Registry reconciliation, verified against the merged
+registry itself (the knob_specs list in src/config/
+settings.mojo, counted entry by entry): 80 knobs,
+51 behavior / 29 memory, 14 sections: the 74-knob
+base plus this stage's 5 paths knobs plus Wave 12's
+split-dot knob. The test's assertions now read the
+merged numbers (80 specs, 81 effective lines,
+knobs=80 with from_default=78 at the test's two file
+values, behavior 51, memory 29).
+
+Map reconciliation: the merged map totals 94 nodes
+and 147 wires (129 live, 14 planned, 4 absent,
+recounted from the merged WIRES.md Kind column).
+Wave 12 holds W137/W138 (PL-BEAT12); this stage's
+wires renumber from W137-W145 to W139-W147 on the
+merged tree (W147 is the construction switch), the
+two in-text citations of the old numbers were updated
+to match, and the totals in NODES.md, WIRES.md, and
+MAP.md were recomputed on the merged tree. This
+supersedes the wire numbers and totals quoted
+earlier in this filing (94 nodes / 145 wires,
+W137-W144 plus W145), which described the lane tree
+before the rebase; every card measurement above is
+unchanged.
+
+Fingerprint references: the default combination's
+standing pair on the merged tree is Wave 12's
+368.83943708986044 at 512 / 99.86595419794321 at
+1,022. This stage's BF16 card numbers were measured
+on the pre-Wave-12 tree and stay as measured. The
+only test-code reference to the old pair is a
+comment in tests/server_proof_prefill_resident.mojo:
+that harness never threads eff.prefill_attn_gqa_
+splitdot (its model keeps the constructor default,
+split-dot off), so its leg-C sum still compares
+against the grouped route's pair, which is the route
+it exercises; left unchanged.
+
+Host suite on the rebased tree: run_tests PASS, 667
+summed tests, 0 failed (653 from this stage's tree
+plus Wave 12's 14; the config probes cover the paths
+knobs and the earned preset load). No card window
+ran for this landing, and no default changed:
+bf16_cache remains seeded data in the preset table,
+not the default.

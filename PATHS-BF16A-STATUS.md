@@ -50,3 +50,23 @@ are landed and pushed.
 - Filing: bench/mojo-engine-paths-bf16a-2026-12-02.md
   (Half A note + card-stage section). Map: 94 nodes /
   145 wires (W145 is the construction switch).
+
+## Landing on the Wave 12 head (2026-12-03)
+
+- The lane was rebased onto 75b41694 (Beat-It Wave 12
+  landing) and pushed to mojo-max-engine; main
+  unchanged at b416987. The "landed and pushed" line
+  at the top of this file refers to this landing.
+- Reconciliations on the merged tree: settings
+  registry verified at 80 knobs (51 behavior /
+  29 memory) in 14 sections; relational map totals
+  94 nodes / 147 wires, with this stage's wires
+  renumbered to W139-W147 (the construction switch
+  is W147 on the merged tree, not W145 as stated
+  above; W137/W138 are Wave 12's PL-BEAT12 wires).
+- Host suite on the rebased tree: run_tests PASS,
+  667 summed tests, 0 failed. No card window ran
+  for the landing; the BF16 card numbers in the
+  filing stay as measured on the pre-Wave-12 tree.
+- bf16_cache remains seeded data in the preset
+  table, NOT the default; promotion is David's call.

@@ -227,6 +227,35 @@ comptime DEFAULT_PREFILL_ATTN_GQA = False
 # "0"/"1" spellings only.
 comptime DEFAULT_PREFILL_ATTN_GQA_SPLITDOT = False
 
+# Pathways Stage 1 Half B flag (2026-12-02): route the
+# batched prefill attention through Modular's compiled
+# RDNA flash attention (nn.attention.gpu.mha's
+# flash_attention, the attn_upstream_bf16 dispatch
+# variant) instead of this engine's own tiled kernels.
+# The upstream family accepts BF16 (or FP8) operands
+# only, so the route exists only on the cache_bf16
+# combination: the K/V operands are the BF16 store's
+# own rows (native, no hot-path conversion of the KV
+# span; Q narrows at the call and the output widens
+# back, both O(batch x hidden) elementwise passes in
+# attention/upstream_bf16.mojo). Selecting this flag
+# with any other cache route refuses at resolution as
+# path_combo_upstream_attn_needs_bf16_or_fp8_cache
+# (config/paths.mojo owns the combination law).
+# The route's math is BF16 attention: NOT bit-identical
+# to the F32 reference route, and not claimed to be
+# (the drift class is measured on host fixtures in the
+# Half B filing and frozen by its card stage). The
+# config default stays off and the dispatch table
+# seeds NO rows for the variant: selection is this
+# knob only, until the route's card filing measures
+# it (the seeding law, design Part 2.3). An explicit
+# MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16=0 is the
+# named opt-out: the standing grouped/split-dot route
+# reads back exactly. Same law as every flag here:
+# the strict "0"/"1" spellings only.
+comptime DEFAULT_PREFILL_ATTN_UPSTREAM_BF16 = False
+
 # Beat-It Wave 6 experiment flag (2026-12-01): run the
 # batched prefill FULLY DEVICE-RESIDENT - the embedding
 # gather fills the [batch][hidden] buffer with one
@@ -346,6 +375,9 @@ struct PrefillKnobs(Copyable, Movable):
     dequant_f16_arena_set is the same record for
     MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA (Beat-It
     Wave 8).
+    attn_upstream_bf16_set is the same record for
+    MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16 (Pathways
+    Stage 1 Half B).
     """
 
     var gemm_min_batch: Int
@@ -372,6 +404,8 @@ struct PrefillKnobs(Copyable, Movable):
     var kv_append_batch_set: Bool
     var dequant_f16_arena: Bool
     var dequant_f16_arena_set: Bool
+    var attn_upstream_bf16: Bool
+    var attn_upstream_bf16_set: Bool
 
     def __init__(
         out self,
@@ -399,6 +433,8 @@ struct PrefillKnobs(Copyable, Movable):
         kv_append_batch_set: Bool = False,
         dequant_f16_arena: Bool = DEFAULT_PREFILL_DEQUANT_F16_ARENA,
         dequant_f16_arena_set: Bool = False,
+        attn_upstream_bf16: Bool = DEFAULT_PREFILL_ATTN_UPSTREAM_BF16,
+        attn_upstream_bf16_set: Bool = False,
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
@@ -424,6 +460,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.kv_append_batch_set = kv_append_batch_set
         self.dequant_f16_arena = dequant_f16_arena
         self.dequant_f16_arena_set = dequant_f16_arena_set
+        self.attn_upstream_bf16 = attn_upstream_bf16
+        self.attn_upstream_bf16_set = attn_upstream_bf16_set
 
 
 def parse_prefill_gemm_min_batch(raw: String) raises -> Int:
@@ -536,6 +574,20 @@ def parse_prefill_attn_gqa_splitdot(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT")
 
 
+def parse_prefill_attn_upstream_bf16(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16: run the
+    batched prefill attention through Modular's compiled
+    RDNA flash attention over the BF16 cache's own rows
+    (the attn_upstream_bf16 route, Pathways Stage 1
+    Half B) instead of this engine's tiled kernels.
+    Legal only on the cache_bf16 combination: selecting
+    it with another cache route refuses at resolution
+    as path_combo_upstream_attn_needs_bf16_or_fp8_cache.
+    Not seeded in the dispatch table; this knob is the
+    route's only selector until its card filing."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16")
+
+
 def parse_prefill_resident(raw: String) raises -> Bool:
     """MOJO_ENGINE_PREFILL_RESIDENT: run the batched
     prefill fully device-resident (one embedding gather
@@ -640,6 +692,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.attn_gqa_splitdot_set = True
         knobs.attn_gqa_splitdot = parse_prefill_attn_gqa_splitdot(
             raw_prefill_attn_gqa_splitdot.value()
+        )
+    var raw_prefill_attn_upstream_bf16 = view.get(
+        "MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16"
+    )
+    if raw_prefill_attn_upstream_bf16:
+        knobs.attn_upstream_bf16_set = True
+        knobs.attn_upstream_bf16 = parse_prefill_attn_upstream_bf16(
+            raw_prefill_attn_upstream_bf16.value()
         )
     var raw_prefill_resident = view.get(
         "MOJO_ENGINE_PREFILL_RESIDENT"

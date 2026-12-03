@@ -161,6 +161,11 @@ def knob_specs() -> List[KnobSpec]:
         )
     )
     specs.append(
+        KnobSpec(
+            "MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16", "prefill", False
+        )
+    )
+    specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_RESIDENT", "prefill", False)
     )
     specs.append(
@@ -632,6 +637,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.prefill.attn_gqa)
     if env_name == "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT":
         return String(cfg.prefill.attn_gqa_splitdot)
+    if env_name == "MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16":
+        return String(cfg.prefill.attn_upstream_bf16)
     if env_name == "MOJO_ENGINE_PREFILL_RESIDENT":
         return String(cfg.prefill.resident)
     if env_name == "MOJO_ENGINE_PREFILL_KV_APPEND_BATCH":

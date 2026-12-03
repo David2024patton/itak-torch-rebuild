@@ -266,12 +266,18 @@ fn build_weights(cfg: &GlimmerConfig, mixed: bool) -> Weights {
 }
 
 fn argmax(logits: &[f32]) -> usize {
-    logits
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.partial_cmp(b.1).expect("logits are finite"))
-        .map(|(i, _)| i)
-        .expect("logits are non-empty")
+    // Strictly-greater scan: the FIRST index holding the maximum
+    // wins, the crate's lowest-index tie rule (max_by would
+    // resolve an exact tie to the LAST index).
+    let mut best = 0usize;
+    let mut best_val = f32::NEG_INFINITY;
+    for (i, &v) in logits.iter().enumerate() {
+        if v > best_val {
+            best_val = v;
+            best = i;
+        }
+    }
+    best
 }
 
 fn max_abs(a: &[f32], b: &[f32]) -> f32 {
@@ -464,9 +470,9 @@ fn resident_session_matches_trait_and_cpu() {
 
 /// The host greedy pick with the engine sampler's convention:
 /// a strictly-greater scan, so the LOWEST index wins an exact
-/// tie. (The file's `argmax` helper above uses `max_by`,
-/// which keeps the last maximum; the sampler and the device
-/// reduction both keep the first.)
+/// tie. (The file's `argmax` helper above is the same scan
+/// returning only the index; the sampler and the device
+/// reduction both keep the first maximum too.)
 fn host_greedy(logits: &[f32]) -> (u32, f32) {
     let mut best = 0usize;
     let mut best_val = f32::NEG_INFINITY;
@@ -969,4 +975,15 @@ fn resident_session_diag_off_by_default() {
         session.diag_summary_csv().is_none(),
         "off mode: finishing changes nothing"
     );
+}
+
+#[test]
+fn argmax_helper_keeps_the_first_maximum_on_a_tie() {
+    // Host-only: equal maxima at indices 123 and 150,000 must
+    // resolve to 123 (the crate's lowest-index rule), where the
+    // old max_by helper returned the last maximum.
+    let mut logits = vec![0.0_f32; 200_000];
+    logits[123] = 7.5;
+    logits[150_000] = 7.5;
+    assert_eq!(argmax(&logits), 123);
 }

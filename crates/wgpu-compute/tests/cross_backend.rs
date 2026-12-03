@@ -213,12 +213,18 @@ fn cross_weights(cfg: &GlimmerConfig) -> Weights {
 }
 
 fn argmax(logits: &[f32]) -> usize {
-    logits
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.partial_cmp(b.1).expect("logits are finite"))
-        .map(|(i, _)| i)
-        .expect("logits are non-empty")
+    // Strictly-greater scan: the FIRST index holding the maximum
+    // wins, the crate's lowest-index tie rule (max_by would
+    // resolve an exact tie to the LAST index).
+    let mut best = 0usize;
+    let mut best_val = f32::NEG_INFINITY;
+    for (i, &v) in logits.iter().enumerate() {
+        if v > best_val {
+            best_val = v;
+            best = i;
+        }
+    }
+    best
 }
 
 fn max_abs(a: &[f32], b: &[f32]) -> f32 {
@@ -285,4 +291,15 @@ fn cross_backend_greedy_generation_agrees() {
     eprintln!(
         "cross-backend: 6 forwards agreed on top-1 throughout; worst max abs diff {worst:.4e}"
     );
+}
+
+#[test]
+fn argmax_helper_keeps_the_first_maximum_on_a_tie() {
+    // Host-only: equal maxima at indices 123 and 150,000 must
+    // resolve to 123 (the crate's lowest-index rule), where the
+    // old max_by helper returned the last maximum.
+    let mut logits = vec![0.0_f32; 200_000];
+    logits[123] = 7.5;
+    logits[150_000] = 7.5;
+    assert_eq!(argmax(&logits), 123);
 }

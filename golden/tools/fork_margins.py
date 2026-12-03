@@ -14,6 +14,12 @@ errors. The band referenced is the one RESULTS-layer-diff-qwen.md
 measured on Qwen2.5-1.5B (up to ~0.78 logits); it was NOT measured
 on the model probed here, and this script says so in its output.
 
+The probe requests pre-sampling probabilities
+(post_sampling_probs=false, as gen_first_token_probs.py does). A
+response with no top_logprobs, or a winner logprob of exactly 0.0
+(the one-hot signature of post-sampling probabilities), raises
+instead of recording margins from an artifact.
+
 Usage:
     fork_margins.py --golden <fixture.jsonl> --candidate <cand.jsonl>
                     --model <file.gguf>
@@ -84,6 +90,11 @@ def top_probs(port, prefix_ids, n_probs=5):
         "seed": 42,
         "n_probs": n_probs,
         "cache_prompt": False,
+        # Pre-sampling probabilities, exactly as gen_first_token_probs.py
+        # requests: without this flag the server reports post-sampling
+        # probabilities, which at temperature 0 collapse to a one-hot
+        # (winner logprob exactly 0.0) and make every margin an artifact.
+        "post_sampling_probs": False,
     }).encode("utf-8")
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/completion",
@@ -153,14 +164,29 @@ def main():
             step = top_probs(args.port, prefix)
             # This llama.cpp build returns per-step "top_logprobs":
             # [{id, token, bytes, logprob}], already in logit units.
-            tops = step.get("top_logprobs") or []
+            # An absent list means the server did not report
+            # probabilities at all; a winner logprob of exactly 0.0 is
+            # the one-hot signature of post-sampling probabilities.
+            # Either way the margins would be artifacts: refuse loudly
+            # instead of recording them.
+            tops = step.get("top_logprobs")
+            if not tops:
+                raise RuntimeError(
+                    f"{pid}: server returned no top_logprobs for the fork "
+                    f"at {k}; margins are not measurable from this response")
+            win = tops[0]
+            if win["logprob"] == 0.0:
+                raise RuntimeError(
+                    f"{pid}: winner logprob is exactly 0.0 at the fork at "
+                    f"{k}; the response carries post-sampling (one-hot) "
+                    f"probabilities, so margins measured from it would be "
+                    f"artifacts")
             by_id = {p["id"]: p["logprob"] for p in tops}
-            win = tops[0] if tops else None
             others = [p for p in tops if p["id"] != g_id]
             lp_win = by_id.get(g_id)
             lp_other = others[0]["logprob"] if others else None
             line = f"{pid}: fork at {k}, golden {g_id} vs candidate {c_id}"
-            if win is not None and win["id"] != g_id:
+            if win["id"] != g_id:
                 line += (f"; NOTE llama.cpp top-1 here is {win['id']} "
                          f"(logprob={win['logprob']:.3f}), "
                          f"not the fixture winner")

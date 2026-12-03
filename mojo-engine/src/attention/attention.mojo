@@ -216,6 +216,25 @@ def _validate(
             + " precedes the visible range starting at "
             + String(first_visible)
         )
+    # Cycle-1 fix L37: a query position beyond the last
+    # visible row was silently clamped to the stored
+    # range (the effective count below), attending to
+    # rows as if the cache were complete at that
+    # position. It now refuses with the KV seam's
+    # position name, the device path's own refusal for
+    # a position past the written range.
+    if position > first_visible + stored - 1:
+        raise Error(
+            "kv_position_not_written: query position "
+            + String(position)
+            + " is beyond the last visible row "
+            + String(first_visible + stored - 1)
+            + " (first visible "
+            + String(first_visible)
+            + ", stored "
+            + String(stored)
+            + ")"
+        )
     if (
         isnan(rope_base)
         or isinf(rope_base)

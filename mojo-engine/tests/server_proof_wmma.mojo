@@ -15,8 +15,8 @@
 # arithmetic): rel <= 1e-4 and cosine >= 0.999999 - the
 # device and the mirror differ only in accumulation
 # order, so the f32-class bar applies to THIS gate.
-# Gate F (vs the Wave D f32 GEMM CPU twins): printed for
-# the record, expected at the fp16 class (rel <= 5e-3);
+# Gate F (vs the Wave D f32 GEMM CPU twins): ASSERTED at
+# the fp16 class (rel <= 5e-3) - a miss fails this proof;
 # it is the honest cost of f16 operands, stated not
 # hidden.
 # The end-to-end prefill check (flag on vs flag off token

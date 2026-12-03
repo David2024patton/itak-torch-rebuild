@@ -202,7 +202,21 @@ def _parse_float(raw: String, env_name: String) raises -> Float32:
             + raw
             + "'"
         )
-    return Float32(parsed)
+    # Cycle-1 fix L26: the f64 check above passes
+    # huge-but-finite values (1e300) that narrow to
+    # +Inf in Float32. The narrowed value re-checks
+    # finite before it can reach a knob.
+    var narrowed = Float32(parsed)
+    if isnan(narrowed) or isinf(narrowed):
+        raise Error(
+            "config_float_out_of_range: "
+            + env_name
+            + " value '"
+            + raw
+            + "' is finite as f64 but outside Float32's"
+            + " finite range"
+        )
+    return narrowed
 
 
 def parse_flag(raw: String, env_name: String) raises -> Bool:

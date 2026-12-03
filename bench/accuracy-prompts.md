@@ -1,8 +1,9 @@
 # Glimmer accuracy spot check prompts (fixed set, temp 0, max_tokens 512)
 # Reference = Q5_K_M output on the faster backend. Scored: exact/codable checks + diff vs reference.
 
-1. MATH (exact answer check: 42)
+1. MATH (exact answer check: $53.55)
 "A store sells pencils in packs of 6 for $4.50 per pack. Maria needs 84 pencils and has a coupon for 15% off her total. How much does she pay? Show your work step by step, then give the final amount."
+# Worked key (hand-checked): 84 / 6 = 14 packs; 14 x $4.50 = $63.00; 15% off: $63.00 x 0.85 = $53.55.
 
 2. GO_CODE (compiles-or-not + does it sort)
 "Write a Go function `MedianOfTwoSortedArrays(a, b []int) float64` that returns the median of two sorted slices in O(log(min(n,m))) time. Code only, no explanation."

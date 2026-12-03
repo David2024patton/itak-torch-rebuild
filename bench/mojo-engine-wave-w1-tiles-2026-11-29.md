@@ -250,3 +250,31 @@ default-on candidate the prefill path has produced;
 no default was flipped by this window. The 64-row
 tile named above is now a live question for a future
 wave, still not built.
+
+## CORRECTION (2026-12-03, critic cycle 1, group L10): the scripted argmax leg was NOT RUN
+
+The card window script in this filing (step 3) prescribed
+that the final hidden row's argmax match the F2 window's
+recorded values: 101305 at 512 tokens and 108158 at
+1,022. The 2026-11-30 card window section above records
+argmax 301 at 512 and 302 at 1,022 and files an overall
+PASS, with no reconciliation of the discrepancy against
+the scripted values. That silence is corrected here.
+
+The argmax leg AS SCRIPTED was not run: the window never
+checked its argmax against 101305 / 108158. What the
+window did prove is a different check - cross-arm
+identity under the timing proof's prompt (argmax
+identical across the flags-off, F2, and wide arms at
+both shapes, and the F2 and wide arms' hidden sums
+bit-identical). That check stands on its own numbers;
+it is not the scripted leg and does not discharge it.
+
+The scripted argmax leg is therefore marked NOT RUN and
+UNVERIFIED. It is owed to the next card window, under
+the script's bar, before any W1 claim cites the argmax
+leg. The window's other legs (device proof gate M/F,
+the three-arm timings, the small-batch refusal spot
+check, the golden gate) are unaffected by this
+correction. The original text above stays as written;
+this note is the correction of record.

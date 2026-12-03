@@ -193,11 +193,21 @@ impl Metadata {
         }
     }
 
-    /// Float read as f32. Accepts f32 and f64 storage.
+    /// Float read as f32. Accepts f32 storage, and f64 storage only
+    /// when the value narrows to f32 exactly (the module's lossless
+    /// contract): a lossy narrowing refuses with the mismatch error
+    /// instead of silently returning a different number.
     pub fn get_f32(&self, key: &str) -> Result<f32> {
         match self.require(key)? {
             MetadataValue::Float32(v) => Ok(*v),
-            MetadataValue::Float64(v) => Ok(*v as f32),
+            MetadataValue::Float64(v) => {
+                let narrowed = *v as f32;
+                if f64::from(narrowed) == *v {
+                    Ok(narrowed)
+                } else {
+                    Err(self.mismatch(key, "f32"))
+                }
+            }
             _ => Err(self.mismatch(key, "f32")),
         }
     }
@@ -342,7 +352,22 @@ impl Metadata {
         for item in arr {
             match item {
                 MetadataValue::Float32(v) => out.push(*v),
-                MetadataValue::Float64(v) => out.push(*v as f32),
+                MetadataValue::Float64(v) => {
+                    // Same exactness gate as get_f32: a lossy
+                    // narrowing refuses instead of silently
+                    // returning a different number.
+                    let narrowed = *v as f32;
+                    if f64::from(narrowed) == *v {
+                        out.push(narrowed);
+                    } else {
+                        return Err(GgufError::MetadataTypeMismatch {
+                            key: key.to_string(),
+                            expected: "array of f32",
+                            found: item.type_name(),
+                        }
+                        .logged());
+                    }
+                }
                 other => {
                     return Err(GgufError::MetadataTypeMismatch {
                         key: key.to_string(),
@@ -470,6 +495,46 @@ mod tests {
         assert!(matches!(items[0], MetadataValue::Bool(true)));
         assert!(matches!(items[1], MetadataValue::Bool(false)));
         assert!(matches!(items[2], MetadataValue::Bool(true)));
+    }
+
+    #[test]
+    fn get_f32_from_f64_requires_exact_narrowing() {
+        // 0.5 is exactly representable in f32 and reads fine; 0.1
+        // is not, and must refuse by name instead of silently
+        // returning the narrowed value. Same per-element rule for
+        // arrays.
+        let md = Metadata::from_entries(vec![
+            (
+                "lane_f32_probe.exact".to_string(),
+                MetadataValue::Float64(0.5),
+            ),
+            (
+                "lane_f32_probe.lossy".to_string(),
+                MetadataValue::Float64(0.1),
+            ),
+            (
+                "lane_f32_probe.arr".to_string(),
+                MetadataValue::Array(vec![
+                    MetadataValue::Float64(0.25),
+                    MetadataValue::Float64(0.1),
+                ]),
+            ),
+        ]);
+        assert_eq!(md.get_f32("lane_f32_probe.exact").unwrap(), 0.5f32);
+        let err = md
+            .get_f32("lane_f32_probe.lossy")
+            .expect_err("a lossy narrowing must refuse");
+        assert!(
+            matches!(err, GgufError::MetadataTypeMismatch { .. }),
+            "error: {err}"
+        );
+        let err = md
+            .get_f32_array("lane_f32_probe.arr")
+            .expect_err("a lossy array element must refuse");
+        assert!(
+            matches!(err, GgufError::MetadataTypeMismatch { .. }),
+            "error: {err}"
+        );
     }
 
     #[test]

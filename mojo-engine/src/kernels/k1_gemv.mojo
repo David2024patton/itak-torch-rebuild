@@ -612,6 +612,18 @@ def k1_gemv_cpu(
     Exists for fixture tests on GPU-less machines; the GPU kernel
     is the engine path. Raises a named error on a bad shape.
     """
+    # Cycle-1 fix L16: a zero extent is not a bad multiple -
+    # 0 % 256 == 0 passed the check below and the twin
+    # returned a plausible zero vector for a malformed shape.
+    if rows == 0 or cols == 0:
+        raise Error(
+            "gemv_zero_extent: k1_gemv_cpu got rows "
+            + String(rows)
+            + " cols "
+            + String(cols)
+            + "; a zero extent is a malformed shape, not an"
+            + " empty result"
+        )
     if cols % SB_ELEMS != 0:
         raise Error(
             "k1_gemv_cpu_bad_shape: cols must be a multiple of 256"

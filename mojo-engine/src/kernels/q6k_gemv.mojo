@@ -491,6 +491,17 @@ def q6k_gemv_cpu(
     Identical math to q6k_gemv_kernel, sequential accumulation.
     Raises a named error on a bad shape.
     """
+    # Cycle-1 fix L16: zero extent refuses by name (see
+    # k1_gemv_cpu).
+    if rows == 0 or cols == 0:
+        raise Error(
+            "gemv_zero_extent: q6k_gemv_cpu got rows "
+            + String(rows)
+            + " cols "
+            + String(cols)
+            + "; a zero extent is a malformed shape, not an"
+            + " empty result"
+        )
     if cols % SB_ELEMS != 0:
         raise Error(
             "q6k_gemv_cpu_bad_shape: cols must be a multiple of 256"

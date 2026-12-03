@@ -16,3 +16,5 @@ test_iq_grid.mojo
 test_gemm_wmma_wide_cpu.mojo
 test_dequant_f16_cpu.mojo
 test_gemm_f16_wmma_cpu.mojo
+test_iq_sha256.mojo
+test_gemv_zero_extent.mojo

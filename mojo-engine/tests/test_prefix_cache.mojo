@@ -268,12 +268,19 @@ def test_cow_divergence_keeps_shared_rows() raises:
     var b = KvCache.new(_global_pattern(2), KV_HEADS, HEAD_DIM)
     var filled = pool.materialize(b, toks_q, String(""))
     assert_equal(filled, 8)
+    # B's own rows at the diverged positions are TOKEN-
+    # dependent, not the position-only formula: if the pool
+    # ever served A's rows for B's third block, the values
+    # would come back as the plain formula and this test
+    # would see it. (With the position-only formula on both
+    # sides, A's rows and B's rows are identical and the
+    # wrong-block serve is invisible.)
     for p in range(8, 12):
         var k = List[Float32](capacity=ROW_LEN)
         var v = List[Float32](capacity=ROW_LEN)
         for i in range(ROW_LEN):
-            k.append(_k_expected(p, i))
-            v.append(_v_expected(p, i))
+            k.append(_k_expected(p, i) + Float32(toks_q[p]))
+            v.append(_v_expected(p, i) + Float32(toks_q[p]))
         for layer in range(2):
             b.append(layer, k, v, p)
     var added_b = pool.store(b, toks_q, String(""))
@@ -286,11 +293,20 @@ def test_cow_divergence_keeps_shared_rows() raises:
     var filled_c = pool.materialize(c, toks_p, String(""))
     assert_equal(filled_c, 12)
     _assert_rows(c, 2, 12)
-    # And Q materializes in full under its own chain.
+    # And Q materializes in full under its own chain: the
+    # shared prefix keeps the plain formula, and B's own
+    # block serves the token-dependent rows B stored.
     var d = KvCache.new(_global_pattern(2), KV_HEADS, HEAD_DIM)
     var filled_d = pool.materialize(d, toks_q, String(""))
     assert_equal(filled_d, 12)
-    _assert_rows(d, 2, 12)
+    _assert_rows(d, 2, 8)
+    for layer in range(2):
+        for p in range(8, 12):
+            var k = d.key_row(layer, p)
+            var v = d.value_row(layer, p)
+            for i in range(ROW_LEN):
+                assert_equal(k[i], _k_expected(p, i) + Float32(toks_q[p]))
+                assert_equal(v[i], _v_expected(p, i) + Float32(toks_q[p]))
 
 
 # -- eviction ---------------------------------------------------------------------

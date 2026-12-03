@@ -344,3 +344,32 @@ bandwidth classes, the small-stage launch gaps, and -
 at real serving depths - the attention curve above.
 Prefill stands where wave 8 left it: 468.86 at 512,
 409.46 at 1,022.
+
+## CORRECTION (2026-12-03, critic cycle 1, group L47): the 37.48 margin carries two provenances and is provisional
+
+This filing's headline and promotion text measure the
+promoted decode figure, 37.48 tok/s, against the filed
+baseline of 37.51 tok/s. That baseline did not come from
+this wave's window: 37.51 is the plain-decode figure
+from the 2026-12-01 head-to-head baseline window
+(bench/mojo-engine-head-to-head-2026-12-01.md), a
+different session. This window's own base arms, in the
+A/B table above, read 37.31 and 37.12 tok/s and never
+reproduced 37.51.
+
+Both provenances, carried side by side from here on:
+baseline of record 37.51 tok/s (head-to-head window,
+2026-12-01); this window's base arms 37.31 / 37.12
+tok/s; this window's lane arms 37.48 / 37.49 tok/s.
+The same-window margin is +0.17 to +0.37 tok/s across
+the rep pairings (the filed +0.27 sits inside that
+range, computed against the base arms' mean).
+
+The promotion margin is marked PROVISIONAL until a
+same-window pair - base and lane arms in one window,
+at the production shape, with the margin computed only
+from that window's numbers - is filed. The route
+attribution itself is unaffected: the opt-out arm sat
+with the base cluster in this window, and tokens were
+identical on every arm. The original text above stays
+as written; this note is the correction of record.

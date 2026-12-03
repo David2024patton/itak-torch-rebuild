@@ -223,6 +223,37 @@ def kv_visible_gather_bf16_kernel(
         i += _KV_BF16_BLOCK
 
 
+def kv_visible_gather_native_bf16_kernel(
+    src: Pointer[BFloat16, MutAnyOrigin],
+    dst: Pointer[BFloat16, MutAnyOrigin],
+    row_len: Int32,
+    first_slot: Int32,
+    window: Int32,
+):
+    """Visible-order gather WITHOUT widening (Half B):
+    one block per visible row; block i copies storage
+    row kv_visible_slot(first_visible, i) into BF16
+    output row i, bit for bit - the stored values move,
+    no value changes. The output is the upstream
+    attention route's operand: the layer's visible rows
+    in absolute-position order, still BF16. window is
+    the layer's ring size, or 0 for a global layer."""
+    var vis = Int(block_idx.x)
+    var slot: Int
+    if Int(window) == 0:
+        slot = Int(first_slot) + vis
+    else:
+        slot = (Int(first_slot) + vis) % Int(window)
+    var src_off = slot * Int(row_len)
+    var dst_off = vis * Int(row_len)
+    var i = Int(thread_idx.x)
+    while i < Int(row_len):
+        dst[unsafe_offset=dst_off + i] = src[
+            unsafe_offset=src_off + i
+        ]
+        i += _KV_BF16_BLOCK
+
+
 def kv_row_copy_bf16_kernel(
     dst: Pointer[BFloat16, MutAnyOrigin],
     src: Pointer[BFloat16, MutAnyOrigin],
@@ -326,10 +357,13 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
     """A device KV cache for one sequence storing BF16:
     DeviceKvCache's layout, semantics, and refusal
     family, with conversion at the write and read
-    boundaries and f32 at every consumer seam. Conforms
-    to gpu.kv_store.DeviceKvStore (the cache_bf16 route
-    of the pathways switchboard), the surface the layer
-    machinery consumes on either cache route."""
+    boundaries and f32 at every consumer seam but one:
+    gather_visible_bf16 (Half B) hands the upstream
+    attention route the stored rows in their own form.
+    Conforms to gpu.kv_store.DeviceKvStore (the
+    cache_bf16 route of the pathways switchboard), the
+    surface the layer machinery consumes on either
+    cache route."""
 
     var layers: List[DeviceKvLayerBf16]
     var num_kv_heads: Int
@@ -360,6 +394,17 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
     var wide_k: List[DeviceBuffer[DType.float32]]
     var wide_v: List[DeviceBuffer[DType.float32]]
     var wide_capacity: Int
+    # The native pair (Half B): gather_visible_bf16
+    # materializes the visible rows in their stored
+    # BF16 form into these two store-owned buffers, for
+    # the upstream attention route's operands. Same
+    # grow-only law and the same ownership as the
+    # widening pair (the C7 lesson: never an exact-size
+    # pooled draw per step); at full context the pair
+    # is half the widening pair's bytes (~201 MB).
+    var native_k: List[DeviceBuffer[DType.bfloat16]]
+    var native_v: List[DeviceBuffer[DType.bfloat16]]
+    var native_capacity: Int
 
     def __init__(
         out self,
@@ -379,6 +424,9 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
         self.wide_k = List[DeviceBuffer[DType.float32]]()
         self.wide_v = List[DeviceBuffer[DType.float32]]()
         self.wide_capacity = 0
+        self.native_k = List[DeviceBuffer[DType.bfloat16]]()
+        self.native_v = List[DeviceBuffer[DType.bfloat16]]()
+        self.native_capacity = 0
 
     @staticmethod
     def build(
@@ -895,6 +943,90 @@ struct DeviceKvCacheBf16(Movable, DeviceKvStore):
         _ = log_debug(
             "gpu",
             "kv gather_visible route=cache_bf16 layer="
+            + String(layer)
+            + " stored="
+            + String(stored)
+            + " first_visible="
+            + String(first),
+        )
+        return out^
+
+    def _native_pair(
+        mut self, mut rt: GpuRuntime, need: Int
+    ) raises -> Tuple[
+        DeviceBuffer[DType.bfloat16], DeviceBuffer[DType.bfloat16]
+    ]:
+        """The store's native (stored-form BF16) pair at
+        >= need elements each, growing both buffers (1.5x
+        steps) when the need passes the pair's capacity:
+        the widening pair's growth law, at half the
+        bytes."""
+        if need > self.native_capacity:
+            var target = need
+            var grown = self.native_capacity + self.native_capacity // 2
+            if grown > target:
+                target = grown
+            var fresh_k = rt.ctx.enqueue_create_buffer[DType.bfloat16](target)
+            var fresh_v = rt.ctx.enqueue_create_buffer[DType.bfloat16](target)
+            self.native_k.clear()
+            self.native_k.append(fresh_k^)
+            self.native_v.clear()
+            self.native_v.append(fresh_v^)
+            self.native_capacity = target
+            _ = log_debug(
+                "gpu",
+                "kv native pair grow route=cache_bf16 capacity="
+                + String(target),
+            )
+        return (self.native_k[0].copy(), self.native_v[0].copy())
+
+    def gather_visible_bf16(
+        mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The layer's visible K (or V) rows in
+        absolute-position order in their STORED BF16
+        form, as one device buffer of stored_len x
+        row_len BF16 elements: the operand the upstream
+        attention route (attn_upstream_bf16) consumes.
+
+        Like gather_visible this ALWAYS materializes
+        (the raw ring buffer is slot-ordered, and the
+        upstream operand is visible-ordered), but the
+        copy moves the stored bits unchanged - no
+        widening, no narrowing, no value moves. The
+        materialization lands in the store's own
+        grow-only native pair, so the return is
+        store-owned: the caller never releases it, and
+        the next gather on this store may overwrite it
+        once the reading launches are enqueued (the
+        single-queue order every consumer follows)."""
+        self._check_layer(layer)
+        var kind = self.layers[layer].kind.copy()
+        var first = self.layers[layer].first_visible_position()
+        var stored = self.layers[layer].stored()
+        var row = self.row_len()
+        var src = (
+            self.layers[layer]
+            .v_buf.copy() if want_value else self.layers[layer]
+            .k_buf.copy()
+        )
+        var pair = self._native_pair(rt, max(1, stored * row))
+        var out = pair[1].copy() if want_value else pair[0].copy()
+        var window = 0 if kind.is_global else kind.window
+        var first_slot = kv_visible_slot(kind, first, 0)
+        rt.ctx.enqueue_function[kv_visible_gather_native_bf16_kernel](
+            src,
+            out,
+            Int32(row),
+            Int32(first_slot),
+            Int32(window),
+            grid_dim=max(1, stored),
+            block_dim=_KV_BF16_BLOCK,
+        )
+        rt.ctx.synchronize()
+        _ = log_debug(
+            "gpu",
+            "kv gather_visible_bf16 route=cache_bf16 layer="
             + String(layer)
             + " stored="
             + String(stored)

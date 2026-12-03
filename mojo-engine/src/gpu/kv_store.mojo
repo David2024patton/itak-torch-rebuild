@@ -46,6 +46,20 @@
 #   device result is bit-identical under either launch
 #   shape the plan selects.
 #
+# Half B (Pathways Stage 1) adds one read to the
+# surface: gather_visible_bf16, the visible rows in
+# their STORED BF16 form (no widening), the operand
+# feed for the upstream attention route
+# (attention/upstream_bf16.mojo). Only the BF16 store
+# can serve it; the f32 store's implementation refuses
+# with the combination's own name
+# (path_combo_upstream_attn_needs_bf16_or_fp8_cache,
+# defined in config/paths.mojo), because asking an f32
+# store for BF16 operands IS that illegal combination
+# arriving at the seam. On the BF16 store the return
+# is a view of store-owned memory under the same law
+# as the widening pair: NEVER release it.
+#
 # Diag: the stores emit their own lines on the gpu phase
 # through src/diag.mojo; this module is declarations only.
 
@@ -204,6 +218,18 @@ trait DeviceKvStore:
         absolute-position order as f32: stored_len x
         row_len floats, the layout the attention kernels
         consume on every route."""
+        ...
+
+    def gather_visible_bf16(
+        mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The layer's visible K (or V) rows in
+        absolute-position order in their STORED BF16
+        form: stored_len x row_len BF16 elements, the
+        operand layout the upstream attention route
+        consumes. BF16 store only, store-owned (never
+        release); the f32 store refuses by the
+        combination's name."""
         ...
 
     def read_key_row(

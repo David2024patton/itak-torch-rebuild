@@ -7,8 +7,11 @@ absent set. Every node in the tables appears in at least one
 diagram here. Dashed arrows are planned, absent, or comparison
 wires, matching WIRES.md.
 
-Built from the code at branch head b5522f2 (mojo-max-engine),
-2026-11-18.
+First built from the code at branch head b5522f2 (mojo-max-engine),
+2026-11-18. Verified against the code at branch head 6440d0a0,
+2026-12-03 (relmap visual verification pass). The generated
+visuals under tools/relmap/ are drawn from NODES.md and
+WIRES.md directly and supersede these hand-kept pictures.
 
 ## Overview
 
@@ -38,6 +41,7 @@ flowchart TD
   SUPBENCH -. measures .-> MJGPU
   SUPDOCS[SUP-DOCS] -. informs .-> MJMODEL
   SUPLICENSES[SUP-LICENSES] -. records terms .-> EXTLAMA
+  SUPLICENSES -. records terms .-> UPSTREAMNN[UPSTREAM-NN-SAMPLING]
   EXTLAMA[EXT-LLAMA]
   RSENGINE -. compared against .-> EXTLAMA
   EXTREG[EXT-REG]
@@ -135,8 +139,8 @@ flowchart TD
   PLCACHEBF16[PL-CACHE-BF16] --> MJKV
   PLCACHEBF16 --> MJATTN
   PLCACHEBF16 --> MJGPU
-  MJCONFIG --> MJTUNER[MJ-TUNER]
-  PLH3 --> MJTUNER
+  MJTUNER[MJ-TUNER] --> MJCONFIG
+  MJTUNER --> PLH3
   MJTUNER --> MJDIAG
   MJTUNER --> SUPDOCS
   MJMODEL --> PLF1B[PL-F1B]
@@ -169,7 +173,31 @@ flowchart TD
   MJKERNELS2[MJ-KERNELS] --> PLBEAT2[PL-BEAT2]
   MJKERNELS2[MJ-KERNELS] --> PLIQ[PL-IQ]
   PLH3[PL-H3] --> PLBEAT2[PL-BEAT2]
+  MJKERNELS2 --> PLBEAT3[PL-BEAT3]
+  PLH3 --> PLBEAT3
+  MJKERNELS2 --> PLBEAT4[PL-BEAT4]
+  PLH3 --> PLBEAT4
+  MJATTN2[MJ-ATTN] --> PLBEAT5[PL-BEAT5]
+  PLH3 --> PLBEAT5
+  MJMODEL2[MJ-MODEL] --> PLBEAT6[PL-BEAT6]
+  PLH3 --> PLBEAT6
+  MJMODEL2 --> PLBEAT7[PL-BEAT7]
+  PLH3 --> PLBEAT7
+  MJMODEL2 --> PLBEAT8[PL-BEAT8]
+  PLH3 --> PLBEAT8
+  MJMODEL2 --> PLBEAT9[PL-BEAT9]
+  PLH3 --> PLBEAT9
+  PLH3 --> PLBEAT10[PL-BEAT10]
+  PLBEAT10[PL-BEAT10] --> PLSPEC[PL-SPEC]
+  PLH3 --> PLBEAT11[PL-BEAT11]
+  MJMODEL2 --> PLBEAT11
+  MJATTN2 --> PLBEAT12[PL-BEAT12]
+  PLH3 --> PLBEAT12
+  MJGPU2[MJ-GPU] --> PLH2[PL-H2]
+  MJKERNELS2 --> PLH4[PL-H4]
+  PLIQ[PL-IQ] --> PLH4
   MJGEN2[MJ-GEN] --> PLSAMPLER[PL-SAMPLER]
+  PLSAMPLER -. delegates .-> UPSTREAMNN2[UPSTREAM-NN-SAMPLING]
   MJMODEL2 -. PLANNED .-> PLQWEN[PL-QWEN]
   MJSERVE2[MJ-SERVE] -. PLANNED refusal today .-> PLVISION[PL-VISION]
   MJSERVE2 -. PLANNED .-> PLSTREAM[PL-STREAM]

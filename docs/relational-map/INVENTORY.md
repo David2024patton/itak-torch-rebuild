@@ -1,9 +1,10 @@
 # Relational map: inventory
 
 This is the full inventory for the relational diagram of this repo.
-Built from the code at branch head b5522f2 (mojo-max-engine) on
-2026-11-18; the Wave F1-B rows were refreshed against head 71722cc
-on 2026-11-29. Code beats paper: every LIVE node below was read in
+First built from the code at branch head b5522f2 (mojo-max-engine)
+on 2026-11-18; the Wave F1-B rows were refreshed against head
+71722cc on 2026-11-29. Verified against the code at branch head
+6440d0a0 on 2026-12-03 (relmap visual verification pass). Code beats paper: every LIVE node below was read in
 the tree at that head, and every PLANNED or ABSENT node names the
 doc or comment that promises it.
 
@@ -36,6 +37,7 @@ Companion files in this folder:
 | EXT-LLAMA | llama.cpp | external | LIVE | The reference implementation both engines are benchmarked against. Never the product. | bench/ |
 | EXT-ORIG | Original Torch repos | external | LIVE | iTaKTorchQ4 and itak-torch on GitHub: reference implementation and feature specification for the rebuild. | README.md, SALVAGE.md |
 | EXT-GOAGENT | GOAgent repo | external | LIVE | Hosts the surviving pkg/debug and pkg/event ancestors that itak-core ports from. | PLAN.md S4 |
+| UPSTREAM-NN-SAMPLING | Upstream MAX nn.sampling package (compiled, MAX 26.7 install) | external | LIVE | The maintained upstream device sampler the engine delegates to: topk_topp_masked_probs for the device distribution and topk_topp_sampling_from_prob[from_logits] for device picks, imported from the pinned install's compiled nn package, not copied (Apache 2.0 with LLVM Exceptions; the terms are recorded in the imports ledger, SUP-LICENSES). | mojo-engine/src/sampler/upstream_gpu.mojo, bench/mojo-engine-adopt-sampler-2026-12-01.md |
 
 ## Rust workspace (paused line)
 
@@ -101,7 +103,7 @@ compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
 | MJ-DASH | dashboard page | page | LIVE | The test bench dashboard: one inline HTML and JS page built inside dashboard.mojo (no static files exist), served at GET /. Chat, debug log, model fact sheets, leaderboard, run history, and stats as tiles. It builds itself from the JSON feeds. | mojo-engine/src/serve/dashboard.mojo |
 | MJ-FACT | fact sheets | module | LIVE | Per model GGUF fact sheets: family, layer split (sliding versus global, from metadata and tensor signatures), vision proof three ways, served at /v1/models and /v1/models/{id}. | mojo-engine/src/serve/factsheet.mojo |
 | MJ-HIST | history and stats | module | LIVE | Run records (hash chained, record_sha256 per record), run history on disk, the leaderboard view, export and ingest of run bundles, and the in-memory stats plus debug ring behind /stats and /debug/log. | mojo-engine/src/serve/history.mojo, mojo-engine/src/serve/stats.mojo |
-| MJ-TESTS | Mojo tests and proofs | tests | LIVE | The test bench gate: unit suites under tests/test_*.mojo run by tests/run_tests.sh (200 tests passing at this head), GPU proofs, and server card proof programs. Poison (negative control) gates live here too. Batch-invariance harness added 2026-11-30 (tests/test_batch_invariance.mojo): solo-vs-batched logit proof, core arm exact 0 at n = 1..64, split arm bounded 1e-6 with the attention reduction named as the sole source. Verify-wrap harness added 2026-11-30 (tests/test_verify_wrap.mojo): the verify route table's boundary, the batch attention's wrap eviction signature pinned numerically at the twins, and session crossings over a window-8 fixture at depths 1..4, greedy and sampled. Test-list split landed 2026-11-30: the run list is per-module (tests/lists/<module>.txt, one list per module), assembled by tests/test_list.sh, which holds the one module order and refuses by name on any unclaimed, missing, duplicated, or unwired claim, so a test can never silently not run; run_tests.sh is the thin driver. | mojo-engine/tests/ |
+| MJ-TESTS | Mojo tests and proofs | tests | LIVE | The test bench gate: unit suites under tests/test_*.mojo run by tests/run_tests.sh (673 tests run and passed at the 2026-12-02 grid IQ landing on this line), GPU proofs, and server card proof programs. Poison (negative control) gates live here too. Batch-invariance harness added 2026-11-30 (tests/test_batch_invariance.mojo): solo-vs-batched logit proof, core arm exact 0 at n = 1..64, split arm bounded 1e-6 with the attention reduction named as the sole source. Verify-wrap harness added 2026-11-30 (tests/test_verify_wrap.mojo): the verify route table's boundary, the batch attention's wrap eviction signature pinned numerically at the twins, and session crossings over a window-8 fixture at depths 1..4, greedy and sampled. Test-list split landed 2026-11-30: the run list is per-module (tests/lists/<module>.txt, one list per module), assembled by tests/test_list.sh, which holds the one module order and refuses by name on any unclaimed, missing, duplicated, or unwired claim, so a test can never silently not run; run_tests.sh is the thin driver. | mojo-engine/tests/ |
 
 ## Support nodes
 

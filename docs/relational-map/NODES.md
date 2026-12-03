@@ -4,8 +4,9 @@ Compact node table for the relational diagram. The full inventory
 (what each node owns, and its source file) is INVENTORY.md in this
 folder. The connections are WIRES.md. The pictures are DIAGRAM.md.
 
-Built from the code at branch head b5522f2 (mojo-max-engine),
-2026-11-18.
+First built from the code at branch head b5522f2 (mojo-max-engine),
+2026-11-18. Verified against the code at branch head 6440d0a0,
+2026-12-03 (relmap visual verification pass).
 
 State key: LIVE means code exists and does the job. LIVE, paused
 means code exists on a line paused by David's 2026-11-07 order

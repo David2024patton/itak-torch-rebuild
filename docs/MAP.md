@@ -54,6 +54,17 @@ LIVE, PL-ATTN-UPSTREAM PLANNED for Half B, pathways wires
 W139 to W147 (renumbered at that landing: W137/W138 are
 Wave 12's PL-BEAT12 wires on the merged tree).
 
+## Visual version
+
+The tree is also drawn as a picture, generated from the map tables by
+the tool in tools/relmap/: an interactive explorer
+(docs/relational-map/visual/index.html) and a static full-tree sheet
+(docs/relational-map/visual/tree.svg). The picture is never edited by
+hand; after any landing that changes the map, regenerate it with
+`bash tools/relmap/render.sh` so the picture can never go stale the
+way the hand-kept diagrams in DIAGRAM.md did before the 2026-12-03
+verification pass (they were missing 13 nodes by then).
+
 ## The grid (summary by area)
 
 | Area | Kind | Owns |

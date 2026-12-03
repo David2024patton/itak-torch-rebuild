@@ -1,0 +1,2449 @@
+{
+ "nodes": [
+  {
+   "id": "EXT-CLIENT",
+   "name": "Client",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "Sends requests to whichever front door is up; owns nothing here.",
+   "source": "n/a",
+   "family": "external"
+  },
+  {
+   "id": "EXT-SERVER",
+   "name": "RX 7900 XTX server",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "The home server and its 24 GB card; all performance claims are measured here.",
+   "source": "docs/research/, bench/",
+   "family": "external"
+  },
+  {
+   "id": "EXT-MODELS",
+   "name": "Model files",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "The GGUF model files on the server array (Glimmer Q4_K_M, its DFlash draft, the staged Qwen3.5 vision file, others).",
+   "source": "/mnt/models on the server (not in repo)",
+   "family": "external"
+  },
+  {
+   "id": "EXT-REG",
+   "name": "Model registries",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "HuggingFace and OCI: where model pulls would come from.",
+   "source": "PLAN.md S9",
+   "family": "external"
+  },
+  {
+   "id": "EXT-LLAMA",
+   "name": "llama.cpp",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "The reference implementation both engines are benchmarked against. Never the product.",
+   "source": "bench/",
+   "family": "external"
+  },
+  {
+   "id": "EXT-ORIG",
+   "name": "Original Torch repos",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "iTaKTorchQ4 and itak-torch on GitHub: reference implementation and feature specification for the rebuild.",
+   "source": "README.md, SALVAGE.md",
+   "family": "external"
+  },
+  {
+   "id": "EXT-GOAGENT",
+   "name": "GOAgent repo",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "Hosts the surviving pkg/debug and pkg/event ancestors that itak-core ports from.",
+   "source": "PLAN.md S4",
+   "family": "external"
+  },
+  {
+   "id": "UPSTREAM-NN-SAMPLING",
+   "name": "Upstream MAX nn.sampling package (compiled, MAX 26.7 install)",
+   "kind": "external",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "External",
+   "owns": "The maintained upstream device sampler the engine delegates to: topk_topp_masked_probs for the device distribution and topk_topp_sampling_from_prob[from_logits] for device picks, imported from the pinned install's compiled nn package, not copied (Apache 2.0 with LLVM Exceptions; the terms are recorded in the imports ledger, SUP-LICENSES).",
+   "source": "mojo-engine/src/sampler/upstream_gpu.mojo, bench/mojo-engine-adopt-sampler-2026-12-01.md",
+   "family": "external"
+  },
+  {
+   "id": "RS-ROOT",
+   "name": "Cargo workspace root",
+   "kind": "workspace",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The 13 crate members, shared package settings, workspace lint gates (warnings and clippy denied).",
+   "source": "Cargo.toml",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-ENGINE",
+   "name": "itak-engine",
+   "kind": "binary crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The Rust engine binary: one loaded model on worker threads, generation slots, a bounded queue, and the socket server. Submodules: engine (load and workers), protocol, json, sampler, streamer, diag.",
+   "source": "crates/itak-engine/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-SEAM",
+   "name": "The seam",
+   "kind": "module",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The NDJSON over unix socket protocol, defined once: six ops (hello, ping, debug, generate, embed, chat_template), streamed token frames, named errors. Socket is owner only (0600) with a peer uid check.",
+   "source": "crates/itak-engine/src/protocol.rs, platform/internal/engine/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-GGUF",
+   "name": "gguf",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "Strict GGUF v3 loader: header, metadata, tensor directory, mmap file image, f32 dequantization, fail loud named errors.",
+   "source": "crates/gguf/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-TOK",
+   "name": "tokenizer",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "Byte level BPE and SentencePiece BPE over the model's own GGUF vocabulary, merges, and scores: encode, decode, round trip.",
+   "source": "crates/tokenizer/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-MATH",
+   "name": "torch-math",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "Reference f32 math: RMSNorm, RoPE, gated FFN activations, logit softcap and scale, matmul and matvec. Every constant is a parameter. Dependency free by design.",
+   "source": "crates/torch-math/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-ATTN",
+   "name": "attention",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The KvCache (global layers plus sliding window ring layers, checkpoint and restore) and grouped query attention reference math.",
+   "source": "crates/attention/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-GLIMMER",
+   "name": "muse-glimmer",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The Muse Glimmer architecture: config from GGUF metadata, the measured weight layout (14 tensors per layer), the structured forward for the 52 layer hybrid (39 sliding window plus 13 global). Compute and KV storage sit behind traits it owns.",
+   "source": "crates/muse-glimmer/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-ARCH",
+   "name": "arch-llama",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "Generic dense architecture for the llama and qwen2 families: pre-norm, RoPE, GQA with KV cache, SwiGLU; config and weights from GGUF metadata.",
+   "source": "crates/arch-llama/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-LOADER",
+   "name": "itak-loader",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The loader bridge: implements the muse-glimmer and dflash Metadata and TensorSource traits over the gguf crate, and verifies a file's tensor inventory against expected names (the coverage gate).",
+   "source": "crates/itak-loader/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-CPU",
+   "name": "cpu-compute",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The CPU reference Compute backend: real f32 arithmetic via torch-math, dequantization via gguf, KV storage via attention. This is the backend the Rust serving engine runs.",
+   "source": "crates/cpu-compute/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-WGPU",
+   "name": "wgpu-compute",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The wgpu (Vulkan) Compute backend: kernels K1 through K24 plus the split-K reducer and cooperative matrix variants, the device resident forward session, and the DFlash session. Proven against the golden as a bench; not wired into the itak-engine binary.",
+   "source": "crates/wgpu-compute/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-DFLASH",
+   "name": "dflash",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The DFlash draft architecture: config from the draft file's own metadata, conditioning fused from named target layer inputs, non-causal block forward producing per position draft logits.",
+   "source": "crates/dflash/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-KV",
+   "name": "itak-kv",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The persistent tiered prefix KV store: versioned KV snapshots keyed by token prefix, verified token for token on load, written atomically, LRU bounded by bytes.",
+   "source": "crates/itak-kv/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-SPEC",
+   "name": "itak-spec",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The speculative decoding loop: DFlash block drafting against the target, exact output verification, KV checkpoint and rewind, rejection sampling, plus an n-gram proposer. Proven token identical on CPU; not in the serving path.",
+   "source": "crates/itak-spec/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "GO-TORCHD",
+   "name": "torchd",
+   "kind": "binary",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "The platform daemon entry point: flags, env config, signals and graceful shutdown, wiring of engine, supervisor, and server. Default bind 127.0.0.1:8091.",
+   "source": "platform/cmd/torchd/main.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-SERVER",
+   "name": "server",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "HTTP routes and validation, SSE streaming, error mapping, generation caps. Routes: GET /healthz, GET /v1/models, POST /v1/chat/completions, POST /v1/embeddings, GET /debug.",
+   "source": "platform/internal/server/server.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-AUTH",
+   "name": "auth",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Single API key middleware: constant time compare, fail closed on empty key, per source failure throttling.",
+   "source": "platform/internal/auth/auth.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-ENGINE",
+   "name": "engine (client)",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "The Client interface, named errors, and the unix socket client for the seam (NDJSON frames, 4 MiB frame cap). Also the Unavailable stand-in used when no engine is configured.",
+   "source": "platform/internal/engine/",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-SCHED",
+   "name": "scheduler",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Priority lane concurrency gate (Normal and High lanes), per lane queue caps, single grant loop. Note: the server assigns Normal to every request today; the High lane has no caller.",
+   "source": "platform/internal/scheduler/scheduler.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-CACHE",
+   "name": "cache",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Exact match TTL response cache: entry cap, expiry first eviction, janitor purge, injectable clock. In memory only.",
+   "source": "platform/internal/cache/cache.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-TEMPLATE",
+   "name": "chattemplate",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Bounded renderer for a model's own GGUF chat template (a Jinja subset), with render budgets and named refusals for unsupported constructs.",
+   "source": "platform/internal/chattemplate/",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-SUPER",
+   "name": "supervisor",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Rust engine process lifecycle: start, health wait, restart budget and backoff, state for /debug. Implements the engine Client interface by delegation to the socket client.",
+   "source": "platform/internal/supervisor/supervisor.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "GO-DIAG",
+   "name": "diag",
+   "kind": "package",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Go platform (paused)",
+   "owns": "Diagnostics registry: request, route, error, auth failure, and engine counters, with a Snapshot read for /debug.",
+   "source": "platform/internal/diag/diag.go",
+   "family": "go-platform"
+  },
+  {
+   "id": "MJ-MAIN",
+   "name": "main.mojo entry",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The bare entry point: prints the engine name and version, loads config, reports loader state, refuses cleanly by name on error. Generation and serving live in the runner.",
+   "source": "mojo-engine/src/main.mojo",
+   "family": "entry"
+  },
+  {
+   "id": "MJ-CONFIG",
+   "name": "config",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "EngineConfig: every limit in one place as env overridable defaults (model path, context length 131072, GPU budget, attention tile and split sizes, prefill thresholds, serve host and port 127.0.0.1:18767, attachment caps). Bad values refused by name. Split into a package in the config split (2026-11-30): one file per module under src/config/ (core holds the EnvView lookup seam and the orchestrating load(); each module file owns its knobs' defaults, parsers, and cross-knob validation), EngineConfig now a composition of the per-module structs. Settings file (step 3, 2026-11-30): src/config/settings.mojo layers an editable engine-settings.txt under the environment behind the EnvView seam (default < file < env, MOJO_ENGINE_SETTINGS_FILE overrides the path, absent file is not an error), refuses unknown keys and bad lines by name, emits the config.effective record (value + source per knob) at load, and owns the 63-knob registry with the behavior/memory classification the serve live reload rides on.",
+   "source": "mojo-engine/src/config/",
+   "family": "config"
+  },
+  {
+   "id": "MJ-DIAG",
+   "name": "diag seam",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The debug seam: MOJO_ENGINE_DEBUG consulted per call, named phase lines out. Imported by nearly every module in the engine.",
+   "source": "mojo-engine/src/diag.mojo",
+   "family": "telemetry"
+  },
+  {
+   "id": "MJ-TELEM",
+   "name": "telemetry exporter (OTLP)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The OpenTelemetry exporter, landed 2026-12-02 (the OTEL gap named in the wave 7-12 filings, now closed): src/telemetry/ in three files (span.mojo the span model and OTLP/JSON encoding from the public spec at opentelemetry.io, http.mojo the never-raising HTTP/1.1 transport, exporter.mojo the batching sink and event builders). The runners own the sink and call the builders at the same choke points where the diag events originate: engine start with the effective config summary, dispatch resolutions with one event per decision, model load with the load plan figures, generate completion with token counts and tok/s, spec verdicts, every named refusal (plus a one-shot path for refusals escaping config load), and serve accept-loop requests. Knob MOJO_ENGINE_OTEL_ENDPOINT (config/telemetry.mojo, settings section [telemetry], MEMORY class), empty by default meaning disabled and a pure no-op; a dead collector drops batches with a named diag line and never touches inference. The model is identified by FNV-1a hash of its path. Delivery proven against the production collector on ubuntu-server with spans read back from its stored telemetry (bench/mojo-engine-otel-exporter-2026-12-02.md).",
+   "source": "mojo-engine/src/telemetry/, mojo-engine/src/config/telemetry.mojo, bench/mojo-engine-otel-exporter-2026-12-02.md",
+   "family": "telemetry"
+  },
+  {
+   "id": "PL-PATHS",
+   "name": "precision path switchboard (paths config and resolution)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The Pathways program's switchboard (Stage 1 Half A, landed 2026-12-02 on lane/paths-bf16): src/config/paths.mojo owns PathsKnobs (the preset selector and the cache dtype, cache layout, matmul operand, and activation dtype selectors, each with its *_set record), the preset table as data (only the earned reference combination today; a name joins the table only after its combination is tested and recorded in DECISIONS.md, per the design's Part 3.3), the ONE bytes-per-element definition every byte-math site consumes, and resolve_paths (preset as base layer, explicit slot knobs overriding, legality refused by name: paths_bad_* at parse, path_route_unbuilt for the legal-but-unbuilt routes, path_combo_paged_needs_trigger for the trigger-gated layout). dispatched_flags runs the resolution after the variant resolutions and records the combination on EffectiveFlags as text fields; the selection lines ride the diag seam under phase paths and the combination rides the dispatch.resolve span as the path.combination event. Five knobs join the settings registry under [paths] (79 total): PATH_PRESET, CACHE_DTYPE, CACHE_LAYOUT, ACTIVATION_DTYPE memory class, MATMUL_OPERAND behavior class. Defaults are the reference combination throughout; no default changed.",
+   "source": "mojo-engine/src/config/paths.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-paths-bf16a-2026-12-02.md",
+   "family": "paths"
+  },
+  {
+   "id": "PL-CACHE-BF16",
+   "name": "BF16 cache storage route (host and device)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Route cache_bf16 at site kv.storage (Pathways Stage 1 Half A, 2026-12-02): the BF16 storage path behind MOJO_ENGINE_CACHE_DTYPE=bf16. Host half (src/kv/cache_bf16.mojo): an explicit round-to-nearest-even BF16 codec over bit-pattern storage, KvCacheBf16 mirroring KvCache's surface and refusal family with narrowing at append and widening at every read (cast-on-read at the cache seam), BF16 checkpoint snapshots, and PrefixPoolBf16 storing the stored bits under the shared salted-identity machinery; the prefix pools record their dtype and refuse across it (path_combo_prefix_dtype_mismatch). Device half (src/gpu/device_kv_bf16.mojo): DeviceKvCacheBf16, DeviceKvCache's twin with BF16 device buffers, narrowing scatter kernels for host, device-resident (no-synchronize, wave 10's structure), and batched (wave 7's plan shape) appends, a widening visible-order gather that always materializes f32 for attention, and BF16 checkpoint snapshots over device_kv's shared plan functions. The load plan and both runners' plan calls reprice through the route (Glimmer KV line 3,653,238,784 B at f32 to 1,826,619,392 B at bf16, context 131,072). Card stage (2026-12-02): the construction switch is landed (W147): both device stores conform to the DeviceKvStore seam (src/gpu/kv_store.mojo), the layer machinery is generic over it, GpuGlimmerModel builds exactly the resolved route's store at its repriced reservation, and the session checkpoint routes through the route-blind handle (src/gpu/kv_checkpoint_route.mojo). The card windows proved Tier 1 (golden 8/8 token-identical, speculative streams identical, drift bound frozen at worst logit diff 0.02), needles pass at 56K and 123K under the route, and the bf16_cache preset is seeded in PL-PATHS' table as earned data (not the default).",
+   "source": "mojo-engine/src/kv/cache_bf16.mojo, mojo-engine/src/gpu/device_kv_bf16.mojo, mojo-engine/src/gpu/kv_store.mojo, mojo-engine/src/gpu/kv_checkpoint_route.mojo, bench/mojo-engine-paths-bf16a-2026-12-02.md",
+   "family": "paths"
+  },
+  {
+   "id": "MJ-TUNER",
+   "name": "autotune sweep harness (tools/tuner)",
+   "kind": "tool",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The sweep harness in mojo-engine/tools/tuner/ (built 2026-12-02 on lane/tuner, LANDED 2026-12-02 on the grid IQ tree): enumerates the engine's legal switch combinations from the registries themselves (the settings registry's 82 knobs with the boolean set of 24 derived from the config modules' parse_flag call sites, the seeded dispatch table's 20 (site, variant) rows across 9 sites, the in-tree paths switchboard's legal slot values and earned presets read from config/paths.mojo's own source, and held routes read from unlanded lanes by scan_lanes.sh: 85 combinations at tiers 0-1, 1,189 at tiers 0-2, and no held rows on the landed tree - every route the lanes name is rowed here now), resolves each through the engine's own loaders as a correctness referee (illegal combinations record their named refusal, e.g. dispatch_loser for a forced wave32, the config refusal for PREFILL_WMMA_WIDE without PREFILL_WMMA, and path_route_unbuilt for the unbuilt cache routes; combinations resolving to an earlier signature record as duplicates: 26 canonical, 10 refused, 49 duplicates at tiers 0-1 on the landed tree), then runs a fixed battery (golden gate, fingerprint pair at 512/1,022, prefill, plain decode, stored-depth decode legs, draft legs) whose card stages are prepared as RUNBOOK step scripts, never executed by the harness. Results live in a resumable ledger (ledger.jsonl plus its readable ledger.md) and a ranked report; the report stage also regenerates bench/RUNS.md and the generated sections of bench/CURRENT.md. The harness measures and ranks only: it never promotes, never changes a default, and never grants a gate exception; fingerprint-moving combinations are flagged NUMERICS-REVIEW for David's call. Fifteen self-tests in tools/tuner/test_tuner.mojo; the engine suite is untouched by its presence.",
+   "source": "mojo-engine/tools/tuner/, bench/mojo-engine-tuner-design-2026-12-02.md, bench/RUNS.md, bench/CURRENT.md",
+   "family": "tuner"
+  },
+  {
+   "id": "MJ-GGUF",
+   "name": "gguf loader (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "GGUF loader: header, metadata, tensor directory, staged tensor reads. H1 hardened (2026-11-29): overflow-safe bounds, trailing-byte audit, chat template surfaced as untrusted, malformed corpus + mutation sweep in the gate. Wave H4 (2026-11-29) extended sizing to the full named type table (ggml_sized: legacy quants, Q8_K, the whole IQ family, plain integers, F64, MXFP4); TQ1_0 and TQ2_0 stay unsized on purpose and refuse by name at byte access.",
+   "source": "mojo-engine/src/gguf/loader.mojo",
+   "family": "loader"
+  },
+  {
+   "id": "MJ-TOK",
+   "name": "tokenizer (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Byte level BPE and SentencePiece BPE selected by GGUF metadata: byte map, pre-tokenizer, SPM encoder, encode and decode.",
+   "source": "mojo-engine/src/tokenizer/",
+   "family": "loader"
+  },
+  {
+   "id": "MJ-KV",
+   "name": "kv cache (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "CPU KV cache: per layer flat f32 K and V stores, the Glimmer layer pattern (sliding ring versus global), append and visible range reads.",
+   "source": "mojo-engine/src/kv/cache.mojo",
+   "family": "kv"
+  },
+  {
+   "id": "MJ-ATTN",
+   "name": "attention (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Grouped query attention: single position CPU twin and GPU kernel, prefill loop, tiled and split-KV GPU path with exact merge.",
+   "source": "mojo-engine/src/attention/attention.mojo",
+   "family": "attention"
+  },
+  {
+   "id": "MJ-OPS",
+   "name": "ops",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Row and elementwise ops, CPU and GPU: embedding gather, RMSNorm, RoPE, softmax, SwiGLU, residual add, final logit transform, device embedding.",
+   "source": "mojo-engine/src/ops/",
+   "family": "ops"
+  },
+  {
+   "id": "MJ-KERNELS",
+   "name": "kernels",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "GPU kernels, one module per kernel: shared dequant, F32 and F16 GEMV, batched prefill GEMM, K1 Q4_K GEMV, Q5_K GEMV, Q6_K GEMV, each with a CPU twin. Wave F1-B added the wave32-striped variants of the K1, Q6_K, and Q5_K GEMVs and the fused gate+up and QKV GEMV modules, all flag-gated and off by default. The tuning wave (2026-11-29) added the fused QKV mixed-V variant (Q4_K V segment, MOJO_ENGINE_FUSE_QKV_MIXED_V) and the VDR wider-load variants of the K1, Q5_K, and Q6_K GEMVs (MOJO_ENGINE_GEMV_VDR), also flag-gated and off by default; record in bench/mojo-engine-wave-tuning-2026-11-29.md. Wave H4 (2026-11-29) added the decode arm to kernels/dequant.mojo: whole-tensor row dequantizers (dequantize_tensor) for fifteen more GGUF types, decoded at load to F32 values; Q8_K, IQ4_XS, and MXFP4 refuse there by name. The grid IQ completion (2026-12-02) added kernels/iq (ggml's codebook tables held as data files with a sha256 manifest, plus the seven grid decoders) and the tabled dispatcher entry dequantize_tensor_tabled behind MOJO_ENGINE_DEQUANT_IQ_GRID; record in bench/mojo-engine-iq-decoders-2026-12-02.md.",
+   "source": "mojo-engine/src/kernels/",
+   "family": "kernels"
+  },
+  {
+   "id": "MJ-GPU",
+   "name": "gpu runtime",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "MAX device plumbing: GpuRuntime and the memory budget ledger, device resident weights (one buffer per tensor slot), device KV cache, and the Wave F scratch pool that recycles step buffers. Wave P1 (2026-11-29, lane/p1-rope-race) removed the Wave F shared RoPE span buffer: its in-place refill raced the batch step's alternating K/Q span keys (device-proven as GPU-SPEC defect 3a), so batch spans are now private per call (rope_positions_span_private, contents unchanged via the one rope_span_position definition); the decode step's single-position shared buffer stays, with its safety reasoning recorded in the context header. Host-proven; the batch fix's card window is still owed (named in the wave note).",
+   "source": "mojo-engine/src/gpu/, bench/mojo-engine-wave-p1-rope-2026-11-29.md",
+   "family": "gpu"
+  },
+  {
+   "id": "MJ-MODEL",
+   "name": "model forward",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The Glimmer transformer forward: CPU forward with ModelConfig from GGUF, and the GPU twin (GpuGlimmerModel, single position layer assembly, batched prefill layer assembly, step level activation residency from Wave F1-A). Wave F1-B plumbed the three kernel-variant flags (GEMV wave32 striping, gate+up fusion, QKV fusion) from EngineConfig through the model into the layer assembly.",
+   "source": "mojo-engine/src/model/",
+   "family": "model"
+  },
+  {
+   "id": "PL-F1B",
+   "name": "Wave F1-B striping and fusions",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "GEMV wave32 striping across Q4_K, Q6_K, Q5_K, plus QKV and Gate/Up fusions in the Mojo kernels and layer assembly, landed 2026-11-29 behind MOJO_ENGINE_GEMV_WAVE32 / MOJO_ENGINE_FUSE_QKV / MOJO_ENGINE_FUSE_GATE_UP, all off by default. Card execution ran 2026-11-29, last in the card line: baseline golden PASS at the F1-A strict standard; wave32 striping golden-clean but 18.5 percent slower decode on gfx1100 (not promoted); the Gate/Up fusion golden-clean and 3.8 percent faster decode (sole default-on candidate; the flip is David's call); the QKV fusion refused by name on the production checkpoint (blk.6.attn_v is Q4_K, the fused launch requires Q6_K V) in every configuration containing it. All defaults remain off; full record in the bench note's card-window section.",
+   "source": "mojo-engine/src/kernels/, mojo-engine/src/model/gpu_layer.mojo, bench/mojo-engine-wave-f1b-2026-11-29.md",
+   "family": "waves"
+  },
+  {
+   "id": "MJ-GEN",
+   "name": "generate and sampler",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The generation loop behind the ForwardModel trait (prefill, step, logits), the resident device loop from Wave F1-A, and the greedy sampler. Wave S1 added the sampled twins (generate_sampled, generate_device_sampled) beside the untouched greedy loops; see PL-SAMPLER.",
+   "source": "mojo-engine/src/generate/",
+   "family": "generate"
+  },
+  {
+   "id": "MJ-RUNNER",
+   "name": "runner entry points",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The two end to end entry points: the CLI generation runner over a real model file, and the serve accept loop (dispatch, generation wiring, MCP bridge dispatch, run ingest).",
+   "source": "mojo-engine/src/runner/",
+   "family": "entry"
+  },
+  {
+   "id": "MJ-SERVE",
+   "name": "serve API",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The Mojo only in-process HTTP API: POSIX socket transport through libc, HTTP parse and route, a minimal JSON dialect, pure dispatch, and the static OpenAPI contract at /openapi.json. Routes include /health, /v1/models, /v1/chat/completions, /stats, /debug/log, /history, /leaderboard, and the /mcp bridge. Non-streaming in v1. Settings live reload (2026-11-30): the runner's accept loop watches the settings file and, at a request boundary, adopts changed behavior knobs from a fully revalidated candidate config, refusing memory knobs by name with the running value kept (config/settings.mojo plan_reload).",
+   "source": "mojo-engine/src/serve/ (http, server, socket, json, openapi) + mojo-engine/src/runner/serve_main.mojo",
+   "family": "serve"
+  },
+  {
+   "id": "MJ-DASH",
+   "name": "dashboard page",
+   "kind": "page",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The test bench dashboard: one inline HTML and JS page built inside dashboard.mojo (no static files exist), served at GET /. Chat, debug log, model fact sheets, leaderboard, run history, and stats as tiles. It builds itself from the JSON feeds.",
+   "source": "mojo-engine/src/serve/dashboard.mojo",
+   "family": "serve"
+  },
+  {
+   "id": "MJ-FACT",
+   "name": "fact sheets",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Per model GGUF fact sheets: family, layer split (sliding versus global, from metadata and tensor signatures), vision proof three ways, served at /v1/models and /v1/models/{id}.",
+   "source": "mojo-engine/src/serve/factsheet.mojo",
+   "family": "serve"
+  },
+  {
+   "id": "MJ-HIST",
+   "name": "history and stats",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Run records (hash chained, record_sha256 per record), run history on disk, the leaderboard view, export and ingest of run bundles, and the in-memory stats plus debug ring behind /stats and /debug/log.",
+   "source": "mojo-engine/src/serve/history.mojo, mojo-engine/src/serve/stats.mojo",
+   "family": "serve"
+  },
+  {
+   "id": "MJ-TESTS",
+   "name": "Mojo tests and proofs",
+   "kind": "tests",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The test bench gate: unit suites under tests/test_*.mojo run by tests/run_tests.sh (673 tests run and passed at the 2026-12-02 grid IQ landing on this line), GPU proofs, and server card proof programs. Poison (negative control) gates live here too. Batch-invariance harness added 2026-11-30 (tests/test_batch_invariance.mojo): solo-vs-batched logit proof, core arm exact 0 at n = 1..64, split arm bounded 1e-6 with the attention reduction named as the sole source. Verify-wrap harness added 2026-11-30 (tests/test_verify_wrap.mojo): the verify route table's boundary, the batch attention's wrap eviction signature pinned numerically at the twins, and session crossings over a window-8 fixture at depths 1..4, greedy and sampled. Test-list split landed 2026-11-30: the run list is per-module (tests/lists/<module>.txt, one list per module), assembled by tests/test_list.sh, which holds the one module order and refuses by name on any unclaimed, missing, duplicated, or unwired claim, so a test can never silently not run; run_tests.sh is the thin driver.",
+   "source": "mojo-engine/tests/",
+   "family": "tests"
+  },
+  {
+   "id": "SUP-BENCH",
+   "name": "bench notes and gate",
+   "kind": "records",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Support",
+   "owns": "101 dated bench notes (every speed and correctness claim ties to one), the Rust gate script bench/gate.sh, and timing harnesses.",
+   "source": "bench/",
+   "family": "support"
+  },
+  {
+   "id": "SUP-GOLDEN",
+   "name": "golden fixtures",
+   "kind": "records",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Support",
+   "owns": "The golden token records and layer diff results both engine lines are checked against, plus the compare tooling.",
+   "source": "golden/",
+   "family": "support"
+  },
+  {
+   "id": "SUP-DOCS",
+   "name": "planning docs",
+   "kind": "docs",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Support",
+   "owns": "PLAN.md (the phase plan), TODO.md (the task ledger), mojo-engine/DESIGN.md (the engine and test bench design), DECISIONS.md, STATUS.md, and the dated research notes under docs/research/.",
+   "source": "PLAN.md, TODO.md, mojo-engine/DESIGN.md, docs/",
+   "family": "support"
+  },
+  {
+   "id": "SUP-LICENSES",
+   "name": "third-party licenses",
+   "kind": "records",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Support",
+   "owns": "The license texts and the imports ledger for every third-party source the engine tree draws from, landed 2026-12-02 under David's licenses-folder order: README.md states the convention (no import lands without its license text here and its ledger row, in the same commit), IMPORTS.md is the ledger (Modular MAX and Mojo libraries as the one import, Apache 2.0 with LLVM Exceptions; llama.cpp as a reference for the GGUF format and K-quant layouts, MIT, with its IQ codebook tables marked PLANNED), and one license text file per source.",
+   "source": "mojo-engine/licenses/",
+   "family": "support"
+  },
+  {
+   "id": "PL-F2",
+   "name": "Wave F2 WMMA prefill",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Tiled LDS plus WMMA prefill path for the Mojo engine (kernels/gemm_wmma.mojo, flag MOJO_ENGINE_PREFILL_WMMA, default off). The disassembly gate counts the instructions: tests/wmma_disasm_gate.sh in the suite, 3 v_wmma_f32_16x16x16_f16 (1 per kernel). Card execution PENDING (bench/mojo-engine-wave-f2-2026-11-29.md).",
+   "source": "docs/research/2026-11-08-max-nightly-and-reading-digest.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-W1",
+   "name": "Wave W1 wide-tile WMMA prefill",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Wide-tile variant of the F2 WMMA prefill path (kernels/gemm_wmma_wide.mojo, flag MOJO_ENGINE_PREFILL_WMMA_WIDE, default off, requires MOJO_ENGINE_PREFILL_WMMA): one 4-wavefront workgroup owns a 32x32 output tile over tiles staged once per K-step (2,048 B LDS), halving staging and dequant per output element against PL-F2. Batches below one full wide tile refuse by name (gpu_layer_prefill_wmma_unsupported). The disassembly gate counts 6 v_wmma_f32_16x16x16_f16 across both kernel families. Card execution PENDING (bench/mojo-engine-wave-w1-tiles-2026-11-29.md).",
+   "source": "bench/mojo-engine-wave-f2-2026-11-29.md harvested design note (a)",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT1",
+   "name": "Beat-It Wave 1 dequantize-once F16 prefill",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The dequantize-once prefill route, landed 2026-12-01 on lane/beat-it-prefill: kernels/dequant_f16.mojo dequantizes each batched projection slot once per GEMM call into an F16 scratch buffer through the proven element helpers (operands bit-identical to the wide path's), and kernels/gemm_f16_wmma.mojo runs the wide-tile WMMA GEMM over plain F16 loads. Wired first in the batched projection route of model/gpu_layer_batch.mojo behind MOJO_ENGINE_PREFILL_DEQUANT_F16 (config default off; refusal gpu_layer_prefill_dequant_f16_unsupported), and PROMOTED into the PL-H3 seeded table the same day (variant dequant_f16 at both prefill shapes, all three K-quant types; =0 is the named opt-out back to the wide rows). Diagnosis convicted the F2/W1 kernels' per-batch-tile in-kernel dequant (GEMMs 76% of layer time at ~5.2 TFLOP/s). Card-proven: device dequant buffer bit-exact vs the CPU mirrors, prefill 134.91 tok/s at 512 tokens against the wide arm's 65.28 in the same window (2.07x), 116.76 vs 61.73 at 1,022; the promoted default confirmed at 135.56 / 116.83 with the opt-out at 65.14.",
+   "source": "mojo-engine/src/kernels/dequant_f16.mojo, mojo-engine/src/kernels/gemm_f16_wmma.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT2",
+   "name": "Beat-It Wave 2 big-tile F16 prefill variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The big-tile variant of the PL-BEAT1 route, landed 2026-12-01 on lane/beat-it-prefill2: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_kernel (one 128-thread workgroup per 128x64 output tile, K-tile 16, vec4 staging loads, 6 KB LDS), fed by the same dequantize-once F16 scratch as PL-BEAT1. The wave-2 diagnosis convicted the wave-1 kernel's staging path (its WMMA work runs at ~118 TFLOP/s with staging hoisted out; the full kernel reads 8.8 TFLOP/s at the FFN gate shape, so ~92 percent of its time is staging rounds); the big geometry stages each operand element once per 128-row batch tile and feeds each staged element to 8 WMMA per K step. Wired in model/gpu_layer_batch.mojo behind MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG (config default off; refusal gpu_layer_prefill_dequant_f16_big_unsupported, coverage identical to PL-BEAT1's) and PROMOTED into the PL-H3 seeded table the same day (variant dequant_f16_big at both prefill shapes, all three K-quant types, asked ahead of dequant_f16; BIG=0 is the named opt-out back to the wave-1 kernel, DEQUANT_F16=0 blocks the variant with its route). Card-proven: device proof PASS (dequant buffer bit-exact, big GEMM rel ~1e-8 vs its mirror), prefill 209.58 tok/s at 512 tokens against the wave-1 arm's 135.24 in the same window (1.55x), 188.01 vs 116.72 at 1,022 (1.61x); batch-vs-step route proof PASS under the flag.",
+   "source": "mojo-engine/src/kernels/gemm_f16_wmma.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill2-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT3",
+   "name": "Beat-It Wave 3 vectorized dequant pass variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The vectorized variant of the PL-BEAT1 dequantize-once pass, landed 2026-12-01 on lane/beat-it-prefill3: kernels/dequant_f16.mojo gains the fast kernel family (32 threads per super-block owning 8 elements each inside one scale group, the (d*scale, dmin*min) pair computed once per group, vec4 quant loads, vec4 F16 stores; Q6_K keeps scalar byte loads for its unaligned packed streams). The wave-3 diagnosis priced the wave-1 pass at 143-197 GB/s against an 820 GB/s streaming copy and convicted its one-element-per-thread access pattern (the pattern caps at ~271 GB/s even with trivial math; header hoisting alone buys 1.13x); the fused alternative (dequant inside PL-BEAT2's B staging) measured slower than the standalone pass (8.99 ms vs 7.12 ms at the gate shape) and did not ship. The fast kernels' operands are bit-identical to the wave-1 pass's (full-slot FNV hash match per type in the diagnosis microbench; Gate D fast arms bit-exact on card for all three types). Wired in model/gpu_layer_batch.mojo behind MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST (config default off; refusal gpu_layer_prefill_dequant_f16_fast_unsupported, coverage identical to PL-BEAT1's; composes with either GEMM kernel of the route) and PROMOTED into the PL-H3 seeded table the same day (variant dequant_f16_fast at both prefill shapes, all three K-quant types, asked ahead of dequant_f16_big; FAST=0 is the named opt-out back to the wave-2 resolution, DEQUANT_F16=0 blocks the variant with its route). Card-proven: prefill 235.08 tok/s at 512 tokens against the wave-2 default arm's 208.81 in the same window (1.13x), 198.79 vs 187.08 at 1,022 (1.06x), whole-prefill hidden fingerprint identical across arms, decode unchanged within noise; batch-vs-step route proof PASS.",
+   "source": "mojo-engine/src/kernels/dequant_f16.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill3-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT4",
+   "name": "Beat-It Wave 4 double-buffered big-tile GEMM variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The double-buffered staging variant of the PL-BEAT2 big-tile GEMM, landed 2026-12-01 on lane/beat-it-prefill4: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_dbuf_kernel - the big kernel's tile, operands, staging values, fragment map, store epilogue, and K-order f32 accumulation unchanged, with the staging schedule rebuilt as a two-set LDS ping-pong (the next K step's global loads are issued into registers before the current step's WMMA block and stored into the alternate set after it; one barrier per K step instead of two; 12 KB LDS). The wave-4 diagnosis priced the big kernel at 6.58 ms at the FFN gate shape against a 1.67 ms staging-stub ceiling (about 75 percent of its time still staging exposure after the wave-2 tile growth); the dbuf kernel reads 4.17 ms at the gate shape (43.5 TFLOP/s, 1.58x) and 0.72 ms at the Q shape (1.87x), with a bit-identical checksum against the big kernel. Wired in model/gpu_layer_batch.mojo behind MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF (config default off; refusal gpu_layer_prefill_dequant_f16_dbuf_unsupported, coverage identical to PL-BEAT2's; composes with either dequant pass of the route) and PROMOTED into the PL-H3 seeded table the same day (variant dequant_f16_dbuf at both prefill shapes, all three K-quant types, asked ahead of dequant_f16_fast; DBUF=0 is the named opt-out back to the wave-3 resolution, BIG=0 blocks the variant with its kernel, DEQUANT_F16=0 blocks it with its route). Card-proven: prefill 294.25 tok/s at 512 tokens against the wave-3 default arm's 237.26 in the same A/B window (1.24x), 227.21 vs 198.29 at 1,022 (1.14x), whole-prefill hidden fingerprint identical across arms at both shapes, Gate M mirror rel about 5e-08, Gate D bit-exact, decode unchanged; batch-vs-step route proof PASS.",
+   "source": "mojo-engine/src/kernels/gemm_f16_wmma.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill4-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT5",
+   "name": "Beat-It Wave 5 GQA-grouped attention variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The GQA-grouped variant of the batched tiled prefill attention, landed 2026-12-01 on lane/beat-it-prefill5: model/gpu_layer_batch.mojo gains attention_batch_tiled_gqa_kernel - one block per (batch element, KV head, split) stages each K/V tile once into shared memory (35,136 bytes at the production tile 32; 53,568 at tile 64, inside the 64 KiB limit) and computes all group Q heads against it, where the Wave E kernel's block per (element, Q head, split) re-reads the span once per head (16x over for Glimmer's 32-over-2 geometry). The wave-5 diagnosis re-priced the whole prefill layer at the wave-4 default and convicted attention: 9.14 ms of the 33.44 ms layer at 512 tokens (27 percent) and 39.23 of 85.78 ms at 1,022 (46 percent), about 4.3 GB of K/V traffic per layer at 512. The per-head float path is preserved operation for operation, so the partials are bit-identical (grouped CPU mirror exactly equal to the per-head partials on host; device launches bit-identical on card at three fixtures including Glimmer's geometry) and the merge kernel is untouched. Wired behind MOJO_ENGINE_PREFILL_ATTN_GQA (config default off; coverage refusal gpu_layer_attention_gqa_unsupported) and PROMOTED into the PL-H3 seeded table the same day (variant attn_gqa at the prefill.attention site, tensor type any, both prefill shapes, identity claimed as a design guarantee; ATTN_GQA=0 is the named opt-out back to the Wave E per-head kernel). Card-proven: prefill 337.06 tok/s at 512 tokens against the wave-4 default arm's 297.50 in the same A/B window (1.13x), 303.44 vs 228.43 at 1,022 (1.33x); the promoted default re-read 334.42 / 303.17 in the confirmation window and the opt-out read the wave-4 route back (295.78 / 227.72); whole-prefill hidden fingerprint identical across every arm at both shapes; golden gate PASS on every timed tree; decode unchanged.",
+   "source": "mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill5-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT6",
+   "name": "Beat-It Wave 6 device-resident prefill variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The device-resident variant of the batched prefill, landed 2026-12-01 on lane/beat-it-prefill6: model/gpu_model.mojo gains prefill_batch_resident - one embedding gather launch fills the batch on device (ops/gpu_embedding.mojo gains embedding_gather_batch_kernel and gpu_embed_batch_device), the embedding norm runs on device (_plain_rms_norm_batch_device, the host norm's own launch over the resident buffer), the layer chain runs buffer to buffer (model/gpu_layer_batch.mojo gains gpu_layer_step_batch_buf_cfg, the batch layer step's body statement for statement with its host boundary removed; the old step is now its host wrapper), and the finished batch downloads once, where the host-chained route loops the embedding per token on the host, round-trips the norm, and uploads plus synchronizing-downloads at every one of the 52 layers. The wave-6 diagnosis re-priced the whole prefill layer at the wave-5 default and convicted the crossings: upload plus download 5.760 ms of the 29.175 ms layer at 512 tokens (19.7 percent, more than the wave-5-fixed attention's 4.883) and 10.503 ms of 63.964 ms at 1,022, plus the per-token embedding loop at 33.07 ms per 512-token prefill. The route changes where the batch lives, never the arithmetic: every stage is the host route's own kernel over the same values and Float32 copies are exact, so the outputs are bit-identical (device proof legs A/B exact, leg C's last row identical in sum and bit hash, whole-prefill hidden fingerprint identical across arms). Wired behind MOJO_ENGINE_PREFILL_RESIDENT (config default off) and PROMOTED into the PL-H3 seeded table the same day (variant prefill_resident at the new prefill.residency site, tensor type any, both prefill shapes, identity claimed; RESIDENT=0 is the named opt-out back to the host-chained route). Card-proven: prefill 412.57 tok/s at 512 tokens against the wave-5 route's 333.12 in the same A/B window (1.24x), 366.70 vs 303.26 at 1,022 (1.21x); the promoted default re-read 413.57 / 366.83 in the confirmation window and the opt-out read the wave-5 route back (334.20 / 302.55); whole-prefill hidden fingerprint identical across every arm at both shapes; golden gate PASS on every timed tree; batch-vs-step route proof PASS; decode unchanged.",
+   "source": "mojo-engine/src/model/gpu_model.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/ops/gpu_embedding.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/dispatch/table.mojo, bench/mojo-engine-beat-it-prefill6-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT7",
+   "name": "Beat-It Wave 7 batched KV append variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The batched variant of the batched prefill's KV append, landed 2026-12-01 on lane/beat-it-prefill7: model/gpu_layer_batch.mojo gains kv_batch_scatter_rows_kernel (one launch carries a whole batch of rows into consecutive KV slots, block b owning row b and threads striding the row exactly as the per-row kernel), the pure plan gate kv_append_slots_consecutive, and the CPU mirror kv_scatter_rows_cpu; _kv_append_batch_device plans every row through the cache's own _append_slot validation and _append_commit in append order (identical host state transitions and refusal points) and then launches once per K/V on a consecutive plan, or the per-row launches from the same plan when it is not. The wave-7 diagnosis re-priced the whole prefill layer at the wave-6 default with the sync-bracket profile on the resident route and convicted the append's launch count: 3.071 ms of the layer at 512 tokens and 5.832 ms at 1,022, two launches per row at about 5.9 us per row pair, the largest non-math stage at 512. (The same profile priced the grouped attention's merge side at 0.041 ms per layer at 512 and 0.080 at 1,022 - not the cost; the partials kernel's serial score loop is, and its fix changes summation grouping and the standing fingerprint, a numerics decision filed for David in the wave-7 bench note.) The route changes how the append launches, never the arithmetic: the plan runs the cache's own validation and commit and the batched kernel writes each row's elements to the same slot offsets the per-row kernel writes, so the outputs are bit-identical (device proof tests/server_proof_kv_append_batch.mojo legs A/B/C exact against the per-row route, whole-prefill hidden fingerprint identical across arms). Wired behind MOJO_ENGINE_PREFILL_KV_APPEND_BATCH (config default off) and PROMOTED into the PL-H3 seeded table the same day (variant prefill_kv_append_batch at the new prefill.kv_append site, tensor type any, both prefill shapes, identity claimed; PREFILL_KV_APPEND_BATCH=0 is the named opt-out back to the per-row append). The speculative verify forward's append call site (spec/gpu_verify.mojo) is deliberately not wired to the flag in this wave. Card-proven: prefill 464.19 tok/s at 512 tokens against the wave-6 default arm's 413.90 in the same A/B window (1.12x), 407.17 vs 366.83 at 1,022 (1.11x); the promoted default re-read 466.30 / 408.64 in the confirmation window and the opt-out read the wave-6 route back (412.57 / 366.83); whole-prefill hidden fingerprint identical across every arm at both shapes; golden gate PASS on every timed tree; batch-vs-step route proof PASS; decode unchanged.",
+   "source": "mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/tests/server_proof_kv_append_batch.mojo, bench/mojo-engine-beat-it-prefill7-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT8",
+   "name": "Beat-It Wave 8 dequant scratch arena variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The arena provisioning variant of the batched prefill's dequantize-once route, landed 2026-12-01 on lane/beat-it-prefill8: gpu/context.mojo's GpuRuntime gains one grow-only F16 arena (dequant_f16_scratch, the rope-position buffer's one-element-list pattern; a request above capacity replaces the buffer and raises the recorded capacity, a request at or below it returns the standing buffer) and model/gpu_layer_batch.mojo's dequant route takes its per-GEMM F16 scratch from the arena instead of a fresh device allocation per call, and creates the route's output buffer uninitialized instead of zero-filled (the three F16 WMMA kernels provably write every element they own: grids cover every tile and epilogues store every in-range element; the full-write audit is recorded at the call). The wave-8 diagnosis took the marching order's items in order: deeper GEMM pipelining was measured first at the real FFN shapes on device and closed (the 32-wide K step nets negative across the FFN block, 13.17 ms against the double-buffered 12.78 ms per layer set at batch 512; triple buffering nets a wash at 12.83 ms, winning the gate and Q shapes and losing the down shape, filed as a shape-split candidate, not built), so the wave took the scratch arena, which removes 416 scratch allocations and 416 output zero-fill launches per 512-token prefill without touching operands, kernels, or launch order. Bit-identical by construction and proven so: arena semantics on device (tests/server_proof_prefill_arena.mojo legs A-D: reuse with pattern intact, grow-only capacity, the named gpu_scratch_bad_size refusal) and the whole-prefill hidden fingerprint identical across arms at both shapes, every rep. Wired behind MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA (config default off) and PROMOTED into the PL-H3 seeded table the same day (variant dequant_f16_arena at the prefill.gemm site, per tensor type Q4_K/Q5_K/Q6_K, both prefill shapes, identity claimed; PREFILL_DEQUANT_F16_ARENA=0 is the named opt-out back to the per-call provisioning, and PREFILL_DEQUANT_F16=0 blocks the variant with its route). Card-proven: prefill 467.58 tok/s at 512 tokens against the wave-7 default arm's 466.73 in the same A/B window (1.002x), 408.96 vs 407.98 at 1,022 (1.002x); the win is small and filed as small (the wave-7 price of the zero-fill stream proved mostly hidden under the GEMM stream's execution; the measured saving is the part that serialized); the promoted default and the opt-out read-back are confirmed in the wave-8 filing's confirmation window; golden gate PASS on every timed tree; batch-vs-step route proof PASS; decode unchanged.",
+   "source": "mojo-engine/src/gpu/context.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/tests/server_proof_prefill_arena.mojo, bench/mojo-engine-beat-it-prefill8-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT9",
+   "name": "Beat-It Wave 9 separate-VDR gate/up pair variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The decode FFN gate/up pair as two separate VDR GEMV launches instead of the F1-B fused launch, landed 2026-12-01 on lane/beat-it-decode9. The wave changed the campaign's target from prefill to plain decode and priced one full decode step at the wave-8 defaults first (new instrument tests/server_proof_decode_price9.mojo: per-stage table for both layer kinds, achieved bandwidth per GEMV class, attention priced at three depths, the resident loop's wall split). The big Q4_K GEMVs already run at the wire (850-946 GB/s of ~960); the fused gate/up launch, priced against the VDR kernels it predates, loses to the separate pair it replaced (189-192 us per layer against 161-173 us, layers 0 and 3), so the wave re-routed the pair by evidence: dispatch/table.mojo gains the gate_up_separate_vdr variant at decode.ffn_pair, asked BY NAME ahead of the plain pair ask, a hit turning fuse_gate_up off; the F1-B fused row stays in the table as the fallback story. The named opt-out is an explicit MOJO_ENGINE_FUSE_GATE_UP=1, carried by config/kernels.mojo's new fuse_gate_up_set record (the prefill module's _set pattern) through dispatched_flags; the settings registry is unchanged (the knob was already registered; count stays 70). No kernel changed and no arithmetic changed: both routes were already in the tree. The pairing walker (tests/test_dispatch_pairing.mojo) carries the variant in its card-only class (identity False; its proof is the card window's golden gate and token stream). Card-proven in one A/B window (base ce11c7b, lane 801a3d9; C3b's tolerance-text fix after the window touches no code path): decode 37.48 / 37.49 tok/s at the promoted default against the wave-8 tree's 37.31 / 37.12 (about +0.7 percent), the opt-out arm reading the fused route back at 37.14, generated tokens identical on every arm, golden gate PASS on both trees; the win is small and filed as small (most of the stage deficit is absorbed by the step's inter-kernel gaps; the pair's extra launch pays part back). Prefill spots at the standing numbers with bit-identical fingerprints (lane 468.86 at 512, 408.80 at 1,022). Named follow-ons the pricing filed: the Q6_K down projection at 699-722 GB/s, the Q5_K head at 673 GB/s, and decode attention's depth curve (322-348 us per layer at 512 stored against 17-18 at the race shape).",
+   "source": "mojo-engine/src/dispatch/table.mojo, mojo-engine/src/config/kernels.mojo, mojo-engine/tests/server_proof_decode_price9.mojo, mojo-engine/tests/host_timing_decode_cpu9.mojo, mojo-engine/tests/test_dispatch.mojo, mojo-engine/tests/test_dispatch_pairing.mojo, mojo-engine/tests/test_config_kernels.mojo, bench/mojo-engine-beat-it-decode9-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT10",
+   "name": "Beat-It Wave 10 resident verify forward variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The speculative verify forward run device-resident end to end, landed 2026-12-01 on lane/beat-it-verify10: spec/gpu_verify.mojo's layer step is factored into a buffer form (gpu_layer_step_verify_buf, device buffers in and out, the host step kept as a wrapper of identical signature and validation order) that passes wave 7's batched append through on the no-wrap branch, the logits finish is factored the same way, and model/gpu_model.mojo gains a resident capturing core mirroring wave 6's prefill residency (one device gather for the verify embeddings, the device-side embedding norm, the layer chain on buffers, captures staged on device with one download, buffer finishes). Wired behind MOJO_ENGINE_SPEC_VERIFY_RESIDENT (config/spec.mojo, SpecKnobs.verify_resident with the verify_resident_set record; the settings registry grows to 72 knobs) and PROMOTED into the PL-H3 seeded table the same day (variant verify_resident at the spec.verify_residency site, tensor type any, shape any, batch class b2_11, identity claimed; SPEC_VERIFY_RESIDENT=0 is the named opt-out back to the host-chained forward, which is untouched). The wave's re-price bounds the lever honestly: one T=5 verify round at a 1,024-token base walls at 99,249 us resident against 102,631 on the wave-9 tree and 102,510 on the opt-out, the host crossings being only about 55 us per layer inside a 1.94 ms layer step whose leader is the verify attention at depth (priced, not touched; its restructure is the wave-7 numerics question on David's desk). Card-proven exact: the resident proof (tests/server_proof_verify_resident.mojo) passes leg A (buffer step against host step, layers 0 and 3, two chained steps each, batched append engaged), leg B (whole-forward logits and captures FNV-identical across modes), and leg C (session streams identical to the plain reference at histories 20, 2,100 with one window wrap, and 4,300 with two wraps, 12 proposed and 12 accepted on every leg); golden gate PASS on both trees; plain decode and prefill spots at the standing numbers with bit-identical prefill fingerprints. Two disclosures ride the landing: a pre-existing ScratchPool.release defect the wave's instruments exposed (a foreign-size release could trap the pool; fixed minimally in src/gpu/scratch.mojo and overlaid on the base tree for its diagnosis legs), and the session-level before/after rate A/B is an owed leg named in the filing (its overlay is built and compile-verified; its window waits on the server tunnel).",
+   "source": "mojo-engine/src/spec/gpu_verify.mojo, mojo-engine/src/model/gpu_model.mojo, mojo-engine/src/config/spec.mojo, mojo-engine/src/config/settings.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/src/gpu/scratch.mojo, mojo-engine/tests/server_proof_verify_resident.mojo, mojo-engine/tests/server_proof_verify_price10.mojo, bench/mojo-engine-beat-it-verify10-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT11",
+   "name": "Beat-It Wave 11 Q5_K head GEMV variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The Q5_K head GEMV (output projection, 202,048 x 6,656) re-mapped onto a 2-row tile, landed 2026-12-01 on lane/beat-it-head11 (rebased on wave 10's head): kernels/q5k_gemv.mojo gains the hoist, r2, hoist_r2, and g16 exploration kernels beside the VDR kernel, and the diagnosis instrument (tests/server_proof_head_price11.mojo) convicted the VDR kernel's per-row thread mapping, refuting the wave's founding header-reload theory (load stubs 869.53 against 870.84 GB/s; hoist 666.50 against the VDR kernel's 666.21). PROMOTED into the PL-H3 seeded table the same day (variant q5k_vdr_hoist at the decode.gemv site, tensor type Q5_K, shape row, batch class b1, identity claimed): the launch in model/gpu_layer.mojo's _gemv_u8_buf selects q5k_gemv_kernel_vdr_hoist_r2 at even row counts (786.74 GB/s priced, HEAD_CMP 0 mismatches, bit-identical) and the per-row hoist kernel at odd counts; MOJO_ENGINE_GEMV_Q5K_HOIST=0 is the named opt-out (config/kernels.mojo's gemv_q5k_hoist_set record; the settings registry grows to 73 knobs on the combined tree). g16 measured slower (620.06) and not bit-identical and stays unpromoted. The same landing fixes the host-row logits surface dropping every GEMV route flag (gpu_logits now passes wave32 / vdr / q5k_hoist through to gpu_logits_buf, as the resident surface already did). Card proof: golden PASS on both trees; promoted plain decode 37.71 and 37.81 tok/s against the base tree's 37.42 and 37.38 with tokens identical on every arm and the opt-out arm at 37.30 (logits 1,584 us against the lane's 1,250); prefill spots at the standing numbers with bit-identical hidden fingerprints.",
+   "source": "mojo-engine/src/kernels/q5k_gemv.mojo, mojo-engine/src/model/gpu_layer.mojo, mojo-engine/src/model/gpu_model.mojo, mojo-engine/src/config/kernels.mojo, mojo-engine/src/config/settings.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/tests/server_proof_head_price11.mojo, mojo-engine/tests/test_q5k_gpu_helpers.mojo, bench/mojo-engine-beat-it-head11-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-BEAT12",
+   "name": "Beat-It Wave 12 split-dot attention variant",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The split-dot restructure of the wave-5 GQA-grouped batched prefill attention, landed 2026-12-02 on lane/beat-it-attn12 (rebased onto the OTEL/licenses head) under David's grant of the batch-invariance gate's second named exception: model/gpu_layer_batch.mojo gains attention_batch_tiled_gqa_splitdot_kernel - the score dot over head_dim is summed by a team of threads over strided slices, combined in a fixed order through shared memory, and the tile max / partial sum folds run as strided lane partials, where the grouped kernel's one thread walks the dot and the folds serially; the merge kernel and the split-KV layout are untouched. The wave-7 pricing convicted the partials' serial score loop (4.987 ms per layer at 512, 18.023 at 1,022) and filed its fix as a numerics decision, because the restructure REGROUPS floating-point summation: the partials are not bit-identical to the grouped kernel's. David chose measure-first (2026-12-01); the measurement package priced the drift at the gate's existing exception class (host logit worst 2.38e-07 at batch 13/27, merged worst 3.58e-07 at production geometry on host, device worst 5.96e-07 on the production-geometry fixture against the bound 1e-6, partial MAX exact at every depth, argmax and tokens unchanged) and the speed (partials stage -23.2 percent at stored 512, -20.4 percent at 2,048; engaged prefill +6.5 percent at 512, +10.6 percent at 1,022), and David granted the exception on 2026-12-02. PROMOTED into the PL-H3 seeded table the same day (variant attn_gqa_splitdot at the prefill.attention site, tensor type any, both prefill shapes, identity NOT claimed - the rows' tolerance names the exception): MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 is the named opt-out back to the grouped kernel exactly (config/prefill.mojo's attn_gqa_splitdot_set record; the settings registry is 75 knobs on the landed tree); the grouped route's own opt-out blocks it too. The gate's exception list (tests/test_batch_invariance.mojo) names it second, and the split-dot gate arm asserts under LOGIT_BOUND. Card proof: the measurement windows (device proof at the CPU-twin bar, stage prices, engaged A/B) and the landing confirmation window on the landed tree: golden PASS; promoted default (no knob set) prefill 503.94 / 502.45 tok/s at 512 and 456.05 / 453.82 at 1,022 with the new standing fingerprint pair (368.83943708986044 / 99.86595419794321) on every rep; the opt-out reads the grouped route back at 472.76 / 410.77 with the old pair (369.1010090652853 / 99.85849310085177); decode spot at the default token-identical.",
+   "source": "mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/config/settings.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/tests/server_proof_attention_splitdot.mojo, mojo-engine/tests/test_batch_invariance_splitdot.mojo, bench/mojo-engine-beat-it-attn12-2026-12-01.md",
+   "family": "waves"
+  },
+  {
+   "id": "PL-SAMPLER",
+   "name": "Full sampler family (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Temperature, top-k, and top-p sampling, landed 2026-11-29 on lane/s1-sampler (Wave S1). Its own module folder src/sampler/: SamplerConfig (temperature, top_k, top_p, seed; defaults are the greedy point), the distribution built on the spec wave's spec_distribution plus a new top-k stage, and the seeded Sampler (the spec wave's SpecRng) whose temperature-0 pick is generate.sampler's greedy_argmax itself, so default runs are bit-identical to the pre-S1 engine. Engine knobs MOJO_ENGINE_SAMPLE_TEMPERATURE / _TOP_K / _TOP_P / _SEED refuse bad values by name at load and again at construction. Runner wiring: plain CPU and GPU paths sample at positive temperature; the spec sessions receive temperature / top_p / seed through their existing from_engine_config seam, and spec + sampled + top_k refuses by name (spec_sampler_top_k_unsupported) because the spec distribution has no top-k stage. Host-proven (tests/test_sampler.mojo, tests/test_generate.mojo); the device twin's pick stays on the host and its card execution is still owed; the serve API's per-request greedy lock is unchanged (a separate contract).",
+   "source": "mojo-engine/src/sampler/, mojo-engine/src/generate/generate.mojo, mojo-engine/src/config/sampler.mojo, mojo-engine/src/runner/generate_main.mojo, bench/mojo-engine-wave-s1-sampler-2026-11-29.md Adoption lane 1 (2026-12-01, lane/adopt-sampler): min_p joined the family as a fifth knob (MOJO_ENGINE_SAMPLE_MIN_P, SamplerConfig.min_p, default 0.0 = filter off, upstream semantics: keep probability >= min_p * row max, renormalize by the masked kept mass, applied before the nucleus stage), and src/sampler/upstream_gpu.mojo delegates device sampling to the upstream MAX nn.sampling package imported from the pinned install (topk_topp_masked_probs for the device distribution, topk_topp_sampling_from_prob[from_logits] for device picks; greedy delegates as top_k 1). The host sampler stays the CPU path and the stable interface for generate / spec callers; the upstream draw stream is upstream's own seeded RNG, not SpecRng. Card proof: tests/server_proof_sampler_upstream.mojo and tests/server_proof_sampler_upstream_generate.mojo (golden gate with delegated picks), record in bench/mojo-engine-adopt-sampler-2026-12-01.md. Card window at 76863b8 (2026-12-01): ALL LEGS PASS: masked agreement 1 (max diff 9.4e-10 at d=200064), greedy identical at vocab width 202048, delegated teacher walk 8/8 and GOLDEN_FIRST8_MATCH 1 in the real model path, runner GOLDEN_FIRST8_MATCH 1 and TEXT_STRICT_OK 1; the window's first leg caught the pre-adoption host composition disagreeing with upstream by 0.0154 at d=200064, and 5869a15 aligned the host distribution to upstream's conjunctive cutoff semantics.",
+   "family": "sampler"
+  },
+  {
+   "id": "PL-ATTN-UPSTREAM",
+   "name": "Upstream RDNA attention routes over BF16/FP8 cache",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Pathways Stage 1 Half B (named in the precision-paths design, Part 6): the decode.attention dispatch site created, and MAX's RDNA attention seeded as variant attn_upstream_bf16 at prefill.attention and decode.attention over the engine's own buffers, consuming PL-CACHE-BF16's storage; attn_f32 remains the named fallback and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out. Blocked until now on dtype (upstream accepts BF16/FP8 only); the storage half (PL-CACHE-BF16) stands, the attention half is not built.",
+   "source": "bench/mojo-engine-precision-paths-design-2026-12-01.md",
+   "family": "paths"
+  },
+  {
+   "id": "PL-QWEN",
+   "name": "Qwen3.5 architecture port",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "The qwen35 family (hybrid DeltaNet plus full attention layers, MTP tensors skipped by name at load) running in the Mojo engine, for the staged vision file and Chris's build. Fact sheets already read the file; generation does not.",
+   "source": "mojo-engine/src/serve/factsheet.mojo header, mojo-engine/DESIGN.md step 7",
+   "family": "model"
+  },
+  {
+   "id": "PL-VISION",
+   "name": "Vision generation path",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Image input generation. Today the serve API answers images with the named refusal vision_not_ready; nothing is silently dropped.",
+   "source": "mojo-engine/DESIGN.md step 7",
+   "family": "serve"
+  },
+  {
+   "id": "PL-STREAM",
+   "name": "Streaming chat (Mojo serve)",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Token streaming for the serve API. The v1 OpenAPI contract states non-streaming.",
+   "source": "mojo-engine/src/serve/openapi.mojo header",
+   "family": "serve"
+  },
+  {
+   "id": "PL-SPEC",
+   "name": "Mojo speculative decoding wave",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Draft based decoding in the Mojo engine, landed 2026-11-29 on lane/spec-dflash behind MOJO_ENGINE_SPEC_DFLASH and its knobs, all off by default. DFlash first (the drafting-method decision was taken when David ordered the lanes in parallel with DFlash first, superseding the earlier after-F1-B-and-F2 sequencing): DraftSource trait seam, DFlash draft module (CPU), small-T verify GEMV kernel class, KV checkpoint/rewind, the speculative session in the generate path; host proof token-identical to plain greedy on fixtures. GPU port BUILT host-side 2026-11-29 (wave GPU-SPEC, lane/gpu-spec-port): device KV checkpoint/rewind, verify GEMV class completed to all slot dtypes, device verify forward, draft device residency/cache/inject/forward (named exception kernels for NEOX RoPE, two-source block attention, inject mapping), DeviceDflashSpeculator behind the same DraftSource trait, GpuSpecSession, runner GPU+spec arm, gfx1100 compile gate (8 kernels). CARD-PROVEN 2026-11-30 (this wave's own windows, final staging dfc67a7): speculative stream token-identical to the plain GPU stream, GOLDEN_FIRST8_MATCH on every spec leg, draft acceptance 0.4286 (9 of 21 proposed, mean accepted length 1.5). Three defects the windows caught are fixed in GPU-SPEC 8/9/10 (draft suffix map, private rope positions against the shared-span refill race, draft row element offsets). LIVE on device for correctness; NOT a speed win yet (~12.2 s vs plain ~0.72 s per 16 tokens; per-row launch chains named as the follow-up). Medusa heads plug into the same seam later. Wave P2 (2026-11-29, lane/p2-draft-speed, host-side): the draft forward projects in BLOCKS instead of per-row GEMV chains (route + host twin in spec/dflash_block_proj.mojo: batch GEMM route, verify-class chunks where shapes refuse the GEMM; WMMA arm threaded from the existing prefill flag), and the greedy finishes reduce logits ON DEVICE (spec/gpu_argmax.mojo: draft propose and target verify download one Int32 per row instead of [rows][vocab]); sampled paths unchanged, DraftSource seam untouched, every prior named refusal kept. Card re-measure pending (script in the P2 wave note).Wave L1 (2026-11-29/30, lane/l1-lookup-source) added the SECOND DraftSource: LookupDraftSource (src/spec/lookup_source.mojo), a history lookup over the committed tokens (longest-suffix match, most recent occurrence, the itak-spec NgramProposer design) behind MOJO_ENGINE_SPEC_LOOKUP and its five knobs, all off by default and mutually exclusive with SPEC_DFLASH at config load; CPU runner arm only, GPU+lookup refuses by name (spec_lookup_device_unsupported), serve+lookup refuses by name (spec_serve_unsupported); host proof token-identical on the fixture including a cycle-engagement case and a guaranteed-silent case; card execution pending (hit rate and acceptance on real workloads still owed). Wave L1-GPU (2026-11-30, lane/l1-gpu-wiring) wired the lookup onto the device session: GpuSpecSession over LookupDraftSource from a new runner GPU+lookup arm (the session was already generic over DraftSource; the binding was the runner's construction only), spec_lookup_device_unsupported REMOVED, sampled composition wired under the shared spec_sampler_top_k_unsupported refusal, serve still refusing by name; host proofs in tests/test_gpu_lookup_session_vm.mojo and the card proof tests/server_proof_gpu_lookup.mojo. Card window ran 2026-11-30 (staged 602d130, filed in the wave note): the GPU side of the pair is device-proven for correctness on the real file - runner leg token-identical and golden (with the T-band knob MOJO_ENGINE_SPEC_VERIFY_MIN_T=1; the as-scripted run refused by name on spec_verify_t_out_of_range), proof leg A 12/12 proposed accepted at the max-match cap, sampled determinism on device PASS; the scripted 2,100-token search-cost leg refuses by name at the device verify forward's sliding-window wrap (gpu_kv_window_wrapped) and a labeled 2,000-token substitute measured the host search as no measurable penalty at that scale. Wave VERIFY-WRAP (2026-11-30, lane/verify-wrap) removed that boundary from the device verify forward: a block whose appends pass a sliding layer's window takes the step loop's append/attend interleave at the attention pair (the rows route, spec/gpu_verify.mojo), host-proven in tests/test_verify_wrap.mojo; the 2,100-token leg is no longer refused by name - it is owed as a card run, scripted with a 4,300-token two-wrap leg in bench/mojo-engine-wave-verify-wrap-2026-11-30.md. The batch/prefill step keeps its own wrap refusal and its documented fallbacks.",
+   "source": "mojo-engine/src/spec/, mojo-engine/src/kernels/verify_gemv.mojo, mojo-engine/src/kv/cache.mojo, mojo-engine/src/gpu/device_kv.mojo, bench/mojo-engine-wave-spec-2026-11-29.md, bench/mojo-engine-wave-gpu-spec-2026-11-29.md, bench/mojo-engine-wave-p2-draftspeed-2026-11-29.md, bench/mojo-engine-wave-l1-lookup-2026-11-29.md, bench/mojo-engine-wave-l1-gpu-2026-11-30.md, bench/mojo-engine-wave-verify-wrap-2026-11-30.md",
+   "family": "spec"
+  },
+  {
+   "id": "PL-H4",
+   "name": "Wave H4 GGUF coverage completion",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Full GGUF type table disposition in the Mojo engine, landed 2026-11-29 on lane/h4-coverage. EXECUTED unchanged (F32, F16, Q4_K, Q5_K, Q6_K native kernels). DECODED at load through kernels/dequant.mojo dequantize_tensor into F32 values (BF16, Q8_0, Q2_K, Q3_K, Q4_0, Q4_1, Q5_0, Q5_1, Q8_1, IQ4_NL, I8, I16, I32, I64, F64), executed by the F32 GEMV and embedding paths in model/model.mojo. REFUSED BY NAME at H4: the grid IQ types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M), Q8_K, IQ4_XS, MXFP4 were sized by the loader (ggml_sized) and refused at decode/compute naming the type, because their codebook tables and field layouts were held in no project source; the grid IQ types moved to DECODED on 2026-12-02 (PL-IQ, below), leaving Q8_K, IQ4_XS, MXFP4 refused by name; H4's own IQ3_XXS size (50 bytes) was also wrong and is corrected to 98 by the PL-IQ landing; TQ1_0 and TQ2_0 stay unsized and refuse at the loader. Suite 288 to 314 with tests/test_dequant_rows.mojo. Record in bench/mojo-engine-wave-h4-coverage-2026-11-29.md.",
+   "source": "mojo-engine/src/kernels/dequant.mojo, mojo-engine/src/gguf/loader.mojo, mojo-engine/src/model/model.mojo, bench/mojo-engine-wave-h4-coverage-2026-11-29.md",
+   "family": "kernels"
+  },
+  {
+   "id": "PL-IQ",
+   "name": "Grid IQ decoders (H4 completion)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "The seven grid IQ types H4 left sized-but-refused (IQ2_XXS, IQ2_XS, IQ3_XXS, IQ1_S, IQ3_S, IQ2_S, IQ1_M) decode at load to F32 through src/kernels/iq/: ggml's codebook tables held as data files (tables/*.bin, 33,928 bytes, sha256 manifest, extracted by extract_tables.py from ggml-common.h) with a named-refusal loader, and one decoder file per family (decode_iq2, decode_iq3, decode_iq1) translating ggml's reference dequantizers. Wired through dequantize_tensor_tabled behind MOJO_ENGINE_DEQUANT_IQ_GRID (default on; =0 reads back the exact pre-decoder refusals) with MOJO_ENGINE_IQ_TABLES_DIR naming the tables. Proven against an independent Python reference (tests/gen_iq_vectors.py): worst abs diff 0.0 over 3,584 values. The landing also fixes the loader's IQ3_XXS block size, 50 to 98 bytes. Real-file proof on David's UD3 GGUF (54.61% IQ2_S) is the named card-window follow-up. Record in bench/mojo-engine-iq-decoders-2026-12-02.md.",
+   "source": "mojo-engine/src/kernels/iq/, mojo-engine/src/kernels/dequant.mojo, mojo-engine/src/model/model.mojo, bench/mojo-engine-iq-decoders-2026-12-02.md",
+   "family": "kernels"
+  },
+  {
+   "id": "PL-H2",
+   "name": "Wave H2 priced load planning",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "plan_load prices weights, KV, prefix pool reservation, and draft state in bytes against one device budget BEFORE allocation (src/gpu/load_plan.mojo), with a named yield order (prefix pool, context to its floor, draft cache to its floor, then load_plan_over_budget with the priced figures) and a LoadLedger that charges/releases plans across a session so the committed total over all live builds is one checked number. Emitted on the diag seam (phase load_plan) at every priced load. Flag MOJO_ENGINE_LOAD_PLAN, default off; the runners price only when it is on. Host-tested (16 plan tests + config knobs); no card window yet.",
+   "source": "mojo-engine/src/gpu/load_plan.mojo, mojo-engine/src/runner/generate_main.mojo, mojo-engine/src/runner/serve_main.mojo, bench/mojo-engine-wave-h2-ledger-2026-11-29.md",
+   "family": "gpu"
+  },
+  {
+   "id": "PL-PREFIX",
+   "name": "Mojo prefix caching wave (H5)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Prefix caching with per-request isolation in the Mojo engine, landed 2026-11-29 on lane/h5-prefix-cache behind MOJO_ENGINE_PREFIX_CACHE and its knobs, all off by default. Content-hashed blocks (chained FNV-1a over parent hash, salt key, token ids) over the host KvCache row seam: store copies rows out at prefix end, materialize copies the longest pooled prefix into a fresh cache, byte-identical to direct appends (proven). The salt is inside every block identity (the cache_salt pattern): cross-salt reuse is impossible by construction, and a cross-salt content match is counted and emitted as prefix_isolation_refused, served as a miss (the isolation proof test). Pool blocks immutable, sessions private, so divergence is copy-on-write by construction; eviction is LRU over unpinned blocks at the config cap, a fully pinned store refusing prefix_pool_full. Slot affinity scoring (RAD's pick_best_slot) as pure host logic over token histories, and the verbatim tool_call_id cache (RAD's replay cache: raw emitted bytes by call id, FIFO at the config cap) that keeps prefix hits alive across client JSON re-serialization. Host side only: device-resident shared blocks are a named follow-up (the device cache has no block table), as are the serve-layer adoption, capture-at-append store for windowed layers, and a content-hash index.",
+   "source": "mojo-engine/src/kv/prefix.mojo, mojo-engine/src/kv/affinity.mojo, mojo-engine/src/kv/tool_calls.mojo, mojo-engine/src/config/prefix.mojo, bench/mojo-engine-wave-h5-prefix-2026-11-29.md",
+   "family": "kv"
+  },
+  {
+   "id": "PL-H3",
+   "name": "Tuned dispatch with named-miss alarm (Mojo)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Planned",
+   "owns": "Kernel-variant dispatch as data, landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH (default ON since the dispatch-default promotion of 2026-11-30, on David's approval; MOJO_ENGINE_TUNED_DISPATCH=0 is the exact reversal). A table keyed by (call site, tensor type, shape class, arch, batch class) seeded only from filed card measurements: decode GEMV VDR (+3.0 percent), Gate/Up fusion (+3.8/+2.8 percent, two sessions), fused QKV and its mixed-V pair (+1.4 percent, +4.5 with VDR), WMMA prefill (+1.9 percent at 512 tokens, +8.3 at 1,022) and its wide tile (66.76 tok/s at 512, 63.38 at 1,022 in the 2026-11-30 card window, added to the table by the dispatch-default wave; the F2 rows stay under the same keys as the named fallback for an explicit MOJO_ENGINE_PREFILL_WMMA_WIDE=0 opt-out), the small-T verify GEMV band; wave32 recorded as a measured loser (18.5 percent slower) and never selectable. A miss or loser resolution is LOUD: a named alarm line (dispatch_miss / dispatch_loser) through the diag seam naming the key and the fallback, never a silent slow path (the AITER 8 percent lesson). The table is data behind config (MOJO_ENGINE_DISPATCH_TABLE text spec with named refusals; MOJO_ENGINE_DISPATCH_ARCH as an operator fact); both runners resolve their flags through dispatched_flags before model construction, and the off path returns the config flags untouched with zero resolutions. Correctness pairing is a test mode (tests/test_dispatch_pairing.mojo): WMMA mirrors vs the f32 GEMM twins at the fp16 bar plus per-row KL, the verify entry's byte identity proven against per-row reference GEMV, VDR/fusion entries asserted as honestly card-only. Batch class is a first-class key dimension (decode 1; verify band 2..11 under the batch-12 kernel-family switch the RAD study documented; batched 12 and up). Beat-It Wave 1 (2026-12-01) added the dequant_f16 rows (PL-BEAT1) at both prefill shapes for all three K-quant types, resolved ahead of the wide/F2 story with MOJO_ENGINE_PREFILL_DEQUANT_F16=0 as the named opt-out; the pairing walker gained the matching dequant branch (composed path exactly equal to the F2 mirror). Beat-It Wave 2 (2026-12-01) added the dequant_f16_big rows (PL-BEAT2) at both prefill shapes for all three K-quant types, resolved ahead of the dequant rows with MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 as the named opt-out (and the wave-1 opt-out blocking the variant with its route); the pairing walker gained the matching big branch (composed path through the big mirror, again exactly equal to the F2 mirror). Beat-It Wave 3 (2026-12-01) added the dequant_f16_fast rows (PL-BEAT3) at both prefill shapes for all three K-quant types, resolved ahead of the big rows with MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 as the named opt-out (and the wave-1 opt-out blocking the variant with its route); the pairing walker gained the matching fast branch (composed path through the big mirror over the wave-1 dequant mirror, again exactly equal to the F2 mirror). Beat-It Wave 4 (2026-12-01) added the dequant_f16_dbuf rows (PL-BEAT4) at both prefill shapes for all three K-quant types, resolved ahead of the fast rows with MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF=0 as the named opt-out (and the big and wave-1 opt-outs blocking the variant with its kernel and its route); the pairing walker gained the matching dbuf branch (composed path through the dbuf mirror, again exactly equal to the F2 mirror). Beat-It Wave 5 (2026-12-01) added the attn_gqa rows (PL-BEAT5) at both prefill shapes under the new prefill.attention site (tensor type any, identity claimed), resolved unless the operator opts out with MOJO_ENGINE_PREFILL_ATTN_GQA=0; the pairing walker gained the matching attn_gqa branch asserting the entries' bit-identity claim. Beat-It Wave 6 (2026-12-01) added the prefill_resident rows (PL-BEAT6) at both prefill shapes under the new prefill.residency site (tensor type any, identity claimed), resolved unless the operator opts out with MOJO_ENGINE_PREFILL_RESIDENT=0; the pairing walker gained the matching prefill_resident branch asserting the entries' bit-identity claim. Beat-It Wave 7 (2026-12-01) added the prefill_kv_append_batch rows (PL-BEAT7) at both prefill shapes under the new prefill.kv_append site (tensor type any, identity claimed), resolved unless the operator opts out with MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0; the pairing walker gained the matching kv_append branch asserting the entries' bit-identity claim. Beat-It Wave 8 (2026-12-01) added the dequant_f16_arena rows (PL-BEAT8) at both prefill shapes under the prefill.gemm site (per tensor type Q4_K/Q5_K/Q6_K, identity claimed), resolved unless the operator opts out with MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0, and blocked outright by the route opt-out MOJO_ENGINE_PREFILL_DEQUANT_F16=0; the pairing walker gained the matching arena branch asserting the entries' bit-identity claim. Beat-It Wave 9 (2026-12-01) added the gate_up_separate_vdr row (PL-BEAT9) at the decode.ffn_pair site (tensor type any, identity not claimed: the variant selects between two device routes), asked BY NAME ahead of the plain pair ask so the seeded resolution now runs the gate/up pair as two separate VDR launches; an operator who explicitly set MOJO_ENGINE_FUSE_GATE_UP=1 is the named opt-out (the variant is never asked; the config's new fuse_gate_up_set record carries the explicitness), and an operator table without the row resolves through the F1-B fused row exactly as before; the pairing walker gained the matching card-only branch asserting the entries' golden-proof tolerance. Beat-It Wave 10 (2026-12-01) added the verify_resident row (PL-BEAT10) at the new spec.verify_residency site (tensor type any, identity claimed), resolved unless the operator opts out with MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0 (an explicit setting, carried by config/spec.mojo's new verify_resident_set record, is the only thing that blocks the ask); the pairing walker gained the matching verify_resident branch in its identity-claim class. Beat-It Wave 11 (2026-12-01) added the q5k_vdr_hoist row (PL-BEAT11) at the decode.gemv site (tensor type Q5_K, shape row, identity claimed), asked BY NAME when the VDR route stands and resolved unless the operator opts out with MOJO_ENGINE_GEMV_Q5K_HOIST=0 (an explicit setting, carried by config/kernels.mojo's gemv_q5k_hoist_set record, is the only thing that blocks the ask); the pairing walker gained the matching q5k_vdr_hoist branch in its identity-claim class. Beat-It Wave 12 (2026-12-02) added the attn_gqa_splitdot rows (PL-BEAT12) at both prefill shapes under the prefill.attention site (tensor type any, identity NOT claimed: the route regroups the partials' summation under the batch-invariance gate's second named exception, granted by David 2026-12-02 after the wave's measure-first package), resolved unless the operator opts out with MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 (the grouped route's own opt-out blocks it too); the pairing walker gained the matching splitdot branch asserting the entries' honest non-identity and their exception-naming tolerance.",
+   "source": "mojo-engine/src/dispatch/table.mojo, mojo-engine/src/config/dispatch.mojo, mojo-engine/src/runner/generate_main.mojo, mojo-engine/src/runner/serve_main.mojo, mojo-engine/tests/test_dispatch.mojo, mojo-engine/tests/test_dispatch_pairing.mojo, bench/mojo-engine-wave-h3-dispatch-2026-11-29.md, bench/mojo-engine-wave-dispatch-default-2026-11-30.md",
+   "family": "dispatch"
+  },
+  {
+   "id": "PL-CORE",
+   "name": "itak-core (Go contracts)",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "The shared Go contracts: types, health, event, debug, registry. Published and versioned.",
+   "source": "PLAN.md S4, TODO T-1.1 to T-1.3",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-TYPES",
+   "name": "itak-types (Rust contracts)",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "The shared Rust contract types, versioned, named as the contracts home in docs/RULES.md. No crate exists yet.",
+   "source": "TODO T-1.4, docs/RULES.md",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-SSM",
+   "name": "itak-ssm",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "The state space scan: Mamba-2 scan, Mamba-3 three-term recurrence behind a flag (default off), MIMO rank.",
+   "source": "PLAN.md S8, TODO T-5.1 to T-5.3",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-MOE",
+   "name": "itak-moe",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "MoE routing, expert cache, expert streaming from disk.",
+   "source": "PLAN.md S8, TODO T-5.4",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-TRAIN",
+   "name": "itak-train",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Training compute: autograd, optimizers, trainers, LoRA, plus SFT and later DPO/GRPO and Medusa head training.",
+   "source": "PLAN.md S10, TODO Phase 7",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-DISSECT",
+   "name": "itak-dissect and .itf",
+   "kind": "tool",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Weight statistics, measured heat maps, .itf (ITF1) conversion, re-quantization planning.",
+   "source": "PLAN.md S11, TODO T-8.1, T-8.2",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-KVT",
+   "name": "Advanced KV tiers (Rust)",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "KV tiers beyond the built cache: paged, INT8, compressed, offloaded, radix prefix sharing, attention sink eviction. The built attention crate holds the plain and ring forms only.",
+   "source": "PLAN.md S2, TODO Phase 5 notes",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-BACKENDS",
+   "name": "More backends and multi-GPU",
+   "kind": "module",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "Metal and CUDA backends behind the Compute seam when earned, multi-GPU, tensor parallelism, disaggregated prefill and decode.",
+   "source": "PLAN.md S7",
+   "family": "planned-platform"
+  },
+  {
+   "id": "PL-GOPHASE6",
+   "name": "Go platform Phase 6 expansion",
+   "kind": "service",
+   "state": "PLANNED",
+   "state_raw": "PLANNED",
+   "section": "Planned",
+   "owns": "The platform growth the plan names: Ollama compatibility, continuous batching and chunked prefill in the scheduler, model operations (pulls, integrity, versioning), clustering and tenancy. None of it is in the Go tree today.",
+   "source": "PLAN.md S9, TODO Phase 6",
+   "family": "planned-platform"
+  },
+  {
+   "id": "AB-CI",
+   "name": "CI and commit gate script",
+   "kind": "service",
+   "state": "ABSENT",
+   "state_raw": "ABSENT",
+   "section": "Absent",
+   "owns": "Named as the target state in docs/RULES.md (secret scanning in the commit gates, TODO T-1.5; language gates and CI, T-1.7). The tree has no .github/workflows and no CI; bench/gate.sh is a local script and says so in its header.",
+   "source": "docs/RULES.md, TODO T-1.5, T-1.7",
+   "family": "absent"
+  },
+  {
+   "id": "AB-FUZZ",
+   "name": "Fuzz targets",
+   "kind": "tests",
+   "state": "ABSENT",
+   "state_raw": "ABSENT",
+   "section": "Absent",
+   "owns": "Named as the target state in docs/RULES.md: a fuzz target for each bounded parser. No fuzz target exists in the tree today.",
+   "source": "docs/RULES.md",
+   "family": "absent"
+  },
+  {
+   "id": "AB-DB",
+   "name": "Platform database",
+   "kind": "service",
+   "state": "ABSENT",
+   "state_raw": "ABSENT",
+   "section": "Absent",
+   "owns": "No database exists on the Go platform side: no SurrealDB, SQL, or Redis import or call anywhere in platform/. All platform state is in memory (cache, scheduler, diag).",
+   "source": "platform/ (searched in full)",
+   "family": "absent"
+  },
+  {
+   "id": "AB-SHMEM",
+   "name": "Shared memory data plane",
+   "kind": "module",
+   "state": "ABSENT",
+   "state_raw": "ABSENT",
+   "section": "Absent",
+   "owns": "Tensors moving between the Go platform and the Rust engine over shared memory exists only as a comment (\"tensors move over shared memory later\"). The real data plane is NDJSON over the socket.",
+   "source": "platform/internal/engine/unix.go",
+   "family": "absent"
+  }
+ ],
+ "wires": [
+  {
+   "id": "W01",
+   "from": "RS-ENGINE",
+   "to": "RS-SEAM",
+   "kind": "hosts (serves the protocol on the socket)",
+   "backlink": "RS-SEAM is served by RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W02",
+   "from": "RS-ENGINE",
+   "to": "RS-GGUF",
+   "kind": "calls (parse and dequantize)",
+   "backlink": "RS-GGUF hands parsed files to RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W03",
+   "from": "RS-ENGINE",
+   "to": "RS-TOK",
+   "kind": "calls (encode and decode)",
+   "backlink": "RS-TOK tokenizes for RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W04",
+   "from": "RS-ENGINE",
+   "to": "RS-LOADER",
+   "kind": "calls (load model behind the coverage gate)",
+   "backlink": "RS-LOADER loads models for RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W05",
+   "from": "RS-ENGINE",
+   "to": "RS-GLIMMER",
+   "kind": "calls (architecture forward)",
+   "backlink": "RS-GLIMMER returns logits to RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W06",
+   "from": "RS-ENGINE",
+   "to": "RS-CPU",
+   "kind": "calls (Compute backend; the only backend the binary depends on)",
+   "backlink": "RS-CPU executes the forward for RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W07",
+   "from": "RS-LOADER",
+   "to": "RS-GGUF",
+   "kind": "reads (implements traits over the parsed file)",
+   "backlink": "RS-GGUF is the file layer RS-LOADER bridges from",
+   "class": "live"
+  },
+  {
+   "id": "W08",
+   "from": "RS-LOADER",
+   "to": "RS-GLIMMER",
+   "kind": "writes (implements its Metadata and TensorSource traits)",
+   "backlink": "RS-GLIMMER receives metadata and tensors through RS-LOADER",
+   "class": "live"
+  },
+  {
+   "id": "W09",
+   "from": "RS-LOADER",
+   "to": "RS-DFLASH",
+   "kind": "reads (draft file census and conditioning inputs)",
+   "backlink": "RS-DFLASH files are inventoried through RS-LOADER",
+   "class": "live"
+  },
+  {
+   "id": "W10",
+   "from": "RS-CPU",
+   "to": "RS-GLIMMER",
+   "kind": "reads (implements its Compute trait)",
+   "backlink": "RS-GLIMMER runs on RS-CPU",
+   "class": "live"
+  },
+  {
+   "id": "W11",
+   "from": "RS-CPU",
+   "to": "RS-MATH",
+   "kind": "calls (reference f32 arithmetic)",
+   "backlink": "RS-MATH returns activations to RS-CPU",
+   "class": "live"
+  },
+  {
+   "id": "W12",
+   "from": "RS-CPU",
+   "to": "RS-GGUF",
+   "kind": "calls (dequantization)",
+   "backlink": "RS-GGUF dequantizes for RS-CPU",
+   "class": "live"
+  },
+  {
+   "id": "W13",
+   "from": "RS-CPU",
+   "to": "RS-ATTN",
+   "kind": "reads and writes (KV storage)",
+   "backlink": "RS-ATTN holds cache state for RS-CPU",
+   "class": "live"
+  },
+  {
+   "id": "W14",
+   "from": "RS-WGPU",
+   "to": "RS-GLIMMER",
+   "kind": "reads (implements its Compute trait)",
+   "backlink": "RS-GLIMMER can run on RS-WGPU (bench path)",
+   "class": "live"
+  },
+  {
+   "id": "W15",
+   "from": "RS-WGPU",
+   "to": "RS-GGUF",
+   "kind": "calls (dequantization and upload)",
+   "backlink": "RS-GGUF supplies weights to RS-WGPU",
+   "class": "live"
+  },
+  {
+   "id": "W16",
+   "from": "RS-WGPU",
+   "to": "RS-ATTN",
+   "kind": "reads (KV shapes and masks)",
+   "backlink": "RS-ATTN defines the cache layout RS-WGPU mirrors on device",
+   "class": "live"
+  },
+  {
+   "id": "W17",
+   "from": "RS-WGPU",
+   "to": "RS-KV",
+   "kind": "reads and writes (prefix snapshots through the store seam)",
+   "backlink": "RS-KV serves snapshot capture and restore to the RS-WGPU resident session",
+   "class": "live"
+  },
+  {
+   "id": "W18",
+   "from": "RS-WGPU",
+   "to": "RS-DFLASH",
+   "kind": "calls (device DFlash session)",
+   "backlink": "RS-DFLASH drafts on device for RS-WGPU",
+   "class": "live"
+  },
+  {
+   "id": "W19",
+   "from": "RS-KV",
+   "to": "RS-ATTN",
+   "kind": "reads and writes (snapshots captured from and restored into KvCache)",
+   "backlink": "RS-ATTN holds the cache state RS-KV persists",
+   "class": "live"
+  },
+  {
+   "id": "W20",
+   "from": "RS-ARCH",
+   "to": "RS-GGUF",
+   "kind": "reads (metadata and tensors)",
+   "backlink": "RS-GGUF supplies RS-ARCH",
+   "class": "live"
+  },
+  {
+   "id": "W21",
+   "from": "RS-ARCH",
+   "to": "RS-ATTN",
+   "kind": "reads and writes (KV cache)",
+   "backlink": "RS-ATTN holds cache state for RS-ARCH",
+   "class": "live"
+  },
+  {
+   "id": "W22",
+   "from": "RS-ARCH",
+   "to": "RS-MATH",
+   "kind": "calls (reference f32 arithmetic)",
+   "backlink": "RS-MATH returns activations to RS-ARCH",
+   "class": "live"
+  },
+  {
+   "id": "W23",
+   "from": "RS-DFLASH",
+   "to": "RS-MATH",
+   "kind": "calls (reference f32 arithmetic)",
+   "backlink": "RS-MATH returns activations to RS-DFLASH",
+   "class": "live"
+  },
+  {
+   "id": "W24",
+   "from": "RS-SPEC",
+   "to": "RS-DFLASH",
+   "kind": "calls (block drafting)",
+   "backlink": "RS-DFLASH drafts blocks for RS-SPEC",
+   "class": "live"
+  },
+  {
+   "id": "W25",
+   "from": "RS-SPEC",
+   "to": "RS-GLIMMER",
+   "kind": "calls (target forward for verification)",
+   "backlink": "RS-GLIMMER verifies drafts for RS-SPEC",
+   "class": "live"
+  },
+  {
+   "id": "W26",
+   "from": "RS-SPEC",
+   "to": "RS-CPU",
+   "kind": "calls (Compute backend)",
+   "backlink": "RS-CPU executes for RS-SPEC",
+   "class": "live"
+  },
+  {
+   "id": "W27",
+   "from": "RS-SPEC",
+   "to": "RS-WGPU",
+   "kind": "calls (resident GPU target driver)",
+   "backlink": "RS-WGPU runs the resident target for RS-SPEC",
+   "class": "live"
+  },
+  {
+   "id": "W28",
+   "from": "RS-TOK",
+   "to": "RS-GGUF",
+   "kind": "reads (vocabulary and merges data; no crate dependency by design)",
+   "backlink": "RS-GGUF supplies the vocabulary RS-TOK builds from",
+   "class": "live"
+  },
+  {
+   "id": "W29",
+   "from": "RS-GGUF",
+   "to": "EXT-MODELS",
+   "kind": "reads (mmap of the model file)",
+   "backlink": "EXT-MODELS are opened by RS-GGUF",
+   "class": "live"
+  },
+  {
+   "id": "W30",
+   "from": "RS-WGPU",
+   "to": "EXT-SERVER",
+   "kind": "runs on (Vulkan via wgpu)",
+   "backlink": "EXT-SERVER hosts RS-WGPU",
+   "class": "live"
+  },
+  {
+   "id": "W31",
+   "from": "RS-ENGINE",
+   "to": "EXT-LLAMA",
+   "kind": "compared against (benchmarks and goldens)",
+   "backlink": "none",
+   "class": "live"
+  },
+  {
+   "id": "W32",
+   "from": "EXT-CLIENT",
+   "to": "GO-SERVER",
+   "kind": "calls (HTTPS API)",
+   "backlink": "GO-SERVER returns responses and streams tokens (SSE) to EXT-CLIENT",
+   "class": "live"
+  },
+  {
+   "id": "W33",
+   "from": "GO-TORCHD",
+   "to": "GO-SERVER",
+   "kind": "hosts (builds and runs the HTTP server)",
+   "backlink": "GO-SERVER is wired up by GO-TORCHD",
+   "class": "live"
+  },
+  {
+   "id": "W34",
+   "from": "GO-TORCHD",
+   "to": "GO-SUPER",
+   "kind": "hosts (starts supervision when an engine binary is configured)",
+   "backlink": "GO-SUPER reports lifecycle state to GO-TORCHD",
+   "class": "live"
+  },
+  {
+   "id": "W35",
+   "from": "GO-TORCHD",
+   "to": "GO-ENGINE",
+   "kind": "calls (DialUnix when a socket is configured)",
+   "backlink": "GO-ENGINE connects GO-TORCHD to the seam",
+   "class": "live"
+  },
+  {
+   "id": "W36",
+   "from": "GO-SERVER",
+   "to": "GO-AUTH",
+   "kind": "calls (middleware wraps every route but /healthz)",
+   "backlink": "GO-AUTH guards GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W37",
+   "from": "GO-SERVER",
+   "to": "GO-CACHE",
+   "kind": "reads and writes (exact match response cache)",
+   "backlink": "GO-CACHE serves cached responses to GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W38",
+   "from": "GO-SERVER",
+   "to": "GO-TEMPLATE",
+   "kind": "calls (renders the model's chat template)",
+   "backlink": "GO-TEMPLATE renders prompts for GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W39",
+   "from": "GO-SERVER",
+   "to": "GO-DIAG",
+   "kind": "writes (request, route, and error counters)",
+   "backlink": "GO-DIAG is read back through the GO-SERVER /debug route",
+   "class": "live"
+  },
+  {
+   "id": "W40",
+   "from": "GO-SERVER",
+   "to": "GO-SCHED",
+   "kind": "calls (Acquire before generation)",
+   "backlink": "GO-SCHED grants generation slots to GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W41",
+   "from": "GO-SERVER",
+   "to": "GO-ENGINE",
+   "kind": "calls (Client interface: Generate, Embed, Health)",
+   "backlink": "GO-ENGINE returns tokens, vectors, and health to GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W42",
+   "from": "GO-SUPER",
+   "to": "GO-ENGINE",
+   "kind": "reads (implements Client by delegating to the socket client)",
+   "backlink": "GO-ENGINE is the surface GO-SUPER presents as",
+   "class": "live"
+  },
+  {
+   "id": "W43",
+   "from": "GO-SUPER",
+   "to": "RS-ENGINE",
+   "kind": "hosts (subprocess: start, health wait, restart within budget)",
+   "backlink": "RS-ENGINE reports lifecycle state to GO-SUPER",
+   "class": "live"
+  },
+  {
+   "id": "W44",
+   "from": "GO-ENGINE",
+   "to": "RS-SEAM",
+   "kind": "writes (NDJSON requests over the unix socket)",
+   "backlink": "RS-SEAM returns token frames and engine health to GO-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W45",
+   "from": "GO-AUTH",
+   "to": "GO-DIAG",
+   "kind": "calls (FailureRecorder interface, no import)",
+   "backlink": "GO-DIAG records auth failures for GO-AUTH",
+   "class": "live"
+  },
+  {
+   "id": "W46",
+   "from": "EXT-ORIG",
+   "to": "GO-SERVER",
+   "kind": "informs (successor scope and audit record)",
+   "backlink": "GO-SERVER is part of the successor of EXT-ORIG",
+   "class": "live"
+  },
+  {
+   "id": "W47",
+   "from": "GO-SERVER",
+   "to": "EXT-SERVER",
+   "kind": "hosts on (the daemon runs on the home server)",
+   "backlink": "EXT-SERVER hosts GO-SERVER",
+   "class": "live"
+  },
+  {
+   "id": "W48",
+   "from": "MJ-MAIN",
+   "to": "MJ-CONFIG",
+   "kind": "calls (EngineConfig.load)",
+   "backlink": "MJ-CONFIG configures MJ-MAIN",
+   "class": "live"
+  },
+  {
+   "id": "W49",
+   "from": "MJ-MAIN",
+   "to": "MJ-GGUF",
+   "kind": "calls (loader state report)",
+   "backlink": "MJ-GGUF reports through MJ-MAIN",
+   "class": "live"
+  },
+  {
+   "id": "W50",
+   "from": "MJ-RUNNER",
+   "to": "MJ-GEN",
+   "kind": "calls (generate and generate_device)",
+   "backlink": "MJ-GEN generates for MJ-RUNNER",
+   "class": "live"
+  },
+  {
+   "id": "W51",
+   "from": "MJ-RUNNER",
+   "to": "MJ-MODEL",
+   "kind": "calls (builds GpuGlimmerModel and the CPU model)",
+   "backlink": "MJ-MODEL runs forwards for MJ-RUNNER",
+   "class": "live"
+  },
+  {
+   "id": "W52",
+   "from": "MJ-RUNNER",
+   "to": "MJ-TOK",
+   "kind": "calls (vocab load, encode, decode)",
+   "backlink": "MJ-TOK tokenizes for MJ-RUNNER",
+   "class": "live"
+  },
+  {
+   "id": "W53",
+   "from": "MJ-RUNNER",
+   "to": "MJ-SERVE",
+   "kind": "hosts (the serve accept loop dispatches into the serve modules)",
+   "backlink": "MJ-SERVE is served by MJ-RUNNER",
+   "class": "live"
+  },
+  {
+   "id": "W54",
+   "from": "MJ-MODEL",
+   "to": "MJ-GGUF",
+   "kind": "reads (tensor reads through the loader)",
+   "backlink": "MJ-GGUF supplies MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W55",
+   "from": "MJ-MODEL",
+   "to": "MJ-KV",
+   "kind": "reads and writes (CPU KV cache)",
+   "backlink": "MJ-KV holds cache state for the CPU forward in MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W56",
+   "from": "MJ-MODEL",
+   "to": "MJ-ATTN",
+   "kind": "calls (attention, CPU twin and GPU path)",
+   "backlink": "MJ-ATTN attends for MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W57",
+   "from": "MJ-MODEL",
+   "to": "MJ-KERNELS",
+   "kind": "calls (GEMV and GEMM kernels)",
+   "backlink": "MJ-KERNELS multiply for MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W58",
+   "from": "MJ-MODEL",
+   "to": "MJ-OPS",
+   "kind": "calls (norm, RoPE, SwiGLU, embedding, final logit)",
+   "backlink": "MJ-OPS returns rows to MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W59",
+   "from": "MJ-MODEL",
+   "to": "MJ-GPU",
+   "kind": "calls (device runtime, device KV, resident weights)",
+   "backlink": "MJ-GPU hosts the device side of MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W60",
+   "from": "MJ-MODEL",
+   "to": "MJ-GEN",
+   "kind": "reads (implements the ForwardModel trait the loop drives)",
+   "backlink": "MJ-GEN drives MJ-MODEL through the trait",
+   "class": "live"
+  },
+  {
+   "id": "W61",
+   "from": "MJ-GPU",
+   "to": "MJ-KV",
+   "kind": "reads (device KV mirrors the cache layout)",
+   "backlink": "MJ-KV defines the layout MJ-GPU mirrors",
+   "class": "live"
+  },
+  {
+   "id": "W62",
+   "from": "MJ-ATTN",
+   "to": "MJ-OPS",
+   "kind": "calls (rope_cpu and softmax_cpu)",
+   "backlink": "MJ-OPS serves MJ-ATTN",
+   "class": "live"
+  },
+  {
+   "id": "W63",
+   "from": "MJ-TOK",
+   "to": "MJ-GGUF",
+   "kind": "reads (vocab from the loader)",
+   "backlink": "MJ-GGUF supplies MJ-TOK",
+   "class": "live"
+  },
+  {
+   "id": "W64",
+   "from": "MJ-SERVE",
+   "to": "MJ-MODEL",
+   "kind": "calls (chat completions run the model)",
+   "backlink": "MJ-MODEL generates for MJ-SERVE",
+   "class": "live"
+  },
+  {
+   "id": "W65",
+   "from": "MJ-SERVE",
+   "to": "MJ-GEN",
+   "kind": "calls (generation loop and greedy sampler)",
+   "backlink": "MJ-GEN generates for MJ-SERVE",
+   "class": "live"
+  },
+  {
+   "id": "W66",
+   "from": "MJ-SERVE",
+   "to": "MJ-FACT",
+   "kind": "calls (model fact sheets for /v1/models)",
+   "backlink": "MJ-FACT describes models for MJ-SERVE",
+   "class": "live"
+  },
+  {
+   "id": "W67",
+   "from": "MJ-SERVE",
+   "to": "MJ-HIST",
+   "kind": "reads and writes (run records, history, leaderboard, stats)",
+   "backlink": "MJ-HIST is served through MJ-SERVE",
+   "class": "live"
+  },
+  {
+   "id": "W68",
+   "from": "MJ-SERVE",
+   "to": "MJ-CONFIG",
+   "kind": "reads (serve limits and caps)",
+   "backlink": "MJ-CONFIG bounds MJ-SERVE",
+   "class": "live"
+  },
+  {
+   "id": "W69",
+   "from": "MJ-DASH",
+   "to": "MJ-SERVE",
+   "kind": "reads (fetches /openapi.json and the JSON feeds over HTTP)",
+   "backlink": "MJ-SERVE feeds MJ-DASH",
+   "class": "live"
+  },
+  {
+   "id": "W70",
+   "from": "EXT-CLIENT",
+   "to": "MJ-SERVE",
+   "kind": "calls (HTTP API and the MCP style bridge)",
+   "backlink": "MJ-SERVE returns responses to EXT-CLIENT",
+   "class": "live"
+  },
+  {
+   "id": "W71",
+   "from": "MJ-GPU",
+   "to": "EXT-SERVER",
+   "kind": "runs on (MAX device on the RX 7900 XTX)",
+   "backlink": "EXT-SERVER hosts MJ-GPU",
+   "class": "live"
+  },
+  {
+   "id": "W72",
+   "from": "MJ-GGUF",
+   "to": "EXT-MODELS",
+   "kind": "reads (staged tensor reads from the model file)",
+   "backlink": "EXT-MODELS are opened by MJ-GGUF",
+   "class": "live"
+  },
+  {
+   "id": "W73",
+   "from": "MJ-MODEL",
+   "to": "MJ-DIAG",
+   "kind": "emits (phase lines through the diag seam; most modules do the same)",
+   "backlink": "MJ-DIAG carries MJ-MODEL diagnostics out",
+   "class": "live"
+  },
+  {
+   "id": "W74",
+   "from": "MJ-RUNNER",
+   "to": "EXT-LLAMA",
+   "kind": "compared against (dated bench notes, same card, same file)",
+   "backlink": "none",
+   "class": "live"
+  },
+  {
+   "id": "W75",
+   "from": "SUP-GOLDEN",
+   "to": "RS-GLIMMER",
+   "kind": "verifies (golden token records and layer diffs)",
+   "backlink": "RS-GLIMMER is checked against SUP-GOLDEN",
+   "class": "live"
+  },
+  {
+   "id": "W76",
+   "from": "SUP-GOLDEN",
+   "to": "MJ-GEN",
+   "kind": "verifies (the golden first 8 tokens the runner must match)",
+   "backlink": "MJ-GEN is checked against SUP-GOLDEN",
+   "class": "live"
+  },
+  {
+   "id": "W77",
+   "from": "SUP-BENCH",
+   "to": "RS-WGPU",
+   "kind": "measures (gate.sh runs the workspace tests; notes record kernel benches)",
+   "backlink": "RS-WGPU results land in SUP-BENCH",
+   "class": "live"
+  },
+  {
+   "id": "W78",
+   "from": "SUP-BENCH",
+   "to": "MJ-GPU",
+   "kind": "measures (wave notes record card windows, witness logs, speeds)",
+   "backlink": "MJ-GPU results land in SUP-BENCH",
+   "class": "live"
+  },
+  {
+   "id": "W79",
+   "from": "SUP-DOCS",
+   "to": "MJ-MODEL",
+   "kind": "informs (DESIGN.md is the design record the engine is built from)",
+   "backlink": "MJ-MODEL work updates SUP-DOCS",
+   "class": "live"
+  },
+  {
+   "id": "W80",
+   "from": "GO-SERVER",
+   "to": "PL-CORE",
+   "kind": "reads (PLANNED: contracts, health, events)",
+   "backlink": "PL-CORE is imported by GO-SERVER",
+   "class": "planned"
+  },
+  {
+   "id": "W81",
+   "from": "EXT-GOAGENT",
+   "to": "PL-CORE",
+   "kind": "informs (PLANNED: debug and event ports descend from it)",
+   "backlink": "PL-CORE descends from EXT-GOAGENT",
+   "class": "planned"
+  },
+  {
+   "id": "W82",
+   "from": "PL-TRAIN",
+   "to": "RS-ENGINE",
+   "kind": "writes (PLANNED: trained heads and adapters)",
+   "backlink": "RS-ENGINE loads artifacts written by PL-TRAIN",
+   "class": "planned"
+  },
+  {
+   "id": "W83",
+   "from": "GO-SERVER",
+   "to": "PL-TRAIN",
+   "kind": "calls (PLANNED: training API)",
+   "backlink": "PL-TRAIN reports progress to GO-SERVER",
+   "class": "planned"
+  },
+  {
+   "id": "W84",
+   "from": "PL-DISSECT",
+   "to": "RS-GGUF",
+   "kind": "writes (PLANNED: .itf files the loader reads)",
+   "backlink": "RS-GGUF reads what PL-DISSECT writes",
+   "class": "planned"
+  },
+  {
+   "id": "W85",
+   "from": "GO-SERVER",
+   "to": "EXT-REG",
+   "kind": "reads (PLANNED: model pulls; no pull code exists today)",
+   "backlink": "EXT-REG serves pulls to GO-SERVER",
+   "class": "planned"
+  },
+  {
+   "id": "W86",
+   "from": "MJ-SERVE",
+   "to": "PL-VISION",
+   "kind": "refuses (PLANNED path: images answered vision_not_ready until it lands)",
+   "backlink": "PL-VISION lands behind the MJ-SERVE refusal",
+   "class": "planned"
+  },
+  {
+   "id": "W87",
+   "from": "MJ-GEN",
+   "to": "PL-SAMPLER",
+   "kind": "extends (landed 2026-11-29: the sampler family grew out of the greedy sampler as src/sampler/; the sampled generate twins sit beside the untouched greedy loops, greedy stays the default everywhere, and the spec sessions take temperature / top_p / seed through their existing seam while spec top_k refuses by name)",
+   "backlink": "PL-SAMPLER completes MJ-GEN",
+   "class": "live"
+  },
+  {
+   "id": "W88",
+   "from": "MJ-MODEL",
+   "to": "PL-QWEN",
+   "kind": "extends (PLANNED: the qwen35 architecture lands in the model module)",
+   "backlink": "PL-QWEN runs inside MJ-MODEL",
+   "class": "planned"
+  },
+  {
+   "id": "W89",
+   "from": "MJ-KERNELS",
+   "to": "PL-F1B",
+   "kind": "extends (landed 2026-11-29: wave32-striped variants in the GEMV kernels, flag off by default)",
+   "backlink": "PL-F1B speeds up MJ-KERNELS",
+   "class": "live"
+  },
+  {
+   "id": "W90",
+   "from": "MJ-MODEL",
+   "to": "PL-F1B",
+   "kind": "extends (landed 2026-11-29: QKV and Gate/Up fusions in the layer assembly, flags off by default)",
+   "backlink": "PL-F1B speeds up MJ-MODEL",
+   "class": "live"
+  },
+  {
+   "id": "W91",
+   "from": "MJ-KERNELS",
+   "to": "PL-F2",
+   "kind": "extends",
+   "backlink": "PL-F2 speeds up MJ-KERNELS",
+   "class": "live"
+  },
+  {
+   "id": "W92",
+   "from": "MJ-SERVE",
+   "to": "PL-STREAM",
+   "kind": "extends (PLANNED: streaming grows out of the v1 non-streaming API)",
+   "backlink": "PL-STREAM completes MJ-SERVE",
+   "class": "planned"
+  },
+  {
+   "id": "W93",
+   "from": "MJ-GEN",
+   "to": "PL-SPEC",
+   "kind": "extends (landed 2026-11-29: the speculative session grows out of the generation loop behind MOJO_ENGINE_SPEC_DFLASH, off by default; GPU port built host-side the same day behind the same flag plus MOJO_ENGINE_GPU, compile-gated for gfx1100; card-proven 2026-11-30: token-identical lossless stream, golden pass, acceptance 0.4286; currently ~17x slower than plain decode, speed follow-ups named in the wave note; Wave P2 landed the follow-ups host-side 2026-11-29: block draft projections + device argmax finishes, card re-measure pending; Wave L1 added the lookup DraftSource behind MOJO_ENGINE_SPEC_LOOKUP on the CPU arm of the same session, host-proven token-identical, card execution pending; Wave L1-GPU wired the lookup onto the device session on 2026-11-30 (runner GPU+lookup arm; spec_lookup_device_unsupported removed; sampled composition wired; card window ran the same day: the lookup's device side is proven for correctness on the real file (token-identical, 12/12 acceptance on the repeating passage, sampled determinism), with the 2,100-token leg refused by name at the verify forward's window wrap and a labeled 2,000-token substitute measured in its place; Wave VERIFY-WRAP removed that wrap refusal from the verify forward on 2026-11-30 (rows route at the append/attention pair, host-proven in tests/test_verify_wrap.mojo; the 2,100-token leg and a 4,300-token two-wrap leg are owed as card runs, scripted in bench/mojo-engine-wave-verify-wrap-2026-11-30.md)",
+   "backlink": "PL-SPEC speeds up MJ-GEN",
+   "class": "live"
+  },
+  {
+   "id": "W94",
+   "from": "RS-ATTN",
+   "to": "PL-KVT",
+   "kind": "extends (PLANNED: the advanced KV tiers grow out of the built cache)",
+   "backlink": "PL-KVT extends RS-ATTN",
+   "class": "planned"
+  },
+  {
+   "id": "W95",
+   "from": "RS-WGPU",
+   "to": "PL-BACKENDS",
+   "kind": "extends (PLANNED: new backends land beside the wgpu backend, behind the same Compute trait)",
+   "backlink": "PL-BACKENDS sit beside RS-WGPU",
+   "class": "planned"
+  },
+  {
+   "id": "W96",
+   "from": "GO-SERVER",
+   "to": "PL-GOPHASE6",
+   "kind": "extends (PLANNED: the Phase 6 growth lands in the platform)",
+   "backlink": "PL-GOPHASE6 grows GO-SERVER",
+   "class": "planned"
+  },
+  {
+   "id": "W97",
+   "from": "GO-ENGINE",
+   "to": "AB-SHMEM",
+   "kind": "writes (ABSENT: only a comment promises it; the real plane is W44)",
+   "backlink": "none",
+   "class": "absent"
+  },
+  {
+   "id": "W98",
+   "from": "SUP-DOCS",
+   "to": "AB-CI",
+   "kind": "informs (ABSENT: RULES.md names the gates as target state)",
+   "backlink": "none",
+   "class": "absent"
+  },
+  {
+   "id": "W99",
+   "from": "SUP-DOCS",
+   "to": "AB-FUZZ",
+   "kind": "informs (ABSENT: RULES.md names fuzz targets as target state)",
+   "backlink": "none",
+   "class": "absent"
+  },
+  {
+   "id": "W100",
+   "from": "GO-SERVER",
+   "to": "AB-DB",
+   "kind": "reads and writes (ABSENT: no database calls exist; state is in memory)",
+   "backlink": "none",
+   "class": "absent"
+  },
+  {
+   "id": "W101",
+   "from": "MJ-GPU",
+   "to": "PL-H2",
+   "kind": "extends (landed 2026-11-29: the load plan lives in the gpu module, pricing through the same accounting the builders reserve with: weights_total_bytes, kv_total_bytes, the scratch envelope)",
+   "backlink": "PL-H2 prices MJ-GPU loads",
+   "class": "live"
+  },
+  {
+   "id": "W102",
+   "from": "MJ-RUNNER",
+   "to": "PL-H2",
+   "kind": "calls (generate phases and the GPU+spec arm price before building when MOJO_ENGINE_LOAD_PLAN is on, off by default; the spec arm also prices the draft and builds at the yielded figures)",
+   "backlink": "PL-H2 gates MJ-RUNNER device builds",
+   "class": "live"
+  },
+  {
+   "id": "W103",
+   "from": "MJ-SERVE",
+   "to": "PL-H2",
+   "kind": "calls (the per-request GPU rebuild prices through the same plan form when the flag is on; an over-budget request refuses by name at the plan)",
+   "backlink": "PL-H2 gates MJ-SERVE rebuilds",
+   "class": "live"
+  },
+  {
+   "id": "W104",
+   "from": "MJ-CONFIG",
+   "to": "PL-H2",
+   "kind": "configures (MOJO_ENGINE_LOAD_PLAN, MOJO_ENGINE_PREFIX_POOL_BYTES, and the two yield-floor knobs, all with inert defaults)",
+   "backlink": "PL-H2 reads its limits from MJ-CONFIG",
+   "class": "live"
+  },
+  {
+   "id": "W105",
+   "from": "MJ-KV",
+   "to": "PL-PREFIX",
+   "kind": "extends (landed 2026-11-29, wave H5: the prefix pool, slot affinity scoring, and the verbatim tool_call_id cache grow out of the KV cache's row seam, behind MOJO_ENGINE_PREFIX_CACHE, off by default; host side only, device residency a named follow-up)",
+   "backlink": "PL-PREFIX reuses MJ-KV prefixes across requests",
+   "class": "live"
+  },
+  {
+   "id": "W106",
+   "from": "MJ-SERVE",
+   "to": "PL-PREFIX",
+   "kind": "extends (PLANNED wiring: the serve layer builds the pool, places requests by slot affinity, and records / substitutes tool-call bytes; the H5 modules are landed and proven, the serve adoption is the follow-up)",
+   "backlink": "PL-PREFIX speeds up MJ-SERVE multi-turn traffic",
+   "class": "planned"
+  },
+  {
+   "id": "W107",
+   "from": "MJ-KERNELS",
+   "to": "PL-W1",
+   "kind": "extends",
+   "backlink": "PL-W1 widens the WMMA prefill tiles of PL-F2 inside MJ-KERNELS",
+   "class": "live"
+  },
+  {
+   "id": "W108",
+   "from": "MJ-RUNNER",
+   "to": "PL-H3",
+   "kind": "resolves through (landed 2026-11-29 on lane/h3-tuned-dispatch behind MOJO_ENGINE_TUNED_DISPATCH, default ON since the 2026-11-30 promotion: both runners pass their kernel-variant flags, the wide-tile flag included, through dispatched_flags before model construction; explicitly off returns the config flags untouched with zero resolutions)",
+   "backlink": "PL-H3 tunes MJ-RUNNER",
+   "class": "live"
+  },
+  {
+   "id": "W109",
+   "from": "MJ-KERNELS",
+   "to": "PL-BEAT1",
+   "kind": "extends",
+   "backlink": "PL-BEAT1 adds the dequantize-once F16 prefill route inside MJ-KERNELS: kernels/dequant_f16.mojo stages F16 operands through the F2 element helpers, kernels/gemm_f16_wmma.mojo multiplies them with the wide-tile WMMA shape",
+   "class": "live"
+  },
+  {
+   "id": "W110",
+   "from": "PL-H3",
+   "to": "PL-BEAT1",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the dequant_f16 variant ahead of the wide/F2 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 1); MOJO_ENGINE_PREFILL_DEQUANT_F16=0 is the named opt-out",
+   "class": "live"
+  },
+  {
+   "id": "W111",
+   "from": "MJ-KERNELS",
+   "to": "PL-BEAT2",
+   "kind": "extends",
+   "backlink": "PL-BEAT2 adds the big-tile F16 WMMA kernel inside MJ-KERNELS: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_kernel, a 128x64 output tile with vec4 staging loads over the same dequantized F16 operands PL-BEAT1 stages",
+   "class": "live"
+  },
+  {
+   "id": "W112",
+   "from": "PL-H3",
+   "to": "PL-BEAT2",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the dequant_f16_big variant ahead of the dequant_f16 rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 2); MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 is the named opt-out back to the wave-1 kernel, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route",
+   "class": "live"
+  },
+  {
+   "id": "W113",
+   "from": "MJ-KERNELS",
+   "to": "PL-BEAT3",
+   "kind": "extends",
+   "backlink": "PL-BEAT3 adds the vectorized fast dequant kernels inside MJ-KERNELS: kernels/dequant_f16.mojo gains the fast kernel family (32 threads per super-block, 8 elements per thread inside one scale group, vec4 loads and F16 stores) filling the same F16 scratch PL-BEAT1 stages, bit-identical operands",
+   "class": "live"
+  },
+  {
+   "id": "W114",
+   "from": "PL-H3",
+   "to": "PL-BEAT3",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the dequant_f16_fast variant ahead of the dequant_f16_big rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 3); MOJO_ENGINE_PREFILL_DEQUANT_F16_FAST=0 is the named opt-out back to the wave-2 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route",
+   "class": "live"
+  },
+  {
+   "id": "W115",
+   "from": "PL-SAMPLER",
+   "to": "UPSTREAM-NN-SAMPLING",
+   "kind": "delegates (landed 2026-12-01, adoption lane 1: src/sampler/upstream_gpu.mojo calls the compiled nn.sampling package from the pinned MAX 26.7 install, Apache 2.0 with LLVM exceptions, imported not copied: topk_topp_masked_probs for the device distribution and topk_topp_sampling_from_prob[from_logits] for device picks with temperature / top-k / top-p / min-p fused; greedy delegates as top_k 1, upstream's first-argmax rule)",
+   "backlink": "PL-SAMPLER gains the maintained upstream device sampler beside its host path",
+   "class": "live"
+  },
+  {
+   "id": "W116",
+   "from": "MJ-KERNELS",
+   "to": "PL-BEAT4",
+   "kind": "extends",
+   "backlink": "PL-BEAT4 adds the double-buffered big-tile GEMM kernel inside MJ-KERNELS: kernels/gemm_f16_wmma.mojo gains f16_gemm_wmma_big_dbuf_kernel, the PL-BEAT2 big kernel's staging schedule rebuilt as a two-set LDS ping-pong over the same operands and the same K-order accumulation",
+   "class": "live"
+  },
+  {
+   "id": "W117",
+   "from": "PL-H3",
+   "to": "PL-BEAT4",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the dequant_f16_dbuf variant ahead of the dequant_f16_fast rows at both prefill shapes (landed 2026-12-01, Beat-It Wave 4); MOJO_ENGINE_PREFILL_DEQUANT_F16_DBUF=0 is the named opt-out back to the wave-3 resolution, and MOJO_ENGINE_PREFILL_DEQUANT_F16_BIG=0 and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 block the variant with its kernel and its route",
+   "class": "live"
+  },
+  {
+   "id": "W118",
+   "from": "MJ-ATTN",
+   "to": "PL-BEAT5",
+   "kind": "extends",
+   "backlink": "PL-BEAT5 adds the GQA-grouped tiled attention kernel inside the batched layer (model/gpu_layer_batch.mojo gains attention_batch_tiled_gqa_kernel): one block per (batch element, KV head, split) stages each K/V tile once into shared memory and runs every Q head of the group against it, where the Wave E kernel's block per (element, Q head, split) re-reads the span once per head; the per-head float path is preserved operation for operation, so the partials are bit-identical and the merge kernel is untouched",
+   "class": "live"
+  },
+  {
+   "id": "W119",
+   "from": "PL-H3",
+   "to": "PL-BEAT5",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the attn_gqa variant at the prefill.attention site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 5); MOJO_ENGINE_PREFILL_ATTN_GQA=0 is the named opt-out back to the Wave E per-head kernel",
+   "class": "live"
+  },
+  {
+   "id": "W120",
+   "from": "MJ-MODEL",
+   "to": "PL-BEAT6",
+   "kind": "extends",
+   "backlink": "PL-BEAT6 adds the device-resident prefill route inside the GPU model (model/gpu_model.mojo gains prefill_batch_resident and _plain_rms_norm_batch_device; ops/gpu_embedding.mojo gains the batched embedding gather; model/gpu_layer_batch.mojo gains the resident layer-step boundary gpu_layer_step_batch_buf_cfg): the batch lives on device from the embedding gather to the single final download, where the host-chained route crosses to the host at every stage boundary",
+   "class": "live"
+  },
+  {
+   "id": "W121",
+   "from": "PL-H3",
+   "to": "PL-BEAT6",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the prefill_resident variant at the prefill.residency site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 6); MOJO_ENGINE_PREFILL_RESIDENT=0 is the named opt-out back to the host-chained route",
+   "class": "live"
+  },
+  {
+   "id": "W122",
+   "from": "MJ-MODEL",
+   "to": "PL-BEAT7",
+   "kind": "extends",
+   "backlink": "PL-BEAT7 adds the batched KV append inside the batched layer step (model/gpu_layer_batch.mojo gains kv_batch_scatter_rows_kernel, the kv_append_slots_consecutive plan gate, and the kv_scatter_rows_cpu mirror): the append is planned through the cache's own slot validation and commit, then scattered in one launch per K/V when the planned slots are consecutive, where the per-row route launches twice per row",
+   "class": "live"
+  },
+  {
+   "id": "W123",
+   "from": "PL-H3",
+   "to": "PL-BEAT7",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the prefill_kv_append_batch variant at the prefill.kv_append site (tensor type any) at both prefill shapes (landed 2026-12-01, Beat-It Wave 7); MOJO_ENGINE_PREFILL_KV_APPEND_BATCH=0 is the named opt-out back to the per-row append",
+   "class": "live"
+  },
+  {
+   "id": "W124",
+   "from": "MJ-MODEL",
+   "to": "PL-BEAT8",
+   "kind": "extends",
+   "backlink": "PL-BEAT8 adds the arena provisioning inside the dequant route (gpu/context.mojo gains GpuRuntime.dequant_f16_scratch, one grow-only F16 arena on the runtime; model/gpu_layer_batch.mojo's _gemm_u8_buf_batch takes the route's scratch from the arena and creates the route's output uninitialized under the kernels' full-write audit, where the per-call route allocates the scratch fresh and zero-fills the output)",
+   "class": "live"
+  },
+  {
+   "id": "W125",
+   "from": "PL-H3",
+   "to": "PL-BEAT8",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table resolves the dequant_f16_arena variant at the prefill.gemm site (per tensor type Q4_K/Q5_K/Q6_K) at both prefill shapes (landed 2026-12-01, Beat-It Wave 8); MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA=0 is the named opt-out back to the per-call provisioning, and MOJO_ENGINE_PREFILL_DEQUANT_F16=0 blocks the variant with its route",
+   "class": "live"
+  },
+  {
+   "id": "W126",
+   "from": "MJ-MODEL",
+   "to": "PL-BEAT9",
+   "kind": "extends",
+   "backlink": "PL-BEAT9 changes the decode layer's FFN pair route (model/gpu_layer.mojo's gpu_layer_step_buf): with the variant resolved, gate and up run as two separate VDR GEMV launches (_proj_layer_buf at suffixes 10 and 11) where the F1-B fused launch (_proj_gate_up_buf, kernels/gate_up_gemv.mojo) ran before; no kernel changed, and the fused launch remains in the tree behind the opt-out",
+   "class": "live"
+  },
+  {
+   "id": "W127",
+   "from": "PL-H3",
+   "to": "PL-BEAT9",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table asks for the gate_up_separate_vdr variant BY NAME at the decode.ffn_pair site ahead of the plain pair ask (landed 2026-12-01, Beat-It Wave 9); an operator who explicitly set MOJO_ENGINE_FUSE_GATE_UP=1 is the named opt-out back to the fused launch (config/kernels.mojo's new fuse_gate_up_set record carries the explicitness through dispatched_flags), and an operator table without the row resolves the pair through the F1-B fused row exactly as before",
+   "class": "live"
+  },
+  {
+   "id": "W128",
+   "from": "PL-H3",
+   "to": "PL-BEAT10",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table asks for the verify_resident variant BY NAME at the spec.verify_residency site (landed 2026-12-01, Beat-It Wave 10); an operator who explicitly set MOJO_ENGINE_SPEC_VERIFY_RESIDENT=0 is the named opt-out back to the host-chained verify forward (config/spec.mojo's new verify_resident_set record carries the explicitness through dispatched_flags), and an operator table without the row resolves the verify forward exactly as before",
+   "class": "live"
+  },
+  {
+   "id": "W129",
+   "from": "PL-BEAT10",
+   "to": "PL-SPEC",
+   "kind": "runs",
+   "backlink": "The speculative session's target forwards execute through the resident capturing core when the variant resolves: device gather for the verify embeddings, buffer layer steps with the batched append on the no-wrap route, captures staged on device with one download; the resident proof's leg C holds the session's streams identical to the plain reference across the 2,048 window wrap and the double wrap",
+   "class": "live"
+  },
+  {
+   "id": "W130",
+   "from": "PL-H3",
+   "to": "PL-BEAT11",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table asks for the q5k_vdr_hoist variant BY NAME at the decode.gemv site (tensor type Q5_K, shape row, batch class b1, identity claimed) ahead of the plain VDR resolution, and only when the VDR route stands (landed 2026-12-01, Beat-It Wave 11); an operator who explicitly set MOJO_ENGINE_GEMV_Q5K_HOIST=0 is the named opt-out back to the plain VDR kernel (config/kernels.mojo's gemv_q5k_hoist_set record carries the explicitness through dispatched_flags), and an operator table without the row resolves the head exactly as before",
+   "class": "live"
+  },
+  {
+   "id": "W131",
+   "from": "MJ-MODEL",
+   "to": "PL-BEAT11",
+   "kind": "extends",
+   "backlink": "PL-BEAT11 changes the decode head route (model/gpu_layer.mojo's _gemv_u8_buf, reached from the output projection through _proj_output_buf and gpu_logits_buf): with the variant resolved, the Q5_K output projection launches q5k_gemv_kernel_vdr_hoist_r2 at even row counts and q5k_gemv_kernel_vdr_hoist at odd counts (the r2 kernels read and write row pairs unconditionally; both kernels are bit-identical to the VDR kernel) where the plain VDR kernel ran before; the same landing makes the host-row logits surface (gpu_logits) pass the GEMV route flags through, as the resident surface already did, where it previously dropped them",
+   "class": "live"
+  },
+  {
+   "id": "W132",
+   "from": "MJ-RUNNER",
+   "to": "MJ-TELEM",
+   "kind": "feeds",
+   "backlink": "The runners own the telemetry sink and call its builders at the diag choke points (start after config load, dispatch resolution, model load, generate completion in the shared _report_results, spec verdicts, refusals including the one-shot path in main's catch, serve accept-loop requests); MJ-TELEM turns those events into OTLP spans posted to the configured collector and changes no runner output when disabled",
+   "class": "live"
+  },
+  {
+   "id": "W133",
+   "from": "MJ-TELEM",
+   "to": "MJ-DIAG",
+   "kind": "emits",
+   "backlink": "The exporter's own diagnostics ride the diag seam like every module's (phase telemetry: exporter_started, exporter_disabled, batch_flushed, batch_dropped with the named reason and drop total)",
+   "class": "live"
+  },
+  {
+   "id": "W134",
+   "from": "MJ-CONFIG",
+   "to": "MJ-TELEM",
+   "kind": "configures",
+   "backlink": "MOJO_ENGINE_OTEL_ENDPOINT (config/telemetry.mojo, registered in the settings registry under the [telemetry] section, MEMORY class) decides whether the sink exists at all and where it posts; empty is the disabled default",
+   "class": "live"
+  },
+  {
+   "id": "W135",
+   "from": "SUP-LICENSES",
+   "to": "UPSTREAM-NN-SAMPLING",
+   "kind": "records terms for",
+   "backlink": "The imports ledger (mojo-engine/licenses/IMPORTS.md, landed 2026-12-02) records the Modular MAX kernel library as this tree's one import: the compiled packages the engine binds (max.gpu family across the kernels and runtime, nn.sampling and layout in src/sampler/upstream_gpu.mojo) under the Apache License 2.0 with LLVM Exceptions, license text held at mojo-engine/licenses/modular-apache-2.0.txt; the convention is that no import lands without its license text and its ledger row in the same commit",
+   "class": "live"
+  },
+  {
+   "id": "W136",
+   "from": "SUP-LICENSES",
+   "to": "EXT-LLAMA",
+   "kind": "records terms for",
+   "backlink": "The same ledger records llama.cpp as a reference, not an import: the GGUF format and K-quant block layouts the loader and dequantizers are written against, under the MIT License, text held at mojo-engine/licenses/llama.cpp-mit.txt; its IQ codebook tables are a PLANNED import in the ledger and become an import row the day the tables land",
+   "class": "live"
+  },
+  {
+   "id": "W137",
+   "from": "MJ-ATTN",
+   "to": "PL-BEAT12",
+   "kind": "extends",
+   "backlink": "PL-BEAT12 restructures the wave-5 grouped attention partials inside the batched layer (model/gpu_layer_batch.mojo gains attention_batch_tiled_gqa_splitdot_kernel beside attention_batch_tiled_gqa_kernel): the score dot over head_dim is summed by a team of threads over strided slices and combined in a fixed order through shared memory, and the tile max / partial sum folds run as strided lane partials, where the grouped kernel's one thread walks the dot and the folds serially; the merge kernel and the split-KV layout are untouched, and the regrouped summation is the batch-invariance gate's second named exception (worst 5.96e-07 against the 1e-6 bound)",
+   "class": "live"
+  },
+  {
+   "id": "W138",
+   "from": "PL-H3",
+   "to": "PL-BEAT12",
+   "kind": "promotes",
+   "backlink": "The seeded dispatch table asks for the attn_gqa_splitdot variant BY NAME at the prefill.attention site (tensor type any, both prefill shapes, batch class b12p, identity NOT claimed) whenever the table rows it (landed 2026-12-02, Beat-It Wave 12, under David's grant of the gate's second named exception); an operator who explicitly set MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 is the named opt-out back to the wave-5 grouped kernel, the grouped route's own opt-out blocks the variant too, and an operator table without the rows resolves attention exactly as before",
+   "class": "live"
+  },
+  {
+   "id": "W139",
+   "from": "MJ-CONFIG",
+   "to": "PL-PATHS",
+   "kind": "hosts",
+   "backlink": "The paths module lives in the config package (src/config/paths.mojo): EngineConfig carries PathsKnobs, load_paths runs in the load orchestrator, and the five knobs (PATH_PRESET, CACHE_DTYPE, CACHE_LAYOUT, MATMUL_OPERAND, ACTIVATION_DTYPE) are registered in the settings registry under the [paths] section (four MEMORY class, the matmul operand BEHAVIOR)",
+   "class": "live"
+  },
+  {
+   "id": "W140",
+   "from": "PL-PATHS",
+   "to": "PL-H3",
+   "kind": "records into",
+   "backlink": "resolve_paths runs inside dispatched_flags after the standing variant resolutions, on both dispatch branches: preset as base layer, explicit slot knobs overriding, illegal combinations refused by name (path_route_unbuilt, path_combo_paged_needs_trigger); the resolved routes land on EffectiveFlags as text fields, and the selection lines (paths.select, one paths.slot per slot) ride the diag seam under phase paths",
+   "class": "live"
+  },
+  {
+   "id": "W141",
+   "from": "PL-PATHS",
+   "to": "MJ-GPU",
+   "kind": "prices",
+   "backlink": "The one bytes-per-element definition (config.paths.cache_bytes_per_element) is consumed by the four byte-math sites (kv_size_accounting and KvCheckpoint.snapshot_bytes in kv/cache.mojo; kv_buffer_bytes and DeviceKvCheckpoint.snapshot_bytes in gpu/device_kv.mojo) and threaded through kv_total_bytes and the load plan, so a cache route reprices every KV figure from one definition (Glimmer at context 131,072: 3,653,238,784 B at f32, 1,826,619,392 B at bf16)",
+   "class": "live"
+  },
+  {
+   "id": "W142",
+   "from": "PL-CACHE-BF16",
+   "to": "MJ-KV",
+   "kind": "mirrors",
+   "backlink": "KvCacheBf16 and PrefixPoolBf16 (src/kv/cache_bf16.mojo) mirror KvCache and PrefixPool over BF16 bit-pattern storage: same layer pattern, ring, checkpoint, salted-identity, and refusal semantics; the prefix pools record their dtype and share the dtype door (kv.prefix.check_prefix_cache_dtype, path_combo_prefix_dtype_mismatch)",
+   "class": "live"
+  },
+  {
+   "id": "W143",
+   "from": "PL-CACHE-BF16",
+   "to": "MJ-ATTN",
+   "kind": "feeds (cast-on-read)",
+   "backlink": "Every read on both BF16 stores widens to f32 (host reads return f32 rows through the same key/value/key_row/value_row seam the CPU attention twin consumes; the device gather_visible always materializes f32 in visible order), so the f32 attention kernels run unchanged over BF16 storage in Half A",
+   "class": "live"
+  },
+  {
+   "id": "W144",
+   "from": "PL-CACHE-BF16",
+   "to": "MJ-GPU",
+   "kind": "extends",
+   "backlink": "DeviceKvCacheBf16 (src/gpu/device_kv_bf16.mojo) is DeviceKvCache's twin with BF16 device buffers: narrowing scatter kernels for host, device-resident, and batched appends (wave 7's plan shape, wave 10's no-sync residency rule), widening gather kernels, BF16 checkpoint snapshots over device_kv's shared plan functions, and its reservation priced by W141's definition",
+   "class": "live"
+  },
+  {
+   "id": "W145",
+   "from": "PL-PATHS",
+   "to": "MJ-TELEM",
+   "kind": "emits",
+   "backlink": "The dispatch.resolve span carries a path.combination event with the resolved route per path slot (path.preset, path.cache_dtype, path.cache_layout, path.matmul_operand, path.activation_dtype, path.rope_recipe, path.weight_format, path.device, path.sampler_route), read from the same EffectiveFlags W140 records",
+   "class": "live"
+  },
+  {
+   "id": "W146",
+   "from": "PL-ATTN-UPSTREAM",
+   "to": "MJ-ATTN",
+   "kind": "PLANNED (Half B)",
+   "backlink": "The upstream RDNA attention routes (attn_upstream_bf16) seed at prefill.attention and the new decode.attention site over the engine's own buffers once PL-CACHE-BF16's storage stands (Pathways Stage 1 Half B); attn_f32 stays the named fallback and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out",
+   "class": "planned"
+  },
+  {
+   "id": "W147",
+   "from": "MJ-GPU",
+   "to": "PL-CACHE-BF16",
+   "kind": "builds behind the route",
+   "backlink": "The construction switch (Pathways Stage 1 card stage, 2026-12-02): src/gpu/kv_store.mojo declares the DeviceKvStore seam both device stores conform to, src/gpu/kv_checkpoint_route.mojo is the route-blind session checkpoint handle, the layer machinery (model/gpu_layer, gpu_layer_batch, spec/gpu_verify) is generic over the seam, and GpuGlimmerModel validates the resolved route before any device work and builds exactly the named store at its repriced reservation (the other route parks an empty placeholder); runners thread eff.cache_dtype, and the bf16_cache preset the card windows earned is seeded in PL-PATHS' table as data (not the default)",
+   "class": "live"
+  },
+  {
+   "id": "W148",
+   "from": "MJ-KERNELS",
+   "to": "PL-IQ",
+   "kind": "extends",
+   "backlink": "The decode arm grows a tabled entry (kernels/dequant.mojo's dequantize_tensor_tabled, landed 2026-12-02): the seven grid IQ types route to the kernels/iq decoders (decode_iq2/decode_iq3/decode_iq1 over the codebook tables in src/kernels/iq/tables/, ggml's ggml-common.h tables held as data files with a sha256 manifest) where dequantize_tensor refused them for lack of codebooks; the plain dispatcher now refuses grid types as dequant_iq_tables_required, naming the tabled entry",
+   "class": "live"
+  },
+  {
+   "id": "W149",
+   "from": "MJ-CONFIG",
+   "to": "PL-IQ",
+   "kind": "configures",
+   "backlink": "MOJO_ENGINE_DEQUANT_IQ_GRID (config/kernels.mojo, behavior class, default ON) gates the grid decode; the explicit 0 is the named opt-out and reads back the pre-decoder behavior exactly (the tabled dispatcher refuses with the byte-for-byte old dequant_unsupported_dtype message and model slots load bytes-only, refusing at compute as model_unsupported_dtype); MOJO_ENGINE_IQ_TABLES_DIR (memory class) names the tables directory the model loads once when a grid tensor is present",
+   "class": "live"
+  },
+  {
+   "id": "W150",
+   "from": "PL-IQ",
+   "to": "PL-H4",
+   "kind": "completes",
+   "backlink": "PL-H4's refused-by-name set shrinks to Q8_K, IQ4_XS, and MXFP4: the grid IQ types it left sized-but-refused are decoded at load into the F32 arm like its other fifteen decoded types, proven against an independent Python transcription of ggml's reference dequantizers (worst abs diff 0.0 over 3,584 values, tests/test_iq_grid.mojo); the same landing corrects PL-H4's IQ3_XXS sizing error (50 to 98 bytes per block) in the loader",
+   "class": "live"
+  },
+  {
+   "id": "W151",
+   "from": "MJ-TUNER",
+   "to": "MJ-CONFIG",
+   "kind": "reads",
+   "backlink": "The tuner's inventory and referee read the settings registry as data (config.settings.knob_specs and settings_sections), derive the boolean switch set from the config modules' own parse_flag call sites, and resolve every combination through EngineConfig.load_from over the EnvView file layer, exactly as the runners load; a contaminated process environment refuses by name (tuner_env_not_clean) because the seam reads the environment over the file layer",
+   "class": "live"
+  },
+  {
+   "id": "W152",
+   "from": "MJ-TUNER",
+   "to": "PL-H3",
+   "kind": "reads",
+   "backlink": "The referee resolves combinations through the seeded dispatch table (dispatched_flags) and asks site-forced variants by name at every key of their site (DispatchTable.variant_decision over an operator table the harness serializes from the seeded table); measured losers refuse as dispatch_loser and unrowed variants as dispatch_miss into the sweep ledger, never skipped silently",
+   "class": "live"
+  },
+  {
+   "id": "W153",
+   "from": "MJ-TUNER",
+   "to": "MJ-DIAG",
+   "kind": "emits",
+   "backlink": "Every harness verdict rides the diag seam under phase \"tuner\" (tuner_enumerate, tuner_resolve, tuner_refused, tuner_duplicate, tuner_ledger, tuner_report, tuner_prepare), the same record the engine's own verdicts travel",
+   "class": "live"
+  },
+  {
+   "id": "W154",
+   "from": "MJ-TUNER",
+   "to": "SUP-DOCS",
+   "kind": "writes",
+   "backlink": "The report stage regenerates bench/RUNS.md from the bench filings and the sweep ledgers and refreshes the generated sections of bench/CURRENT.md between its tuner markers (hand-written notes outside the markers preserved byte for byte); the harness measures and ranks only: it never promotes a combination, never changes a default, and never grants a gate exception (flagged combinations are flagged for David's call)",
+   "class": "live"
+  }
+ ],
+ "counts": {
+  "total": 97,
+  "LIVE": 56,
+  "PAUSED": 24,
+  "PLANNED": 13,
+  "ABSENT": 4
+ },
+ "wire_counts": {
+  "total": 154,
+  "live": 136,
+  "planned": 14,
+  "absent": 4
+ },
+ "stated": {
+  "nodes_stated": {
+   "total": 97,
+   "live_incl_paused": 80,
+   "planned": 13,
+   "absent": 4
+  },
+  "wires_stated": {
+   "total": 154,
+   "live": 136,
+   "planned": 14,
+   "absent": 4
+  }
+ },
+ "family_order": [
+  "external",
+  "go-platform",
+  "rust-workspace",
+  "entry",
+  "config",
+  "paths",
+  "dispatch",
+  "loader",
+  "kv",
+  "model",
+  "attention",
+  "ops",
+  "kernels",
+  "gpu",
+  "generate",
+  "sampler",
+  "spec",
+  "serve",
+  "telemetry",
+  "waves",
+  "tuner",
+  "tests",
+  "support",
+  "planned-platform",
+  "absent"
+ ],
+ "family_label": {
+  "external": "External",
+  "go-platform": "Go platform",
+  "rust-workspace": "Rust workspace",
+  "entry": "Entry points",
+  "config": "Config",
+  "paths": "Precision paths",
+  "dispatch": "Dispatch",
+  "loader": "Loader + tokenizer",
+  "kv": "KV cache",
+  "model": "Model forward",
+  "attention": "Attention",
+  "ops": "Ops",
+  "kernels": "Kernels",
+  "gpu": "GPU runtime",
+  "generate": "Generate",
+  "sampler": "Sampler",
+  "spec": "Speculative",
+  "serve": "Serve API",
+  "telemetry": "Diag + telemetry",
+  "waves": "Speed waves",
+  "tuner": "Autotune harness",
+  "tests": "Tests",
+  "support": "Support records",
+  "planned-platform": "Planned platform",
+  "absent": "Absent"
+ },
+ "zones": [
+  [
+   "External",
+   [
+    "external"
+   ]
+  ],
+  [
+   "Go platform (paused)",
+   [
+    "go-platform"
+   ]
+  ],
+  [
+   "Rust workspace (paused)",
+   [
+    "rust-workspace"
+   ]
+  ],
+  [
+   "Mojo engine (live line)",
+   [
+    "entry",
+    "config",
+    "paths",
+    "dispatch",
+    "loader",
+    "kv",
+    "model",
+    "attention",
+    "ops",
+    "kernels",
+    "gpu",
+    "generate",
+    "sampler",
+    "spec",
+    "serve",
+    "telemetry",
+    "waves",
+    "tuner",
+    "tests"
+   ]
+  ],
+  [
+   "Support",
+   [
+    "support"
+   ]
+  ],
+  [
+   "Planned",
+   [
+    "planned-platform"
+   ]
+  ],
+  [
+   "Absent",
+   [
+    "absent"
+   ]
+  ]
+ ],
+ "validation": []
+}

@@ -242,3 +242,46 @@ rebase onto the Pathways Stage 1 tree), totals 95 nodes /
 inventory rows updated (the grid IQ types moved from
 refused-by-name to decoded; Q8_K, IQ4_XS, MXFP4 remain
 refused by name).
+
+## Landing note (2026-12-02, rebase onto the Pathways Stage 1 head)
+
+Landed on mojo-max-engine by rebasing lane/iq-decoders onto
+d3a187d6 (the Pathways Stage 1 landing, itself on the Wave 12
+head 75b41694). Three conflicts, each resolved against the
+merged tree and recorded here:
+
+- src/runner/generate_main.mojo (wiring commit): additive
+  parameter-list collisions only; Wave 12's
+  prefill_attn_gqa_splitdot and this lane's dequant_iq_grid /
+  iq_tables_dir now sit side by side in all three GPU runner
+  signatures and every call site, order verified pairwise.
+- tests/test_config_settings.mojo (tests commit): registry
+  counts recounted entry by entry from the merged
+  knob_specs(): 82 knobs total (80 on the base plus this
+  lane's two), 52 behavior / 30 memory (DEQUANT_IQ_GRID to
+  behavior, IQ_TABLES_DIR to memory), 14 sections;
+  assertions set to the counted truth (82 specs, 83
+  effective lines, from_default=80 with from_file=2).
+- DECISIONS.md and the relational map (filing commit): all
+  five 2026-12-02 DECISIONS entries kept (Wave 12, Pathways
+  card stage, Pathways Half A, this lane, OTEL); the IQ
+  wires renumbered W137–W139 to W148–W150 (W137–W147 are
+  Wave 12's and Pathways' on the merged tree), totals
+  recomputed from the merged files: 95 nodes (78 LIVE,
+  13 PLANNED, 4 ABSENT), 150 wires (132 live, 14 planned,
+  4 absent). The IQ3_XXS 50-to-98-byte loader correction
+  and this lane's DECISIONS entry survived the rebase
+  intact (verified in the merged loader source).
+
+No fingerprint fixture moved on this lane's account: the IQ
+work touches no default combination (Glimmer holds no grid
+IQ tensors), and the merged tree's standing pair is Wave
+12's (368.83943708986044 at 512 / 99.86595419794321 at
+1,022), untouched here.
+
+Host suite on the rebased tree (pixi run, run_tests.sh):
+PASS, exit 0, 673 tests, 0 failed (667 on the base plus
+this lane's 6: the five test_iq_grid.mojo tests, including
+the reference vectors over all seven types and the opt-out
+dispatcher contract, and the kernels-config additions).
+Landed head: see the push record in IQ-STATUS.md.

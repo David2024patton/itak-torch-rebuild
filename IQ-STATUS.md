@@ -61,3 +61,16 @@ Filing: bench/mojo-engine-iq-decoders-2026-12-02.md
 Map: PL-IQ node, wires W148–W150 (95 nodes / 150 wires;
 renumbered at the landing rebase, W137–W139 on the build
 tree).
+
+## Landing (2026-12-02)
+
+Rebased onto d3a187d6 (Pathways Stage 1 head) and pushed to
+mojo-max-engine. Reconciliations: registry recounted from
+the merged knob_specs() at 82 knobs (52 behavior / 30
+memory, 14 sections); IQ wires renumbered W137–W139 to
+W148–W150, map totals 95 nodes / 150 wires recomputed from
+the merged files; the IQ3_XXS size correction and the
+DECISIONS entry survived intact; no fingerprint fixture
+moved (the lane touches no default combination). Suite on
+the rebased tree: run_tests PASS, 673 tests, 0 failed.
+Full record: the filing's landing note.

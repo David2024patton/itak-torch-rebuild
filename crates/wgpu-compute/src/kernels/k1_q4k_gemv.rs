@@ -226,10 +226,10 @@ impl K1Shape {
                 ),
             });
         }
-        if self.workgroup == 0 || self.workgroup % 16 != 0 || self.workgroup > 256 {
+        if !matches!(self.workgroup, 16 | 32 | 64 | 128 | 256) {
             return Err(WgpuError::Pipeline {
                 detail: format!(
-                    "k1 shape {}: workgroup size {} is not a multiple of 16 in 16..=256",
+                    "k1 shape {}: workgroup size {} is not a power-of-two multiple of 16 in 16..=256 (the workgroup-memory tree reduction requires a power of two)",
                     self.name(),
                     self.workgroup
                 ),
@@ -1772,4 +1772,28 @@ mod tests {
         assert!(swiglu.contains("silu1"));
         assert!(swiglu.contains("act_apply(xa, input_b[bb0 + yv])"));
     }
+    #[test]
+    fn non_power_of_two_workgroups_refuse_at_validation() {
+        // The workgroup-memory tree reduction halves a stride
+        // until it reaches zero: a non-power-of-two size drops
+        // the lanes the halving skips, silently. Validation now
+        // accepts only power-of-two sizes.
+        for wg in [48_u32, 80, 96, 144, 240] {
+            let shape = K1Shape::llama(2, wg);
+            let err = shape
+                .validate(wgpu::Features::empty())
+                .expect_err("non-power-of-two size must refuse");
+            assert!(
+                err.to_string().contains("power-of-two"),
+                "refusal names the rule: {err}"
+            );
+        }
+        for wg in [16_u32, 32, 64, 128, 256] {
+            let shape = K1Shape::llama(2, wg);
+            shape
+                .validate(wgpu::Features::empty())
+                .expect("power-of-two size validates");
+        }
+    }
+
 }

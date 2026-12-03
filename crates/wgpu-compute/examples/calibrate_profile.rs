@@ -36,7 +36,7 @@
 //! session's derived table carried batch 1 in three
 //! cells on exactly that drift; the exclusion lives
 //! in the shared derivation helpers, not in this
-//! tool's printing). Wins adjacent in the sweep group
+//! tool's printing). Numerically adjacent wins group
 //! into the cell's ranges
 //! ([`wgpu_compute::profile::derive_band_ranges`]).
 //! The arms pin every measured knob in the

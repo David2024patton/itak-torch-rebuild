@@ -662,14 +662,14 @@ impl RowEvidence {
 /// Group a sweep's winning rows into the band ranges
 /// a cell states. `sweep_rows` is the swept row list
 /// in order and `wins` its per-row verdicts; a run of
-/// wins adjacent IN THE SWEEP becomes one numeric
-/// range from its first row to its last, the shipped
-/// table's own convention (its Q4_K FFN cell "2,4-12"
-/// is the row-2 win plus the 4-through-12 run, whose
-/// unmeasured interior rows the span covers because
-/// measured wins bracket them). Adjacency is in the
-/// sweep list, not numeric: rows 9 and 12 sit next to
-/// each other in the sweep and join one range.
+/// wins becomes one numeric range only across rows
+/// that are numerically adjacent (each exactly one
+/// more than the previous), so every row inside a
+/// stated range was itself measured as a win. A gap
+/// in the swept numbers closes the run even when the
+/// wins on both sides are adjacent in the sweep list:
+/// a range spanning unmeasured rows would route batch
+/// sizes that were never measured.
 ///
 /// A win at a row the MMV form cannot dispatch
 /// ([`mmv_can_dispatch`]) never joins a range: the
@@ -688,7 +688,11 @@ pub fn derive_band_ranges(sweep_rows: &[u32], wins: &[bool]) -> Vec<(u32, u32)> 
     for (i, &row) in sweep_rows.iter().enumerate() {
         if wins.get(i).copied().unwrap_or(false) && mmv_can_dispatch(row) {
             match &mut run {
-                Some((_, hi)) => *hi = row,
+                Some((_, hi)) if row == *hi + 1 => *hi = row,
+                Some(_) => {
+                    ranges.push(run.take().expect("run present"));
+                    run = Some((row, row));
+                }
                 None => run = Some((row, row)),
             }
         } else if let Some(done) = run.take() {
@@ -936,35 +940,39 @@ mod tests {
     }
 
     #[test]
-    fn band_derivation_groups_sweep_adjacent_wins() {
-        // The sweep's row list; wins at 2 and at
-        // 4..=12 (adjacent in the sweep from 4 on)
-        // derive the shipped table's own Q4_K FFN
-        // shape, "2,4-12".
+    fn band_derivation_groups_numerically_adjacent_wins() {
+        // The sweep's row list; wins at 2, at 4..=9,
+        // and at 12. Adjacency is numeric, not sweep
+        // adjacency: the 9-to-12 gap closes the run
+        // even though the two wins sit next to each
+        // other in the sweep, so no stated range covers
+        // a row that was never measured (10 and 11 were
+        // never swept). The cell is "2,4-9,12".
         let rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16];
         let wins = [
             false, true, false, true, true, true, true, true, true, true, false,
         ];
         let ranges = derive_band_ranges(&rows, &wins);
-        assert_eq!(ranges, vec![(2, 2), (4, 12)]);
-        assert_eq!(format_band_cell(&ranges), "2,4-12");
+        assert_eq!(ranges, vec![(2, 2), (4, 9), (12, 12)]);
+        assert_eq!(format_band_cell(&ranges), "2,4-9,12");
         // No wins derive the closed cell, spelled so
         // it parses to no ranges.
         assert_eq!(derive_band_ranges(&rows, &[false; 11]), Vec::new());
         assert_eq!(format_band_cell(&[]), "1");
-        // A lone win is a single-row cell; a full run
-        // of dispatchable rows is one span. (A win at
-        // row 1 itself is the artifact case pinned by
+        // A lone win is a single-row cell; the full
+        // sweep with every verdict true derives one
+        // range per numerically adjacent run of
+        // dispatchable rows. (A win at row 1 itself is
+        // the artifact case pinned by
         // batch_one_timing_win_never_enters_a_derived_cell
-        // below: the full sweep with every verdict true
-        // derives "2-16", never "1-16".)
+        // below: it never enters a derived cell.)
         let wins = [
             false, false, false, false, false, false, false, false, false, false, true,
         ];
         assert_eq!(format_band_cell(&derive_band_ranges(&rows, &wins)), "16");
         assert_eq!(
             format_band_cell(&derive_band_ranges(&rows, &[true; 11])),
-            "2-16"
+            "2-9,12,16"
         );
     }
 

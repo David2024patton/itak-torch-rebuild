@@ -51,6 +51,42 @@ pub fn debug(event: &str, fields: &str) {
     }
 }
 
+/// Emit a structured line for a hard error, unconditionally.
+/// Errors are the refusals the audit law says must be observable,
+/// so unlike [`debug`] this is never gated by the debug flag: a
+/// refusal that only shows when debug is on is a silent refusal.
+/// Mirrors the `gguf` crate's `diag::error` contract exactly.
+pub fn error(event: &str, fields: &str) {
+    #[cfg(test)]
+    capture(&format!("[itak-loader][error] event={event} {fields}"));
+    eprintln!("[itak-loader][error] event={event} {fields}");
+}
+
+/// Test-only capture of emitted error lines, so unit tests can
+/// prove a refusal actually fired its diag event instead of
+/// trusting that the call is present in the source. Lines are the
+/// exact formatted output; tests assert on their own event names
+/// and field values, which are unique per test, so parallel tests
+/// sharing this buffer cannot satisfy each other's assertions.
+#[cfg(test)]
+static CAPTURED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn capture(line: &str) {
+    CAPTURED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(line.to_string());
+}
+
+/// The error lines captured since the process started (test builds
+/// only). Callers compare a snapshot taken before the action under
+/// test, or search for field values only their own test produces.
+#[cfg(test)]
+pub(crate) fn captured_errors() -> Vec<String> {
+    CAPTURED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

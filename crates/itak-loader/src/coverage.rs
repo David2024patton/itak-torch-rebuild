@@ -75,7 +75,10 @@ impl CoverageReport {
         if self.missing.is_empty() {
             Ok(())
         } else {
-            diag::debug(
+            // Through diag::error, not the gated debug channel: a
+            // coverage refusal that only shows with debug on is a
+            // silent refusal.
+            diag::error(
                 "coverage_incomplete",
                 &format!("missing={}", self.missing.join(",")),
             );
@@ -138,5 +141,37 @@ fn coverage_for(file: &GgufFile, expected: Vec<String>) -> CoverageReport {
         present,
         missing,
         unexpected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diag;
+
+    #[test]
+    fn missing_tensors_refusal_emits_an_unconditional_error_line() {
+        // L138 proof: with debug never enabled, the coverage
+        // gate's refusal must still land on the diagnostic channel
+        // through diag::error's capture. The probe tensor name is
+        // unique to this test.
+        let report = CoverageReport {
+            expected: vec!["lane_l138_probe.weight".to_string()],
+            present: Vec::new(),
+            missing: vec!["lane_l138_probe.weight".to_string()],
+            unexpected: Vec::new(),
+        };
+        let err = report
+            .require_complete()
+            .expect_err("an incomplete inventory must refuse");
+        assert!(matches!(err, LoaderError::MissingTensors(_)), "{err}");
+        assert!(
+            diag::captured_errors().iter().any(|l| {
+                l.contains("[itak-loader][error]")
+                    && l.contains("event=coverage_incomplete")
+                    && l.contains("lane_l138_probe.weight")
+            }),
+            "the refusal must emit its unconditional diag line"
+        );
     }
 }

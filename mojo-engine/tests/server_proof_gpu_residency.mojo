@@ -130,7 +130,11 @@ def main() raises:
 
         var host_times = List[Int]()
         var res_times = List[Int]()
-        # Warmup round (untimed), then interleaved timed rounds.
+        # Warmup round (untimed), then interleaved timed
+        # rounds. The execution order alternates by round
+        # parity (odd rounds run resident first), so neither
+        # path systematically inherits the other's warm
+        # state: the interleaving the header claims.
         for round in range(ROUNDS + 1):
             var timed = round > 0
             var kv_h = DeviceKvCache.build(
@@ -140,13 +144,6 @@ def main() raises:
                 cpu_model.cfg.head_dim,
                 64,
             )
-            var t0 = perf_counter_ns()
-            var host_out = gpu_layer_step_hostchain(
-                rt, weights, kv_h, cpu_model, x.copy(), target, 0
-            )
-            var host_ns = Int(perf_counter_ns() - t0)
-            var host_ms = host_ns // 1_000_000
-            kv_h.release_reservation(rt)
             var kv_r = DeviceKvCache.build(
                 rt,
                 cpu_model.cfg.kinds.copy(),
@@ -154,12 +151,35 @@ def main() raises:
                 cpu_model.cfg.head_dim,
                 64,
             )
-            var t1 = perf_counter_ns()
-            var res_out = gpu_layer_step_resident(
-                rt, weights, kv_r, cpu_model, x.copy(), target, 0
-            )
-            var res_ns = Int(perf_counter_ns() - t1)
+            var host_out = List[Float32]()
+            var res_out = List[Float32]()
+            var host_ns = 0
+            var res_ns = 0
+            if round % 2 == 0:
+                var t0 = perf_counter_ns()
+                host_out = gpu_layer_step_hostchain(
+                    rt, weights, kv_h, cpu_model, x.copy(), target, 0
+                )
+                host_ns = Int(perf_counter_ns() - t0)
+                var t1 = perf_counter_ns()
+                res_out = gpu_layer_step_resident(
+                    rt, weights, kv_r, cpu_model, x.copy(), target, 0
+                )
+                res_ns = Int(perf_counter_ns() - t1)
+            else:
+                var t1 = perf_counter_ns()
+                res_out = gpu_layer_step_resident(
+                    rt, weights, kv_r, cpu_model, x.copy(), target, 0
+                )
+                res_ns = Int(perf_counter_ns() - t1)
+                var t0 = perf_counter_ns()
+                host_out = gpu_layer_step_hostchain(
+                    rt, weights, kv_h, cpu_model, x.copy(), target, 0
+                )
+                host_ns = Int(perf_counter_ns() - t0)
+            var host_ms = host_ns // 1_000_000
             var res_ms = res_ns // 1_000_000
+            kv_h.release_reservation(rt)
             kv_r.release_reservation(rt)
             if timed:
                 host_times.append(host_ns)

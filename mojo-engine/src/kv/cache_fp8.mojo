@@ -407,7 +407,10 @@ def kv_fp8_scale_bytes(
                     " got "
                     + String(kind.window)
                 )
-            positions = kind.window
+            # Cycle-1 fix L93: cap at the context, as
+            # kv_size_accounting does - a wider window
+            # holds at most context_len positions.
+            positions = min(kind.window, context_len)
         var layer_bytes = checked_mul(
             positions, per_position, "fp8 layer scale bytes"
         )

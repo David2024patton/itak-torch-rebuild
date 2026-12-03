@@ -259,8 +259,13 @@ def kv_size_accounting(
                     "kv_invalid_window: sliding window must be positive, got "
                     + String(kind.window)
                 )
+            # Cycle-1 fix L93: a window wider than the
+            # context can never hold more positions than
+            # the context has; charge the capped count.
             var capped = checked_mul(
-                kind.window, per_position, "windowed layer byte length"
+                min(kind.window, context_len),
+                per_position,
+                "windowed layer byte length",
             )
             windowed_bytes = checked_add(
                 windowed_bytes, capped, "windowed cache byte total"

@@ -40,7 +40,11 @@ def test_kv_pricing_matches_hand_arithmetic() raises:
     assert_equal(kv_total_bytes(pattern, 4, 128, 8192), 41943040)
     assert_equal(kv_total_bytes(pattern, 4, 128, 4096), 25165824)
     assert_equal(kv_total_bytes(pattern, 4, 128, 2048), 16777216)
-    assert_equal(kv_total_bytes(pattern, 4, 128, 1024), 12582912)
+    # Context 1024: the windowed layer charges
+    # min(2048, 1024) = 1024 positions (cycle-1 fix
+    # L93), so 2048 positions * 4096 B, not the old
+    # full-window 3072-position figure.
+    assert_equal(kv_total_bytes(pattern, 4, 128, 1024), 8388608)
 
 
 def test_fp8_plan_prices_elements_plus_scales() raises:

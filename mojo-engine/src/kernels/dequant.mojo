@@ -705,11 +705,14 @@ def dequant_iq4_nl_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
     bytes. Low nibbles are elements 0..15, high nibbles
     16..31; each nibble selects a level from the non-linear
     codebook. Value = d * level. Mainline ggml block_iq4_nl
-    layout. (The codebook's 16 levels are restated above as
-    iq4nl_value for this decoder; the same table is held
-    as extracted data in kernels/iq for IQ4_XS, whose
-    blocks are 256 elements with per-group scales and so
-    cannot share this row shape.)"""
+    layout. (The codebook's one source is the extracted
+    kvalues_iq4nl table in kernels/iq; iq4nl_value is
+    its typed mirror for this table-less decoder, and
+    test_iq_grid's test_iq4nl_codebook_single_source
+    binds the two value for value - a fix landing in
+    only one fails there. The row shapes cannot be
+    shared with IQ4_XS, whose blocks are 256 elements
+    with per-group scales.)"""
     _dequant_check("IQ4_NL", elements, 32, 18, w)
     var out = List[Float32](capacity=elements)
     out.resize(elements, Float32(0.0))

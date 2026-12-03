@@ -31,7 +31,7 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from gguf.loader import f32_from_bits
-from kernels.dequant import dequantize_tensor, dequantize_tensor_tabled
+from kernels.dequant import dequantize_tensor, dequantize_tensor_tabled, iq4nl_value
 from kernels.iq.tables import IqTables, load_iq_tables
 
 comptime TABLES_DIR = "src/kernels/iq/tables"
@@ -264,6 +264,23 @@ def test_table_loader_happy_path_sizes() raises:
     assert_equal(tables.kvalues_at(7), -10)
     assert_equal(tables.kvalues_at(8), 1)
     assert_equal(tables.kvalues_at(15), 113)
+
+
+def test_iq4nl_codebook_single_source() raises:
+    """Cycle-1 fix L163: the IQ4_NL codebook lives in
+    two representations - the extracted kvalues_iq4nl
+    table (the module law's one source) and the typed
+    iq4nl_value chain the untabled IQ4_NL row decoder
+    reads. This standing test binds them: any fix that
+    lands in only one representation fails here, by
+    index."""
+    var tables = load_iq_tables(TABLES_DIR)
+    for i in range(16):
+        assert_equal(
+            iq4nl_value(i),
+            tables.kvalues_at(i),
+            "iq4nl level drift at index " + String(i),
+        )
 
 
 def main() raises:

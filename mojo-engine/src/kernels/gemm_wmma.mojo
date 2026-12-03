@@ -9,7 +9,8 @@
 # v_wmma_f32_16x16x16_f16 instructions, one 16x16x16 tile per
 # instruction, f16 inputs, f32 accumulation. It serves ONLY
 # the batched prefill projections, behind the config flag
-# MOJO_ENGINE_PREFILL_WMMA (default off; see src/config.mojo
+# MOJO_ENGINE_PREFILL_WMMA (default off; see
+# src/config/prefill.mojo
 # and the dispatch in src/model/gpu_layer_batch.mojo). Decode
 # is untouched (GEMV family), and with the flag off the
 # prefill launches are launch-for-launch the Wave D tree.

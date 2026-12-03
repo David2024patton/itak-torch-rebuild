@@ -6,7 +6,7 @@
 # device KV cache through exactly the surface declared
 # here: position state, the append slot/commit pair, the
 # planned-batch scatter, the visible-order gather, and the
-# row read-back. Three stores implement it today:
+# row read-back. Four stores implement it today:
 #
 #   gpu.device_kv.DeviceKvCache        (route cache_f32)
 #   gpu.device_kv_bf16.DeviceKvCacheBf16 (route cache_bf16)
@@ -117,7 +117,7 @@ def cache_store_route_refusal(dtype: String) -> String:
 
 trait DeviceKvStore:
     """The device KV cache surface the layer machinery
-    consumes. Both route stores conform; see the module
+    consumes. All four route stores conform; see the module
     header for the ownership rules that ride along."""
 
     def layer_count(self) -> Int:

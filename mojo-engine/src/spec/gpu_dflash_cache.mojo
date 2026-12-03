@@ -1,7 +1,7 @@
 # gpu_dflash_cache.mojo - Wave GPU-SPEC: the DFlash
 # draft's KV cache ON DEVICE.
 #
-# The device twin of DflashCache (spec/dflash_model.mojo):
+# The device twin of DflashCache (spec/dflash_cache.mojo):
 # conditioning K/V rows stored position-major - one
 # position's block is [block_count][k_width] keys and
 # [block_count][v_width] values, the CPU cache's own block

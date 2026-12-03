@@ -14,10 +14,12 @@
 #     caller trick, so both forms live here.
 #
 # eps is a PARAMETER, never a literal inside the math: the caller
-# sources it from config / GGUF metadata (src/config.mojo is the
+# sources it from config / GGUF metadata (the src/config/
+# package is the
 # engine's config home; the loader lane supplies the file value).
 # Wave E (Lane E3): the recorded Glimmer default that used to
-# live here as GLIMMER_RMS_EPS now lives in src/config.mojo as
+# live here as GLIMMER_RMS_EPS now lives in
+# src/config/model.mojo as
 # DEFAULT_RMS_EPS / EngineConfig.rms_eps (env
 # MOJO_ENGINE_RMS_EPS), the one home for defaults; callers and
 # tests that name the real model take it from there.

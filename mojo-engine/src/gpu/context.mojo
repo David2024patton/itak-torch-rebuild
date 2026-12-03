@@ -4,7 +4,7 @@
 #
 # Budget law: the resident total is weights bytes + KV bytes +
 # the scratch envelope, checked against the cap
-# (MOJO_ENGINE_GPU_BUDGET_BYTES in src/config.mojo, default
+# (MOJO_ENGINE_GPU_BUDGET_BYTES in src/config/model.mojo, default
 # 24,696,061,952 B = the RX 7900 XTX's 25,769,803,776 B total
 # minus a 1 GiB reserve) BEFORE the allocation it guards:
 # reserve_*() refuses by name first, and only then does the

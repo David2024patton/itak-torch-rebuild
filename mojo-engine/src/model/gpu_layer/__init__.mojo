@@ -67,7 +67,8 @@
 # kernel and D2's standalone proof consume), then launches
 # attention_tiled_kernel + attention_merge_kernel over the
 # gathered buffers. Tile / max splits / split span are
-# parameters threaded from EngineConfig (src/config.mojo);
+# parameters threaded from EngineConfig (the src/config/
+# package);
 # the split chooser keeps splits at 1 at or below one span.
 # The hostchain A/B baseline below is NOT retargeted: it
 # still launches the Wave B attention_kernel exactly as in

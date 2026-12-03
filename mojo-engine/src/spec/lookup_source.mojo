@@ -46,7 +46,7 @@
 #
 # Every operational limit is configuration with a default
 # (LookupConfig), per the build law; nothing is compiled
-# in. The defaults recorded in config.mojo mirror the
+# in. The defaults recorded in config/lookup.mojo mirror the
 # proven Rust NgramConfig.
 #
 # Diagnostics: every proposal emits through the diag seam
@@ -160,7 +160,7 @@ struct LookupConfig(Copyable, Movable):
 
     @staticmethod
     def defaults() raises -> LookupConfig:
-        """The recorded defaults from config.mojo (the
+        """The recorded defaults from config/lookup.mojo (the
         proven Rust NgramConfig values)."""
         return LookupConfig(
             DEFAULT_SPEC_LOOKUP_MAX_MATCH,

@@ -10,7 +10,7 @@
 #
 # Usage (from the mojo-engine/ directory):
 #   mojo run -I src tests/test_tokenizer_parity.mojo [gguf] [tokref]
-# Defaults: the model path from src/config.mojo
+# Defaults: the model path from src/config/model.mojo
 # (MOJO_ENGINE_MODEL_PATH over DEFAULT_MODEL_PATH) and the
 # committed Glimmer reference at
 # ../crates/tokenizer/conformance/glimmer.tokref (llama.cpp

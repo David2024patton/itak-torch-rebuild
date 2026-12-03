@@ -23,7 +23,7 @@
 # metadata, never literals in the math.
 # Wave E (Lane E3): the recorded Glimmer defaults that used
 # to live here as GLIMMER_LOGIT_SCALE / GLIMMER_LOGIT_SOFTCAP
-# now live in src/config.mojo as DEFAULT_LOGIT_SCALE /
+# now live in src/config/model.mojo as DEFAULT_LOGIT_SCALE /
 # DEFAULT_LOGIT_SOFTCAP (EngineConfig.logit_scale /
 # .logit_softcap, env MOJO_ENGINE_LOGIT_SCALE /
 # MOJO_ENGINE_LOGIT_SOFTCAP).

@@ -5,11 +5,14 @@
 # scalar parsers, and EngineConfig with its orchestrating
 # load(). Each module file (model, attention, kernels,
 # prefill, spec, lookup, load_plan, prefix, sampler,
-# dispatch, serve) owns its knobs' defaults, parsers,
-# per-module struct, and cross-knob validation.
+# dispatch, serve, settings, telemetry, paths) owns its
+# knobs' defaults, parsers, per-module struct, and
+# cross-knob validation; settings owns the knob
+# registry and the live-reload watch, telemetry the
+# OTEL endpoint knob, paths the switchable-paths axes.
 #
 # This __init__ is the thin public seam: every name that
-# was importable from the pre-split src/config.mojo is
+# was importable from the pre-split config module is
 # re-exported here, so `from config import ...` across
 # the engine keeps working unchanged. New code may also
 # import a module file directly (from config.spec

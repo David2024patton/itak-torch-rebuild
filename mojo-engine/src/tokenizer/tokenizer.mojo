@@ -9,7 +9,7 @@
 #   (TokenizerData): tokenizer.ggml.model, .tokens, .token_type,
 #   .merges, .scores, and the bos/eos/unknown/padding ids. This
 #   module does not parse GGUF itself; gguf_vocab.mojo is the
-#   temporary seam that produces TokenizerData from a file.
+#   permanent loader route that produces TokenizerData from a file.
 # - Family selection by model string: absent or "gpt2" is
 #   byte-level BPE; "llama" is SentencePiece BPE; anything else
 #   is refused by name (tokenizer_unsupported_model).

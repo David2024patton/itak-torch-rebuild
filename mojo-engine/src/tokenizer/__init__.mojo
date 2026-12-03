@@ -5,4 +5,4 @@
 # Modules: byte_level (the GPT-2 byte alphabet + UTF-8 codec),
 # pretokenize (the GPT-4o / llama4 scanner), spm (SentencePiece),
 # tokenizer (construction, encode, decode), gguf_vocab (the
-# temporary GGUF metadata seam; see its header).
+# permanent GGUF loader route; see its header).

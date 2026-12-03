@@ -60,7 +60,8 @@
 #       batch element in the tile, so the weight stream is
 #       read once per tile instead of once per row. The host
 #       picks (3) at or above a configured batch size and (2)
-#       below it (src/config.mojo: MOJO_ENGINE_GEMM_TILED_MIN_BATCH).
+#       below it (src/config/prefill.mojo:
+#       MOJO_ENGINE_GEMM_TILED_MIN_BATCH).
 #
 # The CPU twins below are the parity reference: each one runs
 # the corresponding GEMV CPU twin per batch row on that row's

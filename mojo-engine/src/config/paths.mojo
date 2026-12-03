@@ -33,8 +33,6 @@
 #   paths_bad_activation_dtype: an unknown value at parse.
 # - path_route_unbuilt: a legal value whose route has no
 #   built module yet, naming the slot, the route, and the
-# - path_route_unbuilt: a legal value whose route has no
-#   built module yet, naming the slot, the route, and the
 #   stage that builds it (cache_i8 stage 4, cache_fp4
 #   parked, act_bf16 / act_f16 parked, matmul bf16: the
 #   dequant_bf16 kernel pair, the owed follow-on priced

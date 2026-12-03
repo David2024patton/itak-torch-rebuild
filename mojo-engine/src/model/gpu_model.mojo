@@ -14,7 +14,7 @@
 # uploads every slot ONCE from those bytes; DeviceKvCache is
 # built at the configured context length (EngineConfig's
 # context_len, handed in by the caller - this module reads no
-# env vars, config.mojo's law). The budget cap comes from
+# env vars, the config package's law). The budget cap comes from
 # GpuRuntime's construction (Lane C1 owns the
 # MOJO_ENGINE_GPU_BUDGET_BYTES config value; the runner hands
 # EngineConfig.gpu_budget_bytes in (config field: Lane C1).
@@ -664,7 +664,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         Mirrors GlimmerModel.open's shape. Attention knobs
         take their config defaults; open_attn is the explicit
         form. The GEMM batch thresholds default from
-        config.mojo; the runner hands in EngineConfig's
+        the config package; the runner hands in EngineConfig's
         values so the MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH /
         MOJO_ENGINE_GEMM_TILED_MIN_BATCH overrides are
         honored end to end."""

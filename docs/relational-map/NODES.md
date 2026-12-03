@@ -111,6 +111,7 @@ of it as if present and it is not in the tree.
 | PL-BEAT9 | Beat-It Wave 9 separate-VDR gate/up pair variant | module | LIVE |
 | PL-BEAT10 | Beat-It Wave 10 resident verify forward variant | module | LIVE |
 | PL-BEAT11 | Beat-It Wave 11 Q5_K head GEMV variant | module | LIVE |
+| PL-BEAT12 | Beat-It Wave 12 split-dot attention variant | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
@@ -141,5 +142,5 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-90 nodes: 74 LIVE (50 on the live Mojo, support, and external lines, 24 on
+91 nodes: 75 LIVE (51 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT.

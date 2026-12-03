@@ -58,7 +58,7 @@ in memory).
 
 ## Links (summary)
 
-The full wire table (136 wires, each with its backlink) is
+The full wire table (138 wires, each with its backlink) is
 docs/relational-map/WIRES.md. The load bearing wires:
 
 - Client calls both front doors: the Go platform (paused line) and

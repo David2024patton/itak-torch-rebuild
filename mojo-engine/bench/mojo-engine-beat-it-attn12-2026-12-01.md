@@ -534,3 +534,114 @@ runs, with the predicted token (argmax) unchanged at
 both shapes. Both owed numbers are now measured;
 the package is complete. Until David decides, the
 default did not move and nothing was pushed.
+
+## The landing (2026-12-02, David's grant)
+
+David granted the exception the same day the
+package completed ("Grant the exception and land
+wave 12 behind its switch", 2026-12-02 15:03 EST),
+and the landing ran in the established wave
+pattern:
+
+- The lane was rebased onto the then-current head
+  f5cc68cb (wave 10's landing and session A/B, the
+  OTEL exporter landing, and the licenses folder
+  above the wave-11 base). One rebase conflict, in
+  tests/test_config_settings.mojo's registry
+  counts, resolved to the combined truth: the
+  registry on the landed tree is 75 knobs (50
+  behavior / 25 memory), 13 sections; both the
+  OTEL endpoint (memory) and the split-dot knob
+  (behavior) are present. Host suite on the
+  rebased tree before the promotion: 629 run /
+  629 passed (615 landed base + the lane's 14).
+- The exception is recorded where the gate keeps
+  its list: tests/test_batch_invariance.mojo now
+  names two exceptions, the split-KV merge
+  (2.38e-07) and this route's summation regrouping
+  (team-dot split; worst per-element drift
+  5.96e-07 against the bound 1e-6). The split-dot
+  gate arm (tests/test_batch_invariance_splitdot
+  .mojo) asserts under LOGIT_BOUND itself since
+  the landing; the 1e-4 measurement ceiling it
+  was built under is retired, and its measured
+  worsts (2.38e-07 on this fixture) pass the bound
+  with the same ~4x headroom the standing gate
+  carries.
+- The promotion (commit C6): attn_gqa_splitdot
+  rows seeded at prefill.attention for both
+  shapes, selectable, identity=False with the
+  tolerance naming the exception. The config
+  default stays off; the table turns the route
+  on, as with every dispatch promotion. The named
+  opt-out is MOJO_ENGINE_PREFILL_ATTN_GQA_
+  SPLITDOT=0. The pairing walker gained the
+  matching splitdot branch (honest non-identity,
+  exception-naming tolerance), and the default
+  resolution now records 28 decisions (the two
+  split-dot hits join the proven set). Host suite
+  on the promoted tree: 629 run / 629 passed.
+- The standing fingerprint pair is now
+  368.83943708986044 at 512 and 99.86595419794321
+  at 1,022.
+
+CONFIRMATION WINDOW (server window dir
+~/gpu-beatit12-land, driver
+run_window_beatit12_land.sh; staged the landing
+commit 6d40a3ee by git archive, per-file sha256
+verified: table.mojo 925f9d9c..., gpu_layer_batch
+.mojo b3bf76a9..., timing14 2c8bfa7b...). The
+window waited in the phase-lock queue behind the
+pathways BF16 card stage (which held the lock for
+its own 123K needle leg, ~4.6 hours; nothing of
+that workstream's was drained or touched) and ran
+2026-12-02 23:50 to 2026-12-03 00:00 UTC. Witness
+21,969 samples, max busy 100 percent
+(VERIFIED_GPU_EXECUTION); drain to 33,247,232
+bytes VRAM; golden gate TEACHER_FORCED_GPU 8/8 on
+the landing tree before any timed leg.
+
+Promoted default (NO knob set anywhere; the
+seeded table alone engages the route - the
+resolved-flag print reads prefill_attn_gqa_
+splitdot 1 and the splitdot=1 marker count is
+156):
+
+| shape | run | tok/s | hidden sum (every rep) | argmax |
+|---|---|---|---|---|
+| 512 | r1 | 503.94 | 368.83943708986044 | 301 |
+| 512 | r2 | 502.45 | 368.83943708986044 | 301 |
+| 1,022 | r1 | 456.05 | 99.86595419794321 | 302 |
+| 1,022 | r2 | 453.82 | 99.86595419794321 | 302 |
+
+Named opt-out (MOJO_ENGINE_PREFILL_ATTN_GQA_
+SPLITDOT=0; flag print 0, marker count 0, the
+grouped route read back exactly):
+
+| shape | tok/s | hidden sum (every rep) | argmax |
+|---|---|---|---|
+| 512 | 472.76 | 369.1010090652853 | 301 |
+| 1,022 | 410.77 | 99.85849310085177 | 302 |
+
+Decode spot at the promoted default: tokens
+[13796, 26, 1573, 373, 290, 2167, 26899, 1212,
+6996, 310, 11698, 341], golden_first8_match 1,
+37.14 tok/s (the route is prefill-only; the spot
+sits inside the standing decode spread).
+
+Restore verified: restart policy unless-stopped,
+health 200 on 8091 / 18098 / glimmer container
+8095, port 8080 down as found, final VRAM
+25,630,519,296, phase lock free at the post-
+window read.
+
+One process note, filed for the next window: the
+driver's first launch carried the restore trap in
+the inherited position (armed before the flock
+wait), so a wait timeout would have restarted
+tenants inside the pathways window's drain. The
+launch was killed by process group before its
+timeout, the trap now arms only after the lock is
+held, and the relaunched driver is the one that
+ran. Future window drivers should arm the restore
+trap after lock acquisition by construction.

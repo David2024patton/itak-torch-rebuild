@@ -1,3 +1,41 @@
+# Wave 12 status: LANDED 2026-12-02
+
+David granted the exception ("Grant the exception and land wave 12
+behind its switch", 2026-12-02 15:03 EST) and the wave landed the
+same day in the established wave pattern:
+
+- Lane rebased onto the OTEL/licenses head f5cc68cb (one conflict,
+  settings counts, resolved to the combined truth: 75 knobs, 50
+  behavior / 25 memory, 13 sections). Host suite on the rebased
+  tree and again on the promoted tree: 629 run / 629 passed.
+- The gate's SECOND named exception is recorded in
+  tests/test_batch_invariance.mojo: attention partials summation
+  regrouping (team-dot split), worst per-element drift 5.96e-07
+  against the bound 1e-6 (first exception: split-KV merge,
+  2.38e-07). The split-dot gate arm asserts under LOGIT_BOUND.
+- Promotion: attn_gqa_splitdot rows seeded at prefill.attention
+  for both shapes, selectable, identity=False; named opt-out
+  MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 reads the grouped route
+  back exactly. DECISIONS.md carries the entry with the grant.
+- Standing fingerprint pair is now 368.83943708986044 at 512 and
+  99.86595419794321 at 1,022.
+- Confirmation window on the landed tree (2026-12-02 23:50 to
+  2026-12-03 00:00 UTC, staged by git archive with sha256
+  verification, witness 21,969 samples max busy 100 percent):
+  golden gate PASS; promoted default (no knob set) 503.94 /
+  502.45 tok/s at 512 and 456.05 / 453.82 at 1,022 with the new
+  fingerprint pair on every rep, flag print 1, marker count 156;
+  opt-out 472.76 / 410.77 with the old pair on every rep, flag 0,
+  markers 0; decode spot token-identical (golden_first8_match 1).
+  Restore verified (8091 / 18098 / 8095 health 200, 8080 down as
+  found, lock free at the post-window read).
+- Filing: bench/mojo-engine-beat-it-attn12-2026-12-01.md carries
+  the measurement package and the landing section. Map:
+  PL-BEAT12 LIVE, wires W137 / W138 (91 nodes / 138 wires).
+
+The record below is the pre-landing measurement package state,
+kept as filed.
+
 # Wave 12 status, 2026-12-02 (MEASUREMENT COMPLETE; held unlanded, David's call pending)
 
 ## Exact state

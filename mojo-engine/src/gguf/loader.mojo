@@ -1088,7 +1088,17 @@ struct GgufFile(Copyable, Movable):
             raise Error(
                 "gguf_io_error: cannot reopen " + self.path + ": " + String(e)
             )
-        _ = f.seek(absolute)
+        var landed = Int(f.seek(absolute))
+        if landed != absolute:
+            f.close()
+            raise Error(
+                "gguf_io_error: seek for tensor "
+                + name
+                + " landed at offset "
+                + String(landed)
+                + ", wanted "
+                + String(absolute)
+            )
         var data = f.read_bytes(want)
         f.close()
         if len(data) != want:

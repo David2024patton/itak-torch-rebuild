@@ -159,6 +159,19 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
         .get("frequency_penalty")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
+    // Non-finite sampling parameters (reachable through ordinary
+    // JSON overflow literals like 1e999) silently corrupt sampling
+    // downstream; refuse them by name.
+    for (name, value) in [
+        ("temperature", temperature),
+        ("top_p", top_p),
+        ("presence_penalty", presence_penalty),
+        ("frequency_penalty", frequency_penalty),
+    ] {
+        if !value.is_finite() {
+            return Err(format!("{name} is not a finite number"));
+        }
+    }
     Ok(GenerateRequest {
         model,
         prompt,
@@ -280,6 +293,32 @@ mod tests {
         assert_eq!(req.max_tokens, None);
         assert_eq!(req.temperature, 0.0);
         assert!(req.stop.is_empty());
+    }
+
+    #[test]
+    fn non_finite_sampling_fields_refuse_by_name() {
+        for (field, frame_json) in [
+            (
+                "temperature",
+                r#"{"op":"generate","prompt":"x","temperature":1e999}"#,
+            ),
+            ("top_p", r#"{"op":"generate","prompt":"x","top_p":1e999}"#),
+            (
+                "presence_penalty",
+                r#"{"op":"generate","prompt":"x","presence_penalty":1e999}"#,
+            ),
+            (
+                "frequency_penalty",
+                r#"{"op":"generate","prompt":"x","frequency_penalty":-1e999}"#,
+            ),
+        ] {
+            let frame = parse(frame_json).expect("frame");
+            let err = parse_generate(&frame).expect_err("non-finite must refuse");
+            assert!(
+                err.contains(field) && err.contains("not a finite number"),
+                "error names the field: {err}"
+            );
+        }
     }
 
     #[test]

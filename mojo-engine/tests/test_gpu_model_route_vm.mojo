@@ -37,7 +37,9 @@ from std.testing import TestSuite, assert_equal, assert_true
 from gpu.device_kv import DeviceKvCache, kv_total_bytes
 from gpu.device_kv_bf16 import DeviceKvCacheBf16
 from gpu.device_kv_f16 import DeviceKvCacheF16
+from gpu.device_kv_fp8 import DeviceKvCacheFp8
 from gpu.kv_store import cache_store_route_refusal
+from kv.cache_fp8 import kv_fp8_scale_bytes, kv_fp8_total_bytes
 from gpu.load_plan import LoadPlan, plan_load
 from kv.cache import glimmer_layer_pattern
 
@@ -55,7 +57,9 @@ def test_route_validation_table() raises:
     assert_equal(cache_store_route_refusal("bf16"), String(""))
     # Stage 2: f16 is a built route now (cache_f16).
     assert_equal(cache_store_route_refusal("f16"), String(""))
-    for dtype in ["fp8", "i8", "fp4"]:
+    # Stage 3: fp8 is a built route now (cache_fp8).
+    assert_equal(cache_store_route_refusal("fp8"), String(""))
+    for dtype in ["i8", "fp4"]:
         var msg = cache_store_route_refusal(dtype)
         assert_true(
             msg.find("path_route_unbuilt") == 0,
@@ -83,6 +87,10 @@ def test_store_placeholders_and_pricing() raises:
     assert_equal(f16_empty.layer_count(), 0)
     assert_equal(f16_empty.total_bytes, 0)
     assert_equal(f16_empty.cache_dtype(), String("f16"))
+    var fp8_empty = DeviceKvCacheFp8.empty(2, 128, TINY_CONTEXT)
+    assert_equal(fp8_empty.layer_count(), 0)
+    assert_equal(fp8_empty.total_bytes, 0)
+    assert_equal(fp8_empty.cache_dtype(), String("fp8"))
     # The priced bytes at Glimmer geometry come from the
     # one bytes-per-element definition, halved.
     var pattern = glimmer_layer_pattern()
@@ -95,6 +103,19 @@ def test_store_placeholders_and_pricing() raises:
     # rounding, never in price).
     var f16_total = kv_total_bytes(pattern, 2, 128, TINY_CONTEXT, "f16")
     assert_equal(f16_total, bf16_total)
+    # The FP8 store's price: elements at a quarter of
+    # f32 through the same definition, PLUS the scale
+    # side data, counted honestly.
+    var fp8_elements = kv_total_bytes(
+        pattern, 2, 128, TINY_CONTEXT, "fp8"
+    )
+    assert_equal(fp8_elements * 4, f32_total)
+    var fp8_scales = kv_fp8_scale_bytes(pattern, 2, 128, TINY_CONTEXT)
+    assert_true(fp8_scales > 0)
+    assert_equal(
+        kv_fp8_total_bytes(pattern, 2, 128, TINY_CONTEXT),
+        fp8_elements + fp8_scales,
+    )
 
 
 def _plan(budget: Int, dtype: String) raises -> LoadPlan:
@@ -152,6 +173,28 @@ def test_f16_plan_prices_like_bf16() raises:
     assert_equal(f16_plan.kv_bytes, bf16_plan.kv_bytes)
     assert_equal(f16_plan.kv_bytes * 2, f32_plan.kv_bytes)
     assert_equal(f16_plan.total_bytes, bf16_plan.total_bytes)
+
+
+def test_fp8_plan_prices_elements_plus_scales() raises:
+    # Pathways Stage 3: an fp8 plan's KV line is the
+    # store's honest reservation (elements + scales),
+    # and the scale figure is named on the plan itself.
+    var pattern = glimmer_layer_pattern()
+    var plan = _plan(HUGE_BUDGET, "fp8")
+    assert_equal(
+        plan.kv_bytes, kv_fp8_total_bytes(pattern, 2, 128, TINY_CONTEXT)
+    )
+    assert_equal(
+        plan.kv_scale_bytes,
+        kv_fp8_scale_bytes(pattern, 2, 128, TINY_CONTEXT),
+    )
+    assert_true(plan.kv_scale_bytes > 0)
+    assert_true(
+        plan.summary().find("kv_scale=") != -1,
+        "summary must name the scale figure",
+    )
+    var f32_plan = _plan(HUGE_BUDGET, "f32")
+    assert_equal(f32_plan.kv_scale_bytes, 0)
 
 
 def main() raises:

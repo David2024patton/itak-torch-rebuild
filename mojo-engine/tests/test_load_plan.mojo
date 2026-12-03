@@ -43,6 +43,91 @@ def test_kv_pricing_matches_hand_arithmetic() raises:
     assert_equal(kv_total_bytes(pattern, 4, 128, 1024), 12582912)
 
 
+def test_fp8_plan_prices_elements_plus_scales() raises:
+    # Pathways Stage 3: on the cache_fp8 route the KV
+    # line is the builder's honest reservation. Hand
+    # arithmetic at the small pattern (context 8192):
+    # positions 8192 + 2048 = 10,240; elements at
+    # 4 * 128 * 1 B * 2 = 1,024 B per position =
+    # 10,485,760; scales at 4 heads * 4 B * 2 = 32 B
+    # per position = 327,680; KV total 10,813,440.
+    var plan = plan_load(
+        1000000,
+        _small_pattern(),
+        4,
+        128,
+        8192,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        500000,
+        100000000,
+        String("fp8"),
+    )
+    assert_equal(plan.kv_bytes, 10813440)
+    assert_equal(plan.kv_scale_bytes, 327680)
+    assert_equal(plan.total_bytes, 12313440)
+    assert_true(
+        plan.summary().find("kv_scale=327680") != -1,
+        "summary must name the scale figure",
+    )
+    # The same plan on the f32 route carries no scale
+    # side data.
+    var f32_plan = plan_load(
+        1000000,
+        _small_pattern(),
+        4,
+        128,
+        8192,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        500000,
+        100000000,
+    )
+    assert_equal(f32_plan.kv_scale_bytes, 0)
+    assert_equal(f32_plan.kv_bytes, 41943040)
+
+
+def test_fp8_plan_context_yield_reprices_scales() raises:
+    # Budget 8,000,000 against weights 1,000,000 +
+    # scratch 500,000 leaves 6,500,000 for KV at 1,056 B
+    # per position (1,024 elements + 32 scales): the
+    # largest fitting context is 4107 (6,155 positions x
+    # 1,056 = 6,499,680; 4108 would price 6,500,736).
+    # The yield must reprice the scales at the yielded
+    # context, not carry the requested figure.
+    var plan = plan_load(
+        1000000,
+        _small_pattern(),
+        4,
+        128,
+        8192,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        500000,
+        8000000,
+        String("fp8"),
+    )
+    assert_equal(plan.context_len, 4107)
+    assert_equal(plan.kv_bytes, 6499680)
+    assert_equal(plan.kv_scale_bytes, 196960)
+    assert_true(
+        plan.summary().find("yields=context") != -1,
+        "summary must name the context yield",
+    )
+
+
 def test_exact_fit_no_yields() raises:
     # weights 1,000,000 + kv 41,943,040 + scratch 500,000
     # = 43,443,040, charged against exactly that budget.

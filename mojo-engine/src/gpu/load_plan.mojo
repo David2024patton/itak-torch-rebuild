@@ -19,7 +19,12 @@
 #   PRICED, exact: target weights (gpu.weights'
 #     weights_total_bytes over the loader's own figures),
 #     target KV (gpu.device_kv's kv_total_bytes, the same
-#     accounting DeviceKvCache.build reserves), draft
+#     accounting DeviceKvCache.build reserves; on the
+#     cache_fp8 route, kv.cache_fp8's kv_fp8_total_bytes:
+#     the elements plus the per-head scale side data,
+#     the exact figure DeviceKvCacheFp8.build reserves,
+#     with the scale part carried on the plan as
+#     kv_scale_bytes and named in the summary), draft
 #     weights + draft cache (the speculator's own
 #     dflash_device_total_bytes figures, handed in by the
 #     caller as fixed bytes + bytes per cache position).
@@ -95,6 +100,7 @@ from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
 from gpu.device_kv import kv_total_bytes
 from gpu.weights import weights_total_bytes
 from kv.cache import LayerKind
+from kv.cache_fp8 import kv_fp8_scale_bytes, kv_fp8_total_bytes
 from model.model import GlimmerModel
 
 
@@ -135,6 +141,14 @@ struct LoadPlan(Copyable, Movable):
 
     var weights_bytes: Int
     var kv_bytes: Int
+    # The scale side data inside kv_bytes (Pathways
+    # Stage 3): the cache_fp8 route stores per-head F32
+    # scales beside its codes, and the plan names that
+    # figure on its own line of the read-back so the
+    # reservation the builders make is the reservation
+    # the plan priced. 0 on every route that stores no
+    # side data (f32, bf16).
+    var kv_scale_bytes: Int
     var requested_prefix_pool_bytes: Int
     var prefix_pool_bytes: Int
     var draft_bytes: Int
@@ -151,6 +165,7 @@ struct LoadPlan(Copyable, Movable):
         out self,
         weights_bytes: Int,
         kv_bytes: Int,
+        kv_scale_bytes: Int,
         requested_prefix_pool_bytes: Int,
         prefix_pool_bytes: Int,
         draft_bytes: Int,
@@ -165,6 +180,7 @@ struct LoadPlan(Copyable, Movable):
     ):
         self.weights_bytes = weights_bytes
         self.kv_bytes = kv_bytes
+        self.kv_scale_bytes = kv_scale_bytes
         self.requested_prefix_pool_bytes = requested_prefix_pool_bytes
         self.prefix_pool_bytes = prefix_pool_bytes
         self.draft_bytes = draft_bytes
@@ -192,6 +208,8 @@ struct LoadPlan(Copyable, Movable):
             + String(self.weights_bytes)
             + " kv="
             + String(self.kv_bytes)
+            + " kv_scale="
+            + String(self.kv_scale_bytes)
             + " prefix_pool="
             + String(self.prefix_pool_bytes)
             + " draft="
@@ -236,6 +254,37 @@ def _draft_bytes(
     )
 
 
+def _kv_price(
+    pattern: List[LayerKind],
+    kv_heads: Int,
+    head_dim: Int,
+    context_len: Int,
+    cache_dtype: String,
+) raises -> Tuple[Int, Int]:
+    """(kv bytes, kv scale bytes) at a context for a
+    cache route: the figure the route's builder
+    reserves, and inside it the scale side data. Every
+    route prices its elements through kv_total_bytes at
+    the route's dtype; cache_fp8's honest reservation
+    adds its per-head F32 scales (kv_fp8_total_bytes,
+    the exact figure DeviceKvCacheFp8.build reserves),
+    and the scale part rides along so the plan names it
+    in its read-back. Every other route stores no side
+    data: scale bytes 0."""
+    if cache_dtype == "fp8":
+        var total = kv_fp8_total_bytes(
+            pattern, kv_heads, head_dim, context_len
+        )
+        var scales = kv_fp8_scale_bytes(
+            pattern, kv_heads, head_dim, context_len
+        )
+        return (total, scales)
+    return (
+        kv_total_bytes(pattern, kv_heads, head_dim, context_len, cache_dtype),
+        0,
+    )
+
+
 def plan_load(
     weights_bytes: Int,
     pattern: List[LayerKind],
@@ -266,7 +315,12 @@ def plan_load(
 
     cache_dtype is the resolved cache route (Pathways
     Stage 1): the KV lines price through the paths
-    module's bytes-per-element definition. The draft
+    module's bytes-per-element definition. Stage 3: on
+    the cache_fp8 route the KV line is the builder's
+    honest reservation (elements plus the per-head
+    scale side data), and the plan carries the scale
+    figure separately as kv_scale_bytes, named in the
+    summary read-back. The draft
     cache's per-position price stays the caller's figure:
     the draft follows the combination's dtype by the
     design's default (Part 7.1), and its repricing is
@@ -333,9 +387,11 @@ def plan_load(
             + String(budget_bytes)
         )
 
-    var kv = kv_total_bytes(
+    var priced = _kv_price(
         pattern, kv_heads, head_dim, requested_context_len, cache_dtype
     )
+    var kv = priced[0]
+    var kv_scales = priced[1]
     var draft = _draft_bytes(
         draft_fixed_bytes,
         draft_cache_bytes_per_position,
@@ -348,6 +404,7 @@ def plan_load(
         return LoadPlan(
             weights_bytes,
             kv,
+            kv_scales,
             prefix_pool_bytes,
             prefix_pool_bytes,
             draft,
@@ -373,6 +430,7 @@ def plan_load(
             return LoadPlan(
                 weights_bytes,
                 kv,
+                kv_scales,
                 prefix_pool_bytes,
                 prefix,
                 draft,
@@ -394,9 +452,11 @@ def plan_load(
     # is found by binary search over the pricing function
     # itself, never by a linear estimate.
     var context: Int
-    var kv_at_floor = kv_total_bytes(
+    var priced_floor = _kv_price(
         pattern, kv_heads, head_dim, min_context_len, cache_dtype
     )
+    var kv_at_floor = priced_floor[0]
+    var scales_at_floor = priced_floor[1]
     var total_at_floor = _plan_total(
         weights_bytes, kv_at_floor, prefix, draft, scratch_bytes
     )
@@ -408,9 +468,9 @@ def plan_load(
         # context with the current prefix and draft figures).
         while hi - lo > 1:
             var mid = lo + (hi - lo) // 2
-            var kv_mid = kv_total_bytes(
+            var kv_mid = _kv_price(
                 pattern, kv_heads, head_dim, mid, cache_dtype
-            )
+            )[0]
             var total_mid = _plan_total(
                 weights_bytes, kv_mid, prefix, draft, scratch_bytes
             )
@@ -419,12 +479,17 @@ def plan_load(
             else:
                 hi = mid
         context = lo
-        kv = kv_total_bytes(pattern, kv_heads, head_dim, context, cache_dtype)
+        var priced_context = _kv_price(
+            pattern, kv_heads, head_dim, context, cache_dtype
+        )
+        kv = priced_context[0]
+        kv_scales = priced_context[1]
         total = _plan_total(weights_bytes, kv, prefix, draft, scratch_bytes)
         yields.append(String("context"))
         return LoadPlan(
             weights_bytes,
             kv,
+            kv_scales,
             prefix_pool_bytes,
             prefix,
             draft,
@@ -441,6 +506,7 @@ def plan_load(
     # The context sits at its floor from here on.
     context = min_context_len
     kv = kv_at_floor
+    kv_scales = scales_at_floor
     total = total_at_floor
 
     # Yield 3: shrink the draft cache toward its floor,
@@ -466,6 +532,7 @@ def plan_load(
             return LoadPlan(
                 weights_bytes,
                 kv,
+                kv_scales,
                 prefix_pool_bytes,
                 prefix,
                 draft,
@@ -498,6 +565,9 @@ def plan_load(
         + String(weights_bytes)
         + " + kv "
         + String(kv)
+        + " (scales "
+        + String(kv_scales)
+        + ")"
         + " + prefix_pool "
         + String(prefix)
         + " + draft "

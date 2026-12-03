@@ -20,6 +20,37 @@ type token struct {
 	body string // text content, or the tag's inner text (trimmed)
 }
 
+// findTagClose returns the index in s of the tag-closing
+// delimiter, skipping string literals: a }} or %} inside a
+// quoted string is expression text, not the end of the tag
+// (critic cycle 1, L50). The string rules mirror the expression
+// literal parser (parseLiteral): either quote opens a string
+// and a backslash escapes the next byte. -1 when no close
+// exists outside a string, including when a string never
+// terminates.
+func findTagClose(s, close string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' || s[i] == '"' {
+			quote := s[i]
+			i++
+			for i < len(s) && s[i] != quote {
+				if s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(s) {
+				return -1
+			}
+			continue
+		}
+		if strings.HasPrefix(s[i:], close) {
+			return i
+		}
+	}
+	return -1
+}
+
 func tokenize(tmpl string) ([]token, error) {
 	var toks []token
 	rest := tmpl
@@ -82,7 +113,7 @@ func tokenize(tmpl string) ([]token, error) {
 		if kind == tokStmt {
 			close = "%}"
 		}
-		end := strings.Index(rest[j:], close)
+		end := findTagClose(rest[j:], close)
 		if end < 0 {
 			return nil, fmt.Errorf("%w: unclosed tag at %q", ErrUnsupported, rest[i:min(len(rest), i+16)])
 		}

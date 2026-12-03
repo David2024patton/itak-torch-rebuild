@@ -369,6 +369,32 @@ func TestDeeplyNestedStructureRefused(t *testing.T) {
 	}
 }
 
+// Tag terminators inside string literals (critic cycle 1, L50):
+// the tokenizer used to end a tag at the first }} or %} in the
+// raw text, so a string literal carrying the terminator cut its
+// own tag in half. The scanner now tracks string state the way
+// the expression parser does.
+func TestTagTerminatorInsideStringLiteral(t *testing.T) {
+	msgs := []chattemplate.Message{{Role: "user", Content: "hi"}}
+	if got := render(t, "{{ 'a}}b' }}", msgs, chattemplate.Params{}); got != "a}}b" {
+		t.Fatalf("render = %q, want %q", got, "a}}b")
+	}
+	if got := render(t, "{% if 'x%}y' == 'x%}y' %}yes{% endif %}", msgs, chattemplate.Params{}); got != "yes" {
+		t.Fatalf("render = %q, want %q", got, "yes")
+	}
+	// An escaped quote does not end the string, so the
+	// terminator after it is still string text.
+	if got := render(t, `{{ 'a\'}}b' }}`, msgs, chattemplate.Params{}); got != "a'}}b" {
+		t.Fatalf("render = %q, want %q", got, "a'}}b")
+	}
+	// A string that never terminates leaves the tag unclosed,
+	// refused by name rather than scanned past.
+	_, err := chattemplate.Render("{{ 'abc }}", msgs, chattemplate.Params{})
+	if !errors.Is(err, chattemplate.ErrUnsupported) {
+		t.Fatalf("unterminated string err = %v, want ErrUnsupported", err)
+	}
+}
+
 // Deeply nested expressions (critic cycle 1, L11): the macro,
 // step and output budgets never bounded expression recursion,
 // so a template whose expression nests deeply enough — or whose

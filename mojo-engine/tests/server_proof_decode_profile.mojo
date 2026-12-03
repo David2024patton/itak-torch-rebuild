@@ -283,6 +283,17 @@ def phase_ops() raises:
                     grid_dim=view.rows // F_ROWS_PER_WG,
                     block_dim=F_THREADS,
                 )
+            else:
+                # An unhandled weight type must fail loud,
+                # never time an empty launch and report it
+                # as a GEMV measurement.
+                print(
+                    "PROFILE_OP gemv_layer0_suffix"
+                    + String(suffix)
+                    + " UNSUPPORTED_TYPE "
+                    + String(view.type_id)
+                )
+                exit(1)
             rt.ctx.synchronize()
             if rep >= 3:
                 times.append(Int(perf_counter_ns() - t0))

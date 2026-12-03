@@ -487,5 +487,51 @@ def test_checkpoint_refusals_are_named() raises:
         )
 
 
+def test_checkpoint_generation_refusals() raises:
+    # Cycle-1 fix L1: the generation stamp refuses stale
+    # checkpoint copies, and a rewind may not pass the
+    # layers' appended count (the fabrication shape: a
+    # second rewind to a larger in-span target zero-extended
+    # the global lists).
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    var cache = KvCache.new(pattern^, 2, 4)
+    for pos in range(3):
+        _append_pos(cache, 0, 2, 4, pos)
+    var cp_a = cache.checkpoint(2)
+    for pos in range(3, 5):
+        _append_pos(cache, 0, 2, 4, pos)
+    cache.rewind_to(cp_a, 4)
+    try:
+        cache.rewind_to(cp_a, 5)
+        assert_true(False, "rewind past appended must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_rewind_out_of_range"),
+            "past-appended rewind refusal names itself",
+        )
+    cache.release_checkpoint(cp_a)
+    # A newer checkpoint retires cp_a's generation: the
+    # stale copy refuses both rewind and release by name.
+    var cp_b = cache.checkpoint(1)
+    try:
+        cache.rewind_to(cp_a, 4)
+        assert_true(False, "stale-copy rewind must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_checkpoint_not_live"),
+            "stale-copy rewind refusal names itself",
+        )
+    try:
+        cache.release_checkpoint(cp_a)
+        assert_true(False, "stale-copy release must refuse")
+    except e:
+        assert_true(
+            _refusal_name(String(e), "kv_checkpoint_not_live"),
+            "stale-copy release refusal names itself",
+        )
+    cache.release_checkpoint(cp_b)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

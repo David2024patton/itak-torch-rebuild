@@ -308,6 +308,44 @@ def test_f16_checkpoint_rewind_restores_bits() raises:
     assert_true(not cache.checkpoint_active)
 
 
+def test_f16_checkpoint_generation_refusals() raises:
+    # Cycle-1 fix L1 (the kv.cache rule, this route): the
+    # generation stamp refuses stale checkpoint copies,
+    # and a rewind may not pass the appended count.
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    var cache = KvCacheF16.new(pattern^, 2, 4)
+    for pos in range(3):
+        var row = _row_exact(pos)
+        cache.append(0, row, row.copy(), pos)
+    var cp_a = cache.checkpoint(2)
+    for pos in range(3, 5):
+        var row = _row_exact(pos)
+        cache.append(0, row, row.copy(), pos)
+    cache.rewind_to(cp_a, 4)
+    var refused = String("")
+    try:
+        cache.rewind_to(cp_a, 5)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("kv_rewind_out_of_range") != -1)
+    cache.release_checkpoint(cp_a)
+    var cp_b = cache.checkpoint(1)
+    refused = String("")
+    try:
+        cache.rewind_to(cp_a, 4)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("kv_checkpoint_not_live") != -1)
+    refused = String("")
+    try:
+        cache.release_checkpoint(cp_a)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("kv_checkpoint_not_live") != -1)
+    cache.release_checkpoint(cp_b)
+
+
 def test_f16_size_accounting_is_half_at_glimmer_geometry() raises:
     var pattern = glimmer_layer_pattern()
     var f16_cache = KvCacheF16.new(pattern.copy(), 2, 128)

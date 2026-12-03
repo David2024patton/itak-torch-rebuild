@@ -329,6 +329,11 @@ struct KvCheckpointF16(Copyable, Movable):
     var base: Int
     var rows: Int
     var active: Bool
+    # The cache's generation when this checkpoint was taken
+    # (cycle-1 fix L1, the kv.cache rule): rewind and
+    # release refuse a checkpoint whose generation is not
+    # the cache's live one.
+    var generation: Int
     var snap_layer: List[Int]
     var snap_slot: List[Int]
     var snap_position: List[Int]
@@ -340,6 +345,7 @@ struct KvCheckpointF16(Copyable, Movable):
         out self,
         base: Int,
         rows: Int,
+        generation: Int,
         var snap_layer: List[Int],
         var snap_slot: List[Int],
         var snap_position: List[Int],
@@ -350,6 +356,7 @@ struct KvCheckpointF16(Copyable, Movable):
         self.base = base
         self.rows = rows
         self.active = True
+        self.generation = generation
         self.snap_layer = snap_layer^
         self.snap_slot = snap_slot^
         self.snap_position = snap_position^
@@ -384,6 +391,8 @@ struct KvCacheF16(Copyable, Movable):
     var head_dim: Int
     # One live checkpoint at a time (the KvCache rule).
     var checkpoint_active: Bool
+    # Cycle-1 fix L1: bumped on every checkpoint take.
+    var generation: Int
 
     def __init__(
         out self,
@@ -395,6 +404,7 @@ struct KvCacheF16(Copyable, Movable):
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
         self.checkpoint_active = False
+        self.generation = 0
 
     @staticmethod
     def new(
@@ -782,9 +792,11 @@ struct KvCacheF16(Copyable, Movable):
                     snap_values.append(
                         self.layers[layer].values[start + i]
                     )
+        self.generation += 1
         var cp = KvCheckpointF16(
             base,
             rows,
+            self.generation,
             snap_layer^,
             snap_slot^,
             snap_position^,
@@ -815,6 +827,14 @@ struct KvCacheF16(Copyable, Movable):
                 "kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+        if cp.generation != self.generation:
+            raise Error(
+                "kv_checkpoint_not_live: checkpoint generation "
+                + String(cp.generation)
+                + " is not the cache's live generation "
+                + String(self.generation)
+                + " (a stale copy or another cache's checkpoint)"
+            )
         if to < cp.base or to > cp.base + cp.rows:
             raise Error(
                 "kv_rewind_out_of_range: rewind target "
@@ -824,6 +844,15 @@ struct KvCacheF16(Copyable, Movable):
                 + ", "
                 + String(cp.base + cp.rows)
                 + "]"
+            )
+        if to > self.layers[0].appended:
+            raise Error(
+                "kv_rewind_out_of_range: rewind target "
+                + String(to)
+                + " exceeds the layers' appended count "
+                + String(self.layers[0].appended)
+                + "; rewinding there would fabricate positions"
+                " that were never written"
             )
         var row = self.row_len()
         var from_pos = self.layers[0].appended
@@ -864,6 +893,14 @@ struct KvCacheF16(Copyable, Movable):
             raise Error(
                 "kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
+            )
+        if cp.generation != self.generation:
+            raise Error(
+                "kv_checkpoint_not_live: checkpoint generation "
+                + String(cp.generation)
+                + " is not the cache's live generation "
+                + String(self.generation)
+                + " (a stale copy or another cache's checkpoint)"
             )
         self.checkpoint_active = False
         _ = log_debug(

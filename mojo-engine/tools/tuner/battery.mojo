@@ -194,13 +194,19 @@ struct GoldenRecord(Copyable, Movable):
         self.source = source
 
 
-def load_golden_records(path: String) -> List[GoldenRecord]:
+def load_golden_records(path: String) raises -> List[GoldenRecord]:
     """Golden records from a text file: one per line,
-    `key | t1,t2,... | source`; blank lines and lines
-    starting with '#' are skipped. A missing file
-    yields just the standing reference record, so the
-    battery is defined even before any combination
-    earns a record of its own."""
+    `key | t1,t2,...,t8 | source` with exactly 8 integer
+    tokens; blank lines and lines starting with '#' are
+    skipped. A missing file yields just the standing
+    reference record, so the battery is defined even
+    before any combination earns a record of its own.
+    A malformed line, a token count other than 8, or a
+    repeated key (including "reference", which the
+    built-in standing record already owns) refuses with
+    tuner_golden_malformed naming the line: a silently
+    dropped record would downgrade this frozen gate to
+    a reference comparison without anyone noticing."""
     var records = List[GoldenRecord]()
     records.append(
         GoldenRecord(
@@ -213,28 +219,52 @@ def load_golden_records(path: String) -> List[GoldenRecord]:
     var text_opt = read_file_opt(path)
     if not text_opt:
         return records^
+    var seen = List[String]()
+    seen.append(String("reference"))
     var lines = text_opt.value().split("\n")
     for li in range(len(lines)):
         var line = trim(String(lines[li]))
         if line == "" or line.startswith("#"):
             continue
+        var where = path + " line " + String(li + 1)
         var fields = line.split("|")
         if len(fields) != 3:
-            continue
+            raise Error(
+                "tuner_golden_malformed: "
+                + where
+                + ": expected 'key | t1,...,t8 | source'"
+            )
         var tokens = String(fields[1]).split(",")
         var first8 = List[Int]()
-        var parsed = True
         for t in range(len(tokens)):
             try:
                 first8.append(Int(trim(String(tokens[t]))))
             except:
-                parsed = False
-                break
-        if not parsed or len(first8) == 0:
-            continue
+                raise Error(
+                    "tuner_golden_malformed: "
+                    + where
+                    + ": token "
+                    + String(t + 1)
+                    + " is not an integer"
+                )
+        if len(first8) != 8:
+            raise Error(
+                "tuner_golden_malformed: "
+                + where
+                + ": a golden record holds exactly 8 tokens, got "
+                + String(len(first8))
+            )
         var key = trim(String(fields[0]))
-        if key == "reference":
-            continue
+        for s in range(len(seen)):
+            if seen[s] == key:
+                raise Error(
+                    "tuner_golden_malformed: "
+                    + where
+                    + ": repeated golden record key '"
+                    + key
+                    + "'"
+                )
+        seen.append(key)
         records.append(
             GoldenRecord(key, first8^, trim(String(fields[2])))
         )

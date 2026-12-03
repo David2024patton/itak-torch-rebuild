@@ -551,6 +551,76 @@ def test_golden_verdicts() raises:
     )
 
 
+def _golden_load_error(path: String) -> String:
+    try:
+        _ = load_golden_records(path)
+        return String("")
+    except e:
+        return String(e)
+
+
+def test_golden_records_malformed_refuse_by_name() raises:
+    # A malformed golden line must refuse by name, never be
+    # silently dropped: a dropped record downgrades the
+    # frozen golden gate to a reference comparison.
+    var dir = String("tools/tuner/test-scratch")
+    var cases = List[Tuple[String, String]]()
+    cases.append(
+        (
+            String("bad_fields"),
+            String("key1 | 1,2,3,4,5,6,7,8\n"),
+        )
+    )
+    cases.append(
+        (
+            String("bad_token"),
+            String("key1 | 1,2,3,4,5,6,7,x | planted\n"),
+        )
+    )
+    cases.append(
+        (
+            String("short_record"),
+            String("key1 | 1,2,3,4,5,6,7 | planted\n"),
+        )
+    )
+    cases.append(
+        (
+            String("long_record"),
+            String("key1 | 1,2,3,4,5,6,7,8,9 | planted\n"),
+        )
+    )
+    cases.append(
+        (
+            String("duplicate_key"),
+            String(
+                "key1 | 1,2,3,4,5,6,7,8 | planted\n"
+                "key1 | 1,2,3,4,5,6,7,8 | planted again\n"
+            ),
+        )
+    )
+    cases.append(
+        (
+            String("reference_repeated"),
+            String("reference | 1,2,3,4,5,6,7,8 | planted\n"),
+        )
+    )
+    for i in range(len(cases)):
+        var path = dir + "/golden_" + cases[i][0] + ".txt"
+        write_file(path, cases[i][1])
+        var err = _golden_load_error(path)
+        assert_true(
+            find_sub(err, "tuner_golden_malformed") >= 0,
+            "case " + cases[i][0] + " must refuse tuner_golden_malformed, got: " + err,
+        )
+    # The honest shapes still load: the standing file, and a
+    # well-formed custom record beside the reference.
+    var ok_path = dir + "/golden_ok.txt"
+    write_file(ok_path, String("key1 | 1,2,3,4,5,6,7,8 | planted\n"))
+    var records = load_golden_records(ok_path)
+    assert_true(len(records) == 2, "reference plus the planted record")
+    assert_true(records[1].key == "key1", "the planted record keeps its key")
+
+
 def test_battery_conditional_legs() raises:
     var inv = build_inventory(SRC, "")
     var combos = enumerate_combinations(inv, 1)

@@ -155,13 +155,27 @@ struct DeviceDflashCache(Movable):
         insert_block's payload: [block_count][k_width] and
         [block_count][v_width]) into the position's slot.
         Positions arrive dense and increasing in session
-        use; the stored count advances to position + 1."""
+        use; the stored count advances to position + 1.
+        A position past the stored count refuses
+        spec_dflash_cache_gap (cycle-1 fix T23, the CPU
+        cache's rule): the scatter would otherwise land
+        in a slot no insert ever claimed and the count
+        would advance over a zero-filled gap."""
         if position < 0 or position >= self.capacity:
             raise Error(
                 "spec_dflash_sequence_too_long: insert at position "
                 + String(position)
                 + " with device cache capacity "
                 + String(self.capacity)
+            )
+        if position > self.appended:
+            raise Error(
+                "spec_dflash_cache_gap: insert at position "
+                + String(position)
+                + " with device cache length "
+                + String(self.appended)
+                + "; positions arrive contiguously or overwrite"
+                + " a held position"
             )
         var k_row = self.cfg.block_count * self.cfg.k_width()
         var v_row = self.cfg.block_count * self.cfg.v_width()

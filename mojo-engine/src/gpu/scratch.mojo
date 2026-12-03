@@ -29,7 +29,10 @@
 # a caller needing zeros uses create_zero_f32, not the pool.
 #
 # Bounds: at most SCRATCH_POOL_MAX_FREE_PER_CLASS buffers
-# park per size class; releases past the cap destroy the
+# park per size class AND at most SCRATCH_POOL_MAX_FREE_BYTES
+# of parked bytes pool-wide (cycle-1 fix L81: the per-class
+# count cap alone let a few huge classes pin gigabytes);
+# releases past either cap destroy the
 # buffer instead (its device memory returns to the driver),
 # so a pathological caller cannot pin unbounded memory in
 # the pool. All pooled bytes live inside GpuRuntime's
@@ -67,6 +70,9 @@ from max.gpu.host import DeviceBuffer, DeviceContext
 from diag import log_debug
 
 comptime SCRATCH_POOL_MAX_FREE_PER_CLASS = 64
+# Cycle-1 fix L81: the pool-wide parked-bytes cap
+# (512 MiB, the scratch envelope's own figure).
+comptime SCRATCH_POOL_MAX_FREE_BYTES = 536870912
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +85,8 @@ struct ScratchPoolState(Copyable, Movable):
 
     sizes[i] is the element count of class i; free_counts[i]
     is how many buffers of that class are currently parked.
-    created counts driver allocations, reused counts acquires
+    free_bytes is the pool-wide parked byte total the byte
+    cap reads. created counts driver allocations, reused counts acquires
     served from a parked buffer, live counts buffers checked
     out right now, dropped counts releases destroyed at the
     park cap. The state never touches a buffer; ScratchPool
@@ -88,6 +95,7 @@ struct ScratchPoolState(Copyable, Movable):
 
     var sizes: List[Int]
     var free_counts: List[Int]
+    var free_bytes: Int
     var created: Int
     var reused: Int
     var live: Int
@@ -96,6 +104,7 @@ struct ScratchPoolState(Copyable, Movable):
     def __init__(out self):
         self.sizes = List[Int]()
         self.free_counts = List[Int]()
+        self.free_bytes = 0
         self.created = 0
         self.reused = 0
         self.live = 0
@@ -122,6 +131,7 @@ struct ScratchPoolState(Copyable, Movable):
         self.live += 1
         if self.free_counts[idx] > 0:
             self.free_counts[idx] -= 1
+            self.free_bytes -= n * 4
             self.reused += 1
             return True
         self.created += 1
@@ -144,7 +154,14 @@ struct ScratchPoolState(Copyable, Movable):
         if self.free_counts[idx] >= SCRATCH_POOL_MAX_FREE_PER_CLASS:
             self.dropped += 1
             return False
+        # Cycle-1 fix L81: the byte cap - a release that
+        # would push parked bytes past
+        # SCRATCH_POOL_MAX_FREE_BYTES destroys instead.
+        if self.free_bytes + n * 4 > SCRATCH_POOL_MAX_FREE_BYTES:
+            self.dropped += 1
+            return False
         self.free_counts[idx] += 1
+        self.free_bytes += n * 4
         return True
 
     def total_free(self) -> Int:

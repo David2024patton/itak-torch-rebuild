@@ -177,6 +177,14 @@ def is_letter_cp(cp: Int) -> Bool:
     for the deviation note. Digits are checked before this in
     classify(), so broad script blocks may span digit subranges.
     """
+    # Cycle-1 fix L35: the digits-first classification
+    # the header and this docstring promise - a codepoint
+    # in the numeric table (Roman numerals U+2160..2188
+    # sit in both tables) classifies as a number, never
+    # as a letter, so digit blocks inside broad script
+    # ranges split as number pieces.
+    if is_numeric_cp(cp):
+        return False
     if 0x41 <= cp and cp <= 0x5A:
         return True
     if 0x61 <= cp and cp <= 0x7A:

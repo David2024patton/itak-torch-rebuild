@@ -19,8 +19,8 @@
 # counts come from the runner's own prompt_tokens= line),
 # gross tok/s at the long length, and the marginal rate
 # between the two lengths, which strips the fixed cost.
-# Each (config, length) runs twice and the faster prefill
-# time stands (clock-state noise only ever slows a run).
+# Each (config, length) runs three times and the median
+# prefill time stands.
 # The per-tensor half of the proof is the mmq_bench table
 # at batch 64, run once at the end (its `mmq wide w<N>`
 # rows against the `mmq m<N>` rows).
@@ -59,19 +59,24 @@ prompt_long=""
 for _ in $(seq 1 102); do prompt_long="$prompt_long$sentence"; done
 
 # run_prefill CONFIG MIN_ROWS PROMPT LOG
-# Prints "<ms> <tokens>" of the faster of two runs.
+# Runs three times and prints "<ms> <tokens>" of the
+# median run (the middle ms of the three, with its own
+# token count).
 run_prefill() {
   local cfg="$1" min_rows="$2" prompt="$3" log="$4"
-  local best_ms="" best_tok="" rep ms tok
-  for rep in 1 2; do
+  local rep ms tok results median
+  results=""
+  for rep in 1 2 3; do
     WGPU_COMPUTE_MMQ_WIDE_MIN_ROWS="$min_rows" \
       "$GEN" "$MODEL" "$prompt" 4 --gpu >> "$log" 2>&1
     read -r ms tok <<< "$(grep -E '^phase=prefill ' "$log" | tail -1 \
       | sed -E 's/.*ms=([0-9]+) prompt_tokens=([0-9]+).*/\1 \2/')"
     [ -n "${ms:-}" ] || { echo "FAIL $cfg rep $rep: no prefill line in $log" | tee -a "$OUT/summary.txt"; return 1; }
-    if [ -z "$best_ms" ] || [ "$ms" -lt "$best_ms" ]; then best_ms="$ms"; best_tok="$tok"; fi
+    results="${results}${ms} ${tok}
+"
   done
-  echo "$best_ms $best_tok"
+  median="$(printf '%s' "$results" | sort -n | sed -n '2p')"
+  echo "$median"
 }
 
 declare -A MS TOK
@@ -82,7 +87,7 @@ for cfg in old wide; do
     log="$OUT/mmq_wide_${cfg}_${len}.log"
     : > "$log"
     read -r MS[$cfg,$len] TOK[$cfg,$len] <<< "$(run_prefill "$cfg" "$min_rows" "$prompt" "$log")" || exit 1
-    echo "$cfg $len: ${TOK[$cfg,$len]} tokens in ${MS[$cfg,$len]} ms (log $log)" | tee -a "$OUT/summary.txt"
+    echo "$cfg $len: ${TOK[$cfg,$len]} tokens in ${MS[$cfg,$len]} ms (median of 3, log $log)" | tee -a "$OUT/summary.txt"
   done
 done
 

@@ -54,7 +54,9 @@
 # conditioning_width, spec_dflash_bad_shape), plus
 # spec_dflash_device_norm_dtype (a norm slot that is not
 # F32 values at upload) and spec_dflash_device_slot_
-# mismatch (a device view disagreeing with the CPU slot).
+# mismatch (a device view disagreeing with the CPU slot),
+# plus device_dflash_slot_missing (a slot lookup naming
+# a (layer, suffix) the build never recorded).
 # Diag: spec.gpu_dflash.model events.
 
 from std.math import sqrt
@@ -368,6 +370,15 @@ struct DeviceDflashWeights(Movable):
     var layer_f32: List[DeviceSlotF32]
     var layer_u8_count: List[Int]
     var layer_f32_count: List[Int]
+    # Cycle-1 fix L5: the build's own (layer, suffix) ->
+    # slot maps, flat at layer * DFLASH_SUFFIX_COUNT +
+    # suffix: the slot's index in layer_u8 / layer_f32,
+    # or -1 when the suffix has no slot in that list
+    # (norm suffixes and the other dtype's slots). The
+    # lookups resolve through these maps, never through
+    # a positional recount over suffixes.
+    var layer_u8_index: List[Int]
+    var layer_f32_index: List[Int]
     var norm_bufs: List[DeviceBuffer[DType.float32]]
     var post_attn_bufs: List[DeviceBuffer[DType.float32]]
     var post_ffw_bufs: List[DeviceBuffer[DType.float32]]
@@ -413,6 +424,8 @@ struct DeviceDflashWeights(Movable):
         var layer_f32 = List[DeviceSlotF32]()
         var layer_u8_count = List[Int]()
         var layer_f32_count = List[Int]()
+        var layer_u8_index = List[Int]()
+        var layer_f32_index = List[Int]()
         var norm_bufs = List[DeviceBuffer[DType.float32]]()
         for layer in range(cpu.cfg.block_count):
             var u8_before = len(layer_u8)
@@ -429,10 +442,16 @@ struct DeviceDflashWeights(Movable):
                             + " value buffers"
                         )
                     norm_bufs.append(_upload_values(rt, slot.values))
+                    layer_u8_index.append(-1)
+                    layer_f32_index.append(-1)
                     continue
                 if slot.type_id == DT_F32:
+                    layer_f32_index.append(len(layer_f32))
+                    layer_u8_index.append(-1)
                     layer_f32.append(_upload_slot_f32(rt, slot^))
                 else:
+                    layer_u8_index.append(len(layer_u8))
+                    layer_f32_index.append(-1)
                     layer_u8.append(_upload_slot_u8(rt, slot^))
             layer_u8_count.append(len(layer_u8) - u8_before)
             layer_f32_count.append(len(layer_f32) - f32_before)
@@ -462,6 +481,8 @@ struct DeviceDflashWeights(Movable):
             layer_f32^,
             layer_u8_count^,
             layer_f32_count^,
+            layer_u8_index^,
+            layer_f32_index^,
             norm_bufs^,
             post_attn_bufs^,
             post_ffw_bufs^,
@@ -483,6 +504,8 @@ struct DeviceDflashWeights(Movable):
         var layer_f32: List[DeviceSlotF32],
         var layer_u8_count: List[Int],
         var layer_f32_count: List[Int],
+        var layer_u8_index: List[Int],
+        var layer_f32_index: List[Int],
         var norm_bufs: List[DeviceBuffer[DType.float32]],
         var post_attn_bufs: List[DeviceBuffer[DType.float32]],
         var post_ffw_bufs: List[DeviceBuffer[DType.float32]],
@@ -501,6 +524,8 @@ struct DeviceDflashWeights(Movable):
         self.layer_f32 = layer_f32^
         self.layer_u8_count = layer_u8_count^
         self.layer_f32_count = layer_f32_count^
+        self.layer_u8_index = layer_u8_index^
+        self.layer_f32_index = layer_f32_index^
         self.norm_bufs = norm_bufs^
         self.post_attn_bufs = post_attn_bufs^
         self.post_ffw_bufs = post_ffw_bufs^
@@ -510,42 +535,79 @@ struct DeviceDflashWeights(Movable):
         self.output_norm_buf = output_norm_buf^
 
     def slot_u8(self, layer: Int, suffix_index: Int) raises -> DeviceSlotU8:
-        var base = 0
-        for l in range(layer):
-            base += self.layer_u8_count[l]
-        var seen = -1
-        for suffix in range(DFLASH_SUFFIX_COUNT):
-            if _norm_ordinal(suffix) >= 0:
-                continue
-            seen += 1
-            if suffix == suffix_index:
-                return self.layer_u8[base + seen].copy()
-        raise Error(
-            "spec_dflash_device_slot_mismatch: layer "
-            + String(layer)
-            + " suffix "
-            + String(suffix_index)
-            + " is not a byte-stored draft slot"
-        )
+        # Cycle-1 fix L5: resolve through the build's own
+        # (layer, suffix) map. The positional recount this
+        # replaces counted every non-norm suffix in this
+        # list, so a mixed-dtype layer landed on a
+        # neighboring slot (or off the end).
+        if (
+            layer < 0
+            or layer >= len(self.layer_u8_count)
+            or suffix_index < 0
+            or suffix_index >= DFLASH_SUFFIX_COUNT
+        ):
+            raise Error(
+                "device_dflash_slot_missing: layer "
+                + String(layer)
+                + " suffix "
+                + String(suffix_index)
+                + " is outside the built slot table"
+            )
+        var at = layer * DFLASH_SUFFIX_COUNT + suffix_index
+        var idx = self.layer_u8_index[at]
+        if idx < 0:
+            if self.layer_f32_index[at] >= 0:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: layer "
+                    + String(layer)
+                    + " suffix "
+                    + String(suffix_index)
+                    + " is not a byte-stored draft slot"
+                )
+            raise Error(
+                "device_dflash_slot_missing: layer "
+                + String(layer)
+                + " suffix "
+                + String(suffix_index)
+                + " has no slot in the built table"
+            )
+        return self.layer_u8[idx].copy()
 
     def slot_f32(self, layer: Int, suffix_index: Int) raises -> DeviceSlotF32:
-        var base = 0
-        for l in range(layer):
-            base += self.layer_f32_count[l]
-        var seen = -1
-        for suffix in range(DFLASH_SUFFIX_COUNT):
-            if _norm_ordinal(suffix) >= 0:
-                continue
-            seen += 1
-            if suffix == suffix_index:
-                return self.layer_f32[base + seen].copy()
-        raise Error(
-            "spec_dflash_device_slot_mismatch: layer "
-            + String(layer)
-            + " suffix "
-            + String(suffix_index)
-            + " is not an F32 draft slot"
-        )
+        # Cycle-1 fix L5: the build's (layer, suffix) map,
+        # as in slot_u8.
+        if (
+            layer < 0
+            or layer >= len(self.layer_f32_count)
+            or suffix_index < 0
+            or suffix_index >= DFLASH_SUFFIX_COUNT
+        ):
+            raise Error(
+                "device_dflash_slot_missing: layer "
+                + String(layer)
+                + " suffix "
+                + String(suffix_index)
+                + " is outside the built slot table"
+            )
+        var at = layer * DFLASH_SUFFIX_COUNT + suffix_index
+        var idx = self.layer_f32_index[at]
+        if idx < 0:
+            if self.layer_u8_index[at] >= 0:
+                raise Error(
+                    "spec_dflash_device_slot_mismatch: layer "
+                    + String(layer)
+                    + " suffix "
+                    + String(suffix_index)
+                    + " is not an F32 draft slot"
+                )
+            raise Error(
+                "device_dflash_slot_missing: layer "
+                + String(layer)
+                + " suffix "
+                + String(suffix_index)
+                + " has no slot in the built table"
+            )
+        return self.layer_f32[idx].copy()
 
     def norm_buffer(
         self, layer: Int, suffix_index: Int

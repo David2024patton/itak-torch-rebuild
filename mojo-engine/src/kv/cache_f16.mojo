@@ -1291,9 +1291,13 @@ struct PrefixPoolF16(Copyable, Movable):
         """Copy the longest pooled prefix of `tokens`
         under `salt` into a FRESH FP16 cache, through
         the cache's append seam (pooled bits widen to
-        f32 and append re-narrows them, which is exact:
-        widening then narrowing a FP16 value returns
-        the same bits). PrefixPool.materialize's
+        f32 and append re-narrows them, which is exact
+        for every pattern this codec can store: all
+        finite patterns including subnormals, and the
+        canonical NaN patterns 0x7E00 / 0xFE00. It is
+        NOT the identity for other NaN payloads or the
+        FP16 infinity pattern, which the codec never
+        stores). PrefixPool.materialize's
         contract and refusals; the dtype door is
         checked first."""
         check_prefix_cache_dtype(self.cache_dtype, cache.cache_dtype())

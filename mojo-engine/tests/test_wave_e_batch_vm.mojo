@@ -13,9 +13,9 @@
 #     bar class.
 # The device launches are proven on the card by
 # tests/server_proof_wave_e_batch_layer.mojo.
-# NOTE for the coordinator: this file is NOT wired into
-# tests/run_tests.sh (lane file-ownership rule); the lane
-# note lists it for wiring.
+# Wiring: this file is claimed in tests/lists/model.txt,
+# assembled by tests/test_list.sh, and run by
+# tests/run_tests.sh as part of the suite gate.
 
 from std.math import sqrt
 from std.testing import TestSuite, assert_true, assert_equal

@@ -653,6 +653,13 @@ struct GlimmerModel(Movable):
                 var sb6 = base6 + b * 210
                 for w in range(256):
                     out[b * 256 + w] = q6k_element_list(self.embd.bytes, sb6, w)
+            # Cycle-1 fix L22: the Q6_K tail, same rule.
+            if h % 256 != 0:
+                var tail_off6 = base6 + row_blocks6 * 210
+                for w in range(h % 256):
+                    out[row_blocks6 * 256 + w] = q6k_element_list(
+                        self.embd.bytes, tail_off6, w
+                    )
             return out^
         if self.embd.type_id == DT_Q5_K:
             var row_blocks5 = h // 256
@@ -662,6 +669,13 @@ struct GlimmerModel(Movable):
                 var sb5 = base5 + b * 176
                 for w in range(256):
                     out[b * 256 + w] = q5k_element_list(self.embd.bytes, sb5, w)
+            # Cycle-1 fix L22: the Q5_K tail, same rule.
+            if h % 256 != 0:
+                var tail_off5 = base5 + row_blocks5 * 176
+                for w in range(h % 256):
+                    out[row_blocks5 * 256 + w] = q5k_element_list(
+                        self.embd.bytes, tail_off5, w
+                    )
             return out^
         raise Error(
             "model_unsupported_dtype: token_embd.weight is "

@@ -76,6 +76,9 @@
 # rows move as stored.
 
 from std.collections import Dict
+from std.memory import stack_allocation
+
+from max.gpu.memory import AddressSpace
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
@@ -101,20 +104,29 @@ comptime FP8_MAX_CODE = UInt8(0x7E)
 
 
 # ---------------------------------------------------------------------------
-# Bit helpers (the tree's one-element-list bitcast idiom)
+# Bit helpers (a one-element stack cell, bitcast through
+# its pointer: the form that compiles identically on
+# host and in a device kernel, so gpu/device_kv_fp8's
+# kernels call the codec below unchanged - one
+# algorithm, not two casts to reconcile; probed for
+# gfx1100 before this module landed)
 # ---------------------------------------------------------------------------
 
 
 def _f32_bits(x: Float32) -> UInt32:
-    var tmp = List[Float32](capacity=1)
-    tmp.append(x)
-    return tmp.unsafe_ptr().unsafe_bitcast[UInt32]()[unsafe_offset=0]
+    var cell = stack_allocation[
+        1, Float32, address_space=AddressSpace.LOCAL
+    ]()
+    cell[unsafe_offset=0] = x
+    return cell.unsafe_bitcast[UInt32]()[unsafe_offset=0]
 
 
 def _f32_from_bits(bits: UInt32) -> Float32:
-    var tmp = List[UInt32](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float32]()[unsafe_offset=0]
+    var cell = stack_allocation[
+        1, UInt32, address_space=AddressSpace.LOCAL
+    ]()
+    cell[unsafe_offset=0] = bits
+    return cell.unsafe_bitcast[Float32]()[unsafe_offset=0]
 
 
 def _is_nan(x: Float32) -> Bool:

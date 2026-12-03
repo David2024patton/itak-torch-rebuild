@@ -11,6 +11,10 @@
 #   gpu.device_kv.DeviceKvCache        (route cache_f32)
 #   gpu.device_kv_bf16.DeviceKvCacheBf16 (route cache_bf16)
 #   gpu.device_kv_f16.DeviceKvCacheF16  (route cache_f16)
+#   gpu.device_kv_fp8.DeviceKvCacheFp8 (route cache_fp8,
+#     Pathways Stage 3: E4M3 codes plus per-head scales,
+#     narrowing and widening through the host codec's
+#     own functions, called from its kernels)
 #
 # The 16-bit stores narrow at their write boundary and
 # widen at their read boundary (cast-on-read), so every
@@ -51,14 +55,20 @@
 # their STORED BF16 form (no widening), the operand
 # feed for the upstream attention route
 # (attention/upstream_bf16.mojo). Only the BF16 store
-# can serve it; the f32 store's implementation refuses
-# with the combination's own name
+# can serve it; the f32 and f16 stores' implementations
+# refuse with the combination's own name
 # (path_combo_upstream_attn_needs_bf16_or_fp8_cache,
 # defined in config/paths.mojo), because asking an f32
-# store for BF16 operands IS that illegal combination
-# arriving at the seam. On the BF16 store the return
-# is a view of store-owned memory under the same law
-# as the widening pair: NEVER release it.
+# or f16 store for BF16 operands IS that illegal
+# combination arriving at the seam. The FP8 store
+# refuses too, by its own name
+# (gpu_kv_store_no_stored_bf16): its combination is
+# legal, but its rows are E4M3 codes, not stored BF16,
+# and the route's FP8 operand feed is unbuilt - the
+# route's store gate refuses the pairing first. On the
+# BF16 store the return is a view of store-owned memory
+# under the same law as the widening pair: NEVER
+# release it.
 #
 # Diag: the stores emit their own lines on the gpu phase
 # through src/diag.mojo; this module is declarations only.
@@ -74,8 +84,9 @@ def cache_store_route_refusal(dtype: String) -> String:
     full refusal message for a cache dtype that has no
     store built behind its slot, or "" for a built route.
     f32 is the standing reference route, bf16 the
-    Stage 1 cache_bf16 route, and f16 the Stage 2
-    cache_f16 route; the other named slots
+    Stage 1 cache_bf16 route, f16 the Stage 2
+    cache_f16 route, and fp8 the Stage 3 cache_fp8
+    route; the other named slots
     (design Part 2.2) refuse path_route_unbuilt until
     their own stages land, and anything else is not a
     cache dtype at all (paths_bad_cache_dtype, the
@@ -83,13 +94,18 @@ def cache_store_route_refusal(dtype: String) -> String:
     this before any device work exists, and the host
     tests hold the names here so the card legs and the
     suite read the same table."""
-    if dtype == "f32" or dtype == "bf16" or dtype == "f16":
+    if (
+        dtype == "f32"
+        or dtype == "bf16"
+        or dtype == "f16"
+        or dtype == "fp8"
+    ):
         return String("")
-    if dtype == "fp8" or dtype == "i8" or dtype == "fp4":
+    if dtype == "i8" or dtype == "fp4":
         return (
             "path_route_unbuilt: cache route "
             + dtype
-            + " is named but unbuilt (built routes: f32, bf16, f16)"
+            + " is named but unbuilt (built routes: f32, bf16, f16, fp8)"
         )
     return (
         "paths_bad_cache_dtype: cache route "
@@ -116,7 +132,7 @@ trait DeviceKvStore:
 
     def cache_dtype(self) -> String:
         """The cache route this store belongs to
-        ("f32" / "bf16" / "f16")."""
+        ("f32" / "bf16" / "f16" / "fp8")."""
         ...
 
     def layer_kind(self, layer: Int) raises -> LayerKind:
@@ -229,7 +245,10 @@ trait DeviceKvStore:
         operand layout the upstream attention route
         consumes. BF16 store only, store-owned (never
         release); the f32 and f16 stores refuse by the
-        combination's name."""
+        combination's name, and the fp8 store by its own
+        name (gpu_kv_store_no_stored_bf16: its rows are
+        E4M3 codes, and the route's FP8 operand feed is
+        unbuilt)."""
         ...
 
     def read_key_row(

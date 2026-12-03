@@ -23,6 +23,12 @@
 # names). Values may not contain ';' or a newline; the
 # writer refuses a detail that does (tuner_ledger_bad_detail)
 # rather than writing a row the reader would misparse.
+# One exception, stated plainly (cycle-1 fix L100):
+# free-text segments embedded in a detail (the error=
+# prose a resolve refusal or an operator record
+# carries) are flattened at write time by the runner -
+# their ';' become ',' and newlines become spaces -
+# so the metric pairs around them parse back exactly.
 
 from tuner.battery import stage_order
 from tuner.log import tlog

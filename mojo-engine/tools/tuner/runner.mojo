@@ -61,6 +61,7 @@ from tuner.report import (
 )
 from tuner.resolve import env_contamination, resolve_combination
 from tuner.textutil import (
+    find_sub,
     join_strings,
     read_file_opt,
     trim,
@@ -167,6 +168,43 @@ def _sanitize_detail(text: String) -> String:
         else:
             out += String(text[byte=i : i + 1])
     return out
+
+
+def _sanitize_freetext(text: String) -> String:
+    """Cycle-1 fix L100: the free-text variant for
+    embedded error segments. A detail VALUE may not
+    contain ';' (the pair separator), but error text
+    is prose and does; flatten its semicolons to
+    commas so the row still parses back with its
+    metric fields unchanged. Applied to the free-text
+    segment only, never to a metric carrier."""
+    var out = String("")
+    var bytes = text.as_bytes()
+    for i in range(len(bytes)):
+        var b = bytes[i]
+        if b == 10 or b == 13:
+            out += " "
+        elif b == 124:  # |
+            out += "/"
+        elif b == 59:  # ;
+            out += ","
+        else:
+            out += String(text[byte=i : i + 1])
+    return out
+
+
+def _sanitize_error_segment(detail: String) -> String:
+    """Flatten the free-text error= segment of a detail
+    (its value runs to the end of the string, the
+    composition run_host writes and the record script
+    documents); metric pairs before it pass through
+    _sanitize_detail unchanged."""
+    var at = find_sub(detail, "error=")
+    if at < 0:
+        return _sanitize_detail(detail)
+    var head = String(detail[byte=0 : at + 6])
+    var tail = String(detail[byte=at + 6 : detail.byte_length()])
+    return _sanitize_detail(head) + _sanitize_freetext(tail)
 
 
 def _combo_by_id(
@@ -285,7 +323,10 @@ def run_host(opts: Options) raises:
                 "resolve",
                 "REFUSED",
                 _sanitize_detail(
-                    "refusal=" + result.refusal + ";error=" + result.detail
+                    "refusal="
+                    + result.refusal
+                    + ";error="
+                    + _sanitize_freetext(result.detail)
                 ),
             )
         elif result.signature in seen_signatures:
@@ -453,7 +494,7 @@ def run_record(opts: Options) raises:
             opts.combo,
             opts.stage,
             opts.verdict,
-            _sanitize_detail(opts.detail),
+            _sanitize_error_segment(opts.detail),
         ),
     )
     var inv = build_inventory(opts.src, opts.overlay)

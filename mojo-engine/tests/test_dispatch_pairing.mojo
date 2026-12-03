@@ -92,6 +92,19 @@
 #     (tests/server_proof_head_price11.mojo: HEAD_CMP
 #     0 mismatches at the real head shape), so the
 #     walker asserts the identity claim is stated.
+#   - q6k_vdr_r2 entries (identity=True, added by
+#     critic cycle 1 group L172): the 2-row Q6_K VDR
+#     variant (shared-memory scale staging, activation
+#     quads shared across the row pair) is bit-identical
+#     to the VDR kernel per row; the claim is proven by
+#     the host proof (tests/test_q6k_r2_helpers.mojo:
+#     the staging arithmetic reproduces every element's
+#     signed scale) and the card pricing instrument
+#     (tests/server_proof_q6k_price.mojo: Q6K_CMP 0
+#     mismatches at the real down shape), so the walker
+#     asserts the identity claim is stated. The row is
+#     knob-gated, not promoted; the walker's concern is
+#     the claim, not the gate.
 #   - prefill_kv_append_batch entries (identity=True,
 #     added by Beat-It Wave 7): the batched append
 #     writes each row's elements to the same slot
@@ -155,6 +168,7 @@ from dispatch.table import (
     VARIANT_DEQUANT_F16_ARENA,
     VARIANT_VERIFY_RESIDENT,
     VARIANT_Q5K_VDR_HOIST,
+    VARIANT_Q6K_VDR_R2,
     seeded_table,
 )
 from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
@@ -562,6 +576,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     var resident_checked = 0
     var verify_resident_checked = 0
     var hoist_checked = 0
+    var q6k_r2_checked = 0
     var kv_append_checked = 0
     var arena_checked = 0
     var card_only = 0
@@ -702,6 +717,12 @@ def test_pairing_walks_every_seeded_entry() raises:
                 "bit-identical" in e.tolerance,
                 "hoist tolerance states the bit-identity basis",
             )
+        elif e.variant == VARIANT_Q6K_VDR_R2:
+            q6k_r2_checked += 1
+            assert_true(
+                e.identity,
+                "q6k_vdr_r2 entries claim bit identity",
+            )
         elif e.variant == VARIANT_VERIFY_GEMV:
             identity_claims += 1
             assert_true(
@@ -738,6 +759,7 @@ def test_pairing_walks_every_seeded_entry() raises:
     assert_equal(resident_checked, 2)
     assert_equal(verify_resident_checked, 1)
     assert_equal(hoist_checked, 1)
+    assert_equal(q6k_r2_checked, 1)
     assert_equal(kv_append_checked, 2)
     assert_equal(arena_checked, 6)
     assert_equal(identity_claims, 3)

@@ -461,20 +461,23 @@ fn check_embed_input(tokens: usize, max_tokens: usize) -> Result<(), (String, St
 }
 
 /// Mean of `n` rows of width `hidden`, laid out contiguously.
+/// Accumulation and scaling run in f64 (the workspace reference
+/// standard for reductions); only the finished mean is cast back
+/// to f32.
 fn mean_pool(rows: &[f32], hidden: usize, n: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; hidden];
+    let mut out = vec![0.0f64; hidden];
     for row in 0..n {
         for (j, acc) in out.iter_mut().enumerate() {
-            *acc += rows[row * hidden + j];
+            *acc += f64::from(rows[row * hidden + j]);
         }
     }
     if n > 0 {
-        let scale = 1.0 / n as f32;
+        let scale = 1.0 / n as f64;
         for acc in out.iter_mut() {
             *acc *= scale;
         }
     }
-    out
+    out.iter().map(|v| *v as f32).collect()
 }
 
 /// Scale a vector to unit length; None when it has no length.

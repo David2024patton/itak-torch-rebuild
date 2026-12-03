@@ -238,6 +238,24 @@ impl KvSnapshot {
                     layer.values.len()
                 )));
             }
+            // A structurally sound snapshot can still carry corrupt
+            // payloads: a NaN or infinite K/V element would restore
+            // silently and poison every later attention score.
+            // Refuse the first non-finite element by name.
+            for (flat, value) in layer.keys.iter().enumerate() {
+                if !value.is_finite() {
+                    return Err(inconsistent(format!(
+                        "layer {index}: key element at flat index {flat} is not finite ({value})"
+                    )));
+                }
+            }
+            for (flat, value) in layer.values.iter().enumerate() {
+                if !value.is_finite() {
+                    return Err(inconsistent(format!(
+                        "layer {index}: value element at flat index {flat} is not finite ({value})"
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -648,6 +666,36 @@ mod tests {
             }
         }
         cache
+    }
+
+    #[test]
+    fn validate_refuses_non_finite_elements_by_name() {
+        // A structurally sound snapshot carrying a NaN key element
+        // (and, separately, an infinite value element) must refuse
+        // at validate, naming the layer and flat index, instead of
+        // restoring poisoned K/V silently.
+        let cache = filled_cache(4);
+        let mut snapshot = KvSnapshot::capture(&cache, "model-a").expect("capture");
+        snapshot.layers[1].keys[3] = f32::NAN;
+        let err = snapshot.validate().expect_err("NaN key must refuse");
+        assert!(
+            matches!(err, KvError::InconsistentSnapshot { .. }),
+            "{err}"
+        );
+        assert!(
+            err.to_string().contains("layer 1") && err.to_string().contains("flat index 3"),
+            "{err}"
+        );
+        let mut snapshot = KvSnapshot::capture(&cache, "model-a").expect("capture");
+        snapshot.layers[0].values[0] = f32::INFINITY;
+        let err = snapshot.validate().expect_err("infinite value must refuse");
+        assert!(
+            err.to_string().contains("layer 0") && err.to_string().contains("flat index 0"),
+            "{err}"
+        );
+        // The untouched snapshot still validates.
+        let snapshot = KvSnapshot::capture(&cache, "model-a").expect("capture");
+        snapshot.validate().expect("finite snapshot validates");
     }
 
     #[test]

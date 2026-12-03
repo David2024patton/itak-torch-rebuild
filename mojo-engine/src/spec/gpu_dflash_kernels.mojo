@@ -129,11 +129,16 @@ def dflash_block_scores_kernel(
     scaled dot of the row's head query against the
     position's K row, or the masked sentinel when the
     draft's mask hides the position (causal flag, or the
-    sliding window over absolute positions: a position is
-    hidden when abs_pos <= row_pos - window). Positions
+    sliding window, both over ABSOLUTE positions: a
+    position is hidden when abs_pos > row_pos, or when
+    abs_pos <= row_pos - window). Positions
     0..committed-1 read source A (the draft cache) through
     the layout's key stride/offset; the rest read source
-    B (the block's own K rows)."""
+    B (the block's own K rows). The ordinal p selects the
+    source; the mask tests use the absolute position
+    (cycle-1 fix T8: the ordinal and the absolute
+    position diverge whenever start_position != the
+    committed cache length, e.g. after a rewind)."""
     var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
     var span = Int(q_heads) * Int(total)
     if idx >= Int(q_len) * span:
@@ -143,10 +148,13 @@ def dflash_block_scores_kernel(
     var h = rem // Int(total)
     var p = rem % Int(total)
     var row_pos = Int(start_position) + r
+    var abs_pos = p
+    if p >= Int(committed):
+        abs_pos = Int(start_position) + (p - Int(committed))
     var visible = True
-    if causal != 0 and p > row_pos:
+    if causal != 0 and abs_pos > row_pos:
         visible = False
-    if window > 0 and p <= row_pos - Int(window):
+    if window > 0 and abs_pos <= row_pos - Int(window):
         visible = False
     var out_idx = (r * Int(q_heads) + h) * Int(total) + p
     if not visible:

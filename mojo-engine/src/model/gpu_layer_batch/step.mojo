@@ -14,6 +14,7 @@ from attention.attention import (
 )
 from attention.upstream_bf16 import (
     attention_upstream_check_store,
+    attention_upstream_check_window,
     gpu_layer_check_attention_upstream,
 )
 from config import (
@@ -30,6 +31,12 @@ from gpu.context import (
 from gpu.kv_store import DeviceKvStore
 from gpu.weights import DeviceWeights
 from max.gpu.host import DeviceBuffer
+from model.gpu_layer_batch.attn_gqa import (
+    gpu_layer_check_attention_gqa,
+)
+from model.gpu_layer_batch.attn_splitdot import (
+    gpu_layer_check_attention_gqa_splitdot,
+)
 from model.gpu_layer_batch.helpers import batch_attention_stored
 from model.gpu_layer_batch.resident import (
     _attention_batch_tiled_buf,
@@ -148,6 +155,22 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
             cfg.q_heads, cfg.kv_heads, cfg.head_dim
         )
         attention_upstream_check_store(kv.cache_dtype())
+        # Cycle-1 fix L3: the route's window gate joins
+        # them (it fired inside the route, after the
+        # append, until now).
+        attention_upstream_check_window(kind)
+    if prefill_attn_gqa or prefill_attn_gqa_splitdot:
+        # Cycle-1 fix L3: the grouped routes' geometry
+        # gates join the pre-append gate - they fired
+        # inside _attention_batch_tiled_buf, after the
+        # batch's rows had already landed in the cache,
+        # so a refusing configuration still committed
+        # its prompt's KV rows.
+        gpu_layer_check_attention_gqa(
+            cfg.q_heads, cfg.kv_heads, cfg.head_dim
+        )
+    if prefill_attn_gqa_splitdot:
+        gpu_layer_check_attention_gqa_splitdot(attn_tile)
     _ = log_debug(
         "gpu.layer",
         "step_batch resident layer="

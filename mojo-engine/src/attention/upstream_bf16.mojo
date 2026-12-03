@@ -107,6 +107,7 @@ from config.paths import upstream_attn_combo_error
 from diag import log_debug
 from gpu.context import GpuRuntime, create_zero_f32
 from gpu.kv_store import DeviceKvStore
+from kv.cache import LayerKind
 from kv.cache_bf16 import bf16_bits_to_f32, f32_to_bf16_bits
 
 comptime UPSTREAM_ATTN_THREADS = 256
@@ -194,6 +195,25 @@ def attention_upstream_check_store(cache_dtype: String) raises:
         raise Error(upstream_attn_combo_error(cache_dtype))
 
 
+def attention_upstream_check_window(kind: LayerKind) raises:
+    """The route's window gate, named for the pre-append
+    position like its siblings (cycle-1 fix L3): the
+    upstream route is compiled for one sliding window
+    (the mask is a compile-time parameter upstream), so
+    a sliding layer with any other window refuses
+    before the batch lands, never after its rows are
+    already in the cache."""
+    if not kind.is_global and kind.window != UPSTREAM_ATTN_WINDOW:
+        raise Error(
+            "attention_upstream_window_unbuilt: the upstream"
+            " route is compiled for sliding window "
+            + String(UPSTREAM_ATTN_WINDOW)
+            + " (the mask is a compile-time parameter"
+            " upstream); this layer's window is "
+            + String(kind.window)
+        )
+
+
 def attention_upstream_bf16_buf[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     mut kv: Store,
@@ -250,15 +270,7 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
             + String(stored_total)
         )
     var kind = kv.layer_kind(layer)
-    if not kind.is_global and kind.window != UPSTREAM_ATTN_WINDOW:
-        raise Error(
-            "attention_upstream_window_unbuilt: the upstream"
-            " route is compiled for sliding window "
-            + String(UPSTREAM_ATTN_WINDOW)
-            + " (the mask is a compile-time parameter"
-            " upstream); this layer's window is "
-            + String(kind.window)
-        )
+    attention_upstream_check_window(kind)
     var row_q = q_heads * head_dim
     var q_elems = batch * row_q
     var q_bf16 = rt.ctx.enqueue_create_buffer[DType.bfloat16](q_elems)

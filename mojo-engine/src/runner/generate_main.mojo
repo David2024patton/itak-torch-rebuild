@@ -83,6 +83,7 @@ from std.sys import exit
 from std.time import perf_counter_ns
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from config import emit_effective, knob_specs, load_env_view
+from diag import log_debug
 from telemetry import (
     Attr,
     Telemetry,
@@ -171,7 +172,18 @@ def run() raises:
     )
 
     var prompt = List[Int]()
-    prompt.append(tok.bos_id())
+    # Cycle-1 fix L36: a GGUF with no bos_token_id gives
+    # bos_id() == -1; prepending it fed token -1 into the
+    # model. The BOS is prepended only when the file
+    # carries one, and the omission is logged through
+    # the diag seam.
+    if tok.bos_id() >= 0:
+        prompt.append(tok.bos_id())
+    else:
+        _ = log_debug(
+            "runner.generate",
+            "no bos_token_id in the GGUF; prompt runs without a BOS",
+        )
     var body = tok.encode(PROMPT_TEXT)
     for i in range(len(body)):
         prompt.append(body[i])

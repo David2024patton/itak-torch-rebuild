@@ -619,6 +619,37 @@ fn read_preamble(path: &Path) -> Result<EntryMeta, KvError> {
         .metadata()
         .map_err(|e| KvError::io(format!("stat {}", path.display()), e))?
         .len();
+    // The preamble alone does not make an entry: the file must be
+    // exactly the length the preamble declares (preamble + token
+    // region + payload), computed with checked arithmetic so a
+    // forged count refuses instead of saturating into a plausible
+    // length. A mismatch means the entry is malformed and stays
+    // unindexed, per the store's contract.
+    let overflow = || KvError::InconsistentSnapshot {
+        detail: "entry preamble declares a total length that overflows".to_string(),
+    };
+    let expected = (PREAMBLE_LEN as u64)
+        .checked_add(
+            (preamble.token_count as u64)
+                .checked_mul(4)
+                .ok_or_else(overflow)?,
+        )
+        .and_then(|n| n.checked_add(preamble.payload_bytes))
+        .ok_or_else(overflow)?;
+    if bytes < expected {
+        return Err(KvError::Truncated {
+            what: "entry",
+            expected: expected as usize,
+            actual: bytes as usize,
+        });
+    }
+    if bytes > expected {
+        return Err(KvError::InconsistentSnapshot {
+            detail: format!(
+                "entry file is {bytes} bytes but its preamble declares {expected}"
+            ),
+        });
+    }
     Ok(EntryMeta {
         file_name: path
             .file_name()
@@ -747,6 +778,28 @@ mod tests {
         bytes[48..56].copy_from_slice(&token_count.saturating_mul(4).to_le_bytes());
         bytes[56..64].copy_from_slice(&payload_bytes.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn preamble_only_and_overlong_entries_stay_unindexed() {
+        // L146: a file whose preamble declares payload that is not
+        // there (or trailing bytes it does not declare) is
+        // malformed and must stay unindexed at rescan, instead of
+        // being indexed on the preamble alone.
+        let root = temp_root("preamble-only");
+        fs::create_dir_all(&root).expect("root");
+        fs::write(root.join("short.kv"), valid_preamble(2, 100)).expect("plant short");
+        let mut overlong = valid_preamble(1, 0);
+        overlong.extend_from_slice(&[1, 2, 3, 4]); // the 1 token
+        overlong.extend_from_slice(&[9, 9, 9]); // undeclared trailing bytes
+        fs::write(root.join("overlong.kv"), &overlong).expect("plant overlong");
+        let store = open_store(&root, 1 << 30);
+        assert!(
+            store.entries().is_empty(),
+            "both malformed entries stay unindexed: {:?}",
+            store.entries()
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

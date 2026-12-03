@@ -1,4 +1,4 @@
-# tokenizer_parity.mojo - the tokenizer conformance harness.
+# test_tokenizer_parity.mojo - the tokenizer conformance harness.
 #
 # Mirror of crates/tokenizer/examples/conformance.rs: loads a
 # vocabulary from a GGUF file (through the lane's temporary
@@ -9,7 +9,7 @@
 # mismatch; exit 2 with a REFUSAL line on a load/parse refusal.
 #
 # Usage (from the mojo-engine/ directory):
-#   mojo run -I src tests/tokenizer_parity.mojo [gguf] [tokref]
+#   mojo run -I src tests/test_tokenizer_parity.mojo [gguf] [tokref]
 # Defaults: the model path from src/config.mojo
 # (MOJO_ENGINE_MODEL_PATH over DEFAULT_MODEL_PATH) and the
 # committed Glimmer reference at
@@ -17,7 +17,7 @@
 # /tokenize output on the real vocabulary; see
 # crates/tokenizer/CONFORMANCE.md). For a VM smoke run against
 # the synthetic fixture:
-#   mojo run -I src tests/tokenizer_parity.mojo \
+#   mojo run -I src tests/test_tokenizer_parity.mojo \
 #       tests/fixtures/tiny.gguf tests/fixtures/tiny.tokref
 
 from std.sys import argv, exit
@@ -214,7 +214,18 @@ def run() raises -> Int:
                 if ours[i] != reference[i]:
                     ids_match = False
                     break
+        # The round-trip expectation is family-aware
+        # (critic cycle 1, L70/L11, mirroring the Rust
+        # harness): SentencePiece encoding (model "llama")
+        # prefixes one dummy space, whose marker decodes
+        # back to a leading space the prompt never had, so
+        # for that family the correct expectation is the
+        # prompt with at most that one prefix space
+        # stripped. The byte-level family round-trips
+        # byte-exactly and keeps the strict expectation.
         var text_match = decoded == prompt
+        if not text_match and model == "llama" and decoded.startswith(" "):
+            text_match = decoded[byte=1:] == prompt
         if ids_match:
             exact += 1
         if text_match:

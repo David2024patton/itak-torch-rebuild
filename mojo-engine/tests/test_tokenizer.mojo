@@ -4,7 +4,7 @@
 # (crates/tokenizer/tests/roundtrip.rs, spm_family.rs, and the
 # unit tests in byte_level.rs / pretokenize.rs / spm.rs) case for
 # case where the Mojo port carries the same behavior. The
-# real-vocabulary proof is tests/tokenizer_parity.mojo against
+# real-vocabulary proof is tests/test_tokenizer_parity.mojo against
 # the recorded reference (see crates/tokenizer/CONFORMANCE.md).
 
 from std.testing import TestSuite, assert_true, assert_false, assert_equal

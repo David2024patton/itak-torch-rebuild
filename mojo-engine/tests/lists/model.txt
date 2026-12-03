@@ -9,3 +9,4 @@ test_batch_invariance_splitdot.mojo
 test_attention_gqa_cpu.mojo
 test_attention_splitdot_cpu.mojo
 test_kv_append_batch_cpu.mojo
+test_tokenizer_parity.mojo

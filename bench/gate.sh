@@ -210,6 +210,14 @@ else
     echo "gate: adapter decision: ABSENT, no qualifying discrete Vulkan adapter ($adapter_source)"
 fi
 
+if [ "$adapter_present" -eq 1 ]; then
+    # This run claims GPU coverage: a wgpu-compute test that
+    # still finds no suitable adapter must fail loudly inside
+    # backend_or_skip, not pass vacuously by skipping.
+    export WGPU_COMPUTE_TEST_REQUIRE_GPU=1
+    echo "gate: WGPU_COMPUTE_TEST_REQUIRE_GPU=1 exported for the test run"
+fi
+
 log=$(mktemp "${TMPDIR:-/tmp}/gate-test.XXXXXX")
 echo "gate: running: cargo test --workspace -- --nocapture (full output: $log)"
 cargo test --workspace -- --nocapture 2>&1 | tee "$log"

@@ -46,6 +46,12 @@ fn backend_or_skip() -> Option<WgpuCompute> {
                 "skipping GPU test: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             None
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),

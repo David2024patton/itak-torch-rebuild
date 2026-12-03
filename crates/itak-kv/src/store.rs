@@ -385,7 +385,7 @@ impl PrefixStore {
                 ),
             });
         }
-        let tokens_end = PREAMBLE_LEN + preamble.token_count * 4;
+        let tokens_end = token_region_end(&preamble)?;
         if bytes.len() < tokens_end {
             return Err(KvError::Truncated {
                 what: "entry",
@@ -632,11 +632,24 @@ fn read_preamble(path: &Path) -> Result<EntryMeta, KvError> {
     })
 }
 
+/// The byte offset where an entry's token region ends, computed
+/// with checked arithmetic: a forged preamble's token_count can
+/// overflow the multiply (and then the add), and an unchecked
+/// product wraps in release builds to a small end that the length
+/// checks then accept. Overflow refuses by name.
+fn token_region_end(preamble: &Preamble) -> Result<usize, KvError> {
+    let overflow = || KvError::InconsistentSnapshot {
+        detail: "entry token count overflows the token region size".to_string(),
+    };
+    let tokens_bytes = preamble.token_count.checked_mul(4).ok_or_else(overflow)?;
+    PREAMBLE_LEN.checked_add(tokens_bytes).ok_or_else(overflow)
+}
+
 /// Read an entry's stored token ids (preamble + token region).
 fn read_entry_tokens(path: &Path) -> Result<Vec<u32>, KvError> {
     let bytes = fs::read(path).map_err(|e| KvError::io(format!("read {}", path.display()), e))?;
     let preamble = parse_preamble(&bytes)?;
-    let end = PREAMBLE_LEN + preamble.token_count * 4;
+    let end = token_region_end(&preamble)?;
     if bytes.len() < end {
         return Err(KvError::Truncated {
             what: "entry",
@@ -719,6 +732,55 @@ mod tests {
         fs::write(root.join("planted.kv"), &bytes).expect("plant");
         let store = open_store(&root, 1 << 30);
         assert!(store.entries().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A valid preamble for `token_count` tokens and
+    /// `payload_bytes` payload bytes, with the tokens_bytes field
+    /// consistent (the saturating product parse_preamble checks).
+    fn valid_preamble(token_count: u64, payload_bytes: u64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; PREAMBLE_LEN];
+        bytes[0..8].copy_from_slice(ENTRY_MAGIC);
+        bytes[8..12].copy_from_slice(&ENTRY_FORMAT_VERSION.to_le_bytes());
+        bytes[32..40].copy_from_slice(&7_u64.to_le_bytes()); // prefix hash
+        bytes[40..48].copy_from_slice(&token_count.to_le_bytes());
+        bytes[48..56].copy_from_slice(&token_count.saturating_mul(4).to_le_bytes());
+        bytes[56..64].copy_from_slice(&payload_bytes.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn forged_token_count_refuses_checked_at_both_region_sites() {
+        // L147: token_count 2^62 passes parse_preamble (its
+        // tokens_bytes field is the saturating product, u64::MAX),
+        // but the token region end has no usize value: both
+        // read_entry_tokens and verify_candidate must refuse with
+        // InconsistentSnapshot, never wrap or panic.
+        let root = temp_root("forged-count");
+        fs::create_dir_all(&root).expect("root");
+        let path = root.join("forged.kv");
+        fs::write(&path, valid_preamble(1 << 62, 0)).expect("plant");
+        let err = read_entry_tokens(&path).expect_err("region end must refuse");
+        assert!(
+            matches!(err, KvError::InconsistentSnapshot { .. }),
+            "{err}"
+        );
+        let store = open_store(&root, 1 << 30);
+        let meta = EntryMeta {
+            file_name: "forged.kv".to_string(),
+            prefix_hash: 7,
+            token_count: 1 << 62,
+            bytes: PREAMBLE_LEN as u64,
+            created_unix: 0,
+            last_used_unix: 0,
+        };
+        let err = store
+            .verify_candidate(&meta, &[1, 2, 3], None, None)
+            .expect_err("verify must refuse");
+        assert!(
+            matches!(err, KvError::InconsistentSnapshot { .. }),
+            "{err}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

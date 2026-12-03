@@ -5,15 +5,16 @@ the grid IQ decoders.
 This is the correctness checker's other half: a Python
 transcription of ggml's reference dequantizers
 (ggml-quants.c: dequantize_row_iq2_xxs, _iq2_xs, _iq2_s,
-_iq3_xxs, _iq3_s, _iq1_s, _iq1_m), written separately from
-the engine's Mojo decoder code path. It reads the SAME
-codebook tables the engine loads (src/kernels/iq/tables/
-*.bin), builds two synthetic 256-element blocks per type
-from a fixed seed, computes the expected F32 outputs, and
-writes tests/fixtures/iq_vectors.bin:
+_iq3_xxs, _iq3_s, _iq1_s, _iq1_m, _iq4_xs), written
+separately from the engine's Mojo decoder code path. It
+reads the SAME codebook tables the engine loads
+(src/kernels/iq/tables/*.bin), builds two synthetic
+256-element blocks per type from a fixed seed, computes
+the expected F32 outputs, and writes
+tests/fixtures/iq_vectors.bin:
 
   char[4]  magic "IQV1"
-  u32      type count (7)
+  u32      type count (8)
   per type:
     u32    ggml type id
     u32    block bytes
@@ -63,6 +64,7 @@ def load_tables():
         "iq3xxs_grid",
         "iq3s_grid",
         "iq1s_grid",
+        "kvalues_iq4nl",
     ):
         with open(os.path.join(TABLES_DIR, name + ".bin"), "rb") as f:
             t[name] = f.read()
@@ -255,6 +257,36 @@ def deq_iq1_m(blk, t):
     return out
 
 
+def kvalues(t):
+    return [
+        b - 256 if b >= 128 else b for b in t["kvalues_iq4nl"]
+    ]
+
+
+def deq_iq4_xs(blk, t):
+    # ggml dequantize_row_iq4_xs: per 32-group the 6-bit
+    # scale is split across scales_l (nibble) and
+    # scales_h (2 bits), applied as d * (scale - 32);
+    # low nibbles fill the group's first 16 slots, high
+    # nibbles the second 16.
+    d = f16(u16(blk, 0))
+    scales_h = u16(blk, 2)
+    kv = kvalues(t)
+    out = []
+    for ib in range(8):
+        ls = ((blk[4 + ib // 2] >> (4 * (ib % 2))) & 0xF) | (
+            ((scales_h >> (2 * ib)) & 3) << 4
+        )
+        dl = d * (ls - 32)
+        vals = [0.0] * 32
+        for j in range(16):
+            byte = blk[8 + 16 * ib + j]
+            vals[j] = dl * kv[byte & 0xF]
+            vals[j + 16] = dl * kv[byte >> 4]
+        out.extend(vals)
+    return out
+
+
 # type id -> (name, block bytes, dequantizer, d-field offset
 # or None; IQ1_M pins its scales bytes instead)
 TYPES = [
@@ -265,6 +297,7 @@ TYPES = [
     (21, "IQ3_S", 110, deq_iq3_s, 0),
     (19, "IQ1_S", 50, deq_iq1_s, 0),
     (29, "IQ1_M", 56, deq_iq1_m, None),
+    (23, "IQ4_XS", 136, deq_iq4_xs, 0),
 ]
 
 # f16 scale values for block 0 and block 1 (finite, and

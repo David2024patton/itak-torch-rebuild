@@ -1,9 +1,10 @@
-# test_iq_grid.mojo - the grid IQ decoders' proof.
+# test_iq_grid.mojo - the tabled IQ decoders' proof.
 #
 # Three layers, mirroring how the decode arm is wired:
 #   1. Reference vectors: tests/fixtures/iq_vectors.bin
-#      holds, per grid type, two synthetic 256-element
-#      blocks plus the expected F32 outputs computed by
+#      holds, per tabled type (the seven grid types plus
+#      IQ4_XS), two synthetic 256-element blocks plus the
+#      expected F32 outputs computed by
 #      tests/gen_iq_vectors.py, an INDEPENDENT Python
 #      transcription of ggml's reference dequantizers
 #      working from the same codebook tables. The engine
@@ -19,7 +20,7 @@
 #      manifest, and a truncated table file each refuse
 #      BY NAME (fixtures under tests/fixtures/iq_tables_*).
 #   3. Dispatcher contract: the plain dispatcher refuses
-#      grid types as dequant_iq_tables_required; the
+#      tabled types as dequant_iq_tables_required; the
 #      tabled dispatcher with the switch off refuses with
 #      the EXACT pre-decoder dequant_unsupported_dtype
 #      message; with the switch on it decodes.
@@ -79,10 +80,12 @@ def _type_name(type_id: Int) -> String:
         return "IQ3_S"
     if type_id == 19:
         return "IQ1_S"
+    if type_id == 23:
+        return "IQ4_XS"
     return "IQ1_M"
 
 
-def test_reference_vectors_all_grid_types() raises:
+def test_reference_vectors_all_tabled_types() raises:
     var tables = load_iq_tables(TABLES_DIR)
     var blob = _read_all(VECTORS)
     assert_equal(Int(blob[0]), 0x49)  # 'I'
@@ -90,7 +93,7 @@ def test_reference_vectors_all_grid_types() raises:
     assert_equal(Int(blob[2]), 0x56)  # 'V'
     assert_equal(Int(blob[3]), 0x31)  # '1'
     var n_types = _u32_at(blob, 4)
-    assert_equal(n_types, 7)
+    assert_equal(n_types, 8)
     var off = 8
     for _ in range(n_types):
         var type_id = _u32_at(blob, off)
@@ -162,7 +165,7 @@ def test_table_loader_refusals_are_named() raises:
 
 def test_dispatcher_contract_and_opt_out() raises:
     var tables = load_iq_tables(TABLES_DIR)
-    # Plain dispatcher: grid types name the tables entry.
+    # Plain dispatcher: tabled types name the tables entry.
     var msg = String("")
     try:
         _ = dequantize_tensor(22, "IQ2_S", _zeros(82), 256)
@@ -171,6 +174,17 @@ def test_dispatcher_contract_and_opt_out() raises:
     assert_true(
         msg.find("dequant_iq_tables_required") != -1,
         "plain dispatcher must refuse grid types as"
+        + " dequant_iq_tables_required, got: "
+        + msg,
+    )
+    msg = String("")
+    try:
+        _ = dequantize_tensor(23, "IQ4_XS", _zeros(136), 256)
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("dequant_iq_tables_required") != -1,
+        "plain dispatcher must refuse IQ4_XS as"
         + " dequant_iq_tables_required, got: "
         + msg,
     )
@@ -187,12 +201,31 @@ def test_dispatcher_contract_and_opt_out() raises:
         " has no decode path in this engine; refusing to substitute"
         " placeholder values",
     )
+    msg = String("")
+    try:
+        _ = dequantize_tensor_tabled(
+            23, "IQ4_XS", _zeros(136), 256, tables, False
+        )
+    except e:
+        msg = String(e)
+    assert_equal(
+        msg,
+        "dequant_unsupported_dtype: tensor type IQ4_XS (ggml type id 23)"
+        " has no decode path in this engine; refusing to substitute"
+        " placeholder values",
+    )
     # Switch on: an all-zero block has d = 0, so every
     # decoded value is exactly zero.
     var out = dequantize_tensor_tabled(22, "IQ2_S", _zeros(82), 256, tables, True)
     assert_equal(len(out), 256)
     for i in range(256):
         assert_true(out[i] == Float32(0.0), "zero block decodes to zeros")
+    var out4 = dequantize_tensor_tabled(
+        23, "IQ4_XS", _zeros(136), 256, tables, True
+    )
+    assert_equal(len(out4), 256)
+    for i in range(256):
+        assert_true(out4[i] == Float32(0.0), "zero block decodes to zeros")
 
 
 def test_table_loader_happy_path_sizes() raises:
@@ -205,13 +238,19 @@ def test_table_loader_happy_path_sizes() raises:
     assert_equal(len(tables.iq3xxs), 1024)
     assert_equal(len(tables.iq3s), 2048)
     assert_equal(len(tables.iq1s), 16384)
+    assert_equal(len(tables.kvalues), 16)
     # Spot values against the ggml source tables:
     # kmask is the powers of two; iq2xxs entry 0 is all 8s;
-    # iq1s entry 0 is all -1 (0xFF bytes, signed).
+    # iq1s entry 0 is all -1 (0xFF bytes, signed);
+    # kvalues_iq4nl runs -127 .. 113 (signed levels).
     assert_equal(tables.kmask_at(3), 8)
     assert_equal(tables.iq2xxs_at(0, 0), 8)
     assert_equal(tables.iq2xxs_at(1, 0), 43)
     assert_equal(tables.iq1s_at(0, 0), -1)
+    assert_equal(tables.kvalues_at(0), -127)
+    assert_equal(tables.kvalues_at(7), -10)
+    assert_equal(tables.kvalues_at(8), 1)
+    assert_equal(tables.kvalues_at(15), 113)
 
 
 def main() raises:

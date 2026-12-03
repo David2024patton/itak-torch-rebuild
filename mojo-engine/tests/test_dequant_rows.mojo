@@ -256,17 +256,17 @@ def test_dispatcher_decodes_and_refuses_by_name() raises:
     # A type with no decode path refuses BY NAME.
     var msg = String("")
     try:
-        _ = dequantize_tensor(23, "IQ4_XS", filled(136, 0), 256)
+        _ = dequantize_tensor(15, "Q8_K", filled(292, 0), 256)
     except e:
         msg = String(e)
     assert_true(
         msg.find("dequant_unsupported_dtype") != -1,
-        "IQ4_XS decode must refuse as dequant_unsupported_dtype",
+        "Q8_K decode must refuse as dequant_unsupported_dtype",
     )
-    assert_true(msg.find("IQ4_XS") != -1, "refusal must name the type")
-    # A grid IQ type through the PLAIN dispatcher refuses
+    assert_true(msg.find("Q8_K") != -1, "refusal must name the type")
+    # A tabled IQ type through the PLAIN dispatcher refuses
     # as dequant_iq_tables_required (it decodes only
-    # through the tabled entry; grid coverage lives in
+    # through the tabled entry; tabled coverage lives in
     # test_iq_grid.mojo).
     var msg_iq = String("")
     try:
@@ -276,6 +276,16 @@ def test_dispatcher_decodes_and_refuses_by_name() raises:
     assert_true(
         msg_iq.find("dequant_iq_tables_required") != -1,
         "IQ2_S via the plain dispatcher must refuse as"
+        + " dequant_iq_tables_required",
+    )
+    var msg_xs = String("")
+    try:
+        _ = dequantize_tensor(23, "IQ4_XS", filled(136, 0), 256)
+    except e:
+        msg_xs = String(e)
+    assert_true(
+        msg_xs.find("dequant_iq_tables_required") != -1,
+        "IQ4_XS via the plain dispatcher must refuse as"
         + " dequant_iq_tables_required",
     )
     # A bad shape refuses BY NAME too.
@@ -462,12 +472,12 @@ def test_dispatcher_refuses_sized_but_undecoded_by_name() raises:
     # One refusal per sized type with no decode path: the
     # dispatcher names the type instead of guessing. (The
     # grid IQ types left this list when their decoders
-    # landed: through the plain dispatcher they now refuse
-    # as dequant_iq_tables_required, covered in
+    # landed, and IQ4_XS left it with its own decoder:
+    # through the plain dispatcher they now refuse as
+    # dequant_iq_tables_required, covered in
     # test_iq_grid.mojo.)
     var cases = List[Tuple[Int, String, Int, Int]]()
     cases.append((15, "Q8_K", 292, 256))
-    cases.append((23, "IQ4_XS", 136, 256))
     cases.append((39, "MXFP4", 17, 32))
     for c in cases:
         var msg = String("")

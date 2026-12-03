@@ -19,6 +19,7 @@ from generate.generate import (
     generate_sampled,
 )
 from model.model import GlimmerForwardAdapter, GlimmerModel
+from sampler.sampler import SamplerConfig
 from spec.lookup_source import LookupConfig, LookupDraftSource
 from spec.session import SpecSession
 from tokenizer.tokenizer import Tokenizer
@@ -30,6 +31,7 @@ def _run_lookup(
     path: String,
     tok: Tokenizer,
     prompt: List[Int],
+    sampler_cfg: SamplerConfig,
     mut tel: Telemetry,
 ) raises:
     """The Wave L1 path (MOJO_ENGINE_SPEC_LOOKUP=1): the
@@ -51,8 +53,18 @@ def _run_lookup(
         model, LookupConfig.from_engine_config(config)
     )
     var layers = List[Int]()
+    # Cycle-1 fix T38: the sampler reaches the session
+    # exactly as the DFlash CPU arm wires it - the lookup
+    # arm previously built the session with the default
+    # greedy parameters whatever the flags said.
     var session = SpecSession[LookupDraftSource].from_engine_config(
-        model^, source^, layers, config
+        model^,
+        source^,
+        layers,
+        config,
+        sampler_cfg.temperature,
+        sampler_cfg.top_p,
+        sampler_cfg.seed,
     )
     var t_load = perf_counter_ns()
     print("LOAD_MS", String((t_load - t0) // 1_000_000))
@@ -72,7 +84,13 @@ def _run_lookup(
     var t_gen1 = perf_counter_ns()
     var generate_ms = (t_gen1 - t_gen0) // 1_000_000
     _report_results(
-        tok, out, generate_ms, tel, "cpu_spec_lookup", len(prompt), "greedy"
+        tok,
+        out,
+        generate_ms,
+        tel,
+        "cpu_spec_lookup",
+        len(prompt),
+        "greedy" if sampler_cfg.is_greedy() else "sampled",
     )
     print("SPEC_ROUNDS", String(session.stats.rounds))
     print("SPEC_PROPOSED", String(session.stats.proposed))

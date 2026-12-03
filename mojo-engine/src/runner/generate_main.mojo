@@ -225,17 +225,35 @@ def run() raises:
         # Both draft flags together never reach here:
         # load() refuses them as mutually exclusive.
         var route = lookup_spec_route(config.lookup.enabled, use_gpu)
+        # Cycle-1 fix T38: the top-k refusal gates BOTH
+        # lookup arms - it previously sat inside the GPU
+        # arm only, while the CPU arm silently ran greedy
+        # whatever the sampler flags said.
+        if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
+            raise Error(
+                "spec_sampler_top_k_unsupported: the speculative"
+                " distribution has no top-k stage; SAMPLE_TOP_K "
+                + String(sampler_cfg.top_k)
+                + " at temperature "
+                + String(sampler_cfg.temperature)
+                + " cannot be honored on the spec path (top_k"
+                " with temperature 0 is inert and stays legal)"
+            )
+        # Cycle-1 fix L84: the parallel min_p refusal -
+        # the speculative distribution has no min-p stage
+        # either, and silently dropping SAMPLE_MIN_P was
+        # the same defect class as top_k's.
+        if sampler_cfg.min_p > Float32(0.0) and not sampler_cfg.is_greedy():
+            raise Error(
+                "spec_sampler_min_p_unsupported: the speculative"
+                " distribution has no min-p stage; SAMPLE_MIN_P "
+                + String(sampler_cfg.min_p)
+                + " at temperature "
+                + String(sampler_cfg.temperature)
+                + " cannot be honored on the spec path (min_p"
+                " with temperature 0 is inert and stays legal)"
+            )
         if route == "gpu_lookup":
-            if sampler_cfg.top_k > 0 and not sampler_cfg.is_greedy():
-                raise Error(
-                    "spec_sampler_top_k_unsupported: the speculative"
-                    " distribution has no top-k stage; SAMPLE_TOP_K "
-                    + String(sampler_cfg.top_k)
-                    + " at temperature "
-                    + String(sampler_cfg.temperature)
-                    + " cannot be honored on the spec path (top_k"
-                    " with temperature 0 is inert and stays legal)"
-                )
             if sampler_cfg.is_greedy():
                 print("SAMPLER_MODE", "greedy")
             else:
@@ -248,7 +266,7 @@ def run() raises:
                 print("SAMPLER_SEED", String(sampler_cfg.seed))
             _run_gpu_lookup(config, path, tok, prompt, sampler_cfg, tel)
         else:
-            _run_lookup(config, path, tok, prompt, tel)
+            _run_lookup(config, path, tok, prompt, sampler_cfg, tel)
         return
     if sampler_cfg.is_greedy():
         print("SAMPLER_MODE", "greedy")
@@ -267,6 +285,17 @@ def run() raises:
                 + " at temperature "
                 + String(sampler_cfg.temperature)
                 + " cannot be honored on the spec path (top_k"
+                " with temperature 0 is inert and stays legal)"
+            )
+        # Cycle-1 fix L84: the parallel min_p refusal.
+        if sampler_cfg.min_p > Float32(0.0) and not sampler_cfg.is_greedy():
+            raise Error(
+                "spec_sampler_min_p_unsupported: the speculative"
+                " distribution has no min-p stage; SAMPLE_MIN_P "
+                + String(sampler_cfg.min_p)
+                + " at temperature "
+                + String(sampler_cfg.temperature)
+                + " cannot be honored on the spec path (min_p"
                 " with temperature 0 is inert and stays legal)"
             )
         var route = gpu_spec_route(config.spec.dflash, use_gpu)

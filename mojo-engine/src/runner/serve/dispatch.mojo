@@ -1,0 +1,224 @@
+# runner/serve/dispatch.mojo - the HTTP dispatch:
+# one raw request routed to its full response, the
+# health body's serve-field splice, and run-bundle
+# ingest.
+
+from serve.dashboard import dashboard_html
+from serve.history import (
+    DEBUG_LEVEL_TRACE,
+    MIB_BYTES,
+    ZERO_RECORD_HASH,
+    RunRecord,
+    append_record,
+    bundle_json,
+    compute_record_sha256,
+    effective_bandwidth_gbps,
+    file_sha256_hex,
+    history_json,
+    ids_csv,
+    leaderboard_json,
+    load_records,
+    parse_bundle,
+    parse_run_record,
+    record_chain_valid,
+    utc_now_seconds,
+)
+from serve.http import (
+    ROUTE_ATTACHMENT,
+    ROUTE_CHAT,
+    ROUTE_DASHBOARD,
+    ROUTE_DEBUG_LOG,
+    ROUTE_HEALTH,
+    ROUTE_HISTORY,
+    ROUTE_HISTORY_EXPORT,
+    ROUTE_LEADERBOARD,
+    ROUTE_MCP,
+    ROUTE_MCP_CALL,
+    ROUTE_MCP_TOOLS,
+    ROUTE_METHOD_NOT_ALLOWED,
+    ROUTE_MODEL_DETAIL,
+    ROUTE_MODELS,
+    ROUTE_NOT_FOUND,
+    ROUTE_OPENAPI,
+    ROUTE_RUNS_INGEST,
+    ROUTE_STATS,
+    build_http_response,
+    parse_http_request,
+    query_param,
+    route_request,
+)
+from serve.json import (
+    has_json_key,
+    json_escape,
+    json_int_field,
+    json_raw_field,
+    json_string_field,
+)
+from serve.openapi import openapi_json
+from serve.server import (
+    attachment_result_json,
+    chat_response_json,
+    effective_prompt,
+    error_code_of,
+    error_json,
+    health_json,
+    ingest_result_json,
+    mcp_tools_json,
+    model_display_name,
+    parse_attachment_request,
+    parse_chat_request,
+)
+from runner.serve.chat import _do_chat
+from runner.serve.mcp import _jsonrpc, _mcp_call
+from runner.serve.registry import _model_detail_json, _registry_json
+from runner.serve.state import ServeState
+
+def _dispatch(mut st: ServeState, raw: String) -> String:
+    """Route one raw request to its full HTTP response."""
+    var status = 200
+    var ctype = String("application/json")
+    var body = String("")
+    try:
+        var req = parse_http_request(raw)
+        st.stats.note_request()
+        var route = route_request(req.method, req.path)
+        if route == ROUTE_HEALTH:
+            body = health_json(st.config.model.model_path, True, st.gpu)
+            body = _with_serve_fields(body, st)
+        elif route == ROUTE_MODELS:
+            body = _registry_json(st)
+        elif route == ROUTE_MODEL_DETAIL:
+            var want = String(req.path[byte = 11 : req.path.byte_length()])
+            body = _model_detail_json(st, want)
+        elif route == ROUTE_STATS:
+            body = st.stats.to_json()
+        elif route == ROUTE_OPENAPI:
+            body = openapi_json(st.model_name)
+        elif route == ROUTE_DASHBOARD:
+            ctype = "text/html; charset=utf-8"
+            body = dashboard_html(
+                st.model_name,
+                st.config.serve.attach_warn_tokens,
+                st.config.serve.max_context_bytes,
+            )
+        elif route == ROUTE_DEBUG_LOG:
+            body = st.ring.to_json()
+        elif route == ROUTE_HISTORY:
+            var records = load_records(st.config.serve.history_dir)
+            body = history_json(
+                records,
+                query_param(req.query, "source"),
+                query_param(req.query, "model"),
+            )
+        elif route == ROUTE_HISTORY_EXPORT:
+            var records2 = load_records(st.config.serve.history_dir)
+            body = bundle_json(records2, st.config.serve.backend_target)
+        elif route == ROUTE_LEADERBOARD:
+            var records3 = load_records(st.config.serve.history_dir)
+            body = leaderboard_json(records3)
+        elif route == ROUTE_RUNS_INGEST:
+            body = _do_ingest(st, req.body)
+        elif route == ROUTE_ATTACHMENT:
+            var parsed = parse_attachment_request(
+                req.body, st.config.serve.max_context_bytes
+            )
+            body = attachment_result_json(parsed[0], parsed[1])
+            st.note("serve.attachment", "validated " + parsed[0])
+        elif route == ROUTE_CHAT:
+            body = _do_chat(st, req.body, String(""))
+        elif route == ROUTE_MCP_TOOLS:
+            body = mcp_tools_json()
+        elif route == ROUTE_MCP_CALL:
+            body = _mcp_call(st, req.body)
+        elif route == ROUTE_MCP:
+            body = _jsonrpc(st, req.body)
+        elif route == ROUTE_METHOD_NOT_ALLOWED:
+            status = 405
+            body = error_json(
+                "serve_method_not_allowed",
+                req.method + " is not allowed on " + req.path,
+            )
+        else:
+            status = 404
+            body = error_json(
+                "serve_route_not_found", "no route for " + req.path
+            )
+        if status != 200:
+            st.stats.note_error()
+            st.note(
+                "serve.refusal",
+                req.method + " " + req.path + " -> " + String(status),
+            )
+        else:
+            st.note(
+                "serve.request",
+                req.method + " " + req.path + " -> 200",
+            )
+    except e:
+        var msg = String(e)
+        var code = error_code_of(msg)
+        status = 422
+        if code == "serve_body_too_large":
+            status = 413
+        elif code == "serve_http_bad_request":
+            status = 400
+        elif code == "serve_model_not_found":
+            status = 404
+        elif code == "serve_ingest_bad_bundle":
+            status = 400
+        st.stats.note_error()
+        st.note("serve.refusal", code + ": " + msg)
+        body = error_json(code, msg)
+    return build_http_response(status, ctype, body)
+
+
+def _with_serve_fields(body: String, st: ServeState) -> String:
+    """Health carries the bench's published knobs the
+    dashboard needs (attach warn threshold, context cap,
+    backend target, sampler object form)."""
+    var extra = String("")
+    extra += (
+        ',"backend_target":"'
+        + json_escape(st.config.serve.backend_target)
+        + '"'
+    )
+    extra += ',"attach_warn_tokens":' + String(
+        st.config.serve.attach_warn_tokens
+    )
+    extra += ',"max_context_bytes":' + String(st.config.serve.max_context_bytes)
+    extra += ',"history_dir":"' + json_escape(st.config.serve.history_dir) + '"'
+    # Splice before the closing brace of the health body.
+    var trimmed = String(body[byte = 0 : body.byte_length() - 1])
+    return trimmed + extra + "}"
+
+
+def _do_ingest(mut st: ServeState, body: String) raises -> String:
+    var records_raw = parse_bundle(body)
+    var accepted = 0
+    var rejected = 0
+    var names = List[String]()
+    for i in range(len(records_raw)):
+        try:
+            var rec = parse_run_record(records_raw[i], i)
+            # Chain verification before acceptance (gate 3):
+            # a record carrying a hash whose inputs do not
+            # recompute is refused BY NAME and never stored.
+            # Pre-chain records (no hash) land as before and
+            # read back as unverifiable_pre_chain.
+            if rec.record_sha256 != "" and not record_chain_valid(rec):
+                raise Error(
+                    "serve_ingest_tampered_record: record "
+                    + String(i)
+                    + " carries a record_sha256 that does not"
+                    + " recompute from its chain inputs"
+                )
+            append_record(st.config.serve.history_dir, rec^)
+            accepted += 1
+        except e:
+            rejected += 1
+            names.append(String(e))
+    st.note(
+        "serve.ingest",
+        "accepted=" + String(accepted) + " rejected=" + String(rejected),
+    )
+    return ingest_result_json(accepted, rejected, names)

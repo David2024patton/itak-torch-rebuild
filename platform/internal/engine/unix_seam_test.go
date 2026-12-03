@@ -227,6 +227,106 @@ func TestTimeoutPoisonsControlConnection(t *testing.T) {
 	}
 }
 
+// hangupEngine handshakes and answers one ping, then closes the
+// connection cleanly: the engine died between requests, so the
+// client's next read meets a clean EOF with no frame consumed.
+func hangupEngine(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "e.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatalf("chmod socket: %v", err)
+	}
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		r := bufio.NewReader(conn)
+		write := func(m map[string]any) bool {
+			out, _ := json.Marshal(m)
+			_, err := conn.Write(append(out, '\n'))
+			return err == nil
+		}
+		for i := 0; i < 2; i++ {
+			line, err := r.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var f struct {
+				Op string `json:"op"`
+			}
+			if json.Unmarshal(line, &f) != nil {
+				return
+			}
+			switch f.Op {
+			case "hello":
+				if !write(map[string]any{"op": "hello_ack", "proto": 1}) {
+					return
+				}
+			case "ping":
+				if !write(map[string]any{"op": "pong"}) {
+					return
+				}
+			}
+		}
+		// Fall through and close: a clean hangup, mid-conversation.
+	}()
+	return path
+}
+
+// TestCleanEOFPoisonsControlConnection is the critic cycle 1 L49
+// proof: a clean EOF means the engine closed the connection, so
+// the client is retired exactly as the protocol-error paths
+// retire it. Before the fix, EOF left the client unpoisoned and
+// every later exchange failed as a fresh handshake error against
+// a dead socket, forever, instead of refusing ErrClosed so the
+// supervisor could replace the client.
+func TestCleanEOFPoisonsControlConnection(t *testing.T) {
+	path := hangupEngine(t)
+	ctx, cancel := dialCtx()
+	defer cancel()
+	c, err := engine.DialUnix(ctx, path)
+	if err != nil {
+		t.Fatalf("DialUnix: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+
+	h, err := c.Health(context.Background())
+	if err != nil || !h.OK {
+		t.Fatalf("Health before hangup = %+v, %v; want OK", h, err)
+	}
+
+	// This exchange meets the EOF: it fails, and it must retire
+	// the client on its way out.
+	_, err = c.DebugInfo(context.Background())
+	if err == nil {
+		t.Fatal("DebugInfo against a hung-up engine err = nil, want the EOF failure")
+	}
+	if errors.Is(err, engine.ErrClosed) {
+		t.Fatalf("DebugInfo err = %v, want the EOF failure itself, not ErrClosed yet", err)
+	}
+
+	// The next exchange refuses by name instead of writing into
+	// the dead socket again.
+	_, err = c.DebugInfo(context.Background())
+	if !errors.Is(err, engine.ErrClosed) {
+		t.Fatalf("DebugInfo after EOF err = %v, want ErrClosed (the client must be poisoned by the EOF)", err)
+	}
+	h, err = c.Health(context.Background())
+	if err != nil {
+		t.Fatalf("Health err = %v, want nil", err)
+	}
+	if h.OK || h.Detail != "client closed" {
+		t.Fatalf("Health after EOF = %+v, want not-OK \"client closed\"", h)
+	}
+}
+
 // TestEmbedAfterTimeoutNeverReturnsStaleVectors covers the worse
 // half of the panel's finding: two consecutive Embed calls share
 // the reply op, so before the fix a timed-out Embed's late vectors

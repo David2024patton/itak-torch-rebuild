@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sync"
@@ -209,10 +210,16 @@ func (c *UnixClient) exchangeAnyLocked(ctx context.Context, send any) ([]byte, e
 		// a healthy engine reported down, and a timed-out Embed's
 		// late vectors returned to the next Embed caller). Discard
 		// the connection; callers after this one get ErrClosed and
-		// the supervisor redials a fresh, aligned connection. Only a
-		// clean refusal with nothing consumed (the engine hung up
-		// between requests) leaves the connection usable.
-		if complete || errors.Is(err, ErrFrameTooLarge) || isTimeoutErr(err) {
+		// the supervisor redials a fresh, aligned connection.
+		//
+		// A clean EOF belongs on the same side of the line (critic
+		// cycle 1, L49): it means the engine closed the connection,
+		// so the socket is dead even though no frame was consumed.
+		// Leaving the client unpoisoned kept every later exchange
+		// writing into the closed peer and failing as a fresh
+		// handshake error forever, instead of retiring the client
+		// for the supervisor to replace.
+		if complete || errors.Is(err, ErrFrameTooLarge) || errors.Is(err, io.EOF) || isTimeoutErr(err) {
 			c.poisonLocked()
 		}
 		return nil, classifyReplyErr(err)

@@ -75,6 +75,26 @@ fn model_string_selects_the_family() {
 }
 
 #[test]
+fn unsupported_pre_tokenizer_is_refused_by_name() {
+    // Byte-level family: only an absent pre or "llama4" (the one
+    // implemented pattern) may build; any other declared pattern
+    // refuses by name instead of being silently discarded.
+    let mut data = spm_data();
+    data.model = Some("gpt2".to_string());
+    data.merges = vec!["▁ a".to_string()];
+    data.pre = Some("llama4".to_string());
+    let tok = Tokenizer::new(data).expect("llama4 pre builds");
+    assert_eq!(tok.family(), TokenizerFamily::ByteLevelBpe);
+
+    let mut data = spm_data();
+    data.model = Some("gpt2".to_string());
+    data.merges = vec!["▁ a".to_string()];
+    data.pre = Some("qwen2".to_string());
+    let err = Tokenizer::new(data).unwrap_err();
+    assert_eq!(err, Error::UnsupportedPreTokenizer("qwen2".to_string()));
+}
+
+#[test]
 fn unknown_model_is_refused_by_name() {
     let mut data = spm_data();
     data.model = Some("bert".to_string());

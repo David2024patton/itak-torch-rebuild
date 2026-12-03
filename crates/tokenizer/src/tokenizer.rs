@@ -57,7 +57,8 @@ impl Tokenizer {
     /// Returns [`Error::EmptyVocab`], [`Error::DuplicateToken`],
     /// [`Error::TokenTypeLengthMismatch`], [`Error::InvalidMerge`],
     /// [`Error::SpecialTokenOutOfRange`],
-    /// [`Error::UnsupportedTokenizerModel`], or
+    /// [`Error::UnsupportedTokenizerModel`],
+    /// [`Error::UnsupportedPreTokenizer`], or
     /// [`Error::ScoresLengthMismatch`] when the data is malformed.
     pub fn new(data: TokenizerData) -> Result<Tokenizer> {
         let family = match data.model.as_deref() {
@@ -68,6 +69,20 @@ impl Tokenizer {
                 return Err(Error::UnsupportedTokenizerModel(other.to_string()));
             }
         };
+        // The byte-level family's pretokenizer is the one pattern
+        // pretokenize.rs implements (llama4). A file naming any
+        // other pattern must refuse by name here rather than be
+        // silently split by the wrong rules; an absent name and an
+        // explicit "llama4" are the same tokenizer.
+        if family == TokenizerFamily::ByteLevelBpe {
+            match data.pre.as_deref() {
+                None | Some("llama4") => {}
+                Some(other) => {
+                    dbglog!("refusing unsupported tokenizer pre {other:?}");
+                    return Err(Error::UnsupportedPreTokenizer(other.to_string()));
+                }
+            }
+        }
         if data.tokens.is_empty() {
             dbglog!("refusing empty vocabulary");
             return Err(Error::EmptyVocab);

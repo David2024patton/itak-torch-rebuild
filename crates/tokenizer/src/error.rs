@@ -53,6 +53,11 @@ pub enum Error {
     /// SentencePiece BPE). Refused loudly instead of silently applying
     /// the wrong family's rules.
     UnsupportedTokenizerModel(String),
+    /// `tokenizer.ggml.pre` named a pretokenizer pattern this crate
+    /// does not implement (the byte-level family implements exactly
+    /// one pattern, `\"llama4\"`). Refused loudly instead of silently
+    /// splitting text by the wrong pattern.
+    UnsupportedPreTokenizer(String),
     /// `scores` was supplied but its length differed from `tokens`.
     ScoresLengthMismatch {
         /// Length of the `scores` vector.
@@ -102,6 +107,9 @@ impl fmt::Display for Error {
             }
             Error::UnsupportedTokenizerModel(model) => {
                 write!(f, "unsupported tokenizer.ggml.model family: {model:?}")
+            }
+            Error::UnsupportedPreTokenizer(pre) => {
+                write!(f, "unsupported tokenizer.ggml.pre pretokenizer: {pre:?}")
             }
             Error::ScoresLengthMismatch { scores, tokens } => write!(
                 f,

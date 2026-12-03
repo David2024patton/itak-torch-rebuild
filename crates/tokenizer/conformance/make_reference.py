@@ -82,7 +82,17 @@ def tokenize(content: str) -> list:
         BASE + "/tokenize", data=body, headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read().decode("utf-8"))["tokens"]
+        raw = resp.read().decode("utf-8")
+    data = json.loads(raw)
+    tokens = data.get("tokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, list) or any(
+        not isinstance(t, int) or isinstance(t, bool) for t in tokens
+    ):
+        raise RuntimeError(
+            "tokenize response is not a list of ints; body prefix: "
+            + raw[:120]
+        )
+    return tokens
 
 
 def main() -> int:

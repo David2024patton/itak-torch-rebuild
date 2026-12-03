@@ -38,19 +38,19 @@ State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
 exists yet. The full map counts 99 nodes and 166 wires at the
-2026-12-02 Pathways Stage 3 landing (lane/paths-fp8, rebased
+2026-12-03 Pathways Stage 3 landing (lane/paths-fp8, rebased
 onto the IQ4_XS follow-on landing): node PL-CACHE-FP8 LIVE
 (host-built; its card proof is owed and named in its
 filing), fp8 wires W162 to W166 (renumbered at the landing
 rebase; they were W155 to W159 on the build tree); the counts
 stand at 99 nodes and 166 wires (83 LIVE nodes, 149 live
-wires). The prior landing was the 2026-12-02 IQ4_XS
+wires). The prior landing was the 2026-12-03 IQ4_XS
 follow-on landing (lane/iq4xs, rebased onto
 the Pathways Stage 1 Half B landing): wire W161 carries
 IQ4_XS into PL-IQ (renumbered at the landing rebase; it was
 W155 on the build tree); no node was added, so the counts
 stand at 98 nodes and 161 wires (82 LIVE nodes, 144 live
-wires). The prior landing was the 2026-12-02 Pathways Stage 1
+wires). The prior landing was the 2026-12-03 Pathways Stage 1
 Half B landing (lane/paths-halfb,
 rebased onto the Pathways Stage 2 landing): node
 PL-ATTN-UPSTREAM flipped PLANNED to LIVE in place and wires
@@ -60,7 +60,7 @@ BF16 cache, host-proven, its card stage owed and named in
 bench/mojo-engine-paths-halfb-2026-12-02.md; no node or
 wire was added, so the counts stand at 98 and 160 (82 LIVE
 nodes, 143 live wires). The prior landing was the
-2026-12-02 Pathways Stage 2 landing (lane/paths-f16, built on
+2026-12-03 Pathways Stage 2 landing (lane/paths-f16, built on
 the autotune sweep harness landing): node PL-CACHE-F16 LIVE,
 Stage 2 wires W155 to W160; the landing before that was the
 2026-12-02 autotune sweep harness landing (lane/tuner,

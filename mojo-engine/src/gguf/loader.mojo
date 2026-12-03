@@ -25,12 +25,15 @@
 # instead of "not_implemented" because the loader exists. The
 # rich API (parse_gguf + GgufFile getters) is additive.
 
+from std.memory import bitcast
+
 from diag import log_debug
 
 # GGUF format constants (spec-level, mirrored from the Rust
 # loader: GGUF_MAGIC, SUPPORTED_VERSION, DEFAULT_ALIGNMENT).
 # These are format facts, not operational limits; operational
-# configuration lives in src/config.mojo as everywhere else.
+# configuration lives in the src/config/ package as
+# everywhere else.
 comptime GGUF_VERSION = 3
 comptime DEFAULT_ALIGNMENT = 32
 
@@ -62,15 +65,14 @@ comptime META_F64 = 12
 
 
 def f32_from_bits(bits: UInt32) -> Float32:
-    var tmp = List[UInt32](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float32]()[unsafe_offset=0]
+    # Cycle-1 fix L62: stack scalar bitcast (the
+    # one-element List form allocated per call).
+    return bitcast[DType.float32, 1](SIMD[DType.uint32, 1](bits))
 
 
 def f64_from_bits(bits: UInt64) -> Float64:
-    var tmp = List[UInt64](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float64]()[unsafe_offset=0]
+    # Cycle-1 fix L62: stack scalar bitcast.
+    return bitcast[DType.float64, 1](SIMD[DType.uint64, 1](bits))
 
 
 def u64_to_int_checked(v: UInt64, context: String) raises -> Int:
@@ -599,9 +601,8 @@ struct Reader(Movable):
 
     def read_i64(mut self, context: String) raises -> Int64:
         var u = self.read_u64(context)
-        var tmp = List[UInt64](capacity=1)
-        tmp.append(u)
-        return tmp.unsafe_ptr().unsafe_bitcast[Int64]()[unsafe_offset=0]
+        # Cycle-1 fix L62: stack scalar bitcast.
+        return bitcast[DType.int64, 1](SIMD[DType.uint64, 1](u))
 
     def read_f32(mut self, context: String) raises -> Float32:
         return f32_from_bits(self.read_u32(context))

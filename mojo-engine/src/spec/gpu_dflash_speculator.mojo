@@ -141,12 +141,22 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
                 + ", target hidden is "
                 + String(target.cfg.hidden)
             )
-        # The requested capacity is a request: the draft's
-        # own context length caps it (the device cache's
-        # build enforces the same bound by name).
+        # Cycle-1 fix L24: an over-long request refuses
+        # by name instead of silently clamping to the
+        # draft's context length - the clamp made the
+        # device cache build's own
+        # spec_dflash_sequence_too_long refusal
+        # unreachable and ran the session against a
+        # smaller cache than the caller asked for.
+        if cache_capacity > cpu_model.cfg.context_length:
+            raise Error(
+                "spec_dflash_sequence_too_long: requested cache"
+                " capacity "
+                + String(cache_capacity)
+                + " exceeds the draft context_length "
+                + String(cpu_model.cfg.context_length)
+            )
         var capacity = cache_capacity
-        if capacity > cpu_model.cfg.context_length:
-            capacity = cpu_model.cfg.context_length
         var total_bytes = dflash_device_total_bytes(cpu_model, capacity)
         if total_bytes + GPU_SCRATCH_ENVELOPE_BYTES > budget_cap_bytes:
             raise Error(

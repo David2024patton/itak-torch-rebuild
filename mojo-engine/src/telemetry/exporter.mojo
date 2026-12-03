@@ -124,6 +124,21 @@ struct Telemetry(Copyable, Movable):
         at once and keeps nothing."""
         if not self.enabled:
             return
+        # Cycle-1 fix L86: the header's claim - every
+        # recorded span is mirrored to the diag seam as
+        # a telemetry line - is now kept by the code:
+        # one line per span, before the append.
+        _ = log_debug(
+            "telemetry",
+            "span name="
+            + span.name
+            + " trace_id="
+            + span.trace_id
+            + " span_id="
+            + span.span_id
+            + " error="
+            + ("true" if span.error else "false"),
+        )
         self.batch.append(span^)
         if len(self.batch) >= TELEMETRY_BATCH_MAX_SPANS:
             self.flush()

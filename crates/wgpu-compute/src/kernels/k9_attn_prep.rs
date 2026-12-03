@@ -22,8 +22,11 @@
 //!   result is the value K4's own dispatch produces.
 //! - The rotation is K5's interleaved (adjacent-pair, ggml
 //!   NORM) form with K5's angle law, `position *
-//!   base^(-2i / head_dim)` computed in f32, applied to the
-//!   normed rows before they are written out. The normed row
+//!   base^(-2i / head_dim)`, applied to the normed rows
+//!   before they are written out. The (cos, sin) values are
+//!   K5's host-built table (f64 evaluation rounded once to
+//!   f32, uploaded per prepare), loaded by (row, head, pair);
+//!   no angle is computed in the shader. The normed row
 //!   passes through workgroup memory so each adjacent pair is
 //!   rotated by one lane; the pair values are the norm's own
 //!   outputs, unrounded by any round trip.
@@ -100,6 +103,7 @@ struct PrepParams {
 @group(0) @binding(6) var<storage, read_write> kv_k: array<f32>;
 @group(0) @binding(7) var<storage, read_write> kv_v: array<f32>;
 @group(0) @binding(8) var<uniform> params: PrepParams;
+@group(0) @binding(9) var<storage, read> rope_table: array<f32>;
 
 var<workgroup> partials: array<f32, 256>;
 var<workgroup> inv_shared: f32;
@@ -204,10 +208,10 @@ fn prep_main(@builtin(workgroup_id) wid: vec3<u32>,
         // law and pairing, over the norm's own outputs.
         let pair = lane;
         if (pair < params.head_dim / 2u) {
-            let angle = f32(position)
-                * pow(params.base, -2.0 * f32(pair) / f32(params.head_dim));
-            let c = cos(angle);
-            let s = sin(angle);
+            let t = (row * (params.q_heads + params.kv_heads) * (params.head_dim / 2u)
+                + head * (params.head_dim / 2u) + pair) * 2u;
+            let c = rope_table[t];
+            let s = rope_table[t + 1u];
             let a = vals[2u * pair];
             let b = vals[2u * pair + 1u];
             let r0 = a * c - b * s;
@@ -289,6 +293,7 @@ struct PrepParams {
 @group(0) @binding(6) var<storage, read_write> kv_k: array<u32>;
 @group(0) @binding(7) var<storage, read_write> kv_v: array<u32>;
 @group(0) @binding(8) var<uniform> params: PrepParams;
+@group(0) @binding(9) var<storage, read> rope_table: array<f32>;
 
 var<workgroup> partials: array<f32, 256>;
 var<workgroup> inv_shared: f32;
@@ -403,10 +408,10 @@ fn prep_f16_main(@builtin(workgroup_id) wid: vec3<u32>,
         // element writes at the same addresses.
         let pair = lane;
         if (pair < params.head_dim / 2u) {
-            let angle = f32(position)
-                * pow(params.base, -2.0 * f32(pair) / f32(params.head_dim));
-            let c = cos(angle);
-            let s = sin(angle);
+            let t = (row * (params.q_heads + params.kv_heads) * (params.head_dim / 2u)
+                + head * (params.head_dim / 2u) + pair) * 2u;
+            let c = rope_table[t];
+            let s = rope_table[t + 1u];
             let a = vals[2u * pair];
             let b = vals[2u * pair + 1u];
             let r0 = a * c - b * s;
@@ -525,6 +530,20 @@ pub struct K9PrepCall {
     bind_group: wgpu::BindGroup,
     params: wgpu::Buffer,
     grid: (u32, u32),
+    /// The (cos, sin) table buffer (K5's host-built table),
+    /// rebuilt and re-uploaded by
+    /// [`K9PrepCall::set_start_position`]: the table is
+    /// indexed by absolute position, so a repositioned call
+    /// needs fresh values, not just a fresh params word.
+    /// Sized for `q_heads + kv_heads` head blocks per row
+    /// (the shader's index space); unused when the call
+    /// does not rotate.
+    table: wgpu::Buffer,
+    rows: usize,
+    q_heads: usize,
+    kv_heads: usize,
+    head_dim: usize,
+    base: f32,
     /// Diag timestamp stamp (see `crate::timestamps`); `None`
     /// unless the context carries a recorder.
     diag: Option<crate::timestamps::DiagStamp>,
@@ -567,6 +586,20 @@ impl K9PrepCall {
         // head_dim.
         ctx.queue
             .write_buffer(&self.params, 16, &(start_position as u32).to_le_bytes());
+        // The (cos, sin) table is indexed by absolute
+        // position: rebuild it for the new start and
+        // re-upload it through the same queue, so the
+        // rewrite lands in submission order with the params
+        // word above.
+        let table = crate::kernels::k5_rope_kv::rope_cs_table(
+            self.rows,
+            self.q_heads + self.kv_heads,
+            self.head_dim,
+            start_position,
+            self.base,
+        );
+        let bytes: Vec<u8> = table.iter().flat_map(|v| v.to_le_bytes()).collect();
+        ctx.queue.write_buffer(&self.table, 0, &bytes);
     }
 }
 
@@ -669,6 +702,19 @@ impl K9Pipeline {
         ];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
         let params_buf = ctx.uniform_buffer("k9 prep params", &param_bytes);
+        // K5's host-built (cos, sin) table for this call's
+        // positions, over the shader's full (q + kv) head
+        // index space; built even when the call does not
+        // rotate (the binding must exist; the shader reads
+        // it only on the rotate path).
+        let table = crate::kernels::k5_rope_kv::rope_cs_table(
+            args.rows,
+            args.q_heads + args.kv_heads,
+            args.head_dim,
+            args.start_pos,
+            args.base,
+        );
+        let table_buf = ctx.upload_f32("k9 prep rope table", &table);
         // The args' storage flag picks the form: the two
         // pipelines' bind group layouts differ only in
         // the KV bindings' element type, and each layout
@@ -719,6 +765,10 @@ impl K9Pipeline {
                     binding: 8,
                     resource: params_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: table_buf.as_entire_binding(),
+                },
             ],
         });
         Ok(K9PrepCall {
@@ -726,6 +776,12 @@ impl K9Pipeline {
             bind_group,
             params: params_buf,
             grid,
+            table: table_buf,
+            rows: args.rows,
+            q_heads: args.q_heads,
+            kv_heads: args.kv_heads,
+            head_dim: args.head_dim,
+            base: args.base,
             diag: ctx.diag_stamp(crate::timestamps::DispatchMeta {
                 kernel,
                 rows: args.rows as u64,

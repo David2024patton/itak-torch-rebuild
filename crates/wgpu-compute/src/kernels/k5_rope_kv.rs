@@ -23,12 +23,16 @@
 //!   slot law is the `attention` crate's `slot_of`, restated in
 //!   the shader.
 //!
-//! Numerical note: `torch-math` computes its angles in f64; the
-//! shader computes in f32 (`pow`, `sin`, `cos`). At Glimmer's
-//! positions and base the two agree to float noise far below the
-//! cross-backend tolerance the crate's tests assert; the
-//! difference is stated here rather than hidden, the same
-//! disclosure K4 makes for its f32 sum of squares.
+//! Numerical note: the rotation's (cos, sin) values are NOT
+//! computed in the shader. `prepare_rotate` builds a host-side
+//! table, one (cos, sin) f32 pair per (row, pair), evaluating
+//! the angle in f64 exactly as `torch-math` does and rounding
+//! once to f32 on upload; the shader only loads the pair. The
+//! table's error against the f64 reference is therefore one
+//! f64 evaluation rounded once to f32 (at most half an ulp of
+//! f32 per value), at any position — the earlier in-shader f32
+//! `pow`/`sin`/`cos` evaluation drifted with position in a way
+//! no fixed tolerance bound stated.
 //!
 //! The rotation is deliberately NOT fused into the projection
 //! epilogue in this landing (BACKEND.md allows either): the
@@ -57,6 +61,7 @@ struct RotateParams {
 
 @group(0) @binding(0) var<storage, read_write> data: array<f32>;
 @group(0) @binding(1) var<uniform> params: RotateParams;
+@group(0) @binding(2) var<storage, read> rope_table: array<f32>;
 
 @compute @workgroup_size(256)
 fn rotate_main(@builtin(workgroup_id) wid: vec3<u32>,
@@ -72,10 +77,12 @@ fn rotate_main(@builtin(workgroup_id) wid: vec3<u32>,
     let head = within / pairs_per_head;
     let pair = within % pairs_per_head;
 
-    let position = f32(params.start_position + row);
-    let angle = position * pow(params.base, -2.0 * f32(pair) / f32(params.head_dim));
-    let c = cos(angle);
-    let s = sin(angle);
+    // The (cos, sin) pair comes from the host-built table
+    // (f64 evaluation, one rounding to f32), indexed by
+    // (row, head, pair) exactly as the table was built.
+    let t = (row * pairs_per_row + head * pairs_per_head + pair) * 2u;
+    let c = rope_table[t];
+    let s = rope_table[t + 1u];
     let i0 = row * params.width + head * params.head_dim + 2u * pair;
     let a = data[i0];
     let b = data[i0 + 1u];
@@ -122,6 +129,43 @@ fn append_main(@builtin(workgroup_id) wid: vec3<u32>,
 }
 "#;
 
+/// Build the host-side (cos, sin) table for one rotate
+/// dispatch: one f32 pair per (row, pair within the row), in
+/// the shader's index order (`row * pairs_per_row + head *
+/// pairs_per_head + pair`, times 2 for the pair). Every angle
+/// is evaluated in f64 — `position * base^(-2 * pair /
+/// head_dim)`, then `cos`/`sin` in f64 — and rounded once to
+/// f32, so the values the shader loads carry at most half an
+/// f32 ulp of error against the f64 reference at any position.
+/// Shared with K9's fused preparation, whose rotation is this
+/// kernel's.
+pub(crate) fn rope_cs_table(
+    rows: usize,
+    heads: usize,
+    head_dim: usize,
+    start_position: usize,
+    base: f32,
+) -> Vec<f32> {
+    let pairs_per_head = head_dim / 2;
+    let pairs_per_row = heads * pairs_per_head;
+    let base64 = f64::from(base);
+    let mut table = Vec::with_capacity(rows * pairs_per_row * 2);
+    for row in 0..rows {
+        let position = (start_position + row) as f64;
+        // Head-major, matching the shader's index: the angle
+        // law does not depend on the head, so each head's block
+        // repeats the same per-pair values.
+        for _head in 0..heads {
+            for pair in 0..pairs_per_head {
+                let angle = position * base64.powf(-2.0 * pair as f64 / head_dim as f64);
+                table.push(angle.cos() as f32);
+                table.push(angle.sin() as f32);
+            }
+        }
+    }
+    table
+}
+
 /// One prepared rotate dispatch, encodable any number of times
 /// into any command encoder. The start position is the one
 /// parameter a sequence changes per forward, so the call keeps
@@ -137,6 +181,15 @@ pub struct K5RotateCall {
     bind_group: wgpu::BindGroup,
     params: wgpu::Buffer,
     grid: (u32, u32),
+    /// The (cos, sin) table buffer, rebuilt and re-uploaded
+    /// by [`K5RotateCall::set_start_position`]: the table is
+    /// indexed by absolute position, so a repositioned call
+    /// needs fresh values, not just a fresh params word.
+    table: wgpu::Buffer,
+    rows: usize,
+    heads: usize,
+    head_dim: usize,
+    base: f32,
     /// Diag timestamp stamp (see `crate::timestamps`); `None`
     /// unless the context carries a recorder.
     diag: Option<crate::timestamps::DiagStamp>,
@@ -177,6 +230,13 @@ impl K5RotateCall {
         // RotateParams word 3, after width, head_dim, total_pairs.
         ctx.queue
             .write_buffer(&self.params, 12, &(start_position as u32).to_le_bytes());
+        // The (cos, sin) table is indexed by absolute position:
+        // rebuild it for the new start and re-upload it through
+        // the same queue, so the rewrite lands in submission
+        // order with the params word above.
+        let table = rope_cs_table(self.rows, self.heads, self.head_dim, start_position, self.base);
+        let bytes: Vec<u8> = table.iter().flat_map(|v| v.to_le_bytes()).collect();
+        ctx.queue.write_buffer(&self.table, 0, &bytes);
     }
 }
 
@@ -314,6 +374,8 @@ impl K5Pipeline {
         ];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
         let params_buf = ctx.uniform_buffer("k5 rotate params", &param_bytes);
+        let table = rope_cs_table(rows, heads, head_dim, start_position, base);
+        let table_buf = ctx.upload_f32("k5 rotate rope table", &table);
         let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("k5 rotate bind group"),
             layout: &self.rotate.get_bind_group_layout(0),
@@ -326,6 +388,10 @@ impl K5Pipeline {
                     binding: 1,
                     resource: params_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: table_buf.as_entire_binding(),
+                },
             ],
         });
         Ok(K5RotateCall {
@@ -333,6 +399,11 @@ impl K5Pipeline {
             bind_group,
             params: params_buf,
             grid,
+            table: table_buf,
+            rows,
+            heads,
+            head_dim,
+            base,
             diag: ctx.diag_stamp(crate::timestamps::DispatchMeta {
                 kernel: "k5_rope_rotate",
                 rows: rows as u64,
@@ -539,5 +610,50 @@ mod tests {
         // The NORM pairing is adjacent channels, channels 2i and
         // 2i+1 of one head: the shader must index exactly that.
         assert!(ROTATE_SHADER.contains("2u * pair"));
+    }
+
+    #[test]
+    fn rope_table_matches_f64_reference_at_large_positions() {
+        // The table is the shader's only source of (cos, sin):
+        // at the largest positions the model serves, each entry
+        // must be the f64 evaluation rounded once to f32, in
+        // the shader's (row, head, pair) index order. The
+        // reference here reduces the angle into [0, 2pi) before
+        // evaluating, an independent path to the same values.
+        let (rows, heads, head_dim) = (2_usize, 3_usize, 8_usize);
+        let start = 131_069_usize;
+        let table = rope_cs_table(rows, heads, head_dim, start, 500_000.0);
+        let pairs_per_head = head_dim / 2;
+        let pairs_per_row = heads * pairs_per_head;
+        assert_eq!(table.len(), rows * pairs_per_row * 2);
+        for row in 0..rows {
+            for head in 0..heads {
+                for pair in 0..pairs_per_head {
+                    let idx = (row * pairs_per_row + head * pairs_per_head + pair) * 2;
+                    let angle = (start + row) as f64
+                        * (500_000.0_f64).powf(-2.0 * pair as f64 / head_dim as f64);
+                    let reduced = angle % std::f64::consts::TAU;
+                    // Within one f32 ulp of the independently
+                    // reduced evaluation (the two f64 paths may
+                    // differ in their own last ulp).
+                    assert!(
+                        (table[idx] - reduced.cos() as f32).abs() <= 2.4e-7,
+                        "cos at row {row} head {head} pair {pair}: {} vs {}",
+                        table[idx],
+                        reduced.cos() as f32
+                    );
+                    assert!(
+                        (table[idx + 1] - reduced.sin() as f32).abs() <= 2.4e-7,
+                        "sin at row {row} head {head} pair {pair}: {} vs {}",
+                        table[idx + 1],
+                        reduced.sin() as f32
+                    );
+                }
+            }
+        }
+        // And the shader loads the table instead of evaluating
+        // angles itself.
+        assert!(ROTATE_SHADER.contains("rope_table"));
+        assert!(!ROTATE_SHADER.contains("pow("));
     }
 }

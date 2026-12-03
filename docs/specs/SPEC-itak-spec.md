@@ -214,7 +214,8 @@ One round of speculative decode, for one sequence. Definitions:
   sequence by exactly the pending token.
 - `n`: the verify depth for this round, `min(config.n_max, draft block
   size, remaining token budget)`. The draft file's block size is 16;
-  `n_max` is config (Section 6.3), so `n <= 15` for Glimmer's draft
+  `n_max` is config (Section 6.3). A block carries the anchor plus at
+  most 15 drafts, so `n <= 15` for Glimmer's draft
   (block_size 16 minus the anchor position; see Q1).
 - Speculation applies to decode only. Prefill is a plain forward over
   the prompt; its final logits sample the first `pending`.
@@ -403,7 +404,7 @@ not an error, and it is never entered silently.
 | `EnvelopeMismatch { field, expected, actual }` | A versioned artifact (Medusa heads, Section 8) disagrees with the runtime context envelope on `field` |
 | `ArtifactVersionUnsupported { found, supported }` | Artifact format version outside the supported set |
 | `ZeroInitializedHeads { artifact }` | Medusa artifact loaded but its heads are zero-initialized; a reported load state, never served as if trained |
-| `DepthOutOfRange { n_max, block_size }` | Configured `n_max` outside `1..=block_size - 1` for DFlash (the anchor occupies position 0) |
+| `DepthOutOfRange { n_max, block_size }` | Configured `n_max` outside `1..=block_size - 1` (the block carries the anchor plus at most `block_size - 1` drafts; 15 for a 16-token block) |
 | `CheckpointBusy` | A cache checkpoint is already outstanding (raised by E2, surfaced unchanged) |
 | `CacheOutOfSync { expected, actual }` | Post-round cache position is not the committed length; the round's bookkeeping and the cache disagree, which is a defect, reported as one |
 | `GrammarConflict` | Speculation requested for a session with an active grammar, JSON mode, or schema constraint (v1 refusal; Q4) |

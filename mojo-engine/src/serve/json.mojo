@@ -199,17 +199,26 @@ def parse_json_string_at(text: String, start: Int) raises -> Tuple[String, Int]:
 def _key_value_start(body: String, key: String) raises -> Int:
     """Index of the first byte of the value for `"key":`, or -1
     when the key is absent. A `"key"` occurrence not followed
-    by a colon is skipped (it was a value, not a field)."""
-    var needle = String('"') + key + '"'
-    var from_idx = 0
-    while from_idx >= 0:
-        var at = _find_substring(body, needle, from_idx)
-        if at == -1:
-            return -1
-        var i = _skip_ws(body, at + needle.byte_length())
-        if i < body.byte_length() and body.as_bytes()[i] == 58:  # ':'
-            return _skip_ws(body, i + 1)
-        from_idx = at + needle.byte_length()
+    by a colon is skipped (it was a value, not a field).
+
+    Cycle-1 fix L27: the scan walks string tokens with the
+    module's own string scanner (parse_json_string_at), so
+    a key-shaped text inside a string VALUE is consumed as
+    part of that string and never matches as a field - the
+    old raw substring search matched it."""
+    var bytes = body.as_bytes()
+    var i = 0
+    while i < len(bytes):
+        if bytes[i] == 34:  # '"': a string token starts here.
+            var parsed = parse_json_string_at(body, i)
+            var token_end = parsed[1]
+            if parsed[0] == key:
+                var j = _skip_ws(body, token_end)
+                if j < len(bytes) and bytes[j] == 58:  # ':'
+                    return _skip_ws(body, j + 1)
+            i = token_end
+        else:
+            i += 1
     return -1
 
 

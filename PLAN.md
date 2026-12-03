@@ -63,7 +63,7 @@ The grid. Two programs, one seam, a research lab beside them.
 - Model operations: HuggingFace and OCI pulls, Ollama pulls, integrity verification, model versioning, warmup, page prefaulting, GGUF conversion and export.
 - Observability: metrics and metrics export, KV metrics, request tracing, structured logs, diagnostics endpoints.
 
-**The seam:** engine and platform are separate processes. Control messages travel over a local socket; tokens and tensors travel through shared memory so nothing serializes in the hot loop. The engine restarts or upgrades without the platform going down; if the engine dies, the platform stays up and reports it honestly. This replaces the original's FFI coupling, which version-locked the shipped binary to one llama.cpp build.
+**The seam:** engine and platform are separate processes. Control messages travel over a local socket; tokens and tensors travel as NDJSON frames over the same socket; there is no shared-memory data plane (ARCHITECTURE.md Section 4). The engine restarts or upgrades without the platform going down; if the engine dies, the platform stays up and reports it honestly. This replaces the original's FFI coupling, which version-locked the shipped binary to one llama.cpp build.
 
 **The lab (Mojo):** the Latent Reasoning Engine research (token-free latent reasoning, learned patch compression, EGGROLL memory crystallization) and new kernel prototypes live in Mojo, as they do today. Proven ideas graduate into the Rust crates through the plan, never by copy-paste.
 

@@ -49,17 +49,21 @@ comptime DEFAULT_GEMV_VDR = False
 # that vetoes the table's promotion) from the default.
 comptime DEFAULT_GEMV_Q5K_HOIST = False
 
-# Grid IQ decode switch (2026-12-02), under David's
-# switches rule: the grid IQ decoders (kernels/iq) land
-# behind this switch, ON by default because the decode is
+# IQ decode switch (2026-12-02), under David's switches
+# rule: the tabled IQ decoders (kernels/iq) land behind
+# this switch, ON by default because the decode is
 # proven against the reference formula on host; an
 # explicit 0 is the named opt-out and reads back the
-# pre-decoder behavior exactly (grid IQ slots load as
+# pre-decoder behavior exactly (tabled IQ slots load as
 # bytes only and refuse at compute as
 # model_unsupported_dtype, and the tabled dispatcher
-# refuses as dequant_unsupported_dtype). The _set record
-# rides along so callers can tell an operator's explicit
-# setting from the default.
+# refuses as dequant_unsupported_dtype). The switch is
+# named for the grid family it landed with; its coverage
+# is every type decoded through the kernels/iq tables,
+# which since the IQ4_XS follow-on (2026-12-02) includes
+# IQ4_XS, the family's scalar-codebook member. The _set
+# record rides along so callers can tell an operator's
+# explicit setting from the default.
 comptime DEFAULT_DEQUANT_IQ_GRID = True
 
 # Where the grid IQ codebook tables live (data files owned
@@ -164,11 +168,12 @@ def parse_gemv_q5k_hoist(raw: String) raises -> Bool:
 
 
 def parse_dequant_iq_grid(raw: String) raises -> Bool:
-    """MOJO_ENGINE_DEQUANT_IQ_GRID: decode the grid IQ
-    types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S,
-    IQ1_M) to F32 at load through the kernels/iq codebook
-    tables. An explicit 0 is the named opt-out: grid IQ
-    slots keep the pre-decoder behavior exactly."""
+    """MOJO_ENGINE_DEQUANT_IQ_GRID: decode the tabled IQ
+    types (the grid types IQ2_XXS, IQ2_XS, IQ2_S,
+    IQ3_XXS, IQ3_S, IQ1_S, IQ1_M, plus IQ4_XS) to F32 at
+    load through the kernels/iq codebook tables. An
+    explicit 0 is the named opt-out: tabled IQ slots keep
+    the pre-decoder behavior exactly."""
     return parse_flag(raw, "MOJO_ENGINE_DEQUANT_IQ_GRID")
 
 

@@ -61,7 +61,7 @@ from kernels.dequant import (
     q5k_element_list,
     read_f16_list,
     dequantize_tensor_tabled,
-    is_grid_iq,
+    is_tabled_iq,
 )
 from kernels.iq.tables import IqTables, load_iq_tables
 from ops.rms_norm import rms_norm_cpu, rms_norm_plain_cpu
@@ -88,14 +88,15 @@ def _decodes_at_load(type_id: Int) -> Bool:
     dequantize_tensor_tabled) but no native kernel here. A
     slot of one of these types is decoded to F32 values once
     at load and executed through the F32 path; its stored
-    bytes are kept for residency accounting. The seven grid
-    IQ types are in this set but gated by the
-    MOJO_ENGINE_DEQUANT_IQ_GRID switch in _load_slot: with
-    the switch off they load as bytes only and refuse BY
-    NAME at compute (model_unsupported_dtype, naming the
-    type), the exact pre-decoder behavior. Types in neither
-    this set nor the native set (Q8_K, IQ4_XS, MXFP4) take
-    that same bytes-only path unconditionally."""
+    bytes are kept for residency accounting. The tabled IQ
+    types (the seven grid types plus IQ4_XS) are in this
+    set but gated by the MOJO_ENGINE_DEQUANT_IQ_GRID
+    switch in _load_slot: with the switch off they load as
+    bytes only and refuse BY NAME at compute
+    (model_unsupported_dtype, naming the type), the exact
+    pre-decoder behavior. Types in neither this set nor
+    the native set (Q8_K, MXFP4) take that same bytes-only
+    path unconditionally."""
     return (
         type_id == 30  # BF16
         or type_id == 8  # Q8_0
@@ -119,15 +120,17 @@ def _decodes_at_load(type_id: Int) -> Bool:
         or type_id == 21  # IQ3_S (grid, switch-gated)
         or type_id == 22  # IQ2_S (grid, switch-gated)
         or type_id == 29  # IQ1_M (grid, switch-gated)
+        or type_id == 23  # IQ4_XS (tabled, switch-gated)
     )
 
 
 def _empty_iq_tables() -> IqTables:
     """An unloaded IqTables: safe to pass to the tabled
-    dispatcher for any non-grid type (it is only read for
-    grid types, and grid types only reach the dispatcher
-    when the tables were actually loaded)."""
+    dispatcher for any non-tabled type (it is only read
+    for tabled types, and tabled types only reach the
+    dispatcher when the tables were actually loaded)."""
     return IqTables(
+        List[UInt8](),
         List[UInt8](),
         List[UInt8](),
         List[UInt8](),
@@ -452,17 +455,18 @@ struct GlimmerModel(Movable):
     ) raises:
         self.cfg = cfg^
         self.layer_weights = List[TensorSlot]()
-        # Grid IQ tables: loaded once, here, only when the
-        # file actually holds a grid IQ tensor AND the
-        # decode switch is on. A tables failure refuses the
-        # load BY NAME (iq_tables_*) instead of decoding on
-        # partial data. With the switch off no tables are
-        # touched and grid slots keep the old behavior.
+        # IQ codebook tables: loaded once, here, only when
+        # the file actually holds a tabled IQ tensor (grid
+        # or IQ4_XS) AND the decode switch is on. A tables
+        # failure refuses the load BY NAME (iq_tables_*)
+        # instead of decoding on partial data. With the
+        # switch off no tables are touched and tabled slots
+        # keep the old behavior.
         var iq_tables = _empty_iq_tables()
         if iq_grid_decode:
             var needs_tables = False
             for i in range(len(gf.tensors)):
-                if is_grid_iq(gf.tensors[i].type_id):
+                if is_tabled_iq(gf.tensors[i].type_id):
                     needs_tables = True
                     break
             if needs_tables:
@@ -556,13 +560,13 @@ struct GlimmerModel(Movable):
         if info.type_id == DT_F32:
             values = _bytes_to_f32(bytes.copy())
         elif _decodes_at_load(info.type_id) and (
-            iq_grid_decode or not is_grid_iq(info.type_id)
+            iq_grid_decode or not is_tabled_iq(info.type_id)
         ):
-            # Grid IQ types reach the decoder only with the
-            # switch on; with it off they fall through with
-            # empty values, load as bytes only, and refuse
-            # at compute exactly as they did before the
-            # grid decoders existed.
+            # Tabled IQ types reach the decoder only with
+            # the switch on; with it off they fall through
+            # with empty values, load as bytes only, and
+            # refuse at compute exactly as they did before
+            # the IQ decoders existed.
             values = dequantize_tensor_tabled(
                 info.type_id,
                 info.type_name(),

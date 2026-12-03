@@ -25,6 +25,7 @@ from kernels.iq.decode_iq2 import (
 )
 from kernels.iq.decode_iq3 import dequant_iq3_s_row, dequant_iq3_xxs_row
 from kernels.iq.decode_iq1 import dequant_iq1_m_row, dequant_iq1_s_row
+from kernels.iq.decode_iq4 import dequant_iq4_xs_row
 
 
 def f16_to_f32(bits: UInt16) -> Float32:
@@ -267,6 +268,7 @@ comptime DT_IQ3_XXS = 18
 comptime DT_IQ1_S = 19
 comptime DT_IQ3_S = 21
 comptime DT_IQ2_S = 22
+comptime DT_IQ4_XS = 23
 comptime DT_IQ1_M = 29
 
 
@@ -274,8 +276,7 @@ def is_grid_iq(type_id: Int) -> Bool:
     """True for the seven grid IQ types: the ones whose
     decode needs the codebook grid tables (kernels/iq).
     IQ4_NL is NOT grid (its codebook is 16 scalar levels,
-    decoded above); IQ4_XS is not grid either and stays
-    refused (its scale packing is a separate gap)."""
+    decoded above)."""
     return (
         type_id == DT_IQ2_XXS
         or type_id == DT_IQ2_XS
@@ -285,6 +286,23 @@ def is_grid_iq(type_id: Int) -> Bool:
         or type_id == DT_IQ2_S
         or type_id == DT_IQ1_M
     )
+
+
+def is_tabled_iq(type_id: Int) -> Bool:
+    """True for every type decoded through the kernels/iq
+    tables under the MOJO_ENGINE_DEQUANT_IQ_GRID switch:
+    the seven grid types plus IQ4_XS. IQ4_XS holds no
+    grid; its nibbles select from the 16-level
+    kvalues_iq4nl scalar codebook, which lives in the
+    same extracted table set and loads through the same
+    validated loader. What kept IQ4_XS out of the first
+    IQ landing was its split scale packing (a 6-bit scale
+    per 32-group, divided across scales_h and scales_l),
+    not its codebook; that packing is implemented in
+    kernels/iq/decode_iq4.mojo, so the type joins the
+    tabled family here rather than growing a second
+    switch for one type."""
+    return is_grid_iq(type_id) or type_id == DT_IQ4_XS
 
 
 def bf16_to_f32(bits: UInt16) -> Float32:
@@ -630,10 +648,11 @@ def dequant_iq4_nl_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
     bytes. Low nibbles are elements 0..15, high nibbles
     16..31; each nibble selects a level from the non-linear
     codebook. Value = d * level. Mainline ggml block_iq4_nl
-    layout. (The grid-based IQ types cannot be decoded this
-    way: their codebooks are large grid tables held in no
-    project source, so they refuse by name in the dispatcher
-    below instead of being decoded on a guess.)"""
+    layout. (The codebook's 16 levels are restated above as
+    iq4nl_value for this decoder; the same table is held
+    as extracted data in kernels/iq for IQ4_XS, whose
+    blocks are 256 elements with per-group scales and so
+    cannot share this row shape.)"""
     _dequant_check("IQ4_NL", elements, 32, 18, w)
     var out = List[Float32](capacity=elements)
     out.resize(elements, Float32(0.0))
@@ -770,13 +789,13 @@ def dequantize_tensor(
         return dequant_i64_row(w, elements)
     if type_id == DT_F64:
         return dequant_f64_row(w, elements)
-    if is_grid_iq(type_id):
+    if is_tabled_iq(type_id):
         raise Error(
             "dequant_iq_tables_required: tensor type "
             + type_name
             + " (ggml type id "
             + String(type_id)
-            + ") decodes through the grid IQ codebook tables;"
+            + ") decodes through the IQ codebook tables;"
             + " call dequantize_tensor_tabled with loaded"
             + " tables (kernels/iq) instead"
         )
@@ -798,19 +817,20 @@ def dequantize_tensor_tabled(
     tables: IqTables,
     iq_grid_enabled: Bool,
 ) raises -> List[Float32]:
-    """The dispatcher with the grid IQ tables in hand.
+    """The dispatcher with the IQ codebook tables in hand.
 
-    Grid IQ types route to the kernels/iq decoders when
+    Tabled IQ types (the seven grid types plus IQ4_XS;
+    is_tabled_iq) route to the kernels/iq decoders when
     iq_grid_enabled (the MOJO_ENGINE_DEQUANT_IQ_GRID
     switch); with the switch off they refuse with the
     EXACT pre-decoder refusal (dequant_unsupported_dtype,
     naming the type), so the opt-out reads back the old
     behavior byte for byte. Every other type delegates to
     dequantize_tensor unchanged; `tables` is only read for
-    grid types, so a caller with no grid tensors may pass
-    an unloaded IqTables.
+    tabled types, so a caller with no tabled tensors may
+    pass an unloaded IqTables.
     """
-    if is_grid_iq(type_id):
+    if is_tabled_iq(type_id):
         if not iq_grid_enabled:
             raise Error(
                 "dequant_unsupported_dtype: tensor type "
@@ -826,7 +846,7 @@ def dequantize_tensor_tabled(
             + type_name
             + " elements="
             + String(elements)
-            + " via=grid_iq_tables",
+            + " via=iq_tables",
         )
         if type_id == DT_IQ2_XXS:
             return dequant_iq2_xxs_row(w, elements, tables)
@@ -840,5 +860,7 @@ def dequantize_tensor_tabled(
             return dequant_iq3_s_row(w, elements, tables)
         if type_id == DT_IQ1_S:
             return dequant_iq1_s_row(w, elements, tables)
+        if type_id == DT_IQ4_XS:
+            return dequant_iq4_xs_row(w, elements, tables)
         return dequant_iq1_m_row(w, elements, tables)
     return dequantize_tensor(type_id, type_name, w, elements)

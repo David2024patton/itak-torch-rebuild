@@ -128,6 +128,22 @@ impl GlimmerModel {
         Ok(())
     }
 
+    /// The context-length validation every forward entry point runs
+    /// immediately after [`Self::validate_tokens`]: a pass that
+    /// would push the sequence past the model's context length
+    /// refuses by name before any compute runs, so the refusal
+    /// leaves the cache untouched.
+    fn validate_sequence(&self, tokens: &[u32], cache: &dyn Cache) -> Result<()> {
+        let total = cache.position() + tokens.len();
+        if total > self.config.context_length as usize {
+            return Err(GlimmerError::SequenceTooLong {
+                total,
+                context_length: self.config.context_length,
+            });
+        }
+        Ok(())
+    }
+
     /// Run one forward pass over `tokens` and return the next-token
     /// logits for the final position, softcapped and scaled per the
     /// file's own `final_logit_softcapping` and `logit_scale`.
@@ -137,6 +153,7 @@ impl GlimmerModel {
     /// that failed.
     pub fn forward(&self, tokens: &[u32], cache: &mut dyn Cache) -> Result<Vec<f32>> {
         self.validate_tokens(tokens)?;
+        self.validate_sequence(tokens, cache)?;
         self.diag.event(
             "forward.begin",
             &format!(
@@ -174,6 +191,7 @@ impl GlimmerModel {
         sink: &mut dyn TraceSink,
     ) -> Result<Vec<f32>> {
         self.validate_tokens(tokens)?;
+        self.validate_sequence(tokens, cache)?;
         self.diag.event(
             "forward_traced.begin",
             &format!(
@@ -232,6 +250,7 @@ impl GlimmerModel {
         capture_layers: &[usize],
     ) -> Result<(Vec<f32>, Vec<LayerInputCapture>)> {
         self.validate_tokens(tokens)?;
+        self.validate_sequence(tokens, cache)?;
         self.validate_capture(capture_layers)?;
         self.diag.event(
             "forward_capturing.begin",
@@ -276,6 +295,7 @@ impl GlimmerModel {
     /// or input that failed.
     pub fn forward_block(&self, tokens: &[u32], cache: &mut dyn Cache) -> Result<Vec<f32>> {
         self.validate_tokens(tokens)?;
+        self.validate_sequence(tokens, cache)?;
         self.diag.event(
             "forward_block.begin",
             &format!(
@@ -313,6 +333,7 @@ impl GlimmerModel {
         capture_layers: &[usize],
     ) -> Result<(Vec<f32>, Vec<LayerInputCapture>)> {
         self.validate_tokens(tokens)?;
+        self.validate_sequence(tokens, cache)?;
         self.validate_capture(capture_layers)?;
         self.diag.event(
             "forward_block_capturing.begin",
@@ -522,19 +543,23 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    /// Source that hands out a dummy tensor for any expected name.
+    /// Source that hands out a dummy tensor, honestly shaped for
+    /// its name under the tiny config, for any expected name.
     struct AnySource {
+        cfg: GlimmerConfig,
         names: HashMap<String, ()>,
     }
 
     impl TensorSource for AnySource {
         fn tensor(&self, name: &str) -> Result<TensorView> {
             if self.names.contains_key(name) {
+                let shape = crate::testkit::expected_shape(&self.cfg, name);
+                let elements: u64 = shape.iter().product();
                 Ok(TensorView {
                     name: name.to_string(),
                     dtype: Dtype::F32,
-                    shape: vec![1],
-                    data: Arc::from(vec![0u8; 4].into_boxed_slice()),
+                    shape,
+                    data: Arc::from(vec![0u8; (elements * 4) as usize].into_boxed_slice()),
                 })
             } else {
                 Err(GlimmerError::MissingTensor {
@@ -551,7 +576,14 @@ mod tests {
             .into_iter()
             .map(|n| (n, ()))
             .collect();
-        let weights = Weights::load(&AnySource { names }, &cfg).expect("tiny weights");
+        let weights = Weights::load(
+            &AnySource {
+                cfg: cfg.clone(),
+                names,
+            },
+            &cfg,
+        )
+        .expect("tiny weights");
         (GlimmerModel::new(cfg.clone(), weights, compute), cfg)
     }
 
@@ -669,6 +701,38 @@ mod tests {
         ));
         let meta_vocab = tiny_metadata().get_array_len("tokenizer.ggml.tokens");
         assert_eq!(meta_vocab, Some(128));
+    }
+
+    #[test]
+    fn forward_past_context_length_refuses_before_compute() {
+        // Tiny context is 128: at position 127 a 2-token pass would
+        // reach 129 and must refuse by name with the cache untouched;
+        // a pass reaching exactly 128 is admitted (and then refuses
+        // only at the unimplemented compute's embed step, as before).
+        let (model, _cfg) = tiny_model(Box::new(UnimplementedCompute));
+        let mut cache = PositionCache::new();
+        cache.advance(127);
+        let err = model
+            .forward(&[1, 2], &mut cache)
+            .expect_err("past-context forward must refuse");
+        assert!(
+            matches!(
+                err,
+                GlimmerError::SequenceTooLong {
+                    total: 129,
+                    context_length: 128
+                }
+            ),
+            "expected SequenceTooLong, got {err:?}"
+        );
+        assert_eq!(cache.position(), 127, "refusal leaves the cache untouched");
+        let err = model
+            .forward(&[1], &mut cache)
+            .expect_err("unimplemented compute still refuses at embed");
+        assert!(
+            !matches!(err, GlimmerError::SequenceTooLong { .. }),
+            "exactly-at-context forward must pass validation, got {err:?}"
+        );
     }
 
     #[test]

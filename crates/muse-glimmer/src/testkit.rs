@@ -57,3 +57,40 @@ pub fn tiny_metadata() -> MapMetadata {
     m.insert_array_len(KEY_VOCAB_TOKENS, 128);
     m
 }
+
+/// The shape [`crate::Weights::load`] requires for `name` under
+/// `cfg`, in GGUF stored order: the fixture-side statement of the
+/// loader's shape table, so test sources hand out honestly shaped
+/// tensors (a source that answered every name with shape `[1]`
+/// would now refuse at load, which is the point of the check).
+pub fn expected_shape(cfg: &crate::config::GlimmerConfig, name: &str) -> Vec<u64> {
+    let hidden = cfg.hidden as u64;
+    let ffn = cfg.ffn_hidden as u64;
+    let vocab = cfg.vocab_size as u64;
+    let q_width = cfg.q_width() as u64;
+    let k_width = cfg.k_width() as u64;
+    let v_width = cfg.v_width() as u64;
+    let head_dim = cfg.key_length as u64;
+    match name {
+        "token_embd.weight" | "output.weight" => vec![hidden, vocab],
+        "output_norm.weight" => vec![hidden],
+        _ => {
+            let suffix = name
+                .splitn(3, '.')
+                .nth(2)
+                .expect("fixture names are globals or blk.<n>.<suffix>");
+            match suffix {
+                "attn_norm.weight" | "post_attention_norm.weight" | "ffn_norm.weight"
+                | "post_ffw_norm.weight" => vec![hidden],
+                "attn_q.weight" | "attn_gate.weight" => vec![hidden, q_width],
+                "attn_k.weight" => vec![hidden, k_width],
+                "attn_v.weight" => vec![hidden, v_width],
+                "attn_q_norm.weight" | "attn_k_norm.weight" => vec![head_dim],
+                "attn_output.weight" => vec![q_width, hidden],
+                "ffn_gate.weight" | "ffn_up.weight" => vec![hidden, ffn],
+                "ffn_down.weight" => vec![ffn, hidden],
+                other => panic!("no fixture shape for suffix {other}"),
+            }
+        }
+    }
+}

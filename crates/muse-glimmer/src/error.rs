@@ -42,6 +42,27 @@ pub enum GlimmerError {
         /// The full GGUF tensor name that was required.
         name: String,
     },
+    /// A tensor's stored shape is not the shape the config requires
+    /// for that name: the loader refuses at load instead of letting
+    /// the forward discover it as a wrong-width matmul or a silently
+    /// misread row.
+    ShapeMismatch {
+        /// The full GGUF tensor name.
+        name: String,
+        /// Dimensions the config requires, in GGUF stored order.
+        expected: Vec<u64>,
+        /// Dimensions the source actually carries, in GGUF stored order.
+        actual: Vec<u64>,
+    },
+    /// A forward pass would push the sequence past the model's
+    /// context length; refused before any compute runs, with the
+    /// cache untouched.
+    SequenceTooLong {
+        /// Total sequence length the pass would reach.
+        total: usize,
+        /// The model's context length, from its metadata.
+        context_length: u32,
+    },
     /// A tensor is present in the weight source but cannot be delivered
     /// as stored (for example a ggml type the source cannot size or
     /// read). Kept distinct from [`GlimmerError::MissingTensor`]: the
@@ -118,6 +139,21 @@ impl fmt::Display for GlimmerError {
                     "required tensor is absent from the weight source: {name}"
                 )
             }
+            GlimmerError::ShapeMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "tensor {name}: shape {actual:?} does not match the shape the config requires {expected:?}"
+            ),
+            GlimmerError::SequenceTooLong {
+                total,
+                context_length,
+            } => write!(
+                f,
+                "sequence would reach {total} tokens, past the model's context length of {context_length}"
+            ),
             GlimmerError::TensorUnreadable { name, detail } => {
                 write!(
                     f,

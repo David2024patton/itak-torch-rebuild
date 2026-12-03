@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use crate::config::GlimmerConfig;
-use crate::error::Result;
+use crate::error::{GlimmerError, Result};
 
 /// Element type of a tensor, as declared by its GGUF type id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,32 +200,79 @@ pub fn expected_tensor_names(cfg: &GlimmerConfig) -> Vec<String> {
     names
 }
 
+/// Fetch one tensor and verify its stored shape against the shape
+/// the config requires for that name (GGUF stored order). A tensor
+/// that exists at the wrong shape is a load-time refusal
+/// ([`GlimmerError::ShapeMismatch`]), not a wrong-width matmul or a
+/// silently misread row discovered inside the forward.
+fn checked<S: TensorSource>(source: &S, name: &str, expected: &[u64]) -> Result<TensorView> {
+    let tensor = source.tensor(name)?;
+    if tensor.shape != expected {
+        return Err(GlimmerError::ShapeMismatch {
+            name: name.to_string(),
+            expected: expected.to_vec(),
+            actual: tensor.shape.clone(),
+        });
+    }
+    Ok(tensor)
+}
+
 impl Weights {
     /// Load the full weight set for `cfg` from `source`. The first
-    /// missing tensor aborts the load with a named error; a partially
-    /// loaded model is never returned.
+    /// missing or wrongly shaped tensor aborts the load with a named
+    /// error; a partially loaded model is never returned.
     pub fn load<S: TensorSource>(source: &S, cfg: &GlimmerConfig) -> Result<Weights> {
-        let embedding = source.tensor("token_embd.weight")?;
-        let final_norm = source.tensor("output_norm.weight")?;
-        let output = source.tensor("output.weight")?;
+        let hidden = cfg.hidden as u64;
+        let ffn = cfg.ffn_hidden as u64;
+        let vocab = cfg.vocab_size as u64;
+        let q_width = cfg.q_width() as u64;
+        let k_width = cfg.k_width() as u64;
+        let v_width = cfg.v_width() as u64;
+        let head_dim = cfg.key_length as u64;
+        let embedding = checked(source, "token_embd.weight", &[hidden, vocab])?;
+        let final_norm = checked(source, "output_norm.weight", &[hidden])?;
+        let output = checked(source, "output.weight", &[hidden, vocab])?;
+        // Expected shape per layer suffix, in LAYER_SUFFIXES order.
+        let layer_shapes: [&[u64]; 14] = [
+            &[hidden],
+            &[hidden, q_width],
+            &[hidden, k_width],
+            &[hidden, v_width],
+            &[head_dim],
+            &[head_dim],
+            &[q_width, hidden],
+            &[hidden, q_width],
+            &[hidden],
+            &[hidden],
+            &[hidden, ffn],
+            &[hidden, ffn],
+            &[ffn, hidden],
+            &[hidden],
+        ];
         let mut layers = Vec::with_capacity(cfg.block_count as usize);
         for index in 0..cfg.block_count {
-            let get = |suffix: &str| source.tensor(&format!("blk.{index}.{suffix}"));
+            let get = |slot: usize| {
+                checked(
+                    source,
+                    &format!("blk.{index}.{}", LAYER_SUFFIXES[slot]),
+                    layer_shapes[slot],
+                )
+            };
             layers.push(LayerWeights {
-                attn_norm: get(LAYER_SUFFIXES[0])?,
-                attn_q: get(LAYER_SUFFIXES[1])?,
-                attn_k: get(LAYER_SUFFIXES[2])?,
-                attn_v: get(LAYER_SUFFIXES[3])?,
-                attn_q_norm: get(LAYER_SUFFIXES[4])?,
-                attn_k_norm: get(LAYER_SUFFIXES[5])?,
-                attn_output: get(LAYER_SUFFIXES[6])?,
-                attn_gate: get(LAYER_SUFFIXES[7])?,
-                post_attention_norm: get(LAYER_SUFFIXES[8])?,
-                ffn_norm: get(LAYER_SUFFIXES[9])?,
-                ffn_gate: get(LAYER_SUFFIXES[10])?,
-                ffn_up: get(LAYER_SUFFIXES[11])?,
-                ffn_down: get(LAYER_SUFFIXES[12])?,
-                post_ffw_norm: get(LAYER_SUFFIXES[13])?,
+                attn_norm: get(0)?,
+                attn_q: get(1)?,
+                attn_k: get(2)?,
+                attn_v: get(3)?,
+                attn_q_norm: get(4)?,
+                attn_k_norm: get(5)?,
+                attn_output: get(6)?,
+                attn_gate: get(7)?,
+                post_attention_norm: get(8)?,
+                ffn_norm: get(9)?,
+                ffn_gate: get(10)?,
+                ffn_up: get(11)?,
+                ffn_down: get(12)?,
+                post_ffw_norm: get(13)?,
             });
         }
         Ok(Weights {
@@ -246,8 +293,11 @@ mod tests {
     use std::collections::HashMap;
 
     /// A tensor source backed by a name set: every expected name is
-    /// present unless the test removed it.
+    /// present unless the test removed it, and every tensor carries
+    /// the shape the loader requires for its name (the loader checks
+    /// shapes now; a `[1]`-for-everything source would refuse).
     struct FakeSource {
+        cfg: GlimmerConfig,
         present: HashMap<String, ()>,
     }
 
@@ -257,18 +307,23 @@ mod tests {
                 .into_iter()
                 .map(|n| (n, ()))
                 .collect();
-            FakeSource { present }
+            FakeSource {
+                cfg: cfg.clone(),
+                present,
+            }
         }
     }
 
     impl TensorSource for FakeSource {
         fn tensor(&self, name: &str) -> Result<TensorView> {
             if self.present.contains_key(name) {
+                let shape = crate::testkit::expected_shape(&self.cfg, name);
+                let elements: u64 = shape.iter().product();
                 Ok(TensorView {
                     name: name.to_string(),
                     dtype: Dtype::F32,
-                    shape: vec![1],
-                    data: Arc::from(vec![0u8; 4].into_boxed_slice()),
+                    shape,
+                    data: Arc::from(vec![0u8; (elements * 4) as usize].into_boxed_slice()),
                 })
             } else {
                 Err(GlimmerError::MissingTensor {
@@ -313,6 +368,42 @@ mod tests {
                 assert_eq!(name, "blk.1.ffn_down.weight")
             }
             other => panic!("expected MissingTensor, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn transposed_ffn_down_is_a_named_shape_mismatch() {
+        // The loader checks shapes: blk.1.ffn_down.weight stored
+        // transposed ([hidden, ffn] instead of [ffn, hidden]) must
+        // refuse at load, naming the tensor and both shapes.
+        struct TransposedSource {
+            inner: FakeSource,
+        }
+        impl TensorSource for TransposedSource {
+            fn tensor(&self, name: &str) -> Result<TensorView> {
+                let mut view = self.inner.tensor(name)?;
+                if name == "blk.1.ffn_down.weight" {
+                    view.shape = vec![32, 64];
+                }
+                Ok(view)
+            }
+        }
+        let cfg = tiny_cfg();
+        let source = TransposedSource {
+            inner: FakeSource::full(&cfg),
+        };
+        let err = Weights::load(&source, &cfg).expect_err("transposed tensor must fail");
+        match err {
+            GlimmerError::ShapeMismatch {
+                name,
+                expected,
+                actual,
+            } => {
+                assert_eq!(name, "blk.1.ffn_down.weight");
+                assert_eq!(expected, vec![64, 32]);
+                assert_eq!(actual, vec![32, 64]);
+            }
+            other => panic!("expected ShapeMismatch, got {other:?}"),
         }
     }
 

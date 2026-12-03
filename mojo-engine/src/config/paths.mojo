@@ -559,7 +559,7 @@ def resolve_paths(
             "paths_bad_preset: MOJO_ENGINE_PATH_PRESET value '"
             + knobs.preset
             + "' is not a preset in the table (earned"
-            + " presets: reference)"
+            + " presets: reference, bf16_cache)"
         )
     var preset = found.value().copy()
     var cache_dtype = preset.cache_dtype

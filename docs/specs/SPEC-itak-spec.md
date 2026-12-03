@@ -214,7 +214,8 @@ One round of speculative decode, for one sequence. Definitions:
   sequence by exactly the pending token.
 - `n`: the verify depth for this round, `min(config.n_max, draft block
   size, remaining token budget)`. The draft file's block size is 16;
-  `n_max` is config (Section 6.3), so `n <= 16` for Glimmer's draft.
+  `n_max` is config (Section 6.3), so `n <= 15` for Glimmer's draft
+  (block_size 16 minus the anchor position; see Q1).
 - Speculation applies to decode only. Prefill is a plain forward over
   the prompt; its final logits sample the first `pending`.
 
@@ -402,7 +403,7 @@ not an error, and it is never entered silently.
 | `EnvelopeMismatch { field, expected, actual }` | A versioned artifact (Medusa heads, Section 8) disagrees with the runtime context envelope on `field` |
 | `ArtifactVersionUnsupported { found, supported }` | Artifact format version outside the supported set |
 | `ZeroInitializedHeads { artifact }` | Medusa artifact loaded but its heads are zero-initialized; a reported load state, never served as if trained |
-| `DepthOutOfRange { n_max, block_size }` | Configured `n_max` outside `1..=block_size` |
+| `DepthOutOfRange { n_max, block_size }` | Configured `n_max` outside `1..=block_size - 1` for DFlash (the anchor occupies position 0) |
 | `CheckpointBusy` | A cache checkpoint is already outstanding (raised by E2, surfaced unchanged) |
 | `CacheOutOfSync { expected, actual }` | Post-round cache position is not the committed length; the round's bookkeeping and the cache disagree, which is a defect, reported as one |
 | `GrammarConflict` | Speculation requested for a session with an active grammar, JSON mode, or schema constraint (v1 refusal; Q4) |
@@ -527,7 +528,7 @@ Section 5.1: a flag read only by a log line is a build failure).
 | `spec.dflash.draft_temperature` | follow target | Draft sampler temperature |
 | `spec.ngram.max_depth` | 8 | Longest n-gram proposal |
 | `spec.ngram.min_match` | 2 | Shortest history match that may propose |
-| `spec.max_round_tokens` | 17 | Bound on positions one round may append (pending + max depth); sizes the checkpoint (Section 5.2) |
+| `spec.max_round_tokens` | 17 | Bound on positions one round may append (pending + max depth 15 + 1 margin); sizes the checkpoint (Section 5.2) |
 | `spec.on_verify_error` | `refuse` | `refuse`: a verify refusal fails the request by name. `latch_off`: the first verify refusal latches speculation off for the session, emits `spec.fallback.latched`, and the session continues non-speculatively in that explicit, queryable state |
 
 RNG: the correction walk draws from a per-session seeded RNG injected
@@ -651,10 +652,10 @@ lands (that run is T-9.7, and its output is the config default).
 
 ### 9.1 Grid
 
-- Depth (`n_max`): 1, 2, 3, 4, 6, 8, 12, 16. Depth 1 is the control
+- Depth (`n_max`): 1, 2, 3, 4, 6, 8, 12, 15. Depth 1 is the control
   (speculation machinery on, one token verified per round). The plain
   non-speculative run is recorded alongside as the 44.31-class anchor.
-  Depths above the draft's block size (16) do not exist for this file.
+  Depths above the draft's yield (15) do not exist for this file.
 - Sampler arms: (a) temperature 0; (b) the deployment's recorded
   default sampler settings. Acceptance is sampler-dependent and the
   two arms are reported separately, never averaged together. Whether

@@ -788,8 +788,7 @@ def test_decoded_q8_0_model_matches_f32_twin() raises:
         assert_true(ea[j] == eb[j], "decoded embedding row must be exact")
     # Full forward and logits: identical values through
     # identical arithmetic, so the outputs agree to the last
-    # bit in principle; 1e-6 leaves room for nothing but a
-    # genuinely different code path.
+    # bit; the bar is exact equality (max diff 0.0).
     var toks = List[Int]()
     toks.append(1)
     toks.append(2)
@@ -797,13 +796,13 @@ def test_decoded_q8_0_model_matches_f32_twin() raises:
     var ha = a.forward_rows(toks.copy())
     var hb = b.forward_rows(toks.copy())
     assert_true(
-        _max_abs_diff(ha, hb) <= Float32(1.0e-6),
+        _max_abs_diff(ha, hb) == Float32(0.0),
         "decoded model's hidden row must match the F32 twin",
     )
     var la = a.logits(ha)
     var lb = b.logits(hb)
     assert_true(
-        _max_abs_diff(la, lb) <= Float32(1.0e-6),
+        _max_abs_diff(la, lb) == Float32(0.0),
         "decoded model's logits must match the F32 twin",
     )
 

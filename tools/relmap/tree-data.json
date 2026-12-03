@@ -430,6 +430,17 @@
    "family": "support"
   },
   {
+   "id": "PL-CACHE-FP8",
+   "name": "FP8 cache storage route (host and device, Tier 2; host-built, card proof owed)",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "Route cache_fp8 at site kv.storage (Pathways Stage 3, 2026-12-02): the FP8 storage path behind MOJO_ENGINE_CACHE_DTYPE=fp8, storage only (no FP8 math on gfx1100; widening to f32 at read). Scale layout decided before the codec from the stage probe (bench/mojo-engine-paths-fp8-probe-2026-12-02.py): per-head blocks, one F32 scale per (position, K-or-V, KV head) in side buffers, never interleaved. Host half (src/kv/cache_fp8.mojo): the OCP E4M3 codec in pure integer bit arithmetic (round-to-nearest-even, saturating, NaN code with sign kept, block max over finite magnitudes only), KvCacheFp8 mirroring KvCache's surface and refusal family with narrowing at append, exact placement at append_stored, and widening at every read; checkpoints snapshot codes AND scales; PrefixPoolFp8 stores codes and scales under the shared salted-identity machinery and shares the dtype door (fp8 refused against both f32 and bf16). Device half (src/gpu/device_kv_fp8.mojo): DeviceKvCacheFp8, DeviceKvCache's twin with uint8 code buffers and f32 scale buffers, whose scatter kernels narrow by calling the host codec's own functions (the codec bit helpers are the stack-cell form that compiles identically on host and device), a widening visible-order gather that always materializes f32 for attention, a store-owned grow-only widening pair, and checkpoint snapshots over device_kv's shared plan functions. Resolution carries the combination rule (src/config/paths.mojo): cache_fp8 without a read route that consumes widened rows refuses path_combo_fp8_needs_read_route by name; the construction switch builds the store behind the route (W166) and the load plan prices the route honestly (elements 913,309,696 B + scales 28,540,928 B = 941,850,624 B at Glimmer context 131,072, the scale figure read back as kv_scale_bytes). Tier 2: no token identity against the f32 reference is promised and NO fp8_economy preset is seeded; the route's own golden record stands at mojo-engine/tests/golden/cache_fp8_record.txt (host-generated, held by the suite), and the card proof (own golden gate on the real model, fingerprint pair and distance, drift bound, needles, wrap legs, load-plan read-back, host/device codec agreement) is owed and named in the filing.",
+   "source": "mojo-engine/src/kv/cache_fp8.mojo, mojo-engine/src/gpu/device_kv_fp8.mojo, mojo-engine/src/config/paths.mojo, mojo-engine/src/gpu/load_plan.mojo, mojo-engine/tests/golden/cache_fp8_record.txt, bench/mojo-engine-paths-fp8-2026-12-02.md",
+   "family": "support"
+  },
+  {
    "id": "MJ-TUNER",
    "name": "autotune sweep harness (tools/tuner)",
    "kind": "tool",
@@ -2367,31 +2378,71 @@
    "kind": "extends",
    "backlink": "The IQ4_XS follow-on (2026-12-02): type 23 routes through dequantize_tensor_tabled via the new is_tabled_iq predicate (the seven grid types plus IQ4_XS) to kernels/iq/decode_iq4.mojo, over the kvalues_iq4nl codebook extracted as the ninth table (16 bytes, sha256 in the manifest; tables total 33,944); MOJO_ENGINE_DEQUANT_IQ_GRID's coverage is now every tabled type, its opt-out reading back IQ4_XS's exact pre-decoder refusal, and PL-H4's refused-by-name set shrinks to Q8_K and MXFP4; proven worst abs diff 0.0 over IQ4_XS's 512 reference values (tests/test_iq_grid.mojo). Renumbered W155 to W161 at the landing rebase (W155 to W160 are the Pathways Stage 2 wires on the merged tree)",
    "class": "live"
+  },
+  {
+   "id": "W162",
+   "from": "PL-CACHE-FP8",
+   "to": "MJ-KV",
+   "kind": "mirrors",
+   "backlink": "KvCacheFp8 and PrefixPoolFp8 (src/kv/cache_fp8.mojo) mirror KvCache and PrefixPool over E4M3 code bytes plus per-head F32 scales: same layer pattern, ring, salted-identity, and refusal semantics; checkpoints snapshot codes AND scales; the pool's materialize places pooled rows exactly through the cache's append_stored seam (widen-then-renarrow is not the identity for a scale-derived format, so pooled FP8 rows move as stored); the prefix pools record their dtype and share the dtype door (kv.prefix.check_prefix_cache_dtype, path_combo_prefix_dtype_mismatch, fp8 refused against both f32 and bf16)",
+   "class": "live"
+  },
+  {
+   "id": "W163",
+   "from": "PL-CACHE-FP8",
+   "to": "MJ-ATTN",
+   "kind": "feeds (widen-on-read)",
+   "backlink": "Every read on both FP8 stores widens to f32 (host reads return f32 rows through the same key/value/key_row/value_row seam the CPU attention twin consumes; the device gather_visible always materializes f32 in visible order), so the f32 attention kernels run unchanged over FP8 storage; the combination is legal only behind a read route with an FP8 read path (W165)",
+   "class": "live"
+  },
+  {
+   "id": "W164",
+   "from": "PL-CACHE-FP8",
+   "to": "MJ-GPU",
+   "kind": "extends",
+   "backlink": "DeviceKvCacheFp8 (src/gpu/device_kv_fp8.mojo) is DeviceKvCache's twin with uint8 code buffers and f32 scale buffers: its scatter kernels narrow by calling kv.cache_fp8's own codec functions (the codec's bit helpers are the stack-cell form that compiles identically on host and device; all six fp8 kernels compiled for gfx1100 at this landing), the widening gather kernels, and checkpoint snapshots (codes via the u8 row copy, scales via device_kv's f32 row copy) over device_kv's shared plan functions; its reservation is priced honestly (elements 913,309,696 B + scales 28,540,928 B = 941,850,624 B on Glimmer at context 131,072) and the load plan carries the scale figure as its own kv_scale_bytes line in the read-back",
+   "class": "live"
+  },
+  {
+   "id": "W165",
+   "from": "PL-PATHS",
+   "to": "PL-CACHE-FP8",
+   "kind": "gates (combination rule)",
+   "backlink": "resolve_paths takes the resolved attention route (default: the standing attn_f32): cache_fp8 paired with a route that has no FP8 read path refuses path_combo_fp8_needs_read_route by name, naming both routes (closed capability table: attn_f32 through widen-on-read, attn_upstream_bf16 through its native FP8 read); fp8 left the path_route_unbuilt dtype set in this stage, and NO fp8_economy preset is seeded (Tier 2 presets earn seeding from card proof, which is owed)",
+   "class": "live"
+  },
+  {
+   "id": "W166",
+   "from": "MJ-GPU",
+   "to": "PL-CACHE-FP8",
+   "kind": "builds behind the route",
+   "backlink": "The construction switch extended (Pathways Stage 3): cache_store_route_refusal passes fp8, the session checkpoint handle gains its fp8 arm (gpu/kv_checkpoint_route.from_fp8), GpuGlimmerModel builds exactly the named store across four slots (three empty() placeholders) and every layer, prefill, verify, and session branch selects kv_fp8 on the route, and the full runner chain compiles for gfx1100 with the route wired. Card proof is OWED, named in the stage filing (the route's own golden gate on the real model against its Tier 2 record family, fingerprint pair plus distance from the reference reported never hidden, drift bound measured then frozen, needles at 56K and 123K, wrap legs, load-plan read-back on card, host/device codec agreement on real rows); the host golden record stands at mojo-engine/tests/golden/cache_fp8_record.txt, host-generated by tests/probes/probe_fp8_golden.mojo and held by test_fp8_golden_record_holds",
+   "class": "live"
   }
  ],
  "counts": {
-  "total": 98,
-  "LIVE": 58,
+  "total": 99,
+  "LIVE": 59,
   "PAUSED": 24,
   "PLANNED": 12,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 161,
-  "live": 144,
+  "total": 166,
+  "live": 149,
   "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 98,
-   "live_incl_paused": 82,
+   "total": 99,
+   "live_incl_paused": 83,
    "planned": 12,
    "absent": 4
   },
   "wires_stated": {
-   "total": 161,
-   "live": 144,
+   "total": 166,
+   "live": 149,
    "planned": 13,
    "absent": 4
   }

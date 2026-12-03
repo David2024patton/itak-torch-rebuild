@@ -46,7 +46,7 @@ channels. Per-row relative L2 error of the round trip
 
 Scale bytes at full Glimmer context (1,783,808 stored
 positions, K and V, F32 scales), against the element
-line of 913,809,696 B: per-row 14,270,464 B (1.56%),
+line of 913,309,696 B: per-row 14,270,464 B (1.56%),
 per-head 28,540,928 B (3.12%), block 64 57,081,856 B
 (6.25%), block 32 114,163,712 B (12.49%). Elements above
 1% of their row max never exceeded 25% own-magnitude
@@ -113,8 +113,8 @@ algorithm, not two casts that must be reconciled.
 Priced totals at Glimmer geometry (context 131,072),
 asserted by this stage's tests through the one
 bytes-per-element definition plus the FP8 scale
-accounting: elements 913,809,696 B + scales 28,540,928 B
-= 942,350,624 B total reservation; 512 B elements + 16 B
+accounting: elements 913,309,696 B + scales 28,540,928 B
+= 941,850,624 B total reservation; 512 B elements + 16 B
 scales = 528 B per position per layer.
 
 ## The Tier 2 golden record
@@ -144,3 +144,197 @@ checked-in record lives at tests/golden/cache_fp8_record.txt
 (regenerate with bench/mojo-engine-paths-fp8-golden-2026-12-02.sh);
 tests/test_kv_cache_fp8.mojo re-derives the stream and
 refuses if the cache's read-back moves off the record.
+
+## Correction (2026-12-02, build time)
+
+The stage brief carried the Glimmer element line as
+913,809,696 B. The design doc (Part 6) and the tree's one
+accounting definition agree on 913,309,696 B (1,783,808
+stored positions x 512 B); the accounting test convicted
+the transposed figure during this build, and every figure
+in this filing and in the code is the corrected one:
+elements 913,309,696 B + scales 28,540,928 B =
+941,850,624 B.
+
+## What was built (lane/paths-fp8, base 6440d0a0, NOT pushed)
+
+- C0 0b1d99f5: this filing's skeleton, the scale-layout
+  decision above, the probe, the lane status file.
+- C1 166184b4: resolution + the read-route combination
+  rule (src/config/paths.mojo, src/config/__init__.mojo;
+  tests/test_config_paths.mojo 21/21; the tuner self-test
+  updated: the fp8 single resolves, f16 takes the unbuilt
+  exemplar slot). resolve_paths takes the resolved
+  attention route (default: the standing attn_f32) and
+  refuses cache_fp8 paired with a route that cannot read
+  widened rows by path_combo_fp8_needs_read_route, naming
+  both routes; the capability table is closed (attn_f32
+  and attn_upstream_bf16 read widened rows). fp8 left the
+  path_route_unbuilt dtype set; f16 stays stage 2, i8
+  stage 4, fp4 parked. No fp8_economy preset seeded.
+- C2 c9a48e31: the host codec + cache + prefix pool
+  (src/kv/cache_fp8.mojo; tests/test_kv_cache_fp8.mojo,
+  registered in tests/lists/kv.txt).
+- C3 8d0aa95a: the device store (src/gpu/device_kv_fp8.
+  mojo), the kv_store refusal table (fp8 built), the
+  checkpoint handle's fp8 arm, and the codec bit-helper
+  refactor that lets the device kernels call the host
+  codec's own functions (tests/test_device_kv_fp8_vm.
+  mojo 5/5; six fp8 kernels compiled for gfx1100, 6
+  sidecars from the enqueue probe).
+- C4 6693a37c: the load plan's honest fp8 pricing
+  (src/gpu/load_plan.mojo: _kv_price, LoadPlan.
+  kv_scale_bytes, summary kv_scale=; tests/test_load_
+  plan.mojo 18/18, tests/test_gpu_model_route_vm.mojo
+  4/4).
+- C6 6bad5f87: the Tier 2 golden record (probe, record,
+  regeneration script, and the suite test that holds it).
+- C5 b59801dd: the model wiring (src/model/gpu_model.
+  mojo): three construction slots, every layer / prefill
+  / verify / session branch selecting kv_fp8 on the
+  route; the full runner chain compiles for gfx1100
+  with the route wired (94 kernel sidecars, 5 from
+  gpu/device_kv_fp8; the sixth kernel, the read-back
+  gather, is proof-surface only in the runner chain and
+  compiled in C3's probe). Committed after C6 because
+  its compile proof ran while the golden record landed;
+  the build order was C5's wiring first, C6's record
+  second, in the working tree throughout.
+- C7 (this landing): the relational map refreshed
+  in-lane (node PL-CACHE-FP8 LIVE, wires W155-W159;
+  98 nodes / 159 wires), this filing completed, the
+  DECISIONS build record, the lane status closed.
+
+## Host proof (real counts)
+
+- tests/test_config_paths.mojo: 21/21, including the
+  fp8 resolution through the standing route, the closed
+  read-route capability table, and the by-name refusal.
+- tests/test_kv_cache_fp8.mojo: 18/18, including the
+  codec round-trip distribution (8,112 significant
+  elements at Glimmer head geometry: worst relative
+  error 0.0588, mean 0.0221, against the grid's 1/16
+  guarantee for elements at or above 1% of block max),
+  the scale-layout boundary tests (block max at a head
+  boundary, zero block, subnormal-scale block, NaN/Inf
+  elements, saturation), checkpoint/rewind restoring
+  codes and scales, the Glimmer accounting assertions
+  (913,309,696 / 28,540,928 / 941,850,624 / 528), the
+  prefix pool at stored level with salt isolation and
+  the dtype door in both directions, and the golden
+  record test.
+- tests/test_device_kv_fp8_vm.mojo: 5/5 (device totals,
+  per-position 528 B, the consecutive-slot rule, the
+  shared refusal surface, checkpoint snapshot byte math
+  for codes + scales).
+- tests/test_load_plan.mojo: 18/18 (the fp8 plan's hand
+  arithmetic, and the context yield repricing the
+  scales: budget-forced context 4107, scales 196,960).
+- tests/test_gpu_model_route_vm.mojo: 4/4.
+- Tuner self-tests (tools/tuner/run_tuner_tests.sh):
+  15/15.
+- Full suite (tests/run_tests.sh): 703/703 PASS
+  (base tree 673; +30 tests from this stage), both
+  shell gates PASS (wmma disassembly; gpu spec compile
+  gate including the gfx1100 runner build), config
+  probes ok, exit 0.
+- gfx1100 compile proof: the six device fp8 kernels
+  (enqueue probe, 6 .amdgcn sidecars) and the full
+  runner chain (the suite's gpu_spec_compile_gate
+  rebuilds it; also built directly at C5, exit 0).
+- The default combination is untouched on host: every
+  suite test that held the standing combination before
+  this stage holds it now, and the only behavioral
+  delta anywhere is behind CACHE_DTYPE=fp8 (whose
+  opt-out is the standing f32 route itself).
+
+## Owed to the card stage (NOT run by this build)
+
+1. The route's own golden gate on the real model: the
+   golden prompt under the cache_fp8 combination,
+   checked against a model-level Tier 2 record in the
+   same format family as tests/golden/cache_fp8_
+   record.txt (the host record freezes the codec path;
+   the card record freezes the model path).
+2. The fingerprint pair under cache_fp8 (prefill at
+   512 and 1,022) PLUS its distance from the reference
+   pair (368.83943708986044 / 99.86595419794321),
+   reported, never hidden: Tier 2 publishes its drift.
+3. The drift bound: worst logit diff against the f32
+   route at the filed shapes, measured, then frozen as
+   this route's bound (the bf16 route's 0.02 is that
+   route's number, not this one's).
+4. Needles at 56K and 123K under the route.
+5. Wrap legs: resident-verify wrap streams at
+   histories 2,100 and 4,300 under the route
+   (checkpoint/rewind over code+scale snapshots on
+   device).
+6. Load-plan read-back on card: a build one byte under
+   the fp8 plan total refuses gpu_budget_exceeded with
+   the full accounting, scales named; a build at the
+   plan total stands.
+7. Host/device codec agreement on real rows: device
+   read-backs against the host codec's widening of the
+   same rows (one algorithm by construction; the card
+   proves it on real data, including the scatter's
+   shared-memory max reduction against the host's
+   serial block max).
+8. Speeds: decode at 18 / 512 / 2,048 stored and
+   prefill at 512 / 1,022 under the route, against the
+   standing f32 figures, reported as measured.
+
+Only after this evidence exists does the fp8_economy
+preset question reach David; nothing in this build
+seeds it or moves any default.
+
+## Landing note (2026-12-03, merged tree)
+
+Landed by rebase onto 58328583 (the IQ4_XS follow-on
+landing, over Half B over Stage 2 over the relational-map
+package); the eight build commits above stand as the
+build record, with these reconciliations made at the
+rebase and recorded here:
+
+- Combination law: ONE upstream-attention law on the
+  merged tree (check_upstream_attn_combination raising
+  upstream_attn_combo_error verbatim, resolve_attn_route
+  delegating, enforced at resolution on both dispatch
+  branches, at model construction, and at the batch
+  pre-append gate). This stage's rule
+  (path_combo_fp8_needs_read_route, closed table in
+  attention_route_fp8_read) lands alongside it. The law
+  admits cache_fp8 by name, so fp8 + upstream now
+  RESOLVES at dispatched_flags; the route's store gate
+  still refuses the pairing at serve time because the
+  route's operand feed is BF16-built - the FP8 operand
+  feed is the unbuilt piece (asserted in
+  tests/test_attention_upstream.mojo).
+- Seam: DeviceKvCacheFp8 satisfies the current
+  DeviceKvStore trait, including Half B's
+  gather_visible_bf16, refusing by its own name
+  (gpu_kv_store_no_stored_bf16: its rows are E4M3 codes,
+  not stored BF16). The checkpoint handle carries four
+  slots (f32, bf16, f16, fp8); the model builds exactly
+  the named store across four slots.
+- Map: wires W155-W159 above are W162-W166 on the merged
+  tree (renumbered at the rebase). Validator recount:
+  99 nodes (83 LIVE incl. 24 paused, 12 PLANNED,
+  4 ABSENT) / 166 wires (149 live, 13 planned, 4 absent),
+  validator clean; visuals regenerated.
+- Registry: no knob added; the merged tree counts 83
+  knobs (53 behavior / 30 memory), 84 effective lines.
+- Two stale-base test examples were moved to the
+  still-unbuilt route of the merged tree (cache_i8):
+  test_dispatched_flags_refuse_illegal_combinations and
+  the tuner referee's unbuilt leg; the f16 legs now
+  assert the built Stage 2 route resolves.
+- Merged-tree host proof: full suite under
+  tests/run_tests.sh PASS, exit 0: 734 TestSuite tests
+  (95 files; 704 at the base head + 30 from this stage)
+  plus the 3-test diag phase, 737 run / 737 passed /
+  0 failed, both shell gates and the config probes
+  green; tuner self-tests 15/15.
+
+The card stage list above remains owed in full; the
+fp8_economy preset question reaches David only after
+that evidence exists.

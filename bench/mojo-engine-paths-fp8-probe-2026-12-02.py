@@ -137,11 +137,11 @@ def run(kind, block_sizes, n_rows=4000):
 POSITIONS = 13 * 131072 + 39 * 2048  # Glimmer stored positions, full context
 print(f"stored positions at full context: {POSITIONS}")
 print("scale bytes (K and V, f32 scales) and share of the "
-      "913,809,696 B element line:")
+      "913,309,696 B element line:")
 for b in [256, 128, 64, 32]:
     scales_per_row = 256 // b
     total = POSITIONS * 2 * scales_per_row * 4
-    print(f"  block {b:>4}: {total:>13,} B  ({100.0 * total / 913809696:.2f}%)")
+    print(f"  block {b:>4}: {total:>13,} B  ({100.0 * total / 913309696:.2f}%)")
 print()
 run("K", [256, 128, 64, 32])
 print()

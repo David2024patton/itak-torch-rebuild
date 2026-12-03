@@ -205,14 +205,15 @@ def test_combination_cache_legality_speaks_first() raises:
     # resolves, so the refusal is the cache route's,
     # not the combo's. On this lane's base the unbuilt
     # example was cache_f16; Stage 2 built cache_f16,
-    # so on the merged tree the example is cache_fp8
-    # (still unbuilt here, stage 3), and cache_f16
+    # so the example became cache_fp8; Stage 3 built
+    # cache_fp8, so on the merged tree the example is
+    # cache_i8 (stage 4, still unbuilt), and cache_f16
     # itself now reaches the combination check and
     # refuses by the combo's name (the Stage 2 law's
     # headline case: an FP16 cache unlocks no upstream
     # attention). Both legs are asserted.
     var view = _view_from(
-        "[paths]\nCACHE_DTYPE = fp8\n"
+        "[paths]\nCACHE_DTYPE = i8\n"
         "[prefill]\nPREFILL_ATTN_UPSTREAM_BF16 = 1\n"
     )
     var cfg = EngineConfig.load_from(view)
@@ -235,6 +236,23 @@ def test_combination_cache_legality_speaks_first() raises:
         refused16 = String(e)
     assert_true(refused16.find(COMBO_NAME) != -1)
     assert_true(refused16.find("path_route_unbuilt") == -1)
+    # Stage 3's leg: cache_fp8 is built, and the one
+    # law admits it by name, so the fp8 + upstream
+    # combination RESOLVES at dispatched_flags - no
+    # refusal of either name. (The route's own store
+    # gate still refuses the pairing at serve time,
+    # because the route's operand feed is BF16-built;
+    # that leg is asserted in
+    # test_combination_tuned_off_branch_same_legality.)
+    var view8 = _view_from(
+        "[paths]\nCACHE_DTYPE = fp8\n"
+        "[prefill]\nPREFILL_ATTN_UPSTREAM_BF16 = 1\n"
+    )
+    var cfg8 = EngineConfig.load_from(view8)
+    var eff8 = dispatched_flags(cfg8)
+    assert_true(eff8.prefill_attn_upstream_bf16)
+    assert_equal(eff8.attn_route, String("attn_upstream_bf16"))
+    assert_equal(eff8.cache_dtype, String("fp8"))
 
 
 def test_combination_tuned_off_branch_same_legality() raises:
@@ -353,6 +371,22 @@ def test_route_gates_refuse_by_name() raises:
     # The store gate's text IS the combination law's
     # one definition.
     assert_equal(refused, upstream_attn_combo_error("f32"))
+    assert_true(refused.find(COMBO_NAME) != -1)
+    # Stage 3's leg: the gate refuses cache_fp8 too, by
+    # the same text - NOT because the combination is
+    # illegal (the one law admits fp8 by name, and
+    # resolution proves it above), but because the
+    # route's operand feed is built over the BF16 store
+    # only: the FP8 store's rows are E4M3 codes, and no
+    # FP8 operand feed exists yet. The refusal stands
+    # at the route's door, before any append, until
+    # that feed is built.
+    refused = String("")
+    try:
+        attention_upstream_check_store("fp8")
+    except e:
+        refused = String(e)
+    assert_equal(refused, upstream_attn_combo_error("fp8"))
     assert_true(refused.find(COMBO_NAME) != -1)
 
 

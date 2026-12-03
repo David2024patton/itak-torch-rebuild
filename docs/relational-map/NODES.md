@@ -72,6 +72,7 @@ of it as if present and it is not in the tree.
 | PL-PATHS | precision path switchboard (paths config and resolution) | module | LIVE |
 | PL-CACHE-BF16 | BF16 cache storage route (host and device) | module | LIVE |
 | PL-CACHE-F16 | FP16 cache storage route (host and device) | module | LIVE |
+| PL-CACHE-FP8 | FP8 cache storage route (host and device, Tier 2; host-built, card proof owed) | module | LIVE |
 | MJ-TUNER | autotune sweep harness (tools/tuner) | tool | LIVE |
 | MJ-GGUF | gguf loader (Mojo) | module | LIVE |
 | MJ-TOK | tokenizer (Mojo) | module | LIVE |
@@ -149,10 +150,11 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-98 nodes: 82 LIVE (58 on the live Mojo, support, and external lines, 24 on
+99 nodes: 83 LIVE (59 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
-rows at the Pathways Stage 1 Half B landing, 2026-12-02:
-PL-ATTN-UPSTREAM flipped PLANNED to LIVE in place - no node added
-or removed, so the total stands; the Pathways Stage 2 landing before
+rows at the Pathways Stage 3 landing, 2026-12-02: PL-CACHE-FP8 joined
+LIVE, one node added; the Pathways Stage 1 Half B landing before it had
+flipped PL-ATTN-UPSTREAM PLANNED to LIVE in place - no node added
+or removed, so the total stood; the Pathways Stage 2 landing before
 it had PL-CACHE-F16 join LIVE; the base tree's stated 95 was one
 short of its own 96 rows, found at the tuner landing.)

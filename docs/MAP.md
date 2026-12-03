@@ -37,8 +37,15 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 98 nodes and 161 wires at the
-2026-12-02 IQ4_XS follow-on landing (lane/iq4xs, rebased onto
+exists yet. The full map counts 99 nodes and 166 wires at the
+2026-12-02 Pathways Stage 3 landing (lane/paths-fp8, rebased
+onto the IQ4_XS follow-on landing): node PL-CACHE-FP8 LIVE
+(host-built; its card proof is owed and named in its
+filing), fp8 wires W162 to W166 (renumbered at the landing
+rebase; they were W155 to W159 on the build tree); the counts
+stand at 99 nodes and 166 wires (83 LIVE nodes, 149 live
+wires). The prior landing was the 2026-12-02 IQ4_XS
+follow-on landing (lane/iq4xs, rebased onto
 the Pathways Stage 1 Half B landing): wire W161 carries
 IQ4_XS into PL-IQ (renumbered at the landing rebase; it was
 W155 on the build tree); no node was added, so the counts
@@ -101,7 +108,7 @@ in memory).
 
 ## Links (summary)
 
-The full wire table (161 wires, each with its backlink) is
+The full wire table (166 wires, each with its backlink) is
 docs/relational-map/WIRES.md. The load bearing wires:
 
 - Client calls both front doors: the Go platform (paused line) and

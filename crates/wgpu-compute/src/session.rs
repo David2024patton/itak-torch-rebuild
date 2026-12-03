@@ -4763,6 +4763,10 @@ impl<'a> ResidentSession<'a> {
         );
         self.plans.clear();
         self.position = 0;
+        // The prefix receipt belongs to the KV contents just
+        // discarded: leaving it set would serve a stale match for
+        // a prefix this session no longer holds.
+        self.prefix_match = None;
         dbg_log!("session reset: kv cleared, position 0");
     }
 
@@ -5170,8 +5174,8 @@ impl<'a> ResidentSession<'a> {
     /// [`GlimmerError::StepFailed`] under the owning step.
     pub fn forward(&mut self, tokens: &[u32]) -> Result<Vec<f32>> {
         self.validate_tokens(tokens)?;
-        self.stats.forwards += 1;
-        self.stats.tokens += tokens.len() as u64;
+        // Counted at the end, on success only (see forward's
+        // return): a refused forward is not a served forward.
         // The chunk count is known before any chunk runs
         // (the cap is fixed for the session's life), so the
         // loop can mark every chunk but the last deferred:
@@ -5209,6 +5213,8 @@ impl<'a> ResidentSession<'a> {
             index += 1;
         }
         self.capture_forward(CaptureRecord::KIND_FORWARD, &logits);
+        self.stats.forwards += 1;
+        self.stats.tokens += tokens.len() as u64;
         Ok(logits)
     }
 
@@ -5239,8 +5245,8 @@ impl<'a> ResidentSession<'a> {
     /// [`ResidentSession::forward`].
     pub fn forward_argmax(&mut self, tokens: &[u32]) -> Result<(u32, f32)> {
         self.validate_tokens(tokens)?;
-        self.stats.forwards += 1;
-        self.stats.tokens += tokens.len() as u64;
+        // Counted at the end, on success only (see forward's
+        // return): a refused forward is not a served forward.
         // The same deferral as `forward`: the chunk count
         // is known up front, and every chunk but the last
         // submits without its readback.
@@ -5273,6 +5279,8 @@ impl<'a> ResidentSession<'a> {
             index += 1;
         }
         self.capture_argmax(winner);
+        self.stats.forwards += 1;
+        self.stats.tokens += tokens.len() as u64;
         Ok(winner)
     }
 
@@ -5301,8 +5309,8 @@ impl<'a> ResidentSession<'a> {
     ) -> Result<(Vec<f32>, Vec<LayerInputCapture>)> {
         self.validate_tokens(tokens)?;
         let layers = self.validate_capture(capture_layers)?;
-        self.stats.forwards += 1;
-        self.stats.tokens += tokens.len() as u64;
+        // Counted at the end, on success only (see forward's
+        // return): a refused forward is not a served forward.
         let mut rest = tokens;
         let mut logits = Vec::new();
         let mut captures: Vec<LayerInputCapture> = Vec::new();
@@ -5320,6 +5328,8 @@ impl<'a> ResidentSession<'a> {
             rest = &rest[rows..];
         }
         self.capture_forward(CaptureRecord::KIND_FORWARD, &logits);
+        self.stats.forwards += 1;
+        self.stats.tokens += tokens.len() as u64;
         Ok((logits, captures))
     }
 
@@ -5346,8 +5356,8 @@ impl<'a> ResidentSession<'a> {
     ) -> Result<(Vec<f32>, Vec<LayerInputCapture>)> {
         self.validate_tokens(tokens)?;
         let layers = self.validate_capture(capture_layers)?;
-        self.stats.forwards += 1;
-        self.stats.tokens += tokens.len() as u64;
+        // Counted at the end, on success only (see forward's
+        // return): a refused forward is not a served forward.
         let mut rest = tokens;
         let mut logits: Vec<f32> = Vec::new();
         let mut captures: Vec<LayerInputCapture> = Vec::new();
@@ -5365,6 +5375,8 @@ impl<'a> ResidentSession<'a> {
             rest = &rest[rows..];
         }
         self.capture_forward(CaptureRecord::KIND_BLOCK, &logits);
+        self.stats.forwards += 1;
+        self.stats.tokens += tokens.len() as u64;
         Ok((logits, captures))
     }
 

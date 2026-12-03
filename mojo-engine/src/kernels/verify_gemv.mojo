@@ -852,6 +852,18 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
             return args[i + 1]
     return default
 
+def arg_int(args: List[String], flag: String, default: String) -> Int:
+    """arg_value with the numeric validation routed through
+    refuse(): a non-integer value is a named refusal with
+    exit 2, never an unhandled Int() crash."""
+    var raw = arg_value(args, flag, default)
+    try:
+        return Int(raw)
+    except:
+        refuse("bad value", flag + " must be an integer, got " + raw)
+        return 0
+
+
 
 def arg_present(args: List[String], flag: String) -> Bool:
     for i in range(len(args)):
@@ -873,11 +885,11 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var rows = Int(arg_value(args, "--rows", "6656"))
-    var cols = Int(arg_value(args, "--cols", "6656"))
-    var t_count = Int(arg_value(args, "--t", "4"))
-    var iters = Int(arg_value(args, "--iters", "0"))
-    var warmup = Int(arg_value(args, "--warmup", "3"))
+    var rows = arg_int(args, "--rows", "6656")
+    var cols = arg_int(args, "--cols", "6656")
+    var t_count = arg_int(args, "--t", "4")
+    var iters = arg_int(args, "--iters", "0")
+    var warmup = arg_int(args, "--warmup", "3")
     var out_path = arg_value(
         args, "--out", fixture_dir + "/mojo_verify_out_f32.bin"
     )

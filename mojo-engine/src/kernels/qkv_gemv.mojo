@@ -393,6 +393,18 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
             return args[i + 1]
     return default
 
+def arg_int(args: List[String], flag: String, default: String) -> Int:
+    """arg_value with the numeric validation routed through
+    refuse(): a non-integer value is a named refusal with
+    exit 2, never an unhandled Int() crash."""
+    var raw = arg_value(args, flag, default)
+    try:
+        return Int(raw)
+    except:
+        refuse("bad value", flag + " must be an integer, got " + raw)
+        return 0
+
+
 
 def arg_present(args: List[String], flag: String) -> Bool:
     for i in range(len(args)):
@@ -423,12 +435,12 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var q_rows = Int(arg_value(args, "--q-rows", "4096"))
-    var k_rows = Int(arg_value(args, "--k-rows", "1024"))
-    var v_rows = Int(arg_value(args, "--v-rows", "1024"))
-    var cols = Int(arg_value(args, "--cols", "6656"))
-    var iters = Int(arg_value(args, "--iters", "0"))
-    var warmup = Int(arg_value(args, "--warmup", "3"))
+    var q_rows = arg_int(args, "--q-rows", "4096")
+    var k_rows = arg_int(args, "--k-rows", "1024")
+    var v_rows = arg_int(args, "--v-rows", "1024")
+    var cols = arg_int(args, "--cols", "6656")
+    var iters = arg_int(args, "--iters", "0")
+    var warmup = arg_int(args, "--warmup", "3")
     if cols % SB_ELEMS != 0:
         refuse(
             "bad shape",

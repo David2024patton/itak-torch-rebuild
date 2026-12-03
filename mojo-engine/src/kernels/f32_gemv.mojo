@@ -341,6 +341,18 @@ def arg_value(args: List[String], flag: String, default: String) -> String:
             return args[i + 1]
     return default
 
+def arg_int(args: List[String], flag: String, default: String) -> Int:
+    """arg_value with the numeric validation routed through
+    refuse(): a non-integer value is a named refusal with
+    exit 2, never an unhandled Int() crash."""
+    var raw = arg_value(args, flag, default)
+    try:
+        return Int(raw)
+    except:
+        refuse("bad value", flag + " must be an integer, got " + raw)
+        return 0
+
+
 
 def main() raises:
     var args = List[String]()
@@ -358,10 +370,10 @@ def main() raises:
     var dtype = arg_value(args, "--dtype", "f32")
     if dtype != "f32" and dtype != "f16":
         refuse("bad dtype", "expected f32 or f16, got " + dtype)
-    var rows = Int(arg_value(args, "--rows", "64"))
-    var cols = Int(arg_value(args, "--cols", "6656"))
-    var iters = Int(arg_value(args, "--iters", "0"))
-    var warmup = Int(arg_value(args, "--warmup", "3"))
+    var rows = arg_int(args, "--rows", "64")
+    var cols = arg_int(args, "--cols", "6656")
+    var iters = arg_int(args, "--iters", "0")
+    var warmup = arg_int(args, "--warmup", "3")
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     if cols % SEG_ELEMS != 0:
         refuse(

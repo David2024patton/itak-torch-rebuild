@@ -71,15 +71,20 @@ var (
 )
 
 // GenerateRequest is one completion job handed to the engine. The
-// sampling parity fields (TODO T-9.13) are pointers so an explicit
-// zero (a seed of 0, a penalty of 0) is distinguishable from an
-// absent field all the way to the wire.
+// sampling fields are pointers so an explicit zero (a temperature
+// of 0, a seed of 0, a penalty of 0) is distinguishable from an
+// absent field all the way to the wire: a plain float64 with
+// omitempty silently drops an explicit temperature=0 or top_p=0
+// before the engine sees it (critic cycle 1, T9).
 type GenerateRequest struct {
-	Model       string   `json:"model"`
-	Prompt      string   `json:"prompt"`
-	MaxTokens   int      `json:"max_tokens,omitempty"`
-	Temperature float64  `json:"temperature,omitempty"`
-	TopP        float64  `json:"top_p,omitempty"`
+	Model     string `json:"model"`
+	Prompt    string `json:"prompt"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+	// Temperature and TopP steer the sampler; nil lets the engine
+	// apply its own default, an explicit 0 is greedy / nucleus-off
+	// by the caller's deliberate choice.
+	Temperature *float64 `json:"temperature,omitempty"`
+	TopP        *float64 `json:"top_p,omitempty"`
 	Stop        []string `json:"stop,omitempty"`
 	// Seed makes a sampled run reproducible; nil lets the engine
 	// seed from its clock.

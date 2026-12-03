@@ -220,6 +220,43 @@ func TestChatZeroTemperatureRequestsStillCache(t *testing.T) {
 	}
 }
 
+// TestChatUnsetTemperatureCannotReplayExplicitZeroEntry: the
+// explicit-zero request caches first here. An otherwise identical
+// request with temperature unset is a different sampling ask (the
+// engine's default, not the caller's greedy), so it must not be
+// served the explicit-zero entry's replay: the cache key tells an
+// explicit 0 from an unset field, and the unset request earns its
+// own entry instead (critic cycle 1, T9).
+func TestChatUnsetTemperatureCannotReplayExplicitZeroEntry(t *testing.T) {
+	eng := &sampledEngine{}
+	ts := newServer(t, eng)
+	zeroBody := `{"model":"glimmer","temperature":0,"messages":[{"role":"user","content":"be exact"}]}`
+	unsetBody := `{"model":"glimmer","messages":[{"role":"user","content":"be exact"}]}`
+
+	_, hdr, _ := do(t, ts, http.MethodPost, "/v1/chat/completions", zeroBody, testKey)
+	if got := hdr.Get("X-Torch-Cache"); got != "miss" {
+		t.Fatalf("explicit-zero request X-Torch-Cache = %q, want miss", got)
+	}
+	_, hdr, _ = do(t, ts, http.MethodPost, "/v1/chat/completions", zeroBody, testKey)
+	if got := hdr.Get("X-Torch-Cache"); got != "hit" {
+		t.Fatalf("explicit-zero repeat X-Torch-Cache = %q, want hit", got)
+	}
+	_, hdr, _ = do(t, ts, http.MethodPost, "/v1/chat/completions", unsetBody, testKey)
+	if got := hdr.Get("X-Torch-Cache"); got != "miss" {
+		t.Fatalf("unset request X-Torch-Cache = %q, want miss (a hit means it replayed the explicit-zero entry)", got)
+	}
+	if n := eng.calls.Load(); n != 2 {
+		t.Fatalf("engine Generate called %d times, want 2 (one per distinct request)", n)
+	}
+	_, hdr, _ = do(t, ts, http.MethodPost, "/v1/chat/completions", unsetBody, testKey)
+	if got := hdr.Get("X-Torch-Cache"); got != "hit" {
+		t.Fatalf("unset repeat X-Torch-Cache = %q, want hit on its own entry", got)
+	}
+	if n := eng.calls.Load(); n != 2 {
+		t.Fatalf("engine Generate called %d times after the unset repeat, want 2", n)
+	}
+}
+
 // --- template fetch failures (Category E, MEDIUM) ---------------------
 
 // flakyTemplateEngine fails the template fetch with a transient

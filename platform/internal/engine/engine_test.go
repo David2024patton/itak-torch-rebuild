@@ -416,6 +416,56 @@ func TestUnixGenerateSamplingFieldsCrossTheWire(t *testing.T) {
 	}
 }
 
+// TestUnixGenerateExplicitZeroSamplingCrossesTheWire: an explicit
+// temperature 0 or top_p 0 is a deliberate sampling choice (greedy,
+// nucleus off), not an absent field. When both were plain float64
+// with omitempty, the zero was silently dropped before the engine
+// saw it and the engine's own default took over instead (critic
+// cycle 1, T9). The pointer fields must carry the 0 onto the wire,
+// and unset fields must stay absent.
+func TestUnixGenerateExplicitZeroSamplingCrossesTheWire(t *testing.T) {
+	path, lastGen := capturingEngine(t)
+	c := dial(t, path)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	zero := 0.0
+	ch, err := c.Generate(ctx, engine.GenerateRequest{
+		Prompt: "x", Temperature: &zero, TopP: &zero,
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	for range ch {
+	}
+	frame := lastGen()
+	if frame == nil {
+		t.Fatal("fake engine captured no generate frame")
+	}
+	for _, key := range []string{"temperature", "top_p"} {
+		v, present := frame[key]
+		if !present {
+			t.Fatalf("explicit zero %s was dropped before the wire: %v", key, frame)
+		}
+		if v != float64(0) {
+			t.Fatalf("wire %s = %v, want 0", key, v)
+		}
+	}
+
+	ch, err = c.Generate(ctx, engine.GenerateRequest{Prompt: "x"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	for range ch {
+	}
+	frame = lastGen()
+	for _, key := range []string{"temperature", "top_p"} {
+		if _, present := frame[key]; present {
+			t.Fatalf("unset %s leaked onto the wire: %v", key, frame)
+		}
+	}
+}
+
 func TestUnixChatTemplate(t *testing.T) {
 	c := dial(t, fakeEngine(t, 1, "hello_ack"))
 	tpl, err := c.ChatTemplate(context.Background())

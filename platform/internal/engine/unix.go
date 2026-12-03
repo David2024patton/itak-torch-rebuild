@@ -88,8 +88,8 @@ type genFrame struct {
 	Model            string   `json:"model,omitempty"`
 	Prompt           string   `json:"prompt,omitempty"`
 	MaxTokens        int      `json:"max_tokens,omitempty"`
-	Temperature      float64  `json:"temperature,omitempty"`
-	TopP             float64  `json:"top_p,omitempty"`
+	Temperature      *float64 `json:"temperature,omitempty"`
+	TopP             *float64 `json:"top_p,omitempty"`
 	Stop             []string `json:"stop,omitempty"`
 	Seed             *uint64  `json:"seed,omitempty"`
 	TopK             *int     `json:"top_k,omitempty"`

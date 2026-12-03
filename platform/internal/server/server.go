@@ -484,17 +484,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		Model:            req.Model,
 		Prompt:           prompt,
 		MaxTokens:        req.MaxTokens,
+		Temperature:      req.Temperature,
+		TopP:             req.TopP,
 		Stop:             req.Stop,
 		Seed:             req.Seed,
 		TopK:             req.TopK,
 		PresencePenalty:  req.PresencePenalty,
 		FrequencyPenalty: req.FrequencyPenalty,
-	}
-	if req.Temperature != nil {
-		greq.Temperature = *req.Temperature
-	}
-	if req.TopP != nil {
-		greq.TopP = *req.TopP
 	}
 
 	if req.Stream {

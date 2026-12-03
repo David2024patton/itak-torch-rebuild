@@ -79,6 +79,16 @@ pub trait Compute {
     /// NoPE on full ones"). Reads and writes KV through `cache`, and
     /// returns the attention output at query width,
     /// `[positions, q_width]`.
+    ///
+    /// The numeric contract every backend must meet: Scores are
+    /// scaled by `1.0 / (cfg.key_length as f32).sqrt()` before
+    /// masking, computed in f32. Masking is causal: a query at
+    /// absolute position p attends only to keys at positions <= p.
+    /// On sliding-window layers the visible set is positions
+    /// `p + 1 - cfg.sliding_window ..= p` (the window includes the
+    /// query position, `sliding_window` keys at most). Softmax is
+    /// computed in f32 with the row maximum subtracted before
+    /// exponentiation.
     fn attention(&self, req: &AttentionRequest<'_>, cache: &mut dyn Cache) -> Result<Vec<f32>>;
 
     /// Apply the attention gate: elementwise product of the attention

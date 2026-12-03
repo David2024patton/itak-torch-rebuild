@@ -576,11 +576,14 @@ def test_layer_sliding_matches_f64_reference() raises:
     assert_true(worst <= Float64(1.0e-4), "sliding layer max_rel over bar")
 
 
-def test_layer_sliding_window_eviction() raises:
-    # CONTROL for the sliding seam question: the same 6-token
-    # run through a GLOBAL layer (no window, no rotation) must
-    # stay exact, isolating any sliding divergence to the
-    # sliding path alone. (An earlier draft of this test
+def test_layer_global_six_token_control() raises:
+    # The GLOBAL six-token control (this test carried the
+    # sliding-eviction name until critic cycle 1 without
+    # ever running a sliding layer; the real eviction test
+    # is test_layer_sliding_window_eviction below): the same
+    # 6-token run through a GLOBAL layer (no window, no
+    # rotation) must stay exact, isolating any sliding
+    # divergence to the sliding path alone. (An earlier draft
     # hypothesized a ring-ordering bug at window wrap; the
     # coordinator's trace of B2's causal clamp plus B1's
     # first_visible gathering shows positions <= 2049 in the
@@ -615,6 +618,47 @@ def test_layer_sliding_window_eviction() raises:
             worst = d
     print("rung1 global-6 control max_abs " + String(worst))
     assert_true(worst <= Float64(1.0e-4), "global 6-token control diverged")
+
+
+def test_layer_sliding_window_eviction() raises:
+    # The real sliding eviction proof: the same 6-token
+    # fixture through a SLIDING layer (window 4), so
+    # positions 4 and 5 attend a wrapped window whose
+    # oldest rows are evicted (the reference implements
+    # the eviction as first_vis = pos + 1 - 4). If the
+    # engine gathered even one stale evicted row, the
+    # hidden row would diverge from the reference past
+    # the bar.
+    var path = "/tmp/tiny_b3_sliding6.gguf"
+    build_tiny_gguf(path, True)
+    var specs = List[_TensorSpec]()
+    var embd_dims = List[Int]()
+    embd_dims.append(H)
+    embd_dims.append(VOCAB)
+    specs.append(
+        _TensorSpec("token_embd.weight", embd_dims^, _fill(VOCAB, H, 5))
+    )
+    var layer_specs = _layer_tensors(0, 100)
+    for i in range(len(layer_specs)):
+        specs.append(layer_specs[i].copy())
+    var tokens = List[Int]()
+    for t in range(6):
+        tokens.append((t * 3 + 1) % VOCAB)
+    var model = GlimmerModel.open(path)
+    var hidden = model.forward_rows(tokens.copy())
+    var expected = reference_run(specs, True, tokens)
+    var worst = Float64(0.0)
+    for i in range(H):
+        var denom = expected[i] if expected[i] >= Float64(0.0) else -expected[i]
+        if denom < Float64(1.0e-6):
+            denom = Float64(1.0e-6)
+        var rel = (Float64(hidden[i]) - expected[i]) / denom
+        if rel < Float64(0.0):
+            rel = -rel
+        if rel > worst:
+            worst = rel
+    print("rung1 sliding-6 eviction max_rel " + String(worst))
+    assert_true(worst <= Float64(1.0e-4), "sliding layer max_rel over bar")
 
 
 def test_layer_global_matches_f64_reference() raises:

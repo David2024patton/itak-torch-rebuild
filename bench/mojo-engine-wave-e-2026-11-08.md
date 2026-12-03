@@ -267,7 +267,12 @@ place with its logs.
   -> 34,852 ms; per-row arm 48,415 -> 45,042 ms;
   the routed default (batch at this length) is the
   34,852 ms figure, 29.3 tok/s against llama
-  Vulkan's recorded 995.99 tok/s prefill at 1,022 -
+  Vulkan's recorded llama-bench pp512 figure of
+  995.99 tok/s (512-token prefill,
+  bench/baseline-session-2026-11-06.md leg 1(a));
+  no llama pp1022 figure is on record in this set,
+  so the 1,022 gap is stated against the pp512 bar
+  and named as such -
   prefill remains the largest gap to the reference
   engines, and it is kernel-throughput work now, not
   structure: the batch path's remaining costs are

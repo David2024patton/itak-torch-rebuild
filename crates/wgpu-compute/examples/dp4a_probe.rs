@@ -11,8 +11,8 @@
 //! - `unpack`: `unpack4xI8` into a `vec4<i32>` and a vector
 //!   dot per step (the same 4 int MACs, if the compiler keeps
 //!   them vectorized; if it scalarizes them, this collapses).
-//! - `fp32`: one fused multiply-add per step (1 FMA = 2
-//!   FLOPs), the FP32 reference rate.
+//! - `fp32`: two fused multiply-adds per step (4 FLOPs),
+//!   the FP32 reference rate.
 //!
 //! A packed rate near 4x the fp32 FMA rate (per step) means
 //! the integer dot instruction is doing the work: the
@@ -191,7 +191,7 @@ fn main() -> ExitCode {
         let secs = start.elapsed().as_secs_f64() / f64::from(iters);
         let steps_done = threads * u64::from(steps);
         if name.starts_with("fp32") {
-            let tflops = steps_done as f64 * 2.0 / secs / 1e12;
+            let tflops = steps_done as f64 * 4.0 / secs / 1e12;
             println!("{name:<22} {:>8.3} ms  {tflops:>7.2} TFLOPS", secs * 1e3);
         } else {
             let tops = steps_done as f64 * 4.0 / secs / 1e12;

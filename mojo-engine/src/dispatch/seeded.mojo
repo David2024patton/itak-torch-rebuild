@@ -34,6 +34,7 @@ from dispatch.keys import (
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_PREFILL_RESIDENT,
     VARIANT_Q5K_VDR_HOIST,
+    VARIANT_Q6K_VDR_R2,
     VARIANT_VDR,
     VARIANT_VERIFY_GEMV,
     VARIANT_VERIFY_RESIDENT,
@@ -201,6 +202,43 @@ def seeded_table() -> DispatchTable:
             " isolation: vdr 666.21 GB/s, hoist 666.50,"
             " r2 779.11, hoist_r2 786.74 (promoted);"
             " golden PASS",
+        )
+    )
+    # Critic panel cycle 1, group L172: the Q6_K down
+    # projection variant, asked BY NAME at the Q6_K
+    # decode GEMV key ONLY when the operator's
+    # MOJO_ENGINE_GEMV_Q6K_R2 knob is on (see
+    # apply_dispatch): the row is the variant's data
+    # record, not a promotion. The wave-9 pricing put
+    # the Q6_K VDR kernel at 699-722 GB/s (73-75 percent
+    # of the wire) on the largest single decode stage;
+    # the r2 kernel (kernels/q6k_gemv_r2.mojo) applies
+    # the two convicted fixes - shared-memory scale
+    # staging (ggml's Vulkan Q6_K pattern) and the
+    # 2-row workgroup tile (the wave-11 Q5_K pattern) -
+    # with per-row arithmetic identical to the VDR
+    # kernel's, so the variant is bit-identical by
+    # construction. A table whose r2 row is a measured
+    # loser vetoes the knob; a table with no r2 row
+    # leaves the operator's knob standing (the floor
+    # rule below).
+    entries.append(
+        _entry(
+            SITE_DECODE_GEMV,
+            "Q6_K",
+            SHAPE_ROW,
+            "b1",
+            VARIANT_Q6K_VDR_R2,
+            True,
+            True,
+            "bit-identical to the VDR kernel by"
+            " construction; HEAD_CMP against the VDR"
+            " kernel at the real down shape is the"
+            " instrument's gate",
+            "bench/mojo-engine-q6k-r2-2026-12-03.md",
+            "priced by tests/server_proof_q6k_price.mojo"
+            " at the down shape 6,656 x 19,968 in the"
+            " landing filing; knob-gated, not promoted",
         )
     )
     # The plain fused QKV launch (VARIANT_FUSE_QKV) is

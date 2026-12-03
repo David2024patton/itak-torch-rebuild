@@ -21,6 +21,15 @@ comptime VARIANT_FUSE_GATE_UP = "fuse_gate_up"
 # wave-9 pricing measured it behind them).
 comptime VARIANT_GATE_UP_SEPARATE_VDR = "gate_up_separate_vdr"
 comptime VARIANT_Q5K_VDR_HOIST = "q5k_vdr_hoist"
+# Critic panel cycle 1, group L172 (2026-12-03): the
+# Q6_K GEMV's 2-row shared-scale-staging VDR variant.
+# The row is seeded as data, but unlike the wave-11 row
+# it is NOT promoted: apply_dispatch asks for it only
+# when the operator's MOJO_ENGINE_GEMV_Q6K_R2 knob is
+# on, so the default resolution is launch-for-launch
+# the standing route until a promotion decision (the
+# earn-a-default law) says otherwise.
+comptime VARIANT_Q6K_VDR_R2 = "q6k_vdr_r2"
 comptime VARIANT_FUSE_QKV = "fuse_qkv"
 comptime VARIANT_FUSE_QKV_MIXED_V = "fuse_qkv_mixed_v"
 comptime VARIANT_WMMA = "wmma"

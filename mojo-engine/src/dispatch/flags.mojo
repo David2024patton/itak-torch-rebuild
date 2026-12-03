@@ -36,6 +36,7 @@ from dispatch.keys import (
     VARIANT_PREFILL_KV_APPEND_BATCH,
     VARIANT_PREFILL_RESIDENT,
     VARIANT_Q5K_VDR_HOIST,
+    VARIANT_Q6K_VDR_R2,
     VARIANT_VDR,
     VARIANT_VERIFY_RESIDENT,
     VARIANT_WAVE32,
@@ -81,6 +82,11 @@ struct EffectiveFlags(Copyable, Movable):
     device-resident verify route rows), plus
     gemv_q5k_hoist, added by Beat-It Wave 11 for its
     hoisted-header Q5_K head GEMV variant), plus
+    gemv_q6k_r2, added by the critic cycle-1 lane
+    (group L172) for its 2-row Q6_K GEMV variant
+    (after decisions in the constructor, defaulted,
+    like prefill_attn_upstream_bf16, so every existing
+    positional construction keeps its meaning), plus
     prefill_attn_upstream_bf16, added by Pathways
     Stage 1 Half B for its upstream RDNA attention
     route (knob-selected only; the table seeds no rows
@@ -137,6 +143,11 @@ struct EffectiveFlags(Copyable, Movable):
     # telemetry combination record reads it).
     var prefill_attn_upstream_bf16: Bool
     var attn_route: String
+    # Critic cycle-1 lane (group L172): the Q6_K r2
+    # route's flag (after decisions in the constructor,
+    # defaulted, so every existing positional
+    # construction keeps its meaning).
+    var gemv_q6k_r2: Bool
 
     def __init__(
         out self,
@@ -171,6 +182,7 @@ struct EffectiveFlags(Copyable, Movable):
         attn_state_layers: String = "",
         prefill_attn_upstream_bf16: Bool = False,
         attn_route: String = "attn_f32",
+        gemv_q6k_r2: Bool = False,
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_gate_up = fuse_gate_up
@@ -203,6 +215,7 @@ struct EffectiveFlags(Copyable, Movable):
         self.attn_state_layers = attn_state_layers
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.attn_route = attn_route
+        self.gemv_q6k_r2 = gemv_q6k_r2
 
 
 def apply_dispatch(
@@ -241,6 +254,8 @@ def apply_dispatch(
     prefill_attn_gqa_splitdot_set: Bool = False,
     prefill_attn_upstream_bf16: Bool = False,
     prefill_attn_upstream_bf16_set: Bool = False,
+    gemv_q6k_r2: Bool = False,
+    gemv_q6k_r2_set: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -282,6 +297,23 @@ def apply_dispatch(
       separate). A table with no separate-pair row (an
       operator table) resolves through the plain ask
       exactly as before this wave.
+    - Critic cycle-1 lane, group L172 (2026-12-03):
+      the Q6_K r2 variant (the 2-row shared-scale-
+      staging VDR kernel) is asked BY NAME at the Q6_K
+      decode GEMV key after the VDR resolution, only
+      when the VDR route stands AND the operator's
+      MOJO_ENGINE_GEMV_Q6K_R2 knob is on. Unlike the
+      wave-11 row below, this row is not a promotion:
+      the table never asks for it on its own, so the
+      default resolution is launch-for-launch the
+      standing route. An operator who explicitly set
+      the knob to 0 has opted out by name (the same
+      state the default holds). The flag is consumed
+      at the layer projections (the down and V
+      projections are the served model's Q6_K decode
+      GEMVs). A loser row for the variant forces the
+      flag back off; a table with no r2 row leaves the
+      operator's knob standing, as with every variant.
     - Beat-It Wave 11 (2026-12-01): the Q5_K head GEMV
       variant (the hoisted-header VDR kernel) is asked
       BY NAME at the Q5_K decode GEMV key after the VDR
@@ -483,6 +515,7 @@ def apply_dispatch(
     var out_dequant_f16_arena = prefill_dequant_f16_arena
     var out_verify_resident = verify_resident
     var out_q5k_hoist = gemv_q5k_hoist
+    var out_q6k_r2 = gemv_q6k_r2
     var out_attn_upstream = prefill_attn_upstream_bf16
 
     var vdr_all = True
@@ -495,6 +528,24 @@ def apply_dispatch(
         decisions.append(d^)
     if vdr_all:
         out_vdr = True
+
+    # Critic cycle-1 lane (L172): the Q6_K r2 variant is
+    # asked by name at the Q6_K decode GEMV key, only
+    # when the VDR route stands and the operator's knob
+    # is on. The knob is the gate: unset or explicitly
+    # 0, the ask never runs and Q6_K resolves to the
+    # plain VDR kernel exactly as before this lane.
+    if out_vdr and gemv_q6k_r2:
+        var dq6 = table.variant_decision(
+            DispatchKey(SITE_DECODE_GEMV, "Q6_K", SHAPE_ROW, arch, "b1"),
+            VARIANT_Q6K_VDR_R2,
+        )
+        if dq6.hit:
+            out_q6k_r2 = True
+            decisions.append(dq6^)
+        elif dq6.loser:
+            out_q6k_r2 = False
+            decisions.append(dq6^)
 
     # Beat-It Wave 11: the hoisted-header Q5_K variant is
     # asked by name at the Q5_K decode GEMV key, only
@@ -876,6 +927,7 @@ def apply_dispatch(
         out_q5k_hoist,
         decisions^,
         prefill_attn_upstream_bf16=out_attn_upstream,
+        gemv_q6k_r2=out_q6k_r2,
     )
 
 
@@ -926,6 +978,7 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             config.kernels.gemv_q5k_hoist,
             List[DispatchDecision](),
             prefill_attn_upstream_bf16=config.prefill.attn_upstream_bf16,
+            gemv_q6k_r2=config.kernels.gemv_q6k_r2,
         )
     else:
         var table: DispatchTable
@@ -969,6 +1022,8 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.attn_gqa_splitdot_set,
         config.prefill.attn_upstream_bf16,
         config.prefill.attn_upstream_bf16_set,
+        config.kernels.gemv_q6k_r2,
+        config.kernels.gemv_q6k_r2_set,
     )
     # Path resolution (Pathways Stage 1, design Part
     # 2.3): after the standing variant resolutions, the

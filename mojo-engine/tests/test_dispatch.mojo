@@ -1090,6 +1090,98 @@ def test_wave11_q5k_hoist_opt_out_and_operator_positions() raises:
     assert_equal(len(eff_off.decisions), 0)
 
 
+def test_q6k_r2_knob_gated_resolution() raises:
+    # Critic cycle-1 lane (group L172): the Q6_K r2
+    # variant is asked by name at the Q6_K decode GEMV
+    # key only when the VDR route stands AND the
+    # operator's MOJO_ENGINE_GEMV_Q6K_R2 knob is on.
+    # The seeded table carries the row as data; the
+    # default resolution never asks, so the default is
+    # launch-for-launch the standing route.
+    var cfg_default = EngineConfig(ModelKnobs("m.gguf", 1024, 1000))
+    var eff_default = dispatched_flags(cfg_default)
+    assert_true(eff_default.gemv_vdr)
+    assert_false(eff_default.gemv_q6k_r2)
+    for i in range(len(eff_default.decisions)):
+        assert_true(
+            eff_default.decisions[i].variant != String("q6k_vdr_r2")
+        )
+    # Knob on under the seeded table: the ask runs, the
+    # row hits, the flag stands with its decision.
+    var cfg_on = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q6k_r2=True, gemv_q6k_r2_set=True),
+    )
+    var eff_on = dispatched_flags(cfg_on)
+    assert_true(eff_on.gemv_q6k_r2)
+    var saw_r2 = False
+    for i in range(len(eff_on.decisions)):
+        if eff_on.decisions[i].variant == String("q6k_vdr_r2"):
+            assert_true(eff_on.decisions[i].hit)
+            saw_r2 = True
+    assert_true(saw_r2)
+    # Knob explicitly 0: the named opt-out; the ask
+    # never runs and the flag stays off.
+    var cfg_out = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q6k_r2=False, gemv_q6k_r2_set=True),
+    )
+    var eff_out = dispatched_flags(cfg_out)
+    assert_false(eff_out.gemv_q6k_r2)
+    for i in range(len(eff_out.decisions)):
+        assert_true(
+            eff_out.decisions[i].variant != String("q6k_vdr_r2")
+        )
+    # The variant is a variant OF the VDR route: with
+    # the VDR rows absent the ask never runs, even with
+    # the knob on and the r2 row present.
+    var cfg_novdr = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q6k_r2=True, gemv_q6k_r2_set=True),
+        dispatch=DispatchKnobs(
+            table_spec="decode.gemv|Q6_K|row|gfx1100|b1|q6k_vdr_r2|1|1"
+        ),
+    )
+    var eff_novdr = dispatched_flags(cfg_novdr)
+    assert_false(eff_novdr.gemv_vdr)
+    # The knob itself stands (the operator floor), but
+    # the launch branch requires the VDR route beside
+    # it, so with no VDR rows the r2 kernel can never
+    # launch: the variant is inert without its route.
+    assert_true(eff_novdr.gemv_q6k_r2)
+    # A loser row vetoes the knob: the flag is forced
+    # back off and the loser decision is recorded.
+    var spec_loser = String(
+        "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q6_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q6_K|row|gfx1100|b1|q6k_vdr_r2|0|1"
+    )
+    var cfg_loser = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q6k_r2=True, gemv_q6k_r2_set=True),
+        dispatch=DispatchKnobs(table_spec=spec_loser),
+    )
+    var eff_loser = dispatched_flags(cfg_loser)
+    assert_true(eff_loser.gemv_vdr)
+    assert_false(eff_loser.gemv_q6k_r2)
+    var saw_loser = False
+    for i in range(len(eff_loser.decisions)):
+        if eff_loser.decisions[i].loser:
+            saw_loser = True
+    assert_true(saw_loser)
+    # Feature off: the config value passes through
+    # untouched, with no decisions at all.
+    var cfg_off = EngineConfig(
+        ModelKnobs("m.gguf", 1024, 1000),
+        kernels=KernelsKnobs(gemv_q6k_r2=True),
+        dispatch=DispatchKnobs(tuned_dispatch=False),
+    )
+    var eff_off = dispatched_flags(cfg_off)
+    assert_true(eff_off.gemv_q6k_r2)
+    assert_equal(len(eff_off.decisions), 0)
+
+
 def test_default_config_resolves_exactly_the_proven_set() raises:
     # The promotion proof (dispatch-default wave): a
     # config carrying NO operator choices at all - every

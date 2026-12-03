@@ -98,9 +98,10 @@ of 18 (3 cases x 6 fields). Raw runs: `/mnt/models/structured-2026-10-28/results
 5. **Devstral and gpt-oss are technique-proof:** 15/18 under all four techniques. Their
    remaining misses are value judgments, not format. For a set-and-forget extraction
    endpoint they are the safe defaults.
-6. **Nobody hallucinated.** In all 120 runs, no model invented a phone number for the
-   phoneless case; every parsed answer used null. The extraction risk on this task class
-   is not fabrication.
+6. **Nobody hallucinated in the parsed runs.** In the 91 of 120 runs whose answers
+   parsed (the table's parse column summed), no model invented a phone number for the
+   phoneless case; every parsed answer used null. The 29 unparsed runs make no claim
+   either way. The extraction risk on this task class is not fabrication.
 7. **The real accuracy leak is undefined judgment fields.** Across all parsed runs the
    misses concentrate in exactly two fields: callback_ok (28 misses on case C, 20 on
    case A) and urgency on the ambiguous case C (23). Name, phone, service, and city were

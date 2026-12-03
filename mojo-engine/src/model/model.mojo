@@ -888,11 +888,22 @@ struct GlimmerModel(Movable):
         self.multi_capture_layers = capture_layers.copy()
         self.multi_captures = List[Float32]()
         var logits = List[Float32]()
-        for i in range(len(tokens)):
-            var hidden = self.step(tokens[i], pos + i)
-            var row = self.logits(hidden)
-            for j in range(len(row)):
-                logits.append(row[j])
+        # Cycle-1 fix L21: a raise inside the block used
+        # to leave multi-capture armed, so the next plain
+        # forward wrote into this block's capture buffers.
+        # The disarm runs on the error path too
+        # (defer-style cleanup), then the original error
+        # propagates unchanged.
+        try:
+            for i in range(len(tokens)):
+                var hidden = self.step(tokens[i], pos + i)
+                var row = self.logits(hidden)
+                for j in range(len(row)):
+                    logits.append(row[j])
+        except e:
+            self.multi_capture_layers = List[Int]()
+            self.multi_captures = List[Float32]()
+            raise e
         self.multi_capture_layers = List[Int]()
         # Transpose captures from [row][layer][hidden] to
         # [layer][row][hidden].

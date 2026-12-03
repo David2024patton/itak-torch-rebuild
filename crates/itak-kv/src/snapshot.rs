@@ -98,7 +98,12 @@ impl KvGeometry {
     /// never wrap or panic it.
     #[must_use]
     pub fn bytes_per_token(&self) -> u64 {
-        let per_layer = (self.row_floats() as u64).saturating_mul(8);
+        // The product is computed in u64 from the fields directly:
+        // row_floats() multiplies in usize first, which can wrap
+        // (release) or panic (debug) before the cast for a foreign
+        // geometry, breaking this function's saturating promise.
+        let row = (self.num_kv_heads as u64).saturating_mul(self.head_dim as u64);
+        let per_layer = row.saturating_mul(8);
         per_layer.saturating_mul(self.layers.len() as u64)
     }
 
@@ -108,7 +113,9 @@ impl KvGeometry {
     /// for the same reason as [`KvGeometry::bytes_per_token`].
     #[must_use]
     pub fn stored_bytes_for(&self, tokens: usize) -> u64 {
-        let per_row = (self.row_floats() as u64).saturating_mul(8);
+        // Same u64-first product as bytes_per_token (see there).
+        let row = (self.num_kv_heads as u64).saturating_mul(self.head_dim as u64);
+        let per_row = row.saturating_mul(8);
         let rows: u64 = self.layers.iter().fold(0_u64, |total, kind| {
             let layer_rows = match kind {
                 LayerKind::Global => tokens as u64,
@@ -858,5 +865,20 @@ mod tests {
         assert_eq!(geometry.stored_bytes_for(4096), 272_629_760);
         // Full context: 13 * 131072 + 39 * 2048 stored rows.
         assert_eq!(geometry.stored_bytes_for(131_072), 3_653_238_784);
+    }
+
+    #[test]
+    fn sizing_estimators_saturate_at_extreme_geometry() {
+        // A foreign geometry whose usize row product would wrap:
+        // the estimators must saturate at u64::MAX, never wrap or
+        // panic (in debug builds the old row_floats() product
+        // overflowed outright).
+        let geometry = KvGeometry {
+            layers: vec![LayerKind::Global],
+            num_kv_heads: usize::MAX,
+            head_dim: 2,
+        };
+        assert_eq!(geometry.bytes_per_token(), u64::MAX);
+        assert_eq!(geometry.stored_bytes_for(3), u64::MAX);
     }
 }

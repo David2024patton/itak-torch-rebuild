@@ -2,3 +2,4 @@
 test_attention_cpu.mojo
 test_attention_split_cpu.mojo
 test_attention_direct_cpu.mojo
+test_attention_upstream.mojo

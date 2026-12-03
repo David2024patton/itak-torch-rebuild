@@ -145,7 +145,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 83)
+    assert_equal(len(lines), 84)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -159,15 +159,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=82") != -1)
+    assert_true(summary.find("knobs=83") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=80") != -1)
+    assert_true(summary.find("from_default=81") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 82)
+    assert_equal(len(specs), 83)
     var sections = settings_sections()
     assert_equal(len(sections), 14)
     var memory = 0
@@ -185,7 +185,7 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 52 behavior knobs, 30 memory knobs (Beat-It
+    # 53 behavior knobs, 30 memory knobs (Beat-It
     # Wave 10 added the resident verify route knob,
     # Wave 11 added GEMV_Q5K_HOIST, and Wave 12 added
     # PREFILL_ATTN_GQA_SPLITDOT, all to behavior; the
@@ -196,8 +196,10 @@ def test_registry_completeness() raises:
     # activation dtype to memory, the matmul operand
     # to behavior; the grid IQ lane added
     # DEQUANT_IQ_GRID to behavior and IQ_TABLES_DIR
-    # to memory, a path like MODEL_PATH).
-    assert_equal(behavior, 52)
+    # to memory, a path like MODEL_PATH; Pathways
+    # Stage 1 Half B added PREFILL_ATTN_UPSTREAM_
+    # BF16 to behavior).
+    assert_equal(behavior, 53)
     assert_equal(memory, 30)
 
 

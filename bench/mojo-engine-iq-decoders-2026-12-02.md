@@ -285,3 +285,91 @@ this lane's 6: the five test_iq_grid.mojo tests, including
 the reference vectors over all seven types and the opt-out
 dispatcher contract, and the kernels-config additions).
 Landed head: see the push record in IQ-STATUS.md.
+
+## Real-file leg (2026-12-02 card window, on head c9049a11)
+
+The named follow-up above is now run. Window: ubuntu-server,
+tree staged by git archive of c9049a11 (sha256
+0bfbbab70b9061c08f2fc88627e4c9c27194e8d44f778156436eef641177f885,
+verified on both sides; staged file hashes re-verified
+against the worktree). This is a LOADER proof, not a
+generate proof: the engine serves the muse-glimmer
+architecture only, and the file's architecture is qwen35,
+so model construction refuses by name (below) and no
+generation was attempted or claimed. The leg ran CPU-only;
+no tenant was drained for it, and tenant health was
+verified after it (8091 and 18098 health 200, both Cortex
+containers untouched, VRAM byte-identical to the pre-leg
+reading). Driver: a staging-only proof program
+(iq_realfile_proof.mojo, window-local, never committed)
+driving the engine's own loader path: parse_gguf,
+load_iq_tables, dequantize_tensor_tabled, and
+GlimmerModel.open_configured for the construction arms.
+
+File: /mnt/models/Qwen3.8-27B-UD3/
+Qwen3.8-27B-Uncensored-UD-Q2_K_XL.gguf, 12,055,750,048
+bytes, GGUF v3, alignment 32, data_start 10,995,104,
+42 metadata entries, 866 tensors. Architecture qwen35,
+block_count 65, embedding_length 5,120, head_count 24,
+head_count_kv 4, context_length 262,144 (all read through
+the loader). Tensor directory read-back (the loader's
+inventory; tensor bytes total 12,044,754,944, which with
+data_start reproduces the file length exactly):
+
+| type  | tensors | elements       | bytes       |
+|-------|---------|----------------|-------------|
+| Q8_0  | 26      | 3,470,786,560  | 3,687,710,720 |
+| F32   | 360     | 2,671,616      | 10,686,464  |
+| IQ2_S | 408     | 20,533,739,520 | 6,577,213,440 |
+| Q4_K  | 64      | 2,600,468,480  | 1,462,763,520 |
+| IQ3_S | 8       | 713,031,680    | 306,380,800 |
+
+IQ2_S is 54.61% of tensor bytes, as recorded for this
+build. Grid IQ total: 416 tensors (408 IQ2_S + 8 IQ3_S),
+6,883,594,240 bytes.
+
+Decode-all: every one of the 416 grid-IQ tensors decoded
+through dequantize_tensor_tabled with the switch on (the
+default), tables loaded once from the tree: 416 tensors,
+21,246,771,200 values, 6,883,594,240 raw bytes, zero
+refusals. Per-tensor FNV-1a 64 over the decoded F32 bit
+patterns and Float64 sums are in the window log
+(iq-decode-all.log); first tensor blk.0.attn_gate.weight
+(IQ2_S, 31,457,280 elements) fnv 0x7c34b79685f8427f,
+sum 1972.5362437292933.
+
+Spot verification (the golden-style check): an independent
+Python GGUF parser (no engine code) read the same file,
+found the same data_start (10,995,104), tensor count
+(866) and IQ2_S count (408), and decoded blocks 0,
+blocks//2 and blocks-1 of the first, middle and last
+IQ2_S tensors in file order (blk.0.attn_gate.weight,
+blk.32.ssm_alpha.weight, blk.63.ffn_up.weight) with a
+Python transcription of ggml's dequantize_row_iq2_s
+(the tests/gen_iq_vectors.py reference, same tables).
+Compared value for value against the engine dispatcher's
+decoded blocks: 2,304 values, 0 mismatches, worst abs
+diff 0.0. (The verifier's first pass reported all-mismatch
+on a byte-order bug in the VERIFIER's own hex comparison;
+the values were byte-reversed representations of identical
+bits. Fixed and re-run to the 0.0 above; recorded here so
+the first pass is not mistaken for an engine result.)
+
+Opt-out leg: with the switch off, the tabled dispatcher
+on blk.0.attn_gate.weight refused with the exact
+pre-decoder message: "dequant_unsupported_dtype: tensor
+type IQ2_S (ggml type id 22) has no decode path in this
+engine; refusing to substitute placeholder values". The
+plain dequantize_tensor on the same tensor refused
+"dequant_iq_tables_required", naming the tabled entry,
+as designed.
+
+Construction arms: GlimmerModel.open_configured (the
+runners' loader path) with the switch on and with it off
+both refused identically at the architecture gate:
+"model_bad_metadata: general.architecture is 'qwen35',
+this engine serves muse-glimmer". That refusal is the
+expected scope boundary for this file, recorded as such,
+not as a decoder failure: the parse, inventory, decode
+and spot-verification above all ran below that gate,
+through the loader itself.

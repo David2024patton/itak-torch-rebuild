@@ -39,10 +39,20 @@ order. **NOT PUSHED** — the parent serializes landings.
 - **Tables nearly untracked:** the repo's *.bin ignore
   silently excluded the table binaries from C1; they are
   force-added in 4c22475b.
-- **Real-file leg is a card-window follow-up, not done:**
-  no IQ-bearing GGUF exists on this VM. In the next card
-  window: load David's UD3 GGUF (54.61% IQ2_S by bytes)
-  through the engine and run the golden-style check.
+- **Real-file leg: DONE 2026-12-02** (card window, head
+  c9049a11): the UD3 GGUF parsed through the engine
+  loader (866 tensors; IQ2_S 408 tensors / 54.61% of
+  tensor bytes); all 416 grid-IQ tensors decoded through
+  the tabled dispatcher (21,246,771,200 values, zero
+  refusals); spot-verified against an independent Python
+  reference over 2,304 values in 9 blocks across the
+  first/middle/last IQ2_S tensors: worst abs diff 0.0.
+  Opt-out read back the exact pre-decoder refusal.
+  Construction refused at the architecture gate
+  (model_bad_metadata: qwen35 vs muse-glimmer) on both
+  switch arms: expected scope, the leg is a loader proof,
+  not a generate proof. Full record: the filing's
+  real-file addendum.
 - **IQ4_XS (23) named as a follow-on, not built:** its
   layout is in the same ggml source; Q8_K and MXFP4 stay
   refused by name for their own recorded reasons.

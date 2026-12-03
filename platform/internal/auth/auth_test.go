@@ -85,6 +85,57 @@ func TestExemptPathSkipsKey(t *testing.T) {
 	}
 }
 
+func serveFrom(h http.Handler, path string, headers map[string]string, remoteAddr string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.RemoteAddr = remoteAddr
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestDistinctSourcesThrottleIndependently completes the proof
+// for the per-source throttle (critic cycle 1, L51 asked for the
+// keying and this independence half): one source's burst earns
+// that source the delay, a different source's first failure is
+// answered at once, and the same address on a different
+// ephemeral port shares the first source's count, because the
+// key is the address, not the connection.
+func TestDistinctSourcesThrottleIndependently(t *testing.T) {
+	h := auth.New("s3cret", nil).Wrap(okHandler())
+	wrong := map[string]string{"Authorization": "Bearer wrong"}
+	const srcA = "10.0.0.1:1111"
+	const srcAOtherPort = "10.0.0.1:9999"
+	const srcB = "10.0.0.2:2222"
+
+	// Source A burns its threshold and one failure past it.
+	for i := 0; i < 4; i++ {
+		if rec := serveFrom(h, "/v1/models", wrong, srcA); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("source A failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	// Source B's first failure is immediate: A's burst is not
+	// charged to B.
+	start := time.Now()
+	if rec := serveFrom(h, "/v1/models", wrong, srcB); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("source B failure status = %d, want 401", rec.Code)
+	}
+	if elapsed := time.Since(start); elapsed > 150*time.Millisecond {
+		t.Fatalf("source B's first failure took %s; distinct sources must throttle independently", elapsed)
+	}
+	// The same address on another port is the same source: its
+	// next failure pays the delay A's count earned.
+	start = time.Now()
+	if rec := serveFrom(h, "/v1/models", wrong, srcAOtherPort); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("source A other-port failure status = %d, want 401", rec.Code)
+	}
+	if elapsed := time.Since(start); elapsed < 150*time.Millisecond {
+		t.Fatalf("same address on a new port answered in %s; want the throttle delay (the key is the address)", elapsed)
+	}
+}
+
 // TestRepeatedFailuresAreThrottled is the Wave 1 auth hygiene fix:
 // the first failures are answered at once, then each failure from
 // the same source is delayed, and a success resets the count.

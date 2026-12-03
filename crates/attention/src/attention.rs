@@ -119,7 +119,10 @@ pub fn gqa_attention(
             actual: query_positions.len(),
         });
     }
-    let expected_q = num_queries * num_q_heads * head_dim;
+    let expected_q = num_queries
+        .checked_mul(num_q_heads)
+        .and_then(|n| n.checked_mul(head_dim))
+        .ok_or(AttentionError::SizeOverflow { what: "q length" })?;
     if q.len() != expected_q {
         return Err(AttentionError::ShapeMismatch {
             what: "q",

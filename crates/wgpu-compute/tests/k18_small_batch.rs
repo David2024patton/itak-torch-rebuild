@@ -737,6 +737,10 @@ fn k18_deep_width_and_tile_edge_geometry() {
     let w6 = k2
         .upload(ctx, "synthetic.q6k.small.deep", &bytes6, inn, out_rows)
         .expect("k2 upload");
+    // Build failures are counted, never skipped silently:
+    // the closing assert makes this test's green depend on
+    // every pipeline actually existing.
+    let mut build_failures = 0usize;
     for shape in tile_candidates() {
         for batch in [7usize, 16] {
             let x = lcg_input(900 + batch as u64, batch * inn);
@@ -751,6 +755,8 @@ fn k18_deep_width_and_tile_edge_geometry() {
                     &got,
                     &want,
                 );
+            } else {
+                build_failures += 1;
             }
             if let Ok(small) = K18Q5KPipeline::with_shape(&ctx.device, shape) {
                 let got = small
@@ -762,6 +768,8 @@ fn k18_deep_width_and_tile_edge_geometry() {
                     &got,
                     &want,
                 );
+            } else {
+                build_failures += 1;
             }
             if let Ok(small) = K18Q6KPipeline::with_shape(&ctx.device, shape) {
                 let got = small
@@ -773,7 +781,13 @@ fn k18_deep_width_and_tile_edge_geometry() {
                     &got,
                     &want,
                 );
+            } else {
+                build_failures += 1;
             }
         }
     }
+    assert_eq!(
+        build_failures, 0,
+        "k18 deep geometry: every pipeline build must succeed"
+    );
 }

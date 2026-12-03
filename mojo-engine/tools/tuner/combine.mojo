@@ -188,7 +188,23 @@ def serialize_table_forcing(
         fields.append(v)
         fields.append("1" if s else "0")
         fields.append("1" if d else "0")
-        lines.append(join_strings(fields, "|"))
+        var line = join_strings(fields, "|")
+        # Cycle-1 fix L33 surface update: the parser
+        # refuses duplicate key+variant rows, and the
+        # rewrite above collapses the site's per-variant
+        # rows onto one variant, producing byte-identical
+        # lines. Identical rows are inert under any
+        # resolution order (the first copy decides
+        # everything a copy could), so each distinct
+        # line is emitted once and the forced spec stays
+        # a legal operator table.
+        var seen = False
+        for j in range(len(lines)):
+            if lines[j] == line:
+                seen = True
+                break
+        if not seen:
+            lines.append(line)
     return join_strings(lines, "\n") + "\n"
 
 

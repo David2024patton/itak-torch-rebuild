@@ -59,8 +59,11 @@ from config.telemetry import TelemetryKnobs, load_telemetry
 # scheme (1.<release number>, counting up, never resets).
 # 1.2: Wave A landed (GGUF loader, tuned K1, the GEMV shape
 # family, the elementwise ops, the tokenizer).
+# Cycle-1 fix T36: the constant now carries real SemVer
+# (major.minor.patch, the repo's versioning law): the
+# standing 1.07 release reads 1.7.0.
 comptime ENGINE_NAME = "mojo-engine"
-comptime ENGINE_VERSION = "1.07"
+comptime ENGINE_VERSION = "1.7.0"
 
 
 struct EnvView(Copyable, Movable):

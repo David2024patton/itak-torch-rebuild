@@ -75,7 +75,7 @@ Companion files in this folder:
 
 ## Mojo engine (the live line)
 
-Engine version 1.07 (mojo-engine/src/config/core.mojo). One Mojo source,
+Engine version 1.7.0 (mojo-engine/src/config/core.mojo). One Mojo source,
 compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
 (mojo-engine/pixi.toml).
 

@@ -82,11 +82,11 @@ def test_error_span_carries_status_two() raises:
 
 
 def test_payload_shape_is_an_export_request() raises:
-    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.07", "")
+    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.7.0", "")
     tel.refusal("mojo_engine_config: probe", "test")
     var resource = List[Attr]()
     resource.append(attr_string("service.name", "mojo-engine"))
-    var text = payload_json(tel.batch, resource, "1.07")
+    var text = payload_json(tel.batch, resource, "1.7.0")
     assert_true(text.find('"resourceSpans"') != -1)
     assert_true(text.find('"scopeSpans"') != -1)
     assert_true(text.find('"name":"mojo-engine.telemetry"') != -1)
@@ -128,7 +128,7 @@ def test_id_gen_ids_have_spec_lengths() raises:
 
 
 def test_disabled_sink_is_a_pure_no_op() raises:
-    var tel = Telemetry("", "mojo-engine", "1.07", "")
+    var tel = Telemetry("", "mojo-engine", "1.7.0", "")
     assert_false(tel.enabled)
     tel.engine_start("hash", 131072, 72, 70, 0, 2, "env", "")
     tel.model_load("cpu", 5, 52, 6656, 202048, List[Attr]())
@@ -145,7 +145,7 @@ def test_dead_endpoint_drops_and_never_raises() raises:
     # below must return normally with the spans counted
     # as dropped. If any raised, this test fails by
     # raising, which is the point.
-    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.07", "")
+    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.7.0", "")
     assert_true(tel.enabled)
     tel.engine_start("hash", 131072, 72, 70, 0, 2, "env", "")
     tel.refusal("mojo_engine_config: probe refusal", "test")
@@ -159,7 +159,7 @@ def test_dead_endpoint_drops_and_never_raises() raises:
 
 
 def test_batching_auto_flushes_at_the_cap() raises:
-    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.07", "")
+    var tel = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.7.0", "")
     for _ in range(40):
         tel.emit("probe.span", List[Attr]())
     # 32 spans auto-flushed (and dropped: dead endpoint),
@@ -172,9 +172,9 @@ def test_batching_auto_flushes_at_the_cap() raises:
 
 
 def test_oneshot_refusal_never_raises() raises:
-    report_refusal_oneshot("", "mojo-engine", "1.07", "x", "test")
+    report_refusal_oneshot("", "mojo-engine", "1.7.0", "x", "test")
     report_refusal_oneshot(
-        "http://127.0.0.1:1", "mojo-engine", "1.07", "x", "test"
+        "http://127.0.0.1:1", "mojo-engine", "1.7.0", "x", "test"
     )
     # The one-shot's product, asserted (this test used to
     # end in assert_true(True), critic cycle 1 L64/L5):

@@ -94,7 +94,7 @@ verification pass (they were missing 13 nodes by then).
 
 | Area | Kind | Owns |
 | :--- | :--- | :--- |
-| Mojo engine (LIVE) | engine | The current engine, in mojo-engine/: GGUF loader, tokenizer, KV cache, attention, ops, GPU kernels, GPU runtime, the Glimmer forward (CPU and GPU), the generation loop with the greedy sampler, and the runner entry points. Version 1.07. |
+| Mojo engine (LIVE) | engine | The current engine, in mojo-engine/: GGUF loader, tokenizer, KV cache, attention, ops, GPU kernels, GPU runtime, the Glimmer forward (CPU and GPU), the generation loop with the greedy sampler, and the runner entry points. Version 1.7.0. |
 | Mojo serve and test bench (LIVE) | service, page | The Mojo only in-process HTTP API (mojo-engine/src/serve/): chat completions, model fact sheets, run history with hash chained records, the leaderboard, the debug log feed, the MCP style bridge, the OpenAPI contract, and the dashboard page that builds itself from those feeds. |
 | Rust workspace (LIVE, paused) | engine | The 13 crates in crates/: itak-engine (the serving binary), the seam protocol, gguf, tokenizer, torch-math, attention, muse-glimmer, arch-llama, itak-loader, cpu-compute, wgpu-compute, dflash, itak-kv, itak-spec. |
 | Go platform (LIVE, paused) | service | The front door, in platform/: cmd/torchd plus internal packages auth, cache, chattemplate, diag, engine (socket client), scheduler, server (HTTP routes and SSE), supervisor (engine lifecycle). |

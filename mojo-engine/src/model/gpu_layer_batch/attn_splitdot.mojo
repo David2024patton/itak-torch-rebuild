@@ -28,6 +28,7 @@ from max.gpu.memory import AddressSpace
 from model.gpu_layer_batch.attn_gqa import (
     ATTN_GQA_MAX_GROUP,
     gqa_block_parts,
+    gpu_layer_check_attention_gqa,
 )
 from std.math import (
     exp,
@@ -209,6 +210,9 @@ def attention_batch_gqa_splitdot_partials_cpu(
             + " each"
         )
     attn_validate_tile(tile)
+    # Cycle-1 fix T27: the device route's geometry gate
+    # runs here too (see attention_batch_gqa_partials_cpu).
+    gpu_layer_check_attention_gqa(num_q_heads, num_kv_heads, head_dim)
     var group = num_q_heads // num_kv_heads
     var team = attn_splitdot_team(tile)
     var scale = Float32(1.0) / sqrt(Float32(head_dim))

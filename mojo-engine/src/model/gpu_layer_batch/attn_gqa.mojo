@@ -190,6 +190,10 @@ def attention_batch_gqa_partials_cpu(
             + " each"
         )
     attn_validate_tile(tile)
+    # Cycle-1 fix T27: the device route's geometry gate
+    # runs here too - the twin previously divided by a
+    # zero or non-dividing kv_heads instead of refusing.
+    gpu_layer_check_attention_gqa(num_q_heads, num_kv_heads, head_dim)
     var group = num_q_heads // num_kv_heads
     var scale = Float32(1.0) / sqrt(Float32(head_dim))
     var p_out = List[Float32](

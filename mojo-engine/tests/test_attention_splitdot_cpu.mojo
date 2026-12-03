@@ -243,6 +243,27 @@ def test_splitdot_check_refusals() raises:
     assert_true(refused, "tile 128 must refuse by name")
 
 
+def test_splitdot_cpu_twin_refuses_bad_geometry() raises:
+    # Cycle-1 fix T27: the split-dot CPU twin runs the
+    # device route's geometry gate too - a non-dividing
+    # head count refuses by name.
+    var q = _make(4 * 64, 1)
+    var keys = _make(3 * 64, 2)
+    var values = _make(3 * 64, 3)
+    var refused = String("")
+    try:
+        _ = attention_batch_gqa_splitdot_partials_cpu(
+            q.copy(), keys.copy(), values.copy(), 1, 4, 3, 64, 1, 32
+        )
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("gpu_layer_attention_gqa_unsupported") != -1,
+        "splitdot twin must refuse non-dividing kv_heads by name, got: "
+        + refused,
+    )
+
+
 def test_splitdot_drift_measured() raises:
     # Geometries mirror the Wave 5 proof set, plus the
     # production shape at the two bench depths' split

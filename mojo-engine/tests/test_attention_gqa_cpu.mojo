@@ -223,5 +223,42 @@ def test_gqa_check_refusals() raises:
         )
 
 
+def test_gqa_cpu_twin_refuses_bad_geometry() raises:
+    # Cycle-1 fix T27: the CPU twin runs the device
+    # route's geometry gate - a non-dividing head count
+    # refuses gpu_layer_attention_gqa_unsupported instead
+    # of silently flooring the group, and kv_heads = 0
+    # refuses by name (the width check) instead of
+    # trapping in the group division.
+    var q = _make(4 * 64, 1)
+    var keys3 = _make(3 * 64, 2)
+    var values3 = _make(3 * 64, 3)
+    var refused = String("")
+    try:
+        _ = attention_batch_gqa_partials_cpu(
+            q.copy(), keys3.copy(), values3.copy(), 1, 4, 3, 64, 1, 32
+        )
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("gpu_layer_attention_gqa_unsupported") != -1,
+        "twin must refuse non-dividing kv_heads by name, got: " + refused,
+    )
+    refused = ""
+    var keys0 = List[Float32]()
+    var values0 = List[Float32]()
+    try:
+        _ = attention_batch_gqa_partials_cpu(
+            q.copy(), keys0.copy(), values0.copy(), 1, 4, 0, 64, 1, 32
+        )
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("gpu_layer_bad_shape") != -1
+        or refused.find("gpu_layer_attention_gqa_unsupported") != -1,
+        "twin must refuse kv_heads 0 by name, got: " + refused,
+    )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

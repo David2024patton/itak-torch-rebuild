@@ -609,6 +609,32 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
                 fingerprint_note = note
         except:
             pass
+    # Cycle-1 fix L89: a present sampler is validated
+    # against the only shape this engine emits (greedy,
+    # temperature 0.0, seed null) - a present but
+    # non-greedy sampler claims sampling the engine
+    # never did, and silently defaulting it to greedy
+    # on ingest lied about the run. An absent sampler
+    # keeps the standing default.
+    if has_json_key(obj, "sampler"):
+        var samp = json_raw_field(obj, "sampler")
+        var s_name = String("")
+        var s_temp = Float64(-1.0)
+        var s_seed_ok = True
+        try:
+            s_name = json_string_field(samp, "name")
+            s_temp = json_float_field(samp, "temperature", -1.0)
+            if has_json_key(samp, "seed"):
+                s_seed_ok = json_raw_field(samp, "seed") == "null"
+        except:
+            s_name = String("")
+        if s_name != "greedy" or s_temp != 0.0 or not s_seed_ok:
+            raise Error(
+                "serve_ingest_bad_record: record "
+                + String(idx)
+                + " has a sampler that is not the greedy shape"
+                " (name 'greedy', temperature 0, seed null)"
+            )
     var reserved = json_int_field(obj, "reserved_vram_mib", 0)
     var kv_mib = json_int_field(obj, "kv_cache_mib", 0)
     var verdict = String("")

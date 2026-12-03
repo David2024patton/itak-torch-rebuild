@@ -21,9 +21,15 @@ RULES:
 -->
 # STATUS: iTaK Torch Rebuild
 
-## As of 2026-11-07
+## As of 2026-12-03
 
 ## Proven state
+- CURRENT HEAD STATE (2026-12-03): the Mojo engine tree is frozen for the five-critic loop at commit dcb07789 (branch mojo-max-engine). Host suite 737 checks green, 0 failed (734 TestSuite + 3 diag). Settings registry: 83 knobs (53 behavior, 30 memory). Relational map: 99 nodes, 166 wires, validator clean (proof: docs/relational-map/; bench/CURRENT.md; bench/RUNS.md).
+- Beat-It waves 1 through 12 are landed. Wave 12's split-dot prefill route is the promoted default; the standing fingerprint pair is 368.83943708986044 at 512 and 99.86595419794321 at 1,022; standing prefill 503.94 tok/s at 512 and 456.05 at 1,022; plain decode 37.48; draft effective 77.32 at history 20 (proof: bench/mojo-engine-beat-it-attn12-2026-12-01.md; bench/mojo-engine-beat-it-verify10-2026-12-01.md; bench/CURRENT.md).
+- Pathways stages 1 through 3 are landed behind settings switches, defaults unchanged: the BF16 cache route (Stage 1, card-proven Tier 1: golden 8/8, drift bound 0.02 frozen; the bf16_cache preset is seeded, promotion to default is David's call), the upstream BF16 attention route (Half B, host-proven; its full card proof is owed), the FP16 cache route (Stage 2, host-built; card stage owed), and the FP8 cache route (Stage 3, host-built with its Tier 2 golden record; model-level card stage owed) (proof: bench/mojo-engine-paths-bf16a-2026-12-02.md; bench/mojo-engine-paths-halfb-2026-12-02.md; bench/mojo-engine-paths-f16-2026-12-02.md; bench/mojo-engine-paths-fp8-2026-12-02.md).
+- The grid IQ decoders and the IQ4_XS follow-on are landed (suite 621/621 on the IQ landing), and the autotune sweep harness is landed: 87 legal combinations enumerated at the current tree, best-known figures per shape filed with their source filings (proof: bench/mojo-engine-iq-decoders-2026-12-02.md; bench/mojo-engine-tuner-sweep1-2026-12-02.md; bench/CURRENT.md).
+- The golden token tripwire for the fixed test prompt is [13796, 26, 1573, 373, 290, 2167, 26899, 1212]; every landed engine route above holds it on its proof legs as filed.
+- The sections below this block are the pre-freeze record of the Rust platform tree and the earlier engine work, kept as written with their proofs; where an older line and this block disagree about what is current, this block governs.
 - The original engine is fully audited: feature inventory, the three stacked build blockers, and the measured Core usage surface are on record (proof: PLAN.md S2; TODO Phase 0 items T-0.1 and T-0.6, checked with proofs). The salvage inventory is filed (proof: SALVAGE.md). The blueprint set is committed: ARCHITECTURE.md, PLAN.md, TODO.md.
 - The hardware record is measured, not quoted: Glimmer 30B per-quant speed and VRAM on the RX 7900 XTX, 2-user concurrency, accuracy runs including the reasoning_strength default trap and its fix (proof: docs/research/2026-10-26-glimmer-7900xtx-benchmarks.md; raw logs in bench/results-2026-10-26/).
 - ROCm is fixed (2026-10-28): single Ubuntu native ROCm 7.1 stack, HIP proven end to end from hello-world to a full 30B bench. llama.cpp works on both Vulkan and HIP on the server; Vulkan is the serving pick on decode speed, HIP wins prompt processing (proof: benchmark report, Phase A ROCm section; TODO T-P.2).
@@ -51,17 +57,16 @@ RULES:
 - Shipped defaults now (proof: bench/coopmat-default-flip-2026-11-07.md, bench/splitk-default-flip-2026-11-07.md, and the resolvers in crates/wgpu-compute/src/compute.rs): coopmat rung on with K24 selected and the bridge implied, split-K at fixed factor 4, MMV ceiling 16, staged flash on, K21F head route on. F16 KV stays off (a memory decision only, carrying its 8,202-token argmax caveat), and K18, K22, K23 repack, coopmat v1, wide MMQ, and chunked GEMV stay off on their card verdicts.
 
 ## In flight
-- The 2026-11-07 panel's remaining work: fix categories B (speculative sessions desync after errors), C (sampler and config validation holes), J (about 120 GPU tests pass vacuously on adapterless machines and the standard gate hides it), and K (smaller robustness items), plus the Category G riders: the spec runners' depth argument still defaults to 6 against the library's measured default of 1, the prefix-KV store has no production caller yet, and the MMV band table awaits an interleaved re-sweep before any cell moves (two sequential re-derivations disagreed on five to six cells).
-- The card confirmation run at the new shipped defaults ran on 2026-11-07 (proof: bench/wave21-session-2026-11-07.md): identity and golden passed at literally unset env, the f16 composition guard executed on the card, and the combined coopmat-plus-split-K prefill wall was measured at both prompt shapes (about 48 percent under the pre-flip control at 1,022 tokens, about 33 percent at 8,202). The run's gate leg surfaced one test-binary environment race between the two prefix_kv_session tests, which share one process environment and each pass alone; the fix is carried as a follow-up.
-- This record pass itself (STATUS, CHANGELOG, README, MAP, RULES, PLAN, BACKEND, TODO, and the wgpu-compute module docs) is the panel's Category I fix, landing as its own lane.
+- The five-critic loop over the whole engine tree (David's order, 2026-12-03): cycle 1's panel read the frozen tree cold and returned 223 merged fix groups; the fix round is underway in batches (records/docs, test harness, Mojo code, paused Rust tree, Go platform, bench scripts). When the queue empties, the material is rebuilt at the new head and a fresh panel reads it cold; the loop runs until a complete panel returns zero.
+- Card stages owed for already-landed routes, queued as windows: Half B's full card proof, Stage 2's f16 card stage, Stage 3's model-level Tier 2 golden record, the IQ4_XS real-file card leg, and the gpu_layer / runner-split baseline and timing re-run on the merged tree.
 
 ## Blocked
-- The serving engine still runs the CPU reference backend unconditionally. A GPU-backed serving path is a decision the owner has not taken (the 2026-11-07 panel's defaults table records it as NEEDS DECISION), so no GPU serving claim is made anywhere in this record.
-- The session.rs split (TODO Phase 3 list) waits for the GPU verification window, where the wgpu-compute suite runs against the real adapter on the server; the file the split would cut is now 6,564 lines (measured 2026-11-07).
+- Thirteen gate calls from the critic merge (GC1-GC13 plus two conditionals) wait on David's decisions: default flips, fingerprint re-baselining, and gate exceptions among them. The fix queue deliberately excludes them.
+- Wave B work (pathways Stage 4 cache_i8 and the remaining module splits) is held behind the critic freeze.
+- The serving engine still runs the CPU reference backend unconditionally. A GPU-backed serving path is a decision the owner has not taken, so no GPU serving claim is made anywhere in this record.
 - Production Glimmer serving waits on the owner's word; it does not restart on any schedule of this project's.
-- DiffusionGemma does not load on the current llama.cpp: its architecture string is not yet known upstream (checked at master a7af149). Reference-only; nothing in this repo waits on it except the comparison bench.
 
 ## Next moves
-1. Land the test-binary environment-race fix the confirmation's gate leg surfaced (the two prefix_kv_session tests sharing one process environment), then re-run the gate on an adapter-present machine.
-2. Land the panel's remaining fix categories (B, C, J, K) one feature per push in severity order; Category J's skip accounting folds into TODO T-1.7's explicit exception set.
-3. Wire the prefix-KV store into at least one production caller, then reconsider its default; the training stack (Phase 7) and the .itf format (Phase 8) stay behind those.
+1. Finish the cycle-1 fix batches, rebuild the material at the new head, and run the fresh five-critic panel (cycle 2).
+2. Run the owed card stages as windows open: Half B full proof, Stage 2 and Stage 3 card stages, IQ4_XS real-file leg.
+3. Put the GC1-GC13 gate calls to David with their evidence; land what he decides, one feature per push.

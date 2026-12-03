@@ -336,20 +336,27 @@ def main() raises:
             m_old[1],
             "at-bar" if ok_old else "OUTSIDE-BAR",
         )
-        # New path configs for this fixture.
+        # New path configs for this fixture. Every
+        # (tile, splits) pair the timing section runs is
+        # correctness-checked here first (the header's own
+        # contract): the single-split tile widths run for
+        # every fixture, and (32, 8) joins the deep branch.
         var cfgs = List[Tuple[Int, Int]]()
         cfgs.append((32, 1))
+        cfgs.append((8, 1))
+        cfgs.append((16, 1))
+        cfgs.append((64, 1))
         if stored >= 512:
             cfgs.append((32, 2))
         if stored >= 1025:
             cfgs.append((32, 3))
             cfgs.append((32, 4))
         if stored >= 4096:
-            cfgs.append((8, 1))
             cfgs.append((16, 4))
             cfgs.append((64, 4))
             cfgs.append((64, 8))
             cfgs.append((16, 8))
+            cfgs.append((32, 8))
         for ci in range(len(cfgs)):
             var tile = cfgs[ci][0]
             var splits = cfgs[ci][1]

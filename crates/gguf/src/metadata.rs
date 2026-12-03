@@ -105,15 +105,35 @@ impl MetadataValue {
         }
     }
 
-    /// View as f64: exact for f32/f64, and for integers up to 2^53.
+    /// View as f64: exact for f32/f64, and for integers only when
+    /// the value converts to f64 and back exactly (integers beyond
+    /// 2^53 round silently in f64, so they have no f64 view at all
+    /// and readers refuse through the named mismatch).
     fn as_f64(&self) -> Option<f64> {
+        const TWO_POW_53: u64 = 1 << 53;
         match self {
             Self::Float32(v) => Some(f64::from(*v)),
             Self::Float64(v) => Some(*v),
             _ => self
                 .as_i64()
-                .map(|v| v as f64)
-                .or_else(|| self.as_u64().map(|v| v as f64)),
+                .and_then(|v| {
+                    let f = v as f64;
+                    if v.unsigned_abs() <= TWO_POW_53 && f as i64 == v {
+                        Some(f)
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    self.as_u64().and_then(|v| {
+                        let f = v as f64;
+                        if v <= TWO_POW_53 && f as u64 == v {
+                            Some(f)
+                        } else {
+                            None
+                        }
+                    })
+                }),
         }
     }
 }
@@ -495,6 +515,41 @@ mod tests {
         assert!(matches!(items[0], MetadataValue::Bool(true)));
         assert!(matches!(items[1], MetadataValue::Bool(false)));
         assert!(matches!(items[2], MetadataValue::Bool(true)));
+    }
+
+    #[test]
+    fn get_f64_refuses_integers_beyond_exact_range() {
+        // 2^53 is the largest integer f64 holds exactly and reads
+        // fine; 2^53 + 1 rounds to 2^53 in f64, so both the signed
+        // and unsigned routes must return no view and get_f64 must
+        // refuse through the named mismatch.
+        let md = Metadata::from_entries(vec![
+            (
+                "lane_f64_probe.exact".to_string(),
+                MetadataValue::UInt64(1 << 53),
+            ),
+            (
+                "lane_f64_probe.over_u".to_string(),
+                MetadataValue::UInt64((1 << 53) + 1),
+            ),
+            (
+                "lane_f64_probe.over_i".to_string(),
+                MetadataValue::Int64(-((1 << 53) + 1)),
+            ),
+            ("lane_f64_probe.small".to_string(), MetadataValue::Int32(-7)),
+        ]);
+        assert_eq!(
+            md.get_f64("lane_f64_probe.exact").unwrap(),
+            (1u64 << 53) as f64
+        );
+        assert_eq!(md.get_f64("lane_f64_probe.small").unwrap(), -7.0);
+        for key in ["lane_f64_probe.over_u", "lane_f64_probe.over_i"] {
+            let err = md.get_f64(key).expect_err("beyond-range must refuse");
+            assert!(
+                matches!(err, GgufError::MetadataTypeMismatch { .. }),
+                "error: {err}"
+            );
+        }
     }
 
     #[test]

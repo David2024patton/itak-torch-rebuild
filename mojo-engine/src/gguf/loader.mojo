@@ -974,6 +974,15 @@ struct GgufFile(Copyable, Movable):
                 raise Error(
                     "gguf_invalid_format: array index out of range for " + key
                 )
+            # Cycle-1 fix T28: mirror get_i64 - a U64
+            # element above the i64 ceiling refuses with
+            # the mismatch error instead of wrapping
+            # negative through the cast.
+            if self.metadata[idx].value.array_uints[i] > UInt64(
+                9223372036854775807
+            ):
+                var _merr = self.mismatch(key, "integer array")
+                raise _merr
             return Int64(self.metadata[idx].value.array_uints[i])
         var _merr = self.mismatch(key, "integer array")
         raise _merr

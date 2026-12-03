@@ -301,7 +301,9 @@ def chat_response_json(
     out += ',"completion_tokens":' + String(completion_tokens)
     out += ',"total_tokens":' + String(prompt_tokens + completion_tokens) + "}"
     out += ',"timings":{"total_ms":' + String(total_ms)
-    out += ',"generation_ms":' + String(total_ms)
+    # Cycle-1 fix L92: generation_ms used to duplicate
+    # total_ms under a second name; readers read
+    # total_ms, the single name for the figure.
     out += ',"prefill_ms":' + String(prefill_ms)
     out += ',"prefill_tok_s":' + String(prefill_tok_s)
     out += ',"tokens_per_second":' + String(decode_tok_s)

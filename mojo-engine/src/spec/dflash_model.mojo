@@ -410,19 +410,50 @@ struct DflashModel(Movable):
                 "blk." + String(layer) + ".post_attention_norm.weight"
             )
             if gf.find_tensor(pa_name) != -1:
+                # Cycle-1 fix L25: the post norms validate
+                # shape and dtype in the load pass, like
+                # the enc/output norms above - a non-F32
+                # norm decoded to empty values and a
+                # wrong-length norm silently produced
+                # wrong norms at run time.
+                var pa_slot = load_draft_slot(gf, pa_name)
+                if pa_slot.type_id != DT_F32 or len(pa_slot.values) != (
+                    self.cfg.hidden
+                ):
+                    raise Error(
+                        "spec_dflash_bad_shape: "
+                        + pa_name
+                        + " has "
+                        + String(len(pa_slot.values))
+                        + " decoded elements (type "
+                        + ggml_type_name(pa_slot.type_id)
+                        + "), hidden is "
+                        + String(self.cfg.hidden)
+                    )
                 self.has_post_attn.append(True)
-                self.post_attn_norms.append(
-                    load_draft_slot(gf, pa_name).values.copy()
-                )
+                self.post_attn_norms.append(pa_slot.values.copy())
             else:
                 self.has_post_attn.append(False)
                 self.post_attn_norms.append(List[Float32]())
             var pf_name = "blk." + String(layer) + ".post_ffw_norm.weight"
             if gf.find_tensor(pf_name) != -1:
+                # Cycle-1 fix L25: same validation.
+                var pf_slot = load_draft_slot(gf, pf_name)
+                if pf_slot.type_id != DT_F32 or len(pf_slot.values) != (
+                    self.cfg.hidden
+                ):
+                    raise Error(
+                        "spec_dflash_bad_shape: "
+                        + pf_name
+                        + " has "
+                        + String(len(pf_slot.values))
+                        + " decoded elements (type "
+                        + ggml_type_name(pf_slot.type_id)
+                        + "), hidden is "
+                        + String(self.cfg.hidden)
+                    )
                 self.has_post_ffw.append(True)
-                self.post_ffw_norms.append(
-                    load_draft_slot(gf, pf_name).values.copy()
-                )
+                self.post_ffw_norms.append(pf_slot.values.copy())
             else:
                 self.has_post_ffw.append(False)
                 self.post_ffw_norms.append(List[Float32]())

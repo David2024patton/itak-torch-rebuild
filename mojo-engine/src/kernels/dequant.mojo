@@ -319,10 +319,14 @@ def is_tabled_iq(type_id: Int) -> Bool:
 
 
 def bf16_to_f32(bits: UInt16) -> Float32:
-    """bfloat16 -> f32: a pure high-half copy (Rust bf16_to_f32)."""
-    var tmp = List[UInt32](capacity=1)
-    tmp.append(UInt32(bits) << 16)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float32]()[unsafe_offset=0]
+    """bfloat16 -> f32: a pure high-half copy (Rust bf16_to_f32).
+
+    Cycle-1 fix L62: stack scalar bitcast - the
+    one-element List form allocated a heap list per
+    element converted."""
+    return bitcast[DType.float32, 1](
+        SIMD[DType.uint32, 1](UInt32(bits) << 16)
+    )
 
 
 def read_bf16_list(w: List[UInt8], off: Int) -> Float32:
@@ -337,18 +341,16 @@ def f32_from_le_list(w: List[UInt8], off: Int) -> Float32:
         | (UInt32(w[off + 2]) << 16)
         | (UInt32(w[off + 3]) << 24)
     )
-    var tmp = List[UInt32](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float32]()[unsafe_offset=0]
+    # Cycle-1 fix L62: stack scalar bitcast.
+    return bitcast[DType.float32, 1](SIMD[DType.uint32, 1](bits))
 
 
 def f64_from_le_list(w: List[UInt8], off: Int) -> Float64:
     var bits = UInt64(0)
     for i in range(8):
         bits |= UInt64(w[off + i]) << UInt64(8 * i)
-    var tmp = List[UInt64](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float64]()[unsafe_offset=0]
+    # Cycle-1 fix L62: stack scalar bitcast.
+    return bitcast[DType.float64, 1](SIMD[DType.uint64, 1](bits))
 
 
 def _dequant_check(
@@ -712,9 +714,8 @@ def dequant_i32_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
             | (UInt32(w[4 * i + 2]) << 16)
             | (UInt32(w[4 * i + 3]) << 24)
         )
-        var tmp = List[UInt32](capacity=1)
-        tmp.append(u)
-        var sv = tmp.unsafe_ptr().unsafe_bitcast[Int32]()[unsafe_offset=0]
+        # Cycle-1 fix L62: stack scalar bitcast.
+        var sv = bitcast[DType.int32, 1](SIMD[DType.uint32, 1](u))
         out[i] = Float32(Float64(sv))
     return out^
 
@@ -729,9 +730,8 @@ def dequant_i64_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
         var bits = UInt64(0)
         for j in range(8):
             bits |= UInt64(w[8 * i + j]) << UInt64(8 * j)
-        var tmp = List[UInt64](capacity=1)
-        tmp.append(bits)
-        var sv = tmp.unsafe_ptr().unsafe_bitcast[Int64]()[unsafe_offset=0]
+        # Cycle-1 fix L62: stack scalar bitcast.
+        var sv = bitcast[DType.int64, 1](SIMD[DType.uint64, 1](bits))
         out[i] = Float32(Float64(sv))
     return out^
 

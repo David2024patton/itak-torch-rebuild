@@ -102,6 +102,19 @@ const (
 	// leans on the interpreter recursion limit for this; here
 	// the cap is explicit so recursion fails by name.
 	maxMacroDepth = 64
+	// maxExprDepth bounds expression recursion: the nesting
+	// depth of the expression parser and, at render time, of
+	// the evaluator walking the parsed tree (critic cycle 1,
+	// L11). Neither was bounded when only macro recursion was:
+	// a template carrying a deeply nested expression — hundreds
+	// of parentheses, a long chain of "not", or a concatenation
+	// chain whose left-leaning tree the evaluator walks
+	// recursively — recursed until the process died with a
+	// stack overflow. Real templates nest expressions a few
+	// dozen levels at most, so the cap sits far above legitimate
+	// use and far below any stack danger; past it the render
+	// refuses with ErrBudget, by name.
+	maxExprDepth = 512
 	// maxRenderSteps bounds the total nodes rendered and loop
 	// iterations executed in one Render call, across all
 	// nesting. Each loop iteration over real messages costs a

@@ -27,8 +27,23 @@ type vExpr struct {
 }
 
 type exprParser struct {
-	s   string
-	pos int
+	s     string
+	pos   int
+	depth int // expression nesting currently open (L11)
+}
+
+// enter opens one level of expression nesting at parse time
+// against the same maxExprDepth bound the evaluator enforces
+// through the render budget. Every recursive descent in this
+// parser funnels through parseCond or parseNot, so guarding
+// those two entry points bounds the parser's stack the way
+// enterExpr bounds the evaluator's.
+func (p *exprParser) enter() error {
+	p.depth++
+	if p.depth > maxExprDepth {
+		return fmt.Errorf("%w: expression nesting over %d", ErrBudget, maxExprDepth)
+	}
+	return nil
 }
 
 func parseExpr(s string) (*vExpr, error) {
@@ -46,6 +61,10 @@ func parseExpr(s string) (*vExpr, error) {
 
 // parseCond parses inline conditionals: value if condition else other.
 func (p *exprParser) parseCond() (*vExpr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	val, err := p.parseOr()
 	if err != nil {
 		return nil, err
@@ -108,6 +127,10 @@ func (p *exprParser) parseAnd() (*vExpr, error) {
 }
 
 func (p *exprParser) parseNot() (*vExpr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	p.skipSpace()
 	if p.eatWord("not") {
 		sub, err := p.parseNot()

@@ -39,9 +39,10 @@ func (e *env) child(vars map[string]value) *env {
 // Render call draws from: child scopes and macro invocations all
 // carry the same pointer, so nesting cannot reset a budget.
 type renderBudget struct {
-	steps   int // nodes rendered plus loop iterations executed
-	depth   int // macro calls currently open
-	written int // bytes produced, output and intermediate alike
+	steps     int // nodes rendered plus loop iterations executed
+	depth     int // macro calls currently open
+	exprDepth int // expression evaluations currently open
+	written   int // bytes produced, output and intermediate alike
 }
 
 // step charges one unit of work against the step budget.
@@ -72,6 +73,24 @@ func (b *renderBudget) enterMacro(name string) error {
 	}
 	return nil
 }
+
+// enterExpr opens one level of expression evaluation against
+// the expression depth budget (critic cycle 1, L11). The parser
+// bounds its own recursion with the same maxExprDepth, but the
+// iterative grammar loops (a + a + a ..., a.b.c..., x or y or
+// ...) build left-leaning trees of unbounded depth from a flat
+// parse, and the evaluator walks those recursively: without
+// this charge, a long flat expression stack-overflowed the
+// process at render time.
+func (b *renderBudget) enterExpr() error {
+	b.exprDepth++
+	if b.exprDepth > maxExprDepth {
+		return fmt.Errorf("%w: expression depth over %d", ErrBudget, maxExprDepth)
+	}
+	return nil
+}
+
+func (b *renderBudget) exitExpr() { b.exprDepth-- }
 
 func renderNodes(nodes []node, e *env, sb *strings.Builder) error {
 	for _, n := range nodes {
@@ -206,7 +225,20 @@ func findScopeVars(s *scope, name string) (map[string]value, bool) {
 	return nil, false
 }
 
+// eval evaluates one expression node under the expression
+// depth budget: every recursive step of the tree walk passes
+// through here, so the live depth of the walk is the depth of
+// the expression tree, and enterExpr refuses past maxExprDepth
+// by name instead of letting the walk overflow the stack.
 func eval(x *vExpr, e *env) (value, error) {
+	if err := e.budget.enterExpr(); err != nil {
+		return value{}, err
+	}
+	defer e.budget.exitExpr()
+	return evalNode(x, e)
+}
+
+func evalNode(x *vExpr, e *env) (value, error) {
 	switch x.kind {
 	case "lit":
 		return strValue(x.s), nil

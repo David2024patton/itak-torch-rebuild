@@ -369,6 +369,43 @@ func TestDeeplyNestedStructureRefused(t *testing.T) {
 	}
 }
 
+// Deeply nested expressions (critic cycle 1, L11): the macro,
+// step and output budgets never bounded expression recursion,
+// so a template whose expression nests deeply enough — or whose
+// flat operator chain builds a deep left-leaning tree for the
+// evaluator — recursed until the process stack-overflowed. The
+// expression depth budget refuses each shape by name instead.
+func TestDeeplyNestedExpressionRefused(t *testing.T) {
+	wantBudget(t, "parenthesized nesting",
+		"{{ "+strings.Repeat("(", 600)+"'x'"+strings.Repeat(")", 600)+" }}")
+	wantBudget(t, "not chain",
+		"{{ "+strings.Repeat("not ", 600)+"true }}")
+	wantBudget(t, "list literal nesting",
+		"{{ "+strings.Repeat("[", 600)+"]"+strings.Repeat("]", 600)+" }}")
+	// The concatenation chain parses iteratively, so only the
+	// evaluator-side charge can stop its deep tree walk.
+	wantBudget(t, "concatenation chain",
+		"{{ "+strings.Repeat("'a' + ", 600)+"'a' }}")
+}
+
+// Nesting far above anything a real template uses, but below
+// the cap, still renders: the bound refuses hostile depth, not
+// legitimate expressions.
+func TestModeratelyNestedExpressionRenders(t *testing.T) {
+	got := render(t,
+		"{{ "+strings.Repeat("(", 100)+"'x'"+strings.Repeat(")", 100)+" }}",
+		[]chattemplate.Message{{Role: "user", Content: "hi"}}, chattemplate.Params{})
+	if got != "x" {
+		t.Fatalf("render = %q, want %q", got, "x")
+	}
+	got = render(t,
+		"{{ "+strings.Repeat("'a' + ", 100)+"'a' }}",
+		[]chattemplate.Message{{Role: "user", Content: "hi"}}, chattemplate.Params{})
+	if want := strings.Repeat("a", 101); got != want {
+		t.Fatalf("render = %q, want %q", got, want)
+	}
+}
+
 // A loop that prints a long literal once per message, scaled
 // past the output budget: output refuses by name partway.
 func TestOversizedLoopOutputRefused(t *testing.T) {

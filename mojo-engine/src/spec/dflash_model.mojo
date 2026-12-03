@@ -62,16 +62,16 @@
 from std.math import exp, sqrt
 
 from diag import log_debug
-from gguf.loader import GgufFile, parse_gguf, f32_from_bits
-from kernels.k1_gemv import k1_gemv_cpu, scale_min_k4_list
+from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
+from kernels.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv import q6k_gemv_cpu
 from kernels.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
 from kernels.dequant import (
+    q4k_element_list,
     q6k_element_list,
     q5k_element_list,
     read_f16_list,
-    f16_to_f32,
 )
 from ops.rms_norm import rms_norm_cpu
 from ops.swiglu import swiglu_cpu
@@ -273,30 +273,9 @@ def _embed_row(slot: TensorSlot, token: Int, hidden: Int) raises -> List[Float32
         for b in range(row_blocks):
             var sb_off = base + b * 144
             for w in range(256):
-                var within = w
-                var d_bits = UInt16(slot.bytes[sb_off]) | (
-                    UInt16(slot.bytes[sb_off + 1]) << 8
-                )
-                var dm_bits = UInt16(slot.bytes[sb_off + 2]) | (
-                    UInt16(slot.bytes[sb_off + 3]) << 8
-                )
-                var d = f16_to_f32(d_bits)
-                var dmin = f16_to_f32(dm_bits)
-                var g = within >> 6
-                var p = within & 63
-                var sm = scale_min_k4_list(
-                    2 * g if p < 32 else 2 * g + 1, slot.bytes, sb_off
-                )
-                var q: Float32
-                if p < 32:
-                    q = Float32(
-                        Int(slot.bytes[sb_off + 16 + g * 32 + p]) & 0xF
-                    )
-                else:
-                    q = Float32(
-                        Int(slot.bytes[sb_off + 16 + g * 32 + (p - 32)]) >> 4
-                    )
-                out[b * 256 + w] = d * sm[0] * q - dmin * sm[1]
+                # Cycle-1 fix L161: the shared decode
+                # (this loop was a private copy).
+                out[b * 256 + w] = q4k_element_list(slot.bytes, sb_off, w)
         return out^
     if slot.type_id == DT_Q6_K:
         var row_blocks6 = hidden // 256

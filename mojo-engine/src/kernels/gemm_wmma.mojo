@@ -87,14 +87,13 @@ from std.memory import stack_allocation
 
 from diag import log_debug
 from kernels.dequant import (
+    q4k_element_list,
+    q4k_element_ptr,
     q6k_element_ptr,
     q5k_element_ptr,
     q6k_element_list,
     q5k_element_list,
-    read_f16_ptr,
-    read_f16_list,
 )
-from kernels.k1_gemv import scale_min_k4, scale_min_k4_list
 
 comptime WMMA_TILE = 16
 comptime WMMA_THREADS = 32
@@ -165,45 +164,12 @@ def wmma_c_col(tid: Int) -> Int:
 
 # ---- Q4_K per-element dequant (device + host flavours) -------
 #
-# The K1 kernel consumes Q4_K in packed vector form; the
-# WMMA staging loop needs one element at a time. These are
-# the k1_gemv_cpu per-element terms verbatim, split into the
-# pointer flavour (device) and the List flavour (host), the
-# split dequant.mojo established.
-
-
-def q4k_element_ptr(
-    w: Pointer[UInt8, MutAnyOrigin], sb_off: Int, within: Int
-) -> Float32:
-    var d = read_f16_ptr(w, sb_off)
-    var dmin = read_f16_ptr(w, sb_off + 2)
-    var g = within >> 6
-    var p = within & 63
-    if p < 32:
-        var sm = scale_min_k4(2 * g, w, sb_off)
-        var q = Float32(Int(w[unsafe_offset=sb_off + 16 + g * 32 + p]) & 0xF)
-        return d * sm[0] * q - dmin * sm[1]
-    else:
-        var sm = scale_min_k4(2 * g + 1, w, sb_off)
-        var q = Float32(
-            Int(w[unsafe_offset=sb_off + 16 + g * 32 + (p - 32)]) >> 4
-        )
-        return d * sm[0] * q - dmin * sm[1]
-
-
-def q4k_element_list(w: List[UInt8], sb_off: Int, within: Int) -> Float32:
-    var d = read_f16_list(w, sb_off)
-    var dmin = read_f16_list(w, sb_off + 2)
-    var g = within >> 6
-    var p = within & 63
-    if p < 32:
-        var sm = scale_min_k4_list(2 * g, w, sb_off)
-        var q = Float32(Int(w[sb_off + 16 + g * 32 + p]) & 0xF)
-        return d * sm[0] * q - dmin * sm[1]
-    else:
-        var sm = scale_min_k4_list(2 * g + 1, w, sb_off)
-        var q = Float32(Int(w[sb_off + 16 + g * 32 + (p - 32)]) >> 4)
-        return d * sm[0] * q - dmin * sm[1]
+# Cycle-1 fix L161: q4k_element_ptr / q4k_element_list
+# live in kernels/dequant.mojo now (the shared dequant
+# home, with Q5_K and Q6_K); this module imports them
+# like the other element readers. The K1 kernel
+# consumes Q4_K in packed vector form; the WMMA
+# staging loop needs one element at a time.
 
 
 def _round_f16(v: Float32) -> Float32:

@@ -88,6 +88,7 @@ from std.memory import stack_allocation
 
 from diag import log_debug
 from kernels.dequant import q6k_element_ptr, q5k_element_ptr
+from kernels.dequant import q4k_element_ptr
 from kernels.gemm_wmma import (
     WMMA_TILE,
     WMMA_THREADS,
@@ -98,7 +99,6 @@ from kernels.gemm_wmma import (
     Q5_SB_BYTES,
     wmma_c_row,
     wmma_c_col,
-    q4k_element_ptr,
     q4k_gemm_wmma_cpu,
     q6k_gemm_wmma_cpu,
     q5k_gemm_wmma_cpu,

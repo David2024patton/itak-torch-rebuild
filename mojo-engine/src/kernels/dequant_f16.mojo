@@ -46,6 +46,8 @@ from max.gpu import thread_idx, block_idx
 
 from diag import log_debug
 from kernels.dequant import (
+    q4k_element_list,
+    q4k_element_ptr,
     q6k_element_ptr,
     q6k_element_list,
     q5k_element_ptr,
@@ -60,8 +62,6 @@ from kernels.gemm_wmma import (
     Q4_SB_BYTES,
     Q6_SB_BYTES,
     Q5_SB_BYTES,
-    q4k_element_ptr,
-    q4k_element_list,
     _round_f16,
 )
 

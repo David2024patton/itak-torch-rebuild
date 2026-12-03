@@ -187,6 +187,48 @@ def q6k_element_list(w: List[UInt8], sb_off: Int, within: Int) -> Float32:
     return d * sc * Float32(q - 32)
 
 
+# ---- Q4_K single-element dequant (element `within`, 0..255) ----
+# Cycle-1 fix L161: the shared home. This decode used to
+# be privately re-implemented in model.mojo's embed path,
+# the DFlash draft model's embed path, gpu_embedding's
+# element reader, and gemm_wmma; the copies now route
+# here, where Q5_K and Q6_K already live.
+
+
+def q4k_element_ptr(
+    w: Pointer[UInt8, MutAnyOrigin], sb_off: Int, within: Int
+) -> Float32:
+    var d = read_f16_ptr(w, sb_off)
+    var dmin = read_f16_ptr(w, sb_off + 2)
+    var g = within >> 6
+    var p = within & 63
+    if p < 32:
+        var sm = scale_min_k4_ptr(2 * g, w, sb_off)
+        var q = Float32(Int(w[unsafe_offset=sb_off + 16 + g * 32 + p]) & 0xF)
+        return d * sm[0] * q - dmin * sm[1]
+    else:
+        var sm = scale_min_k4_ptr(2 * g + 1, w, sb_off)
+        var q = Float32(
+            Int(w[unsafe_offset=sb_off + 16 + g * 32 + (p - 32)]) >> 4
+        )
+        return d * sm[0] * q - dmin * sm[1]
+
+
+def q4k_element_list(w: List[UInt8], sb_off: Int, within: Int) -> Float32:
+    var d = read_f16_list(w, sb_off)
+    var dmin = read_f16_list(w, sb_off + 2)
+    var g = within >> 6
+    var p = within & 63
+    if p < 32:
+        var sm = scale_min_k4_list(2 * g, w, sb_off)
+        var q = Float32(Int(w[sb_off + 16 + g * 32 + p]) & 0xF)
+        return d * sm[0] * q - dmin * sm[1]
+    else:
+        var sm = scale_min_k4_list(2 * g + 1, w, sb_off)
+        var q = Float32(Int(w[sb_off + 16 + g * 32 + (p - 32)]) >> 4)
+        return d * sm[0] * q - dmin * sm[1]
+
+
 # ---- Q5_K single-element dequant (element `within`, 0..255) ----
 
 

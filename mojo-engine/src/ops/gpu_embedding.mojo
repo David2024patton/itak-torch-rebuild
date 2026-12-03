@@ -61,7 +61,7 @@ from gpu.context import GpuRuntime, download_f32
 from gpu.weights import DeviceWeights
 from kernels.dequant import (
     read_f16_ptr,
-    scale_min_k4_ptr,
+    q4k_element_ptr,
     q6k_element_ptr,
     q5k_element_ptr,
 )
@@ -137,26 +137,9 @@ def embedding_element(
     var blk = idx >> 8
     if type_id == DT_Q4_K:
         var sb_off = token * (hidden // SB_ELEMS) * 144 + blk * 144
-        var d = read_f16_ptr(w, sb_off)
-        var dmin = read_f16_ptr(w, sb_off + 2)
-        var g = within >> 6
-        var p = within & 63
-        var sc: Float32
-        var m: Float32
-        var q: Float32
-        if p < 32:
-            var sm = scale_min_k4_ptr(2 * g, w, sb_off)
-            sc = sm[0]
-            m = sm[1]
-            q = Float32(Int(w[unsafe_offset=sb_off + 16 + g * 32 + p]) & 0xF)
-        else:
-            var sm2 = scale_min_k4_ptr(2 * g + 1, w, sb_off)
-            sc = sm2[0]
-            m = sm2[1]
-            q = Float32(
-                Int(w[unsafe_offset=sb_off + 16 + g * 32 + (p - 32)]) >> 4
-            )
-        return d * sc * q - dmin * m
+        # Cycle-1 fix L161: the shared decode (this arm
+        # was a private copy).
+        return q4k_element_ptr(w, sb_off, within)
     if type_id == DT_Q6_K:
         var sb6 = token * (hidden // SB_ELEMS) * 210 + blk * 210
         return q6k_element_ptr(w, sb6, within)

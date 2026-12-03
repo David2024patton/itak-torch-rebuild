@@ -57,6 +57,7 @@ from kernels.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
 from config.kernels import DEFAULT_DEQUANT_IQ_GRID, DEFAULT_IQ_TABLES_DIR
 from kernels.dequant import (
+    q4k_element_list,
     q6k_element_list,
     q5k_element_list,
     read_f16_list,
@@ -206,31 +207,12 @@ def _bytes_to_f32(w: List[UInt8]) raises -> List[Float32]:
 
 
 def _q4k_element(w: List[UInt8], sb_off: Int, within: Int) -> Float32:
-    """One Q4_K element, k1_gemv_cpu's inner math copied term for
-    term (dequant.mojo's scale_min_k4_list takes the group index
-    as its first argument): value = d * sc * q - dmin * m."""
-    from kernels.dequant import scale_min_k4_list, f16_to_f32
-
-    var d_bits = UInt16(w[sb_off]) | (UInt16(w[sb_off + 1]) << 8)
-    var dm_bits = UInt16(w[sb_off + 2]) | (UInt16(w[sb_off + 3]) << 8)
-    var d = f16_to_f32(d_bits)
-    var dmin = f16_to_f32(dm_bits)
-    var g = within >> 6
-    var p = within & 63
-    var sc: Float32
-    var m: Float32
-    var q: Float32
-    if p < 32:
-        var sm = scale_min_k4_list(2 * g, w, sb_off)
-        sc = sm[0]
-        m = sm[1]
-        q = Float32(Int(w[sb_off + 16 + g * 32 + p]) & 0xF)
-    else:
-        var sm2 = scale_min_k4_list(2 * g + 1, w, sb_off)
-        sc = sm2[0]
-        m = sm2[1]
-        q = Float32(Int(w[sb_off + 16 + g * 32 + (p - 32)]) >> 4)
-    return d * sc * q - dmin * m
+    """One Q4_K element. Cycle-1 fix L161: this was a
+    private copy of the shared decode; it now routes
+    through kernels/dequant.mojo's q4k_element_list,
+    the one home (kept as a thin local name for this
+    module's existing call sites)."""
+    return q4k_element_list(w, sb_off, within)
 
 
 struct ModelConfig(Copyable, Movable):
@@ -653,6 +635,15 @@ struct GlimmerModel(Movable):
                 var sb_off = base + b * sb_bytes
                 for w in range(256):
                     out[b * 256 + w] = _q4k_element(self.embd.bytes, sb_off, w)
+            # Cycle-1 fix L22: the tail past the last full
+            # super-block gathers from the row's partial
+            # block instead of staying zero-filled.
+            if h % 256 != 0:
+                var tail_off = base + row_blocks * sb_bytes
+                for w in range(h % 256):
+                    out[row_blocks * 256 + w] = _q4k_element(
+                        self.embd.bytes, tail_off, w
+                    )
             return out^
         if self.embd.type_id == DT_Q6_K:
             var row_blocks6 = h // 256

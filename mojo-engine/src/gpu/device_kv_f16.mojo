@@ -935,6 +935,30 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
         )
         return out^
 
+    def gather_visible_bf16(
+        mut self, mut rt: GpuRuntime, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """Refused, by the combination's own name: this
+        store's rows are FP16, and the only consumer of
+        stored-BF16 operands is the upstream attention
+        route, whose combination law (config/paths.mojo,
+        design Part 3.2) requires the cache_bf16 (or
+        cache_fp8) route - an FP16 cache can never serve
+        upstream attention. Resolution refuses the
+        combination before construction; this is the
+        same refusal at the seam, so a direct caller
+        hears the one name. (The trait gained this
+        requirement with Half B, after this store was
+        built; the Half B landing adds this answer -
+        the f32 store's refusal is the pattern.)"""
+        self._check_layer(layer)
+        raise Error(
+            "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
+            " route=attn_upstream_bf16 needs the cache route"
+            " cache_bf16 or cache_fp8; this store is the"
+            " cache_f16 store"
+        )
+
     # -- read-back (proof / debug path) --------------
 
     def _check_visible(self, layer: Int, position: Int) raises:

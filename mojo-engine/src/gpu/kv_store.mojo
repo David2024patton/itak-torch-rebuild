@@ -228,7 +228,7 @@ trait DeviceKvStore:
         form: stored_len x row_len BF16 elements, the
         operand layout the upstream attention route
         consumes. BF16 store only, store-owned (never
-        release); the f32 store refuses by the
+        release); the f32 and f16 stores refuse by the
         combination's name."""
         ...
 

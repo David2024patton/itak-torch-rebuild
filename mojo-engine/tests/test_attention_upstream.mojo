@@ -200,10 +200,19 @@ def test_combination_resolves_over_bf16_slot_and_preset() raises:
 
 def test_combination_cache_legality_speaks_first() raises:
     # The cache route's own legality precedes the
-    # combination check: cache_f16 is unbuilt, so the
-    # refusal is the cache route's, not the combo's.
+    # combination check: an UNBUILT cache route refuses
+    # in resolve_paths, before the attention slot
+    # resolves, so the refusal is the cache route's,
+    # not the combo's. On this lane's base the unbuilt
+    # example was cache_f16; Stage 2 built cache_f16,
+    # so on the merged tree the example is cache_fp8
+    # (still unbuilt here, stage 3), and cache_f16
+    # itself now reaches the combination check and
+    # refuses by the combo's name (the Stage 2 law's
+    # headline case: an FP16 cache unlocks no upstream
+    # attention). Both legs are asserted.
     var view = _view_from(
-        "[paths]\nCACHE_DTYPE = f16\n"
+        "[paths]\nCACHE_DTYPE = fp8\n"
         "[prefill]\nPREFILL_ATTN_UPSTREAM_BF16 = 1\n"
     )
     var cfg = EngineConfig.load_from(view)
@@ -214,6 +223,18 @@ def test_combination_cache_legality_speaks_first() raises:
         refused = String(e)
     assert_true(refused.find("path_route_unbuilt") != -1)
     assert_true(refused.find(COMBO_NAME) == -1)
+    var view16 = _view_from(
+        "[paths]\nCACHE_DTYPE = f16\n"
+        "[prefill]\nPREFILL_ATTN_UPSTREAM_BF16 = 1\n"
+    )
+    var cfg16 = EngineConfig.load_from(view16)
+    var refused16 = String("")
+    try:
+        _ = dispatched_flags(cfg16)
+    except e:
+        refused16 = String(e)
+    assert_true(refused16.find(COMBO_NAME) != -1)
+    assert_true(refused16.find("path_route_unbuilt") == -1)
 
 
 def test_combination_tuned_off_branch_same_legality() raises:

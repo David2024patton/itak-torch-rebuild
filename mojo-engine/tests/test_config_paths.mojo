@@ -9,7 +9,9 @@
 # Stage 2: the f16 cache route resolves, the matmul
 # operand constraint binds the prefill flags in
 # dispatched_flags, and the upstream-attention
-# combination law refuses by name.
+# combination law refuses by name. Half B landing:
+# the law's refusal text is upstream_attn_combo_error
+# verbatim, asserted below (one law, one text).
 #
 # The runner executes this suite in a clean environment
 # (no MOJO_ENGINE_* vars set), so load() must return
@@ -24,6 +26,7 @@ from config import (
     cache_bytes_per_element,
     check_upstream_attn_combination,
     knob_value,
+    upstream_attn_combo_error,
     parse_activation_dtype,
     parse_cache_dtype,
     parse_cache_layout,
@@ -477,6 +480,20 @@ def test_upstream_attn_combination_law() raises:
     )
     assert_equal(_upstream_refusal("attn_f32", "f16"), String(""))
     assert_equal(_upstream_refusal("attn_f32", "f32"), String(""))
+    # One law, one text (the Half B landing merge): the
+    # check raises upstream_attn_combo_error verbatim -
+    # the same text resolve_attn_route's resolution,
+    # the model construction gate, and the batch
+    # pre-append gate raise (test_attention_upstream
+    # proves the route gates against the same text).
+    assert_equal(
+        _upstream_refusal("attn_upstream_bf16", "f16"),
+        upstream_attn_combo_error("f16"),
+    )
+    assert_equal(
+        _upstream_refusal("attn_upstream_bf16", "f32"),
+        upstream_attn_combo_error("f32"),
+    )
 
 
 def main() raises:

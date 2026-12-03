@@ -829,11 +829,11 @@
    "id": "PL-ATTN-UPSTREAM",
    "name": "Upstream RDNA attention routes over BF16/FP8 cache",
    "kind": "module",
-   "state": "PLANNED",
-   "state_raw": "PLANNED",
+   "state": "LIVE",
+   "state_raw": "LIVE",
    "section": "Planned",
-   "owns": "Pathways Stage 1 Half B (named in the precision-paths design, Part 6): the decode.attention dispatch site created, and MAX's RDNA attention seeded as variant attn_upstream_bf16 at prefill.attention and decode.attention over the engine's own buffers, consuming PL-CACHE-BF16's storage; attn_f32 remains the named fallback and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out. Blocked until now on dtype (upstream accepts BF16/FP8 only); the storage half (PL-CACHE-BF16) stands, the attention half is not built.",
-   "source": "bench/mojo-engine-precision-paths-design-2026-12-01.md",
+   "owns": "Pathways Stage 1 Half B, built 2026-12-02 on lane/paths-halfb (host-proven; the card stage is owed and named in the filing): src/attention/upstream_bf16.mojo serves dispatch route attn_upstream_bf16 at prefill.attention - Modular's compiled RDNA flash_attention over the engine's own buffers, consuming PL-CACHE-BF16's storage in its stored form (the kv_store seam's gather_visible_bf16, a new grow-only native pair on the BF16 store mirroring the widening pair; the f32 store's implementation refuses with the combination's name). Queries narrow f32 to BF16 on entry, upstream accumulates in f32, outputs widen back to f32; masks carry the layer semantics (CausalMask global, SlidingWindowCausalMask[2048] windowed). Selected by MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16 (config/prefill.mojo, behavior class, default off, config default unchanged) over cache_bf16 only: the combination law lives in config/paths.mojo (resolve_attn_route, called from dispatched_flags on both branches; refusal path_combo_upstream_attn_needs_bf16_or_fp8_cache), is re-checked at model construction and at the batch step's pre-append gate, and the resolved route rides EffectiveFlags.attn_route into the telemetry path.combination event (path.attn_route). The dispatch table seeds NO rows for the variant (the seeding law: rows wait for the card filing that measures the route), and the new decode.attention site carries no rows and no wiring in this stage - upstream's batch-1 decode service is unmeasured (the design's open question upstream_attn_decode_shape), so decode resolves to the standing route; the filing says why. Numerics are Tier 2 by design: the host drift study (tests/test_attention_upstream.mojo, CPU twin modeling the math class) measures worst abs diff 0.00408 / 0.00423 / 0.00443 against the f32 reference twin at spans 18 / 512 / 2,048 (0.22 - 0.26 percent of the outputs' peak magnitude), frozen in the test at 0.01 abs / 0.005 scale-relative. attn_f32 remains the named fallback route and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out. The device proof harness is tests/server_proof_attention_upstream.mojo (compile-verified for gfx1100 in-lane; runs in the owed card stage).",
+   "source": "mojo-engine/src/attention/upstream_bf16.mojo, mojo-engine/src/config/paths.mojo, mojo-engine/src/config/prefill.mojo, mojo-engine/src/dispatch/table.mojo, mojo-engine/src/gpu/kv_store.mojo, mojo-engine/src/gpu/device_kv_bf16.mojo, mojo-engine/src/model/gpu_layer_batch.mojo, mojo-engine/src/model/gpu_model.mojo, mojo-engine/tests/test_attention_upstream.mojo, mojo-engine/tests/server_proof_attention_upstream.mojo, bench/mojo-engine-paths-halfb-2026-12-02.md",
    "family": "paths"
   },
   {
@@ -2244,9 +2244,9 @@
    "id": "W146",
    "from": "PL-ATTN-UPSTREAM",
    "to": "MJ-ATTN",
-   "kind": "PLANNED (Half B)",
-   "backlink": "The upstream RDNA attention routes (attn_upstream_bf16) seed at prefill.attention and the new decode.attention site over the engine's own buffers once PL-CACHE-BF16's storage stands (Pathways Stage 1 Half B); attn_f32 stays the named fallback and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out",
-   "class": "planned"
+   "kind": "LIVE",
+   "backlink": "The upstream RDNA attention route (attn_upstream_bf16) serves at prefill.attention over the BF16 cache's stored rows (Pathways Stage 1 Half B, built 2026-12-02 on lane/paths-halfb): src/attention/upstream_bf16.mojo calls Modular's compiled flash_attention (CausalMask for global layers, SlidingWindowCausalMask[2048] for window layers) over gather_visible_bf16 operands, selected by MOJO_ENGINE_PREFILL_ATTN_UPSTREAM_BF16 over cache_bf16 only (the combination refuses by name on any other cache route); the table seeds no rows for the variant until its card filing measures it. The decode.attention site exists in dispatch but carries no rows and no wiring in this stage - decode keeps resolving to the standing route (the design's open question upstream_attn_decode_shape; the card stage prices the decode shape). attn_f32 stays the named fallback and MOJO_ENGINE_CACHE_DTYPE=f32 the full opt-out. Card execution is the owed stage named in bench/mojo-engine-paths-halfb-2026-12-02.md",
+   "class": "live"
   },
   {
    "id": "W147",
@@ -2357,34 +2357,34 @@
    "from": "PL-PATHS",
    "to": "PL-ATTN-UPSTREAM",
    "kind": "constrains (combination law)",
-   "backlink": "check_upstream_attn_combination (src/config/paths.mojo, landed Stage 2 ahead of the Half B selector that will call it): attn_upstream_bf16 over any cache route but cache_bf16 / cache_fp8 refuses path_combo_upstream_attn_needs_bf16_or_fp8_cache by name - in particular cache_f16 can never pair with upstream attention; unit-proved in test_config_paths",
-   "class": "planned"
+   "backlink": "check_upstream_attn_combination (src/config/paths.mojo, landed Stage 2 ahead of the Half B selector; the Half B landing wired the call): attn_upstream_bf16 over any cache route but cache_bf16 / cache_fp8 refuses path_combo_upstream_attn_needs_bf16_or_fp8_cache by name - in particular cache_f16 can never pair with upstream attention; resolve_attn_route delegates to the check from dispatched_flags on both branches, and the refusal text is upstream_attn_combo_error, the one definition the route's construction and pre-append gates also raise; unit-proved in test_config_paths and test_attention_upstream",
+   "class": "live"
   }
  ],
  "counts": {
   "total": 98,
-  "LIVE": 57,
+  "LIVE": 58,
   "PAUSED": 24,
-  "PLANNED": 13,
+  "PLANNED": 12,
   "ABSENT": 4
  },
  "wire_counts": {
   "total": 160,
-  "live": 141,
-  "planned": 15,
+  "live": 143,
+  "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
    "total": 98,
-   "live_incl_paused": 81,
-   "planned": 13,
+   "live_incl_paused": 82,
+   "planned": 12,
    "absent": 4
   },
   "wires_stated": {
    "total": 160,
-   "live": 141,
-   "planned": 15,
+   "live": 143,
+   "planned": 13,
    "absent": 4
   }
  },

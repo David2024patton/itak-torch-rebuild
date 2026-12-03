@@ -39,22 +39,21 @@
 #   the owed follow-on priced in the stage 2 filing).
 # - path_combo_upstream_attn_needs_bf16_or_fp8_cache:
 #   the upstream-attention combination law (design Part
-#   3.2), landed as check_upstream_attn_combination for
-#   the Half B resolution to call: cache_f16 can never
-#   pair with attn_upstream_bf16 (the upstream gate
-#   takes BF16 or FP8, not FP16).
+#   3.2): the attn_upstream_bf16 route selected while
+#   the cache route is not cache_bf16 or cache_fp8 -
+#   in particular cache_f16 can never pair with it
+#   (the upstream gate takes BF16 or FP8, not FP16).
+#   The one law is check_upstream_attn_combination,
+#   called by resolve_attn_route below from
+#   dispatched_flags once the cache slot has resolved;
+#   its refusal text is upstream_attn_combo_error, the
+#   same text the route's construction and pre-append
+#   gates raise.
 # - path_combo_paged_needs_trigger: layout_paged before
 #   one of the KV study's four named triggers is on
 #   record (design Parts 3.2 and 7.3; Part 2.4 groups the
 #   paged route with the unbuilt set, and the dedicated
 #   combination name is the one resolution raises).
-# - path_combo_upstream_attn_needs_bf16_or_fp8_cache:
-#   the attn_upstream_bf16 route selected while the
-#   cache route is not cache_bf16 or cache_fp8 (Half B,
-#   design Part 3.2). The upstream kernel's dtype gate
-#   is the fact; the check lives in resolve_attn_route
-#   below, called from dispatched_flags once the cache
-#   slot has resolved.
 # Every resolution refusal emits its paths.combo line
 # through the diag seam (phase "paths") before the raise,
 # the dispatch alarm pattern.
@@ -402,26 +401,34 @@ def check_upstream_attn_combination(
     attn_route: String, cache_dtype: String
 ) raises:
     """The upstream-attention combination law (design
-    Part 3.2): attn_upstream_bf16 reads the cache in
-    the format it is stored in, and the upstream
-    kernel's dtype gate accepts BF16 or FP8 only, so
-    the route is legal exactly over cache_bf16 and
-    cache_fp8. Over cache_f32, cache_f16, or cache_i8
-    the combination refuses as
-    path_combo_upstream_attn_needs_bf16_or_fp8_cache,
-    naming both routes (the paths.combo diag line
-    first, the resolution pattern). In particular an
-    FP16 cache can never serve upstream attention:
+    Part 3.2), the ONE law for this combination:
+    attn_upstream_bf16 reads the cache in the format
+    it is stored in, and the upstream kernel's dtype
+    gate accepts BF16 or FP8 only, so the route is
+    legal exactly over cache_bf16 and cache_fp8. Over
+    cache_f32, cache_f16, or cache_i8 the combination
+    refuses as
+    path_combo_upstream_attn_needs_bf16_or_fp8_cache
+    (the paths.combo diag line first, the resolution
+    pattern), raising upstream_attn_combo_error - the
+    one refusal text every door uses: this check at
+    resolution (called by resolve_attn_route, from
+    dispatched_flags on both branches), and the route
+    module's own gates at model construction and at
+    the batch step's pre-append gate. In particular
+    an FP16 cache can never serve upstream attention:
     FP16's finer mantissa does not change the gate.
 
-    The attention-route selector itself lands with
-    Half B; this check is the law its resolution will
-    call, landed now (Stage 2) because cache_f16 is
-    the route that makes the refusal reachable in the
-    table of combinations worth testing. Any other
-    attention route (the engine's own F32 family)
-    combines with every cache dtype through the
-    cast-on-read boundary and passes here."""
+    History: this check landed with Stage 2 (before
+    the selector existed, because cache_f16 is the
+    route that makes the refusal reachable in the
+    table of combinations worth testing), with its
+    own inline refusal text; the Half B landing
+    merged the two wordings into the one definition
+    above and wired the call. Any other attention
+    route (the engine's own F32 family) combines with
+    every cache dtype through the cast-on-read
+    boundary and passes here."""
     if attn_route != "attn_upstream_bf16":
         return
     if cache_dtype == "bf16" or cache_dtype == "fp8":
@@ -431,13 +438,7 @@ def check_upstream_attn_combination(
         "cache_dtype",
         cache_route_name(cache_dtype),
     )
-    raise Error(
-        "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
-        " attention route attn_upstream_bf16 requires"
-        " cache route cache_bf16 or cache_fp8 (the"
-        " upstream kernel's dtype gate), got cache route "
-        + cache_route_name(cache_dtype)
-    )
+    raise Error(upstream_attn_combo_error(cache_dtype))
 
 
 def resolve_paths(knobs: PathsKnobs) raises -> ResolvedPaths:
@@ -670,18 +671,18 @@ def resolve_attn_route(
     cache_bf16 exactly. Called from dispatched_flags
     after resolve_paths, on both dispatch branches, so
     the combination refuses by name even with tuned
-    dispatch off. Returns the resolved route name for
-    the flags' record (and the telemetry combination
-    event built from it)."""
+    dispatch off. The refusal itself is the one law,
+    check_upstream_attn_combination above (this
+    function delegates to it, so the name, the diag
+    line, and the refusal text exist exactly once).
+    Returns the resolved route name for the flags'
+    record (and the telemetry combination event built
+    from it)."""
     var line = attn_slot_line(upstream_selected, source)
     _ = log_debug("paths", line)
-    if upstream_selected and cache_dtype != "bf16" and cache_dtype != "fp8":
-        _ = _combo_refuse(
-            "path_combo_upstream_attn_needs_bf16_or_fp8_cache",
-            "attention",
-            attn_route_name(upstream_selected),
-        )
-        raise Error(upstream_attn_combo_error(cache_dtype))
+    check_upstream_attn_combination(
+        attn_route_name(upstream_selected), cache_dtype
+    )
     return attn_route_name(upstream_selected)
 
 

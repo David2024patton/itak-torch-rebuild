@@ -509,7 +509,10 @@ impl KvCache {
     /// non-row-multiple key/value lengths
     /// ([`AttentionError::ShapeMismatch`]), a windowed layer
     /// offered more rows than its window holds (a snapshot of
-    /// that layer can never carry them), or a non-fresh layer.
+    /// that layer can never carry them), a windowed layer with
+    /// an evicted prefix (`first_position > 0`) offered fewer
+    /// rows than its window holds (the stored rows must fill
+    /// every ring slot), or a non-fresh layer.
     pub fn restore_bulk(
         &mut self,
         layer: usize,
@@ -551,6 +554,13 @@ impl KvCache {
                 if rows > window {
                     return Err(AttentionError::ShapeMismatch {
                         what: "bulk restore rows (windowed layer)",
+                        expected: window,
+                        actual: rows,
+                    });
+                }
+                if first_position > 0 && rows != window {
+                    return Err(AttentionError::ShapeMismatch {
+                        what: "bulk restore rows (windowed layer with evicted prefix)",
                         expected: window,
                         actual: rows,
                     });

@@ -1,7 +1,7 @@
 format: cache-golden-record v1
 route: cache_fp8
 tier: 2
-source: host codec path (kv/cache_fp8.mojo via tests/probes/probe_fp8_golden.mojo)
+source: independent E4M3 transcription (tests/gen_fp8_golden.py, ggml-table value space, exact rational rounding); the product codec is not consulted
 layout: per-head blocks; one f32 scale per (position, k-or-v, kv head); side buffers
 stream: pattern [global, windowed(4)]; kv_heads 2; head_dim 128; generator lcg x2 over salt + p*4096 + i, value ((s>>9) mod 2001 - 1000) / 64, k salt 0x2545F491, v salt 0x9E3779B9; appends 0..5; checkpoint(2); appends 6..7; rewind_to 7; append 7; release
 layer 0 key_hash: 16202937104789549599

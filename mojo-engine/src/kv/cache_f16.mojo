@@ -79,6 +79,7 @@
 # path_combo_prefix_dtype_mismatch.
 
 from std.collections import Dict
+from std.memory import bitcast
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
@@ -108,19 +109,16 @@ from kv.prefix import (
 
 
 def f32_bits(x: Float32) -> UInt32:
-    """The bit pattern of an f32, through the tree's
-    one-element-list bitcast idiom (kernels/dequant)."""
-    var tmp = List[Float32](capacity=1)
-    tmp.append(x)
-    return tmp.unsafe_ptr().unsafe_bitcast[UInt32]()[unsafe_offset=0]
+    """The bit pattern of an f32 (cycle-1 fix L62:
+    stack scalar bitcast; the one-element-list form
+    allocated a heap list per call)."""
+    return bitcast[DType.uint32, 1](SIMD[DType.float32, 1](x))
 
 
 def f32_from_bits(bits: UInt32) -> Float32:
     """The f32 with the given bit pattern (f32_bits'
-    inverse, the same bitcast idiom)."""
-    var tmp = List[UInt32](capacity=1)
-    tmp.append(bits)
-    return tmp.unsafe_ptr().unsafe_bitcast[Float32]()[unsafe_offset=0]
+    inverse, the same bitcast)."""
+    return bitcast[DType.float32, 1](SIMD[DType.uint32, 1](bits))
 
 
 comptime F16_MAX_FINITE_BITS = UInt16(0x7BFF)

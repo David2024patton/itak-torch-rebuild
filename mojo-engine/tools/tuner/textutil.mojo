@@ -104,11 +104,19 @@ def parse_decimal_opt(text: String) -> Optional[Float64]:
         i = 1
     elif bytes[0] == 43:  # '+'
         i = 1
-    var whole: Float64 = 0.0
-    var frac: Float64 = 0.0
-    var frac_scale: Float64 = 1.0
+    # Cycle-1 fix L98: the value is built by integer
+    # accumulation into a UInt64 mantissa, not by
+    # per-digit Float64 addition - the float path
+    # rounded long metrics (a 20-digit drift read back
+    # as a nearby value instead of refusing). More
+    # than 19 significant digits cannot be represented
+    # honestly and parse as None (a malformed record).
+    var mantissa: UInt64 = 0
+    var sig_digits = 0
+    var frac_digits = 0
     var seen_digit = False
     var seen_dot = False
+    var seen_nonzero = False
     while i < len(bytes):
         var b = bytes[i]
         if b == 46:  # '.'
@@ -117,17 +125,23 @@ def parse_decimal_opt(text: String) -> Optional[Float64]:
             seen_dot = True
         elif b >= 48 and b <= 57:
             seen_digit = True
+            var d = UInt64(Int(b) - 48)
+            if d != 0 or seen_nonzero:
+                seen_nonzero = True
+                sig_digits += 1
+                if sig_digits > 19:
+                    return Optional[Float64](None)
+                mantissa = mantissa * 10 + d
             if seen_dot:
-                frac_scale *= 10.0
-                frac += Float64(Int(b) - 48) / frac_scale
-            else:
-                whole = whole * 10.0 + Float64(Int(b) - 48)
+                frac_digits += 1
         else:
             return Optional[Float64](None)
         i += 1
     if not seen_digit:
         return Optional[Float64](None)
-    var value = whole + frac
+    var value = Float64(mantissa)
+    for _ in range(frac_digits):
+        value /= 10.0
     if neg:
         value = -value
     return Optional[Float64](value)

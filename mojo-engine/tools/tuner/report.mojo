@@ -104,6 +104,13 @@ def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
             var parsed = parse_number_opt(drift.value())
             if parsed and parsed.value() > GATE_DRIFT_BOUND:
                 flagged = True
+            elif not parsed:
+                # Cycle-1 fix L98: a present but
+                # unparseable drift_max flags the
+                # combination - the old read treated it
+                # as inside the bound, so a corrupted
+                # metric passed the gate silently.
+                flagged = True
         else:
             # No per-element drift on record: a moved
             # pair is itself the flag (the gate's

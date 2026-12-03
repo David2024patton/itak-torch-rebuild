@@ -45,6 +45,8 @@ fn synthetic() -> Tokenizer {
         eos_token_id: Some(EOS_ID),
         unknown_token_id: Some(UNK_ID),
         padding_token_id: None,
+        add_space_prefix: None,
+        pre: None,
     })
     .expect("synthetic vocabulary is well formed")
 }

@@ -112,6 +112,8 @@ fn data_from_info(
         eos_token_id: info.eos_token_id,
         unknown_token_id: unknown,
         padding_token_id: info.padding_token_id,
+        add_space_prefix: None,
+        pre: None,
     }
 }
 
@@ -191,6 +193,8 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
             eos_token_id: eos,
             unknown_token_id: unk,
             padding_token_id: pad,
+            add_space_prefix: None,
+            pre: None,
         };
         let desc = format!(
             "tokdata model={} pre={pre}",

@@ -49,6 +49,8 @@ fn spm_data() -> TokenizerData {
         eos_token_id: Some(2),
         unknown_token_id: Some(0),
         padding_token_id: None,
+        add_space_prefix: None,
+        pre: None,
     }
 }
 
@@ -102,6 +104,25 @@ fn spm_encode_uses_pieces_and_prefix() {
     assert_eq!(tok.encode("ab").unwrap(), vec![7]);
     // A character outside the vocabulary falls back to byte tokens.
     assert_eq!(tok.encode("\u{e9}").unwrap(), vec![3, 9, 10]);
+}
+
+#[test]
+fn spm_add_space_prefix_false_is_honored() {
+    // A vocab that disables the space prefix tokenizes without it:
+    // "ab" lands on the bare "ab" piece (8), not "▁ab" (7), and a
+    // byte-fallback character emits no leading "▁" (3).
+    let mut data = spm_data();
+    data.add_space_prefix = Some(false);
+    let tok = Tokenizer::new(data).expect("spm builds");
+    assert_eq!(tok.encode("ab").unwrap(), vec![8]);
+    assert_eq!(tok.encode("\u{e9}").unwrap(), vec![9, 10]);
+    // The default (None) and an explicit true keep the prefix.
+    let tok = Tokenizer::new(spm_data()).expect("spm builds");
+    assert_eq!(tok.encode("ab").unwrap(), vec![7]);
+    let mut data = spm_data();
+    data.add_space_prefix = Some(true);
+    let tok = Tokenizer::new(data).expect("spm builds");
+    assert_eq!(tok.encode("ab").unwrap(), vec![7]);
 }
 
 #[test]

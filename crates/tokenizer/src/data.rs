@@ -103,4 +103,15 @@ pub struct TokenizerData {
     pub unknown_token_id: Option<u32>,
     /// `tokenizer.ggml.padding_token_id`.
     pub padding_token_id: Option<u32>,
+    /// `tokenizer.ggml.add_space_prefix`: whether SentencePiece
+    /// encoding prefixes a space to each fragment. `None` means the
+    /// file recorded no override and the family default holds
+    /// (true for SentencePiece; the byte-level family ignores the
+    /// flag entirely).
+    pub add_space_prefix: Option<bool>,
+    /// `tokenizer.ggml.pre`: the pretokenizer pattern name the file
+    /// declares. The byte-level family ships exactly one pattern
+    /// (llama4); see [`crate::Tokenizer::new`] for the refusal a
+    /// different name earns.
+    pub pre: Option<String>,
 }

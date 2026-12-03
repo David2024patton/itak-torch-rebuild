@@ -275,6 +275,8 @@ fn run() -> Result<(), String> {
         eos_token_id: info.eos_token_id,
         unknown_token_id: unknown,
         padding_token_id: info.padding_token_id,
+        add_space_prefix: None,
+        pre: None,
     };
     let tokenizer = Tokenizer::new(tok_data).map_err(|e| format!("tokenizer: {e}"))?;
 

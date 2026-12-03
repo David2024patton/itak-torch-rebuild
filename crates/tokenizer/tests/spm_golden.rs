@@ -116,6 +116,8 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
         eos_token_id: eos,
         unknown_token_id: unk,
         padding_token_id: pad,
+        add_space_prefix: None,
+        pre: None,
     };
     let tok = Tokenizer::new(data).expect("tinyllama tokenizer builds");
     (tok, bos)

@@ -30,6 +30,10 @@ pub struct Tokenizer {
     /// Per-token scores, parallel to `tokens` (zero-filled when the
     /// file recorded none). Only the SentencePiece family reads them.
     scores: Vec<f32>,
+    /// The resolved `add_space_prefix`: the file's override when it
+    /// recorded one, otherwise the family default (true for
+    /// SentencePiece). Only the SentencePiece family reads it.
+    add_space_prefix: bool,
     /// Special token (text, id) pairs, longest text first so the
     /// longest match wins at any position.
     specials: Vec<(String, u32)>,
@@ -168,6 +172,9 @@ impl Tokenizer {
             vocab,
             merge_ranks,
             scores,
+            add_space_prefix: data
+                .add_space_prefix
+                .unwrap_or(family == TokenizerFamily::SentencePiece),
             specials,
             bos: data.bos_token_id,
             eos: data.eos_token_id,
@@ -278,14 +285,21 @@ impl Tokenizer {
                 Ok(())
             }
             TokenizerFamily::SentencePiece => {
-                // The space prefix is unconditional here: llama.cpp
-                // prefixes a fragment when the previous fragment was
-                // special (`is_prev_special`, initially true), and in
-                // this segmentation a plain segment only ever occurs
-                // at the start or right after a special token. The
-                // reference source notes the same net effect:
-                // "add_space_prefix currently behaves like always".
-                let ids = spm::encode_segment(&self.vocab, &self.scores, text, true)?;
+                // llama.cpp prefixes a fragment when the previous
+                // fragment was special (`is_prev_special`, initially
+                // true), and in this segmentation a plain segment
+                // only ever occurs at the start or right after a
+                // special token, so the prefix decision reduces to
+                // the resolved add_space_prefix: the file's override
+                // when it recorded one, the family default (true)
+                // otherwise. A vocab that disables the prefix is
+                // honored, not silently ignored.
+                let ids = spm::encode_segment(
+                    &self.vocab,
+                    &self.scores,
+                    text,
+                    self.add_space_prefix,
+                )?;
                 out.extend_from_slice(&ids);
                 Ok(())
             }

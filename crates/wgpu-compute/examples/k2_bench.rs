@@ -129,6 +129,9 @@ fn main() -> ExitCode {
         .filter_map(|t| {
             let bytes = t.byte_len()?;
             let dims = t.dims();
+            if dims.len() < 2 {
+                return None; // not a matrix: no rank-2 shape to bench
+            }
             Some((
                 t.name().to_string(),
                 bytes,

@@ -127,6 +127,13 @@ fn main() -> ExitCode {
     };
     let name = head.name().to_string();
     let dims = head.dims();
+    if dims.len() < 2 {
+        eprintln!(
+            "tensor {name} has rank {}, not 2: no [in x out] shape to bench",
+            dims.len()
+        );
+        return ExitCode::from(2);
+    }
     let (inn, full_rows) = (dims[0] as usize, dims[1] as usize);
     let full_bytes = match head.byte_len() {
         Some(b) => b,

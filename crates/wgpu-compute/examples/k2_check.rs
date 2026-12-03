@@ -82,6 +82,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let dims = info.dims().to_vec();
+    if dims.len() < 2 {
+        eprintln!(
+            "tensor {tensor} has rank {}, not 2: no [in x out] shape to check",
+            dims.len()
+        );
+        return ExitCode::from(2);
+    }
     let (inn, out) = (dims[0] as usize, dims[1] as usize);
     let bytes = match file.tensor_bytes(&tensor) {
         Ok(b) => b.to_vec(),

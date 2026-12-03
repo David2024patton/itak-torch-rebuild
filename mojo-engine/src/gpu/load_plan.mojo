@@ -662,12 +662,19 @@ struct LoadLedger(Copyable, Movable):
     var committed_bytes: Int
     var peak_bytes: Int
     var live_plans: Int
+    # Cycle-1 fix L82: the multiset of live plan totals.
+    # The scalar-only check let a foreign plan whose
+    # total happened to fit release room it never
+    # charged; release now removes exactly one matching
+    # entry or refuses.
+    var live_totals: List[Int]
 
     def __init__(out self, budget_bytes: Int):
         self.budget_bytes = budget_bytes
         self.committed_bytes = 0
         self.peak_bytes = 0
         self.live_plans = 0
+        self.live_totals = List[Int]()
 
     @staticmethod
     def new(budget_bytes: Int) raises -> LoadLedger:
@@ -708,6 +715,7 @@ struct LoadLedger(Copyable, Movable):
         if total > self.peak_bytes:
             self.peak_bytes = total
         self.live_plans += 1
+        self.live_totals.append(plan.total_bytes)
         _ = log_debug(
             "load_plan",
             "ledger charge plan="
@@ -726,7 +734,20 @@ struct LoadLedger(Copyable, Movable):
         let a later charge pass against room that does not
         exist (gpu.context's budget_release law, restated
         for plans)."""
-        if self.live_plans <= 0 or plan.total_bytes > self.committed_bytes:
+        # Cycle-1 fix L82: membership, not magnitude -
+        # the released total must be one of the live
+        # entries; the scalar checks stay as the outer
+        # guard for the empty/oversized cases.
+        var found = -1
+        for i in range(len(self.live_totals)):
+            if self.live_totals[i] == plan.total_bytes:
+                found = i
+                break
+        if (
+            self.live_plans <= 0
+            or plan.total_bytes > self.committed_bytes
+            or found < 0
+        ):
             raise Error(
                 "load_plan_ledger_bad_release: releasing a plan of "
                 + String(plan.total_bytes)
@@ -736,6 +757,7 @@ struct LoadLedger(Copyable, Movable):
                 + String(self.live_plans)
                 + " live plans)"
             )
+        _ = self.live_totals.pop(found)
         self.committed_bytes -= plan.total_bytes
         self.live_plans -= 1
         _ = log_debug(

@@ -145,7 +145,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 86)
+    assert_equal(len(lines), 87)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -159,15 +159,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=85") != -1)
+    assert_true(summary.find("knobs=86") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=83") != -1)
+    assert_true(summary.find("from_default=84") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 85)
+    assert_equal(len(specs), 86)
     var sections = settings_sections()
     assert_equal(len(sections), 14)
     var memory = 0
@@ -185,10 +185,12 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 55 behavior knobs, 30 memory knobs (Beat-It
+    # 56 behavior knobs, 30 memory knobs (Beat-It
     # Wave 10 added the resident verify route knob,
     # Wave 11 added GEMV_Q5K_HOIST, and Wave 12 added
     # PREFILL_ATTN_GQA_SPLITDOT, all to behavior; the
+    # critic cycle-1 lane (group L172) added
+    # GEMV_Q6K_R2 to behavior; the
     # telemetry endpoint joined the memory class with
     # the OTEL exporter lane: the sink binds once at
     # startup; Pathways Stage 1 added the five paths
@@ -204,7 +206,7 @@ def test_registry_completeness() raises:
     # cycle-1 fix round's L29 added
     # SERVE_REQUEST_TIMEOUT_MS to behavior, the serve
     # request read deadline).
-    assert_equal(behavior, 55)
+    assert_equal(behavior, 56)
     assert_equal(memory, 30)
 
 

@@ -49,6 +49,25 @@ comptime DEFAULT_GEMV_VDR = False
 # that vetoes the table's promotion) from the default.
 comptime DEFAULT_GEMV_Q5K_HOIST = False
 
+# Critic panel cycle 1, group L172 flag (2026-12-03),
+# under the same law: GEMV_Q6K_R2 routes the Q6_K decode
+# GEMVs (the down projection and the V projection)
+# through the 2-row shared-scale-staging VDR variant
+# (q6k_gemv_kernel_vdr_r2 in kernels/q6k_gemv_r2.mojo:
+# one workgroup serves a row pair, each super-block's
+# scales staged in shared memory once instead of
+# re-fetched per thread; bit-identical to the VDR
+# kernel by construction). A variant of the VDR route
+# for Q6_K: it engages only when the Q6_K decode GEMV
+# resolves to VDR, and only when the operator turns
+# this knob on - the dispatch table carries the
+# q6k_vdr_r2 row as data but never asks for it on its
+# own (default unchanged). The _set record rides along
+# (the wave-9 pattern) so dispatch can tell an
+# operator's explicit 0 (the named opt-out) from the
+# default.
+comptime DEFAULT_GEMV_Q6K_R2 = False
+
 # IQ decode switch (2026-12-02), under David's switches
 # rule: the tabled IQ decoders (kernels/iq) land behind
 # this switch, ON by default because the decode is
@@ -97,6 +116,8 @@ struct KernelsKnobs(Copyable, Movable):
     var gemv_vdr: Bool
     var gemv_q5k_hoist: Bool
     var gemv_q5k_hoist_set: Bool
+    var gemv_q6k_r2: Bool
+    var gemv_q6k_r2_set: Bool
     var dequant_iq_grid: Bool
     var dequant_iq_grid_set: Bool
     var iq_tables_dir: String
@@ -111,6 +132,8 @@ struct KernelsKnobs(Copyable, Movable):
         gemv_vdr: Bool = DEFAULT_GEMV_VDR,
         gemv_q5k_hoist: Bool = DEFAULT_GEMV_Q5K_HOIST,
         gemv_q5k_hoist_set: Bool = False,
+        gemv_q6k_r2: Bool = DEFAULT_GEMV_Q6K_R2,
+        gemv_q6k_r2_set: Bool = False,
         dequant_iq_grid: Bool = DEFAULT_DEQUANT_IQ_GRID,
         dequant_iq_grid_set: Bool = False,
         iq_tables_dir: String = DEFAULT_IQ_TABLES_DIR,
@@ -123,6 +146,8 @@ struct KernelsKnobs(Copyable, Movable):
         self.gemv_vdr = gemv_vdr
         self.gemv_q5k_hoist = gemv_q5k_hoist
         self.gemv_q5k_hoist_set = gemv_q5k_hoist_set
+        self.gemv_q6k_r2 = gemv_q6k_r2
+        self.gemv_q6k_r2_set = gemv_q6k_r2_set
         self.dequant_iq_grid = dequant_iq_grid
         self.dequant_iq_grid_set = dequant_iq_grid_set
         self.iq_tables_dir = iq_tables_dir
@@ -167,6 +192,15 @@ def parse_gemv_q5k_hoist(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_GEMV_Q5K_HOIST")
 
 
+def parse_gemv_q6k_r2(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GEMV_Q6K_R2: run the Q6_K decode GEMVs
+    through the 2-row shared-scale-staging VDR variant
+    (critic panel cycle 1, group L172). An explicit 0 is
+    the named opt-out that reads the standing VDR kernel
+    back exactly."""
+    return parse_flag(raw, "MOJO_ENGINE_GEMV_Q6K_R2")
+
+
 def parse_dequant_iq_grid(raw: String) raises -> Bool:
     """MOJO_ENGINE_DEQUANT_IQ_GRID: decode the tabled IQ
     types (the grid types IQ2_XXS, IQ2_XS, IQ2_S,
@@ -202,6 +236,10 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     if raw_q5k_hoist:
         knobs.gemv_q5k_hoist = parse_gemv_q5k_hoist(raw_q5k_hoist.value())
         knobs.gemv_q5k_hoist_set = True
+    var raw_q6k_r2 = view.get("MOJO_ENGINE_GEMV_Q6K_R2")
+    if raw_q6k_r2:
+        knobs.gemv_q6k_r2 = parse_gemv_q6k_r2(raw_q6k_r2.value())
+        knobs.gemv_q6k_r2_set = True
     var raw_iq_grid = view.get("MOJO_ENGINE_DEQUANT_IQ_GRID")
     if raw_iq_grid:
         knobs.dequant_iq_grid = parse_dequant_iq_grid(raw_iq_grid.value())

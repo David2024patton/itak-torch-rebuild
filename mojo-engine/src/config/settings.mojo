@@ -126,6 +126,7 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_MIXED_V", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_VDR", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_Q5K_HOIST", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_GEMV_Q6K_R2", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_DEQUANT_IQ_GRID", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_IQ_TABLES_DIR", "kernels", True))
     # prefill: routing thresholds plus the WMMA selection.
@@ -614,6 +615,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.kernels.gemv_vdr)
     if env_name == "MOJO_ENGINE_GEMV_Q5K_HOIST":
         return String(cfg.kernels.gemv_q5k_hoist)
+    if env_name == "MOJO_ENGINE_GEMV_Q6K_R2":
+        return String(cfg.kernels.gemv_q6k_r2)
     if env_name == "MOJO_ENGINE_DEQUANT_IQ_GRID":
         return String(cfg.kernels.dequant_iq_grid)
     if env_name == "MOJO_ENGINE_IQ_TABLES_DIR":

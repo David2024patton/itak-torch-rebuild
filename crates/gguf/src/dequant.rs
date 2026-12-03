@@ -265,7 +265,11 @@ fn dequant_q6_k(data: &[u8], out: &mut [f32]) {
 /// Dequantize `elements` elements of type `ty` from their exact on-disk
 /// bytes into a fresh f32 vector.
 pub fn dequantize(ty: GgmlType, data: &[u8], elements: usize) -> Vec<f32> {
-    debug_assert_eq!(
+    // Hard assert, not debug_assert: the exact-length contract is
+    // what keeps a wrong-length buffer from dequantizing into
+    // silently truncated or padded values, and release builds are
+    // the builds that read real files.
+    assert_eq!(
         ty.byte_len(elements as u64),
         Some(data.len() as u64),
         "caller must pass the exact byte length for the element count"

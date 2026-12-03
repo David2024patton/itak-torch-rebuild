@@ -47,6 +47,24 @@ fn main() -> ExitCode {
         }
     };
     let count: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(16);
+    // Refuse before calling dequantize when the file's length is
+    // not the exact byte length for the element count (its contract
+    // is a hard assert; a probe should name the mismatch, not trip
+    // it).
+    match ty.byte_len(elements as u64) {
+        Some(expected) if expected == data.len() as u64 => {}
+        Some(expected) => {
+            eprintln!(
+                "length mismatch: {elements} elements of this type need {expected} bytes, the file holds {}",
+                data.len()
+            );
+            return ExitCode::from(2);
+        }
+        None => {
+            eprintln!("element count {elements} is not a whole number of blocks for this type");
+            return ExitCode::from(2);
+        }
+    }
     let out = gguf::dequant::dequantize(ty, &data, elements);
     for v in out.iter().take(count) {
         println!("{v:?}");

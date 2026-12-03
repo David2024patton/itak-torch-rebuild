@@ -304,6 +304,21 @@ def json_float_field(body: String, key: String, default: Float64) raises -> Floa
         i += 1
     if not saw_digit:
         raise Error("serve_bad_json: field '" + key + "' is not a number")
+    # Cycle-1 fix L87: the scan stops at the first byte
+    # outside the number set, so a value like 1.5x would
+    # silently parse as 1.5 with the garbage ignored.
+    # The byte after the number must be a legal JSON
+    # terminator (the json_int_field rule).
+    if i < len(bytes) and not (
+        bytes[i] == 32
+        or bytes[i] == 9
+        or bytes[i] == 10
+        or bytes[i] == 13
+        or bytes[i] == 44  # ','
+        or bytes[i] == 125  # '}'
+        or bytes[i] == 93  # ']'
+    ):
+        raise Error("serve_bad_json: field '" + key + "' is not a number")
     var text = String(body[byte=start:i])
     try:
         return Float64(text)

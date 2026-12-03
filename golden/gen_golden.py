@@ -145,11 +145,15 @@ def extract_record(resp, prompt_ids):
 
     joined = b"".join(bytes(s["bytes"]) for s in steps)
     if joined != content.encode("utf-8"):
-        # A sampled EOS is reported as a step but contributes no text.
-        if ended_with_eos and steps and \
-                b"".join(bytes(s["bytes"]) for s in steps[:-1]) == content.encode("utf-8"):
-            steps = steps[:-1]
-        else:
+        # A sampled EOS is reported as a step, but its bytes are not part
+        # of the response content. Accept that shape WITHOUT dropping the
+        # step: the EOS token is part of the sampled trajectory and stays
+        # in the record (see the module docstring). steps is never mutated.
+        eos_step_outside_content = (
+            ended_with_eos and steps
+            and b"".join(bytes(s["bytes"]) for s in steps[:-1]) == content.encode("utf-8")
+        )
+        if not eos_step_outside_content:
             raise RuntimeError("step bytes do not concatenate to the completion text")
     return [s["id"] for s in steps], content, ended_with_eos
 

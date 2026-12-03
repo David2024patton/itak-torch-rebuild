@@ -557,7 +557,13 @@ fn measure_arm(backend: &WgpuCompute, warmup: u32, reps: u32) -> Arm {
                 let median_ms = if timing_diag {
                     match time_diag(ctx, &call, meta, warmup, reps) {
                         Some(t) => t,
-                        None => time_wall(ctx, &call, warmup, reps),
+                        None => {
+                            eprintln!(
+                                "note: diag records did not line up for {} {shape_label} rows {rows_n}; re-timed on the wall clock",
+                                quant_name(*quant),
+                            );
+                            time_wall(ctx, &call, warmup, reps)
+                        }
                     }
                 } else {
                     time_wall(ctx, &call, warmup, reps)

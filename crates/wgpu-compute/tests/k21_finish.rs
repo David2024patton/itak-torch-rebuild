@@ -41,7 +41,7 @@
 //! bench/k21-finish-2026-11-06.md.
 
 use gguf::GgmlType;
-use wgpu_compute::kernels::k21_q5k_mmv::K21Shape;
+use wgpu_compute::kernels::k21_q5k_mmv::{K21Pipeline, K21Shape};
 use wgpu_compute::kernels::k21_q5k_mmv_finish::K21FinishPipeline;
 use wgpu_compute::kernels::k3_q5k_gemv::{
     K3Pipeline, K3Weights, FINISH_NONE, FINISH_SCALE, FINISH_SOFTCAP,
@@ -379,6 +379,83 @@ fn k21_finish_at_the_heads_own_width() {
                 raw_scale,
                 scale,
             );
+        }
+    }
+}
+
+/// The divergence probe (critic cycle 1, L121/a17 F1):
+/// separates a K21F divergence into its two possible
+/// stages so a future divergence is attributed by
+/// numbers, not by argument (the original filing
+/// convicted the finish stage for what the product
+/// stage did). Arm (a) runs the fused kernel with the
+/// finish neutralized (scale mode at scale 1.0: the
+/// identity finish prepare_with_finish admits) against
+/// the plain K21 kernel over the same fixture: the
+/// max-abs delta is the PRODUCT stage's alone. Arm (b)
+/// runs the real finishes and compares against the
+/// host finish applied to arm (a)'s own product: the
+/// max-abs delta is the FINISH stage's alone. Both
+/// numbers are printed per shape and batch.
+#[test]
+fn k21f_divergence_probe_separates_product_and_finish() {
+    let Some(backend) = backend_or_skip() else {
+        return;
+    };
+    let ctx = backend.context();
+    let (inn, out_rows) = (512usize, 100usize);
+    let bytes = synthetic_q5k(inn, out_rows);
+    let k3 = K3Pipeline::new(&ctx.device).expect("k3 pipeline");
+    let weights = k3
+        .upload(ctx, "synthetic.q5k.probe", &bytes, inn, out_rows)
+        .expect("k3 upload");
+    for shape in shape_candidates(ctx.device.features()) {
+        let plain = K21Pipeline::with_shape(&ctx.device, shape).expect("k21 pipeline");
+        let mmv = K21FinishPipeline::with_shape(&ctx.device, shape).expect("k21 finish pipeline");
+        for batch in [2usize, 16] {
+            let x = lcg_input(700 + batch as u64, batch * inn);
+            let raw_plain = plain.run(ctx, &weights, &x).expect("k21 run");
+            let raw_scale = raw_plain.iter().fold(0.0f32, |a, w| a.max(w.abs()));
+            // (a) the product stage alone.
+            let raw_fused = mmv
+                .run_with_finish(ctx, &weights, &x, FINISH_SCALE, 1.0, 0.0)
+                .expect("k21f neutral-finish run");
+            assert_eq!(raw_fused.len(), raw_plain.len());
+            let mut product_delta = 0.0f32;
+            for (f, p) in raw_fused.iter().zip(raw_plain.iter()) {
+                product_delta = product_delta.max((f - p).abs());
+            }
+            eprintln!(
+                "k21f probe {} batch {batch}: product delta {product_delta:.3e}",
+                shape.name()
+            );
+            let raw_tol = 2e-3 + 5e-5 * raw_scale;
+            assert!(
+                product_delta <= raw_tol,
+                "k21f probe {} batch {batch}: product delta {product_delta} over the raw bound {raw_tol}",
+                shape.name()
+            );
+            // (b) the finish stage alone, on arm (a)'s product.
+            for (mode, scale, cap) in FINISHES {
+                let finished = mmv
+                    .run_with_finish(ctx, &weights, &x, mode, scale, cap)
+                    .expect("k21f finished run");
+                let mut finish_delta = 0.0f32;
+                for (g, &v) in finished.iter().zip(raw_fused.iter()) {
+                    let want = finish_host(v, mode, scale, cap);
+                    finish_delta = finish_delta.max((g - want).abs());
+                }
+                eprintln!(
+                    "k21f probe {} batch {batch} mode {mode}: finish delta {finish_delta:.3e}",
+                    shape.name()
+                );
+                let finish_tol = scale * raw_tol + 2e-5;
+                assert!(
+                    finish_delta <= finish_tol,
+                    "k21f probe {} batch {batch} mode {mode}: finish delta {finish_delta} over the finish bound {finish_tol}",
+                    shape.name()
+                );
+            }
         }
     }
 }

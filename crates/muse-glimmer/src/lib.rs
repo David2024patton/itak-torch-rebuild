@@ -7,8 +7,8 @@
 //! with scale 0.19611613). Full dissection:
 //! `~/workspace/glimmer-blueprint/GLIMMER-DISSECTION.md`.
 //!
-//! Status: skeleton stage (TODO T-P.3, opened ahead of its Phase 2 gate
-//! on David's 2026-10-29 order). What is real:
+//! Status: wired and serving (see this crate's README for the status
+//! record and its integration references). What is real:
 //!
 //! - [`GlimmerConfig`] parsed from the file's own GGUF metadata, every
 //!   required key named when absent, the layer pattern derived from
@@ -30,17 +30,15 @@
 //!   an unimplemented step is a named [`GlimmerError`], never a
 //!   substituted value. That is the audit's central lesson, applied.
 //!
-//! What is trait-bound, waiting on sibling crates: metadata and tensor
+//! The seams are implemented by sibling crates: metadata and tensor
 //! access (the `itak-loader` crate, T-2.1, implements [`Metadata`] and
-//! [`TensorSource`] over the `gguf` crate), the arithmetic (the kernels crate, T-2.2,
-//! implements [`Compute`]), and KV storage (the KV crate, T-2.4,
-//! implements [`Cache`] with real ring and paged storage behind the
-//! position contract defined here). Until a real [`Compute`] is wired
-//! in, [`UnimplementedCompute`] makes the forward refuse at its first
-//! step, by name. A real one now exists: the `cpu-compute` crate's
-//! `CpuCompute` does the arithmetic through `torch-math` and keeps KV
-//! state in the `attention` crate's cache, cross-checked against the
-//! position contract defined here.
+//! [`TensorSource`] over the `gguf` crate), the arithmetic (the
+//! `cpu-compute` crate's `CpuCompute` implements [`Compute`] through
+//! `torch-math`), and KV storage (the KV crate, T-2.4, implements
+//! [`Cache`] with real ring and paged storage behind the position
+//! contract defined here). [`UnimplementedCompute`] remains in the
+//! crate as a test/double surface only: a forward built on it refuses
+//! at its first step, by name.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

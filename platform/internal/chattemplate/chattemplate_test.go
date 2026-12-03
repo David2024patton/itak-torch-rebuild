@@ -369,6 +369,22 @@ func TestDeeplyNestedStructureRefused(t *testing.T) {
 	}
 }
 
+// Fractional list indexes (critic cycle 1, L128): indexing a
+// list with a non-integer number used to truncate toward zero
+// and serve the wrong element silently. It refuses by name
+// now; integral floats keep working, since template arithmetic
+// produces them naturally.
+func TestFractionalListIndexRefused(t *testing.T) {
+	msgs := []chattemplate.Message{{Role: "user", Content: "hi"}}
+	_, err := chattemplate.Render("{{ messages[0.5] }}", msgs, chattemplate.Params{})
+	if !errors.Is(err, chattemplate.ErrUnsupported) {
+		t.Fatalf("fractional index err = %v, want ErrUnsupported", err)
+	}
+	if got := render(t, "{{ messages[0.0]['role'] }}", msgs, chattemplate.Params{}); got != "user" {
+		t.Fatalf("render = %q, want %q", got, "user")
+	}
+}
+
 // Tag terminators inside string literals (critic cycle 1, L50):
 // the tokenizer used to end a tag at the first }} or %} in the
 // raw text, so a string literal carrying the terminator cut its

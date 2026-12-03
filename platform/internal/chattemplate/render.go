@@ -2,6 +2,7 @@ package chattemplate
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -452,6 +453,13 @@ func getIndex(base, idx value) (value, error) {
 	case vList:
 		if idx.kind != vNum {
 			return value{}, fmt.Errorf("%w: list index is not a number", ErrUnsupported)
+		}
+		// A fractional index used to truncate silently toward
+		// zero, serving the wrong element with no sign anything
+		// was off (critic cycle 1, L128); refuse it by name.
+		// (NaN fails this check too: Trunc(NaN) != NaN.)
+		if idx.n != math.Trunc(idx.n) {
+			return value{}, fmt.Errorf("%w: list index %v is not an integer", ErrUnsupported, idx.n)
 		}
 		i := int(idx.n)
 		if i < 0 || i >= len(base.list) {

@@ -462,6 +462,7 @@ def _rope_buf(
         pos_dev,
         Int32(head_dim),
         base,
+        Int32(vectors * (head_dim // 2)),
         grid_dim=shape[0],
         block_dim=shape[1],
     )

@@ -117,14 +117,20 @@ def rope_kernel(
     positions: Pointer[Int32, MutAnyOrigin],
     head_dim: Int32,
     base: Float32,
+    total_pairs: Int32,
 ):
     """GPU RoPE, interleaved pairing: one thread per pair.
 
     Host validates shapes before launch (CPU twin refusals are
     the named surface). Angles in f32 on device; CPU twin (f64
-    angles) is the parity reference.
+    angles) is the parity reference. Threads past total_pairs
+    (the launch grid rounds up to whole blocks) return without
+    touching memory (cycle-1 fix T19, the
+    embedding_dequant_kernel guard shape).
     """
     var pair = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if pair >= Int(total_pairs):
+        return
     var half = Int(head_dim) // 2
     var vec = pair // half
     var i = pair % half

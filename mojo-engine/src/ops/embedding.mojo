@@ -101,9 +101,18 @@ def embedding_kernel(
     tokens: Pointer[Int32, MutAnyOrigin],
     y: Pointer[Float32, MutAnyOrigin],
     hidden: Int32,
+    total: Int32,
 ):
-    """GPU F32 row gather: one thread per output element."""
+    """GPU F32 row gather: one thread per output element.
+    Threads past total (the launch grid rounds up to whole
+    blocks) return without touching memory (cycle-1 fix
+    T19, the embedding_dequant_kernel guard shape). Token
+    ids are validated host-side before any launch by the
+    wrappers (embedding_cpu_bad_token on the CPU twin,
+    gpu_embedding_bad_token on the device dequant path)."""
     var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if idx >= Int(total):
+        return
     var h = Int(hidden)
     var row = idx // h
     var col = idx % h

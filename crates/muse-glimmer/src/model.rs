@@ -115,17 +115,32 @@ impl GlimmerModel {
     /// vocabulary.
     fn validate_tokens(&self, tokens: &[u32]) -> Result<()> {
         if tokens.is_empty() {
-            return Err(GlimmerError::EmptyInput);
+            let err = GlimmerError::EmptyInput;
+            self.diag.event("forward.refused", &err.to_string());
+            return Err(err);
         }
         for &token in tokens {
             if token >= self.config.vocab_size {
-                return Err(GlimmerError::TokenOutOfRange {
+                let err = GlimmerError::TokenOutOfRange {
                     token,
                     vocab_size: self.config.vocab_size,
-                });
+                };
+                self.diag.event("forward.refused", &err.to_string());
+                return Err(err);
             }
         }
         Ok(())
+    }
+
+    /// Pass a fallible step's result through, emitting the refusal
+    /// on the diagnostic channel first when it is an error: no
+    /// refusal from a forward entry point is silent (the crate's
+    /// "every refusal emitted" contract). Success passes unchanged.
+    fn emit_refusal<T>(&self, result: Result<T>) -> Result<T> {
+        if let Err(e) = &result {
+            self.diag.event("forward.refused", &e.to_string());
+        }
+        result
     }
 
     /// The context-length validation every forward entry point runs
@@ -136,10 +151,12 @@ impl GlimmerModel {
     fn validate_sequence(&self, tokens: &[u32], cache: &dyn Cache) -> Result<()> {
         let total = cache.position() + tokens.len();
         if total > self.config.context_length as usize {
-            return Err(GlimmerError::SequenceTooLong {
+            let err = GlimmerError::SequenceTooLong {
                 total,
                 context_length: self.config.context_length,
-            });
+            };
+            self.diag.event("forward.refused", &err.to_string());
+            return Err(err);
         }
         Ok(())
     }
@@ -164,8 +181,8 @@ impl GlimmerModel {
             ),
         );
 
-        let (x, _) = self.forward_rows(tokens, cache, &[], &mut NullTrace)?;
-        let logits = self.finish_last(&x, tokens.len(), &mut NullTrace)?;
+        let (x, _) = self.emit_refusal(self.forward_rows(tokens, cache, &[], &mut NullTrace))?;
+        let logits = self.emit_refusal(self.finish_last(&x, tokens.len(), &mut NullTrace))?;
 
         cache.advance(tokens.len());
         self.diag.event(
@@ -202,8 +219,8 @@ impl GlimmerModel {
             ),
         );
 
-        let (x, _) = self.forward_rows(tokens, cache, &[], sink)?;
-        let logits = self.finish_last(&x, tokens.len(), sink)?;
+        let (x, _) = self.emit_refusal(self.forward_rows(tokens, cache, &[], sink))?;
+        let logits = self.emit_refusal(self.finish_last(&x, tokens.len(), sink))?;
 
         cache.advance(tokens.len());
         self.diag.event(
@@ -261,8 +278,8 @@ impl GlimmerModel {
             ),
         );
 
-        let (x, captures) = self.forward_rows(tokens, cache, capture_layers, &mut NullTrace)?;
-        let logits = self.finish_last(&x, tokens.len(), &mut NullTrace)?;
+        let (x, captures) = self.emit_refusal(self.forward_rows(tokens, cache, capture_layers, &mut NullTrace))?;
+        let logits = self.emit_refusal(self.finish_last(&x, tokens.len(), &mut NullTrace))?;
 
         cache.advance(tokens.len());
         self.diag.event(
@@ -306,8 +323,8 @@ impl GlimmerModel {
             ),
         );
 
-        let (x, _) = self.forward_rows(tokens, cache, &[], &mut NullTrace)?;
-        let out = self.finish_block(&x, tokens.len())?;
+        let (x, _) = self.emit_refusal(self.forward_rows(tokens, cache, &[], &mut NullTrace))?;
+        let out = self.emit_refusal(self.finish_block(&x, tokens.len()))?;
 
         cache.advance(tokens.len());
         self.diag.event(
@@ -344,8 +361,8 @@ impl GlimmerModel {
             ),
         );
 
-        let (x, captures) = self.forward_rows(tokens, cache, capture_layers, &mut NullTrace)?;
-        let out = self.finish_block(&x, tokens.len())?;
+        let (x, captures) = self.emit_refusal(self.forward_rows(tokens, cache, capture_layers, &mut NullTrace))?;
+        let out = self.emit_refusal(self.finish_block(&x, tokens.len()))?;
 
         cache.advance(tokens.len());
         self.diag.event(
@@ -367,10 +384,12 @@ impl GlimmerModel {
     fn validate_capture(&self, capture_layers: &[usize]) -> Result<()> {
         for &layer in capture_layers {
             if layer >= self.config.block_count as usize {
-                return Err(GlimmerError::CaptureLayerOutOfRange {
+                let err = GlimmerError::CaptureLayerOutOfRange {
                     layer,
                     block_count: self.config.block_count,
-                });
+                };
+                self.diag.event("forward.refused", &err.to_string());
+                return Err(err);
             }
         }
         Ok(())
@@ -701,6 +720,62 @@ mod tests {
         ));
         let meta_vocab = tiny_metadata().get_array_len("tokenizer.ggml.tokens");
         assert_eq!(meta_vocab, Some(128));
+    }
+
+    #[test]
+    fn validation_refusals_emit_forward_refused_diag() {
+        // L140 proof: every refusal leaves exactly one
+        // "forward.refused" diag event carrying the error's Display
+        // text, and the cache does not move.
+        use crate::diag::Diag;
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Capture {
+            events: Mutex<Vec<(String, String)>>,
+        }
+        impl Diag for Capture {
+            fn event(&self, event: &str, detail: &str) {
+                self.events
+                    .lock()
+                    .expect("capture lock")
+                    .push((event.to_string(), detail.to_string()));
+            }
+        }
+        let meta = tiny_metadata();
+        let cfg = GlimmerConfig::from_metadata(&meta).expect("tiny config");
+        let names = crate::weights::expected_tensor_names(&cfg)
+            .into_iter()
+            .map(|n| (n, ()))
+            .collect();
+        let weights = Weights::load(
+            &AnySource {
+                cfg: cfg.clone(),
+                names,
+            },
+            &cfg,
+        )
+        .expect("tiny weights");
+        let capture = std::sync::Arc::new(Capture::default());
+        let model = GlimmerModel::with_diag(
+            cfg.clone(),
+            weights,
+            Box::new(UnimplementedCompute),
+            capture.clone(),
+        );
+        let mut cache = PositionCache::new();
+        for tokens in [&[][..], &[cfg.vocab_size][..]] {
+            let err = model.forward(tokens, &mut cache).expect_err("must refuse");
+            let events = capture.events.lock().expect("capture lock");
+            let refused: Vec<&(String, String)> = events
+                .iter()
+                .filter(|(e, _)| e == "forward.refused")
+                .collect();
+            assert_eq!(refused.len(), 1, "exactly one refusal event: {events:?}");
+            assert_eq!(refused[0].1, err.to_string());
+            drop(events);
+            capture.events.lock().expect("capture lock").clear();
+            assert_eq!(cache.position(), 0);
+        }
     }
 
     #[test]

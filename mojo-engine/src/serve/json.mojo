@@ -258,6 +258,16 @@ def json_int_field(body: String, key: String, default: Int) raises -> Int:
     var value = 0
     var digits = 0
     while i < len(bytes) and 48 <= Int(bytes[i]) and Int(bytes[i]) <= 57:
+        # Cycle-1 fix L28: checked accumulation - a digit
+        # string long enough to wrap the Int would defeat
+        # the caps this value feeds; refuse by name
+        # instead of wrapping.
+        if value > (9223372036854775807 - 9) // 10:
+            raise Error(
+                "serve_number_out_of_range: field '"
+                + key
+                + "' number exceeds the representable range"
+            )
         value = value * 10 + (Int(bytes[i]) - 48)
         digits += 1
         i += 1

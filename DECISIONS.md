@@ -132,6 +132,12 @@ RULES:
 - **Supersedes:** the off-by-default state of this one flag from Wave H3 (2026-11-29). The off-by-default law itself stands for every other experiment flag.
 - **By:** David
 
+## 2026-10-30: The recorded Glimmer speed anchors (44.31 plain, 88.6 DFlash) are harness-relative
+- **Decided:** The 2026-10-28 anchors stay in the record with their harness named, and the Section 9 sweep harness (llama-server /completion, short raw prompts, fixed 256-token generations, temperature 0) is the comparison shape for depth/operating-point claims until T-9.7 re-runs it against our own stack. On that harness: plain 41.64 tok/s, DFlash depth 4 = 103.01, depth 6 = 107.39 (the operating point by SPEC 9.4's rule), depths 8+ collapse below or near plain. Full table: bench/gpu-proof-2026-10-30.md.
+- **Why:** The sweep did not reproduce the anchors within a few percent (plain -6.0%, depth 4 +16.3%, ratio 2.47x vs the recorded 2.00x), which the RUNBOOK defines as a finding, not rounding. The recorded numbers came from different shapes (llama-bench tg128 after pp512; the model-suite run), so cross-harness comparisons silently move both the rates and the ratio.
+- **Supersedes:** nothing; the 2026-10-26 serving pick and its measured basis stand, with the harness caveat attached
+- **By:** Lulu, from the 2026-10-30 sweep evidence, during David's approved pause window
+
 ## 2026-10-27: Models live on a dedicated NVMe drive in the server
 - **Decided:** Model weights get their own NVMe drive in the server (the Kingston NV3 1 TB David bought for this purpose), mounted as the models volume. Downloads, re-downloads, and the streaming experiments all target that drive.
 - **Why:** Serving loads a model once and runs it from VRAM, but the MoE streaming work reads experts constantly, and NVMe reads run roughly ten times SATA speed. The array is bulk storage and the wrong tier for hot model data. David's words: models on the NVMe is exactly why he got it.
@@ -162,6 +168,12 @@ RULES:
 - **Supersedes:** the original /home/server/models placement
 - **By:** David
 
+## 2026-10-27 (historical, recorded from the failure): Shared code is published and versioned, never a relative folder
+- **Decided:** Any module another module depends on is a published, versioned artifact. Relative-path replaces in module files are forbidden in this project.
+- **Why:** The original iTaKCore lived only as ../Core beside the Torch tree on one machine. It was never pushed, the folder is gone, and the engine cannot be built. The measured usage surface is small (six importing files); the loss was never about size, only about the module never existing anywhere durable.
+- **Supersedes:** the original go.mod replace directive pattern
+- **By:** David (build law, recorded here as this project's founding lesson)
+
 ## 2026-10-26: Vulkan is the production GPU backend on the RX 7900 XTX; ROCm is parked
 - **Decided:** llama.cpp serving and all benchmark claims run on the Vulkan build. ROCm/HIP remediation (clean reinstall, likely a reset window) is David's call and is not scheduled.
 - **Why:** Proven on the machine: HIP bench and CLI both wedge after model load with the GPU idle, and a 20-line HIP program fails to link against the mixed ROCm install, while Vulkan runs flawlessly on the same driver. The GPU is healthy; the ROCm userland is not.
@@ -173,15 +185,3 @@ RULES:
 - **Why:** Measured: Q4_K_M decodes at 44.07 tok/s solo and 37.14 tok/s per user at two users; Q3 is faster but weaker, Q5 slower for marginal quality, Q6 leaves no KV room. Default reasoning strength burns the whole token budget and returns empty content; low fixes it and the answers verify correct.
 - **Supersedes:** none
 - **By:** Lulu, from the benchmark evidence, reported to David 2026-10-26
-
-## 2026-10-30: The recorded Glimmer speed anchors (44.31 plain, 88.6 DFlash) are harness-relative
-- **Decided:** The 2026-10-28 anchors stay in the record with their harness named, and the Section 9 sweep harness (llama-server /completion, short raw prompts, fixed 256-token generations, temperature 0) is the comparison shape for depth/operating-point claims until T-9.7 re-runs it against our own stack. On that harness: plain 41.64 tok/s, DFlash depth 4 = 103.01, depth 6 = 107.39 (the operating point by SPEC 9.4's rule), depths 8+ collapse below or near plain. Full table: bench/gpu-proof-2026-10-30.md.
-- **Why:** The sweep did not reproduce the anchors within a few percent (plain -6.0%, depth 4 +16.3%, ratio 2.47x vs the recorded 2.00x), which the RUNBOOK defines as a finding, not rounding. The recorded numbers came from different shapes (llama-bench tg128 after pp512; the model-suite run), so cross-harness comparisons silently move both the rates and the ratio.
-- **Supersedes:** nothing; the 2026-10-26 serving pick and its measured basis stand, with the harness caveat attached
-- **By:** Lulu, from the 2026-10-30 sweep evidence, during David's approved pause window
-
-## 2026-10-27 (historical, recorded from the failure): Shared code is published and versioned, never a relative folder
-- **Decided:** Any module another module depends on is a published, versioned artifact. Relative-path replaces in module files are forbidden in this project.
-- **Why:** The original iTaKCore lived only as ../Core beside the Torch tree on one machine. It was never pushed, the folder is gone, and the engine cannot be built. The measured usage surface is small (six importing files); the loss was never about size, only about the module never existing anywhere durable.
-- **Supersedes:** the original go.mod replace directive pattern
-- **By:** David (build law, recorded here as this project's founding lesson)

@@ -115,7 +115,7 @@ impl LlamaModel {
         &self,
         tokens: &[u32],
         cache: &mut KvCache,
-        mut trace: Option<&mut ForwardTrace>,
+        trace: Option<&mut ForwardTrace>,
     ) -> Result<Vec<f32>> {
         if tokens.is_empty() {
             return Err(LlamaError::EmptyInput);
@@ -147,6 +147,53 @@ impl LlamaModel {
                 context_length: cfg.context_length,
             });
         }
+        // The layer loop appends to the cache as it goes, so a
+        // mid-loop refusal would leave the cache half-written,
+        // breaking this method's "on any refusal the cache is
+        // untouched" contract. Guard the pass with the cache's own
+        // checkpoint: on refusal, rewind to the pre-forward position
+        // and release. The bound only has to cover the ring slots
+        // the appends can touch, so it is capped at the smallest
+        // window (a longer pass cycles the whole ring, which a
+        // window-sized snapshot covers completely). When a
+        // checkpoint is already outstanding, its owner (a
+        // speculative round) owns rollback and the pass runs
+        // unguarded, exactly as it did inside a round before.
+        let guard = if cache.checkpoint_active() {
+            None
+        } else {
+            let smallest_window = (0..cache.layer_count())
+                .filter_map(|layer| cache.layer_kind(layer).ok())
+                .filter_map(|kind| kind.window())
+                .min();
+            let bound = match smallest_window {
+                Some(window) => tokens.len().min(window),
+                None => tokens.len(),
+            };
+            Some(cache.checkpoint(bound)?)
+        };
+        let result = self.forward_pass(tokens, cache, base, trace);
+        if let Some(cp) = &guard {
+            if result.is_err() {
+                let _ = cache.rewind_to(cp, base);
+            }
+            let _ = cache.release(cp);
+        }
+        result
+    }
+
+    /// The forward pass itself, run by [`Self::forward_inner`]
+    /// under the cache checkpoint guard: appends layer by layer and
+    /// may refuse mid-loop; the caller rewinds on refusal.
+    fn forward_pass(
+        &self,
+        tokens: &[u32],
+        cache: &mut KvCache,
+        base: usize,
+        mut trace: Option<&mut ForwardTrace>,
+    ) -> Result<Vec<f32>> {
+        let cfg = &self.config;
+        let total = base + tokens.len();
         self.diag.event(
             "forward.begin",
             &format!(
@@ -666,6 +713,56 @@ mod tests {
             "zero biases should be inert: diff {}",
             max_abs_diff(&plain_logits, &zeroed_logits)
         );
+    }
+
+    #[test]
+    fn mid_loop_refusal_leaves_the_cache_byte_identical() {
+        // L15 fault injection: layer 1's ffn_down is truncated, so
+        // a forward appends layer 0 and layer 1's KV and only then
+        // refuses. The checkpoint guard must rewind the cache to
+        // exactly its pre-forward contents.
+        fn snapshot(cache: &KvCache) -> Vec<(usize, usize, Vec<f32>)> {
+            cache
+                .stats()
+                .iter()
+                .map(|s| {
+                    let view = cache.view(s.layer).expect("view");
+                    let mut rows = Vec::new();
+                    for i in 0..view.len() {
+                        for head in 0..view.num_kv_heads() {
+                            rows.extend_from_slice(view.key(i, head).expect("key row"));
+                            rows.extend_from_slice(view.value(i, head).expect("value row"));
+                        }
+                    }
+                    (s.appended, s.stored, rows)
+                })
+                .collect()
+        }
+        let good = tiny_model("llama", false, BiasMode::None);
+        let mut cache = good.new_cache().expect("cache");
+        good.forward(&[3, 1, 4], &mut cache).expect("seed forward");
+        let before = snapshot(&cache);
+
+        let cfg = tiny_config("llama");
+        let source = FakeSource::full(&cfg, false, BiasMode::None);
+        let mut weights = Weights::load(&source, &cfg).expect("tiny weights load");
+        weights.layers[1].ffn_down.data.truncate(8);
+        let bad = LlamaModel::new(cfg, weights);
+        let err = bad
+            .forward(&[5, 6], &mut cache)
+            .expect_err("corrupt layer must refuse mid-loop");
+        assert!(
+            !matches!(err, LlamaError::EmptyInput | LlamaError::SequenceTooLong { .. }),
+            "fault must surface from the layer loop, got {err:?}"
+        );
+        assert_eq!(snapshot(&cache), before, "cache must be byte-identical");
+        assert!(!cache.checkpoint_active(), "guard checkpoint released");
+        // And the cache still works: the good model continues from
+        // the pre-forward position.
+        good.forward(&[5, 6], &mut cache).expect("cache still usable");
+        for stats in cache.stats() {
+            assert_eq!(stats.appended, 5);
+        }
     }
 
     #[test]

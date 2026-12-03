@@ -282,6 +282,24 @@ impl Metadata {
         }
     }
 
+    /// Optional bool read: `Ok(None)` when absent, error when
+    /// present with the wrong type.
+    pub fn opt_bool(&self, key: &str) -> Result<Option<bool>> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(_) => self.get_bool(key).map(Some),
+        }
+    }
+
+    /// Optional u32 array read: `Ok(None)` when absent, error when
+    /// present with the wrong type or an unconvertible element.
+    pub fn opt_u32_array(&self, key: &str) -> Result<Option<Vec<u32>>> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(_) => self.get_u32_array(key).map(Some),
+        }
+    }
+
     /// Optional array read: `Ok(None)` when absent, error when
     /// present with the wrong type. The array sibling of the
     /// `opt_*` scalar reads, for optional array probes (a draft

@@ -240,8 +240,13 @@ impl<'a> DflashMetadata<'a> {
 
 impl dflash::Metadata for DflashMetadata<'_> {
     fn get_string(&self, key: &str) -> Option<String> {
-        match self.file.metadata().get_string(key) {
-            Ok(v) => Some(v.to_string()),
+        // Through the `opt_*` read, like [`GgufMetadata`]: the
+        // strict getter logs a `missing_metadata` error event for
+        // a merely absent key, and absence is a legitimate answer
+        // to this probe. A present key with the wrong type still
+        // refuses inside the `opt_*` read and is noted here.
+        match self.file.metadata().opt_string(key) {
+            Ok(v) => v.map(str::to_string),
             Err(e) => {
                 self.note_unreadable(key, &e);
                 None
@@ -250,8 +255,8 @@ impl dflash::Metadata for DflashMetadata<'_> {
     }
 
     fn get_u32(&self, key: &str) -> Option<u32> {
-        match self.file.metadata().get_u32(key) {
-            Ok(v) => Some(v),
+        match self.file.metadata().opt_u32(key) {
+            Ok(v) => v,
             Err(e) => {
                 self.note_unreadable(key, &e);
                 None
@@ -260,8 +265,8 @@ impl dflash::Metadata for DflashMetadata<'_> {
     }
 
     fn get_f32(&self, key: &str) -> Option<f32> {
-        match self.file.metadata().get_f32(key) {
-            Ok(v) => Some(v),
+        match self.file.metadata().opt_f32(key) {
+            Ok(v) => v,
             Err(e) => {
                 self.note_unreadable(key, &e);
                 None
@@ -270,8 +275,8 @@ impl dflash::Metadata for DflashMetadata<'_> {
     }
 
     fn get_bool(&self, key: &str) -> Option<bool> {
-        match self.file.metadata().get_bool(key) {
-            Ok(v) => Some(v),
+        match self.file.metadata().opt_bool(key) {
+            Ok(v) => v,
             Err(e) => {
                 self.note_unreadable(key, &e);
                 None
@@ -280,8 +285,8 @@ impl dflash::Metadata for DflashMetadata<'_> {
     }
 
     fn get_u32_array(&self, key: &str) -> Option<Vec<u32>> {
-        match self.file.metadata().get_u32_array(key) {
-            Ok(v) => Some(v),
+        match self.file.metadata().opt_u32_array(key) {
+            Ok(v) => v,
             Err(e) => {
                 self.note_unreadable(key, &e);
                 None

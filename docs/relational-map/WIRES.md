@@ -195,14 +195,17 @@ runs today.
 | W158 | MJ-GPU | PL-CACHE-F16 | builds behind the route | The construction switch extended by Pathways Stage 2 (2026-12-02): cache_store_route_refusal passes f16 as a built route, GpuGlimmerModel builds DeviceKvCacheF16 when the resolved route names it (the other stores park empty placeholders), the session checkpoint handle (src/gpu/kv_checkpoint_route.mojo) carries the FP16 slot beside the f32 and BF16 slots, and every layer-step branch in the model gains the f16 arm; the card stage that runs the store on the device is owed (named in the stage filing) |
 | W159 | PL-PATHS | PL-H3 | constrains | The matmul operand slot formalized (Pathways Stage 2, design Part 2.2): an EXPLICITLY set MOJO_ENGINE_MATMUL_OPERAND binds the prefill.gemm selection inside dispatched_flags on both branches, in the fuse_gate_up_set pattern - f32 vetoes the dequant_f16 family and the WMMA family (both stage 16-bit operands) back to the reference F32 GEMM resolution, f16 stands the base dequant_f16 flag on, and an unset knob constrains nothing, so the default combination does not move; every application emits its paths.operand diag line; operand bf16 still refuses path_route_unbuilt (route dequant_bf16, the kernel pair priced as the owed follow-on in the stage filing) |
 | W160 | PL-PATHS | PL-ATTN-UPSTREAM | constrains (combination law) | check_upstream_attn_combination (src/config/paths.mojo, landed Stage 2 ahead of the Half B selector; the Half B landing wired the call): attn_upstream_bf16 over any cache route but cache_bf16 / cache_fp8 refuses path_combo_upstream_attn_needs_bf16_or_fp8_cache by name - in particular cache_f16 can never pair with upstream attention; resolve_attn_route delegates to the check from dispatched_flags on both branches, and the refusal text is upstream_attn_combo_error, the one definition the route's construction and pre-append gates also raise; unit-proved in test_config_paths and test_attention_upstream |
+| W161 | MJ-KERNELS | PL-IQ | extends | The IQ4_XS follow-on (2026-12-02): type 23 routes through dequantize_tensor_tabled via the new is_tabled_iq predicate (the seven grid types plus IQ4_XS) to kernels/iq/decode_iq4.mojo, over the kvalues_iq4nl codebook extracted as the ninth table (16 bytes, sha256 in the manifest; tables total 33,944); MOJO_ENGINE_DEQUANT_IQ_GRID's coverage is now every tabled type, its opt-out reading back IQ4_XS's exact pre-decoder refusal, and PL-H4's refused-by-name set shrinks to Q8_K and MXFP4; proven worst abs diff 0.0 over IQ4_XS's 512 reference values (tests/test_iq_grid.mojo). Renumbered W155 to W161 at the landing rebase (W155 to W160 are the Pathways Stage 2 wires on the merged tree) |
 
 ## Totals
 
-160 wires: 143 live wires between LIVE nodes, 13 planned wires,
-4 absent wires. (Recounted from the rows at the Pathways Stage 1
-Half B landing, 2026-12-02, under the standing convention that a
+161 wires: 144 live wires between LIVE nodes, 13 planned wires,
+4 absent wires. (Recounted from the rows at the IQ4_XS follow-on
+landing, 2026-12-02, under the standing convention that a
 wire with a PLANNED endpoint or a PLANNED-marked relation counts
-as planned: the Half B flip took W146 LIVE in place and W160's
-PL-ATTN-UPSTREAM endpoint went LIVE with it, so both count live;
-at the Pathways Stage 2 landing before it, W160's PLANNED
-endpoint had kept it planned.)
+as planned: the landing added wire W161 (MJ-KERNELS to PL-IQ,
+both LIVE, extends) to the Pathways Stage 1 Half B landing's
+count of 160 wires, 143 of them live - the Half B flip had taken
+W146 LIVE in place and W160's PL-ATTN-UPSTREAM endpoint LIVE
+with it, so both count live; at the Pathways Stage 2 landing
+before it, W160's PLANNED endpoint had kept it planned.)

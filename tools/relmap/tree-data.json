@@ -887,7 +887,7 @@
    "state": "LIVE",
    "state_raw": "LIVE",
    "section": "Planned",
-   "owns": "Full GGUF type table disposition in the Mojo engine, landed 2026-11-29 on lane/h4-coverage. EXECUTED unchanged (F32, F16, Q4_K, Q5_K, Q6_K native kernels). DECODED at load through kernels/dequant.mojo dequantize_tensor into F32 values (BF16, Q8_0, Q2_K, Q3_K, Q4_0, Q4_1, Q5_0, Q5_1, Q8_1, IQ4_NL, I8, I16, I32, I64, F64), executed by the F32 GEMV and embedding paths in model/model.mojo. REFUSED BY NAME at H4: the grid IQ types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M), Q8_K, IQ4_XS, MXFP4 were sized by the loader (ggml_sized) and refused at decode/compute naming the type, because their codebook tables and field layouts were held in no project source; the grid IQ types moved to DECODED on 2026-12-02 (PL-IQ, below), leaving Q8_K, IQ4_XS, MXFP4 refused by name; H4's own IQ3_XXS size (50 bytes) was also wrong and is corrected to 98 by the PL-IQ landing; TQ1_0 and TQ2_0 stay unsized and refuse at the loader. Suite 288 to 314 with tests/test_dequant_rows.mojo. Record in bench/mojo-engine-wave-h4-coverage-2026-11-29.md.",
+   "owns": "Full GGUF type table disposition in the Mojo engine, landed 2026-11-29 on lane/h4-coverage. EXECUTED unchanged (F32, F16, Q4_K, Q5_K, Q6_K native kernels). DECODED at load through kernels/dequant.mojo dequantize_tensor into F32 values (BF16, Q8_0, Q2_K, Q3_K, Q4_0, Q4_1, Q5_0, Q5_1, Q8_1, IQ4_NL, I8, I16, I32, I64, F64), executed by the F32 GEMV and embedding paths in model/model.mojo. REFUSED BY NAME at H4: the grid IQ types (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M), Q8_K, IQ4_XS, MXFP4 were sized by the loader (ggml_sized) and refused at decode/compute naming the type, because their codebook tables and field layouts were held in no project source; the grid IQ types moved to DECODED on 2026-12-02 (PL-IQ, below), and IQ4_XS moved to DECODED in the same day's PL-IQ follow-on, leaving Q8_K and MXFP4 refused by name; H4's own IQ3_XXS size (50 bytes) was also wrong and is corrected to 98 by the PL-IQ landing; TQ1_0 and TQ2_0 stay unsized and refuse at the loader. Suite 288 to 314 with tests/test_dequant_rows.mojo. Record in bench/mojo-engine-wave-h4-coverage-2026-11-29.md.",
    "source": "mojo-engine/src/kernels/dequant.mojo, mojo-engine/src/gguf/loader.mojo, mojo-engine/src/model/model.mojo, bench/mojo-engine-wave-h4-coverage-2026-11-29.md",
    "family": "kernels"
   },
@@ -898,8 +898,8 @@
    "state": "LIVE",
    "state_raw": "LIVE",
    "section": "Planned",
-   "owns": "The seven grid IQ types H4 left sized-but-refused (IQ2_XXS, IQ2_XS, IQ3_XXS, IQ1_S, IQ3_S, IQ2_S, IQ1_M) decode at load to F32 through src/kernels/iq/: ggml's codebook tables held as data files (tables/*.bin, 33,928 bytes, sha256 manifest, extracted by extract_tables.py from ggml-common.h) with a named-refusal loader, and one decoder file per family (decode_iq2, decode_iq3, decode_iq1) translating ggml's reference dequantizers. Wired through dequantize_tensor_tabled behind MOJO_ENGINE_DEQUANT_IQ_GRID (default on; =0 reads back the exact pre-decoder refusals) with MOJO_ENGINE_IQ_TABLES_DIR naming the tables. Proven against an independent Python reference (tests/gen_iq_vectors.py): worst abs diff 0.0 over 3,584 values. The landing also fixes the loader's IQ3_XXS block size, 50 to 98 bytes. Real-file proof on David's UD3 GGUF (54.61% IQ2_S) is the named card-window follow-up. Record in bench/mojo-engine-iq-decoders-2026-12-02.md.",
-   "source": "mojo-engine/src/kernels/iq/, mojo-engine/src/kernels/dequant.mojo, mojo-engine/src/model/model.mojo, bench/mojo-engine-iq-decoders-2026-12-02.md",
+   "owns": "The seven grid IQ types H4 left sized-but-refused (IQ2_XXS, IQ2_XS, IQ3_XXS, IQ1_S, IQ3_S, IQ2_S, IQ1_M) decode at load to F32 through src/kernels/iq/: ggml's codebook tables held as data files (tables/*.bin, 33,928 bytes, sha256 manifest, extracted by extract_tables.py from ggml-common.h) with a named-refusal loader, and one decoder file per family (decode_iq2, decode_iq3, decode_iq1) translating ggml's reference dequantizers. Wired through dequantize_tensor_tabled behind MOJO_ENGINE_DEQUANT_IQ_GRID (default on; =0 reads back the exact pre-decoder refusals) with MOJO_ENGINE_IQ_TABLES_DIR naming the tables. Proven against an independent Python reference (tests/gen_iq_vectors.py): worst abs diff 0.0 over 3,584 values. The landing also fixes the loader's IQ3_XXS block size, 50 to 98 bytes. Real-file proof on David's UD3 GGUF (54.61% IQ2_S) is the named card-window follow-up. IQ4_XS (type 23) joined the family in the 2026-12-02 follow-on (bench/mojo-engine-iq4xs-2026-12-02.md): decode_iq4.mojo implements its split scale packing over the kvalues_iq4nl scalar codebook, extracted as the ninth table (16 bytes; tables total 33,944), routed through the same dispatcher and switch via is_tabled_iq, worst abs diff 0.0 over its 512 proof values (4,096 across the eight tabled types); the loader's standing 136-byte block size for type 23 was verified against ggml's block_iq4_xs static_assert and needed no correction. H4's refused-by-name set is now Q8_K and MXFP4 only. Record in bench/mojo-engine-iq-decoders-2026-12-02.md.",
+   "source": "mojo-engine/src/kernels/iq/, mojo-engine/src/kernels/dequant.mojo, mojo-engine/src/model/model.mojo, bench/mojo-engine-iq-decoders-2026-12-02.md, bench/mojo-engine-iq4xs-2026-12-02.md",
    "family": "kernels"
   },
   {
@@ -2359,6 +2359,14 @@
    "kind": "constrains (combination law)",
    "backlink": "check_upstream_attn_combination (src/config/paths.mojo, landed Stage 2 ahead of the Half B selector; the Half B landing wired the call): attn_upstream_bf16 over any cache route but cache_bf16 / cache_fp8 refuses path_combo_upstream_attn_needs_bf16_or_fp8_cache by name - in particular cache_f16 can never pair with upstream attention; resolve_attn_route delegates to the check from dispatched_flags on both branches, and the refusal text is upstream_attn_combo_error, the one definition the route's construction and pre-append gates also raise; unit-proved in test_config_paths and test_attention_upstream",
    "class": "live"
+  },
+  {
+   "id": "W161",
+   "from": "MJ-KERNELS",
+   "to": "PL-IQ",
+   "kind": "extends",
+   "backlink": "The IQ4_XS follow-on (2026-12-02): type 23 routes through dequantize_tensor_tabled via the new is_tabled_iq predicate (the seven grid types plus IQ4_XS) to kernels/iq/decode_iq4.mojo, over the kvalues_iq4nl codebook extracted as the ninth table (16 bytes, sha256 in the manifest; tables total 33,944); MOJO_ENGINE_DEQUANT_IQ_GRID's coverage is now every tabled type, its opt-out reading back IQ4_XS's exact pre-decoder refusal, and PL-H4's refused-by-name set shrinks to Q8_K and MXFP4; proven worst abs diff 0.0 over IQ4_XS's 512 reference values (tests/test_iq_grid.mojo). Renumbered W155 to W161 at the landing rebase (W155 to W160 are the Pathways Stage 2 wires on the merged tree)",
+   "class": "live"
   }
  ],
  "counts": {
@@ -2369,8 +2377,8 @@
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 160,
-  "live": 143,
+  "total": 161,
+  "live": 144,
   "planned": 13,
   "absent": 4
  },
@@ -2382,8 +2390,8 @@
    "absent": 4
   },
   "wires_stated": {
-   "total": 160,
-   "live": 143,
+   "total": 161,
+   "live": 144,
    "planned": 13,
    "absent": 4
   }

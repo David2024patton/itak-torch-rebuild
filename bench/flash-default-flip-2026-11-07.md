@@ -154,3 +154,5 @@ enabled=true`, and multi-row forwards should stamp
 `k6_attn_flash_staged` where the shipped form used
 to stamp `k6_attn_flash`; that is the exposure check
 that the new default is what production runs get.
+
+Correction (2026-12-04): the exposure check prescribed above cannot be performed as written; no shipped harness can emit the construction line (the dbg_log! seam has no enabling caller). The check was discharged by dispatch-stamp evidence in bench/defaults-confirmation-2026-11-07.md leg 2, and the manifest side was closed in bench/wave20-session-2026-11-07.md leg 6 (flash_staged pair written, resolved value true at shipped defaults). Nothing remains owed under this heading.

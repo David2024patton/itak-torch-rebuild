@@ -13,22 +13,42 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// Turn diagnostic logging on or off at runtime.
+/// Whether [`set_debug`] has ever been called: once it has, the
+/// explicit setting wins over the environment default (critic
+/// cycle 2, G433 — previously `set_debug(false)` could not turn
+/// diagnostics off while `TOKENIZER_DEBUG` was set).
+static DEBUG_EXPLICIT: AtomicBool = AtomicBool::new(false);
+
+/// Turn diagnostic logging on or off at runtime. Calling this is
+/// an explicit decision: from the first call on, the value set
+/// here governs and the `TOKENIZER_DEBUG` environment default no
+/// longer applies.
 pub fn set_debug(enabled: bool) {
     DEBUG_ENABLED.store(enabled, Ordering::Relaxed);
+    DEBUG_EXPLICIT.store(true, Ordering::Relaxed);
 }
 
-/// Whether diagnostic logging is currently on: the explicit flag,
-/// or `TOKENIZER_DEBUG` present in the environment (any value
-/// other than `0` or empty).
+/// Whether diagnostic logging is currently on: the explicit
+/// [`set_debug`] value once that has been called; before any call,
+/// `TOKENIZER_DEBUG` present in the environment (any value other
+/// than `0` or empty) is the default.
 pub fn debug_enabled() -> bool {
-    if DEBUG_ENABLED.load(Ordering::Relaxed) {
-        return true;
+    if DEBUG_EXPLICIT.load(Ordering::Relaxed) {
+        return DEBUG_ENABLED.load(Ordering::Relaxed);
     }
     match std::env::var("TOKENIZER_DEBUG") {
         Ok(v) => v != "0" && !v.is_empty(),
         Err(_) => false,
     }
+}
+
+/// Test-only reset to the never-called state, so the env-default
+/// contract can be tested in the same process as the explicit
+/// contract.
+#[cfg(test)]
+pub(crate) fn reset_debug_for_test() {
+    DEBUG_ENABLED.store(false, Ordering::Relaxed);
+    DEBUG_EXPLICIT.store(false, Ordering::Relaxed);
 }
 
 /// Emit one already-formatted diagnostic line: the `dbglog`
@@ -88,7 +108,7 @@ mod tests {
     #[test]
     fn env_twin_enables_debug() {
         let _guard = DIAG_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        set_debug(false);
+        reset_debug_for_test();
         std::env::remove_var("TOKENIZER_DEBUG");
         assert!(!debug_enabled());
         std::env::set_var("TOKENIZER_DEBUG", "1");
@@ -106,6 +126,27 @@ mod tests {
         std::env::remove_var("TOKENIZER_DEBUG");
         assert!(!debug_enabled());
     }
+
+    #[test]
+    fn explicit_setter_wins_over_the_env_default() {
+        // G433: once set_debug has been called, its value governs
+        // in both directions, whatever the environment says.
+        let _guard = DIAG_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        reset_debug_for_test();
+        std::env::set_var("TOKENIZER_DEBUG", "1");
+        assert!(debug_enabled(), "env default applies before any call");
+        set_debug(false);
+        assert!(
+            !debug_enabled(),
+            "set_debug(false) must turn diagnostics off even with TOKENIZER_DEBUG set"
+        );
+        std::env::remove_var("TOKENIZER_DEBUG");
+        set_debug(true);
+        assert!(debug_enabled(), "set_debug(true) governs with no env var");
+        set_debug(false);
+        reset_debug_for_test();
+    }
+
     #[test]
     fn seam_fires_when_on_and_is_silent_when_off() {
         let _guard = DIAG_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());

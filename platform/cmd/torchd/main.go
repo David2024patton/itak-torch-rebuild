@@ -71,11 +71,12 @@ func run() int {
 
 	var eng engine.Client
 	var closeEngine func()
+	var effectiveSocket string
 	if *engineBin != "" {
-		eng, closeEngine = superviseEngine(*engineBin, *engineModel, *engineName, *socket,
+		eng, closeEngine, effectiveSocket = superviseEngine(*engineBin, *engineModel, *engineName, *socket,
 			*engineMaxRestarts, *engineRestartWindow, *engineSlots, *engineMaxQueued, log)
 	} else {
-		eng, closeEngine = dialEngine(*socket, log)
+		eng, closeEngine, effectiveSocket = dialEngine(*socket, log)
 	}
 	if closeEngine != nil {
 		defer closeEngine()
@@ -120,7 +121,7 @@ func run() int {
 		srv.Close()
 	}()
 
-	log.Info("torchd listening", "addr", *addr, "engine_socket", *socket)
+	log.Info("torchd listening", "addr", *addr, "engine_socket", effectiveSocket)
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server exited", "err", err)
 		return 1
@@ -136,20 +137,20 @@ func run() int {
 // failed dial is not fatal and is not hidden: the platform starts with
 // the engine marked unavailable, /healthz shows it, and engine routes
 // answer with the named engine_unavailable error.
-func dialEngine(socketPath string, log *slog.Logger) (engine.Client, func()) {
+func dialEngine(socketPath string, log *slog.Logger) (engine.Client, func(), string) {
 	if socketPath == "" {
 		log.Warn("no engine socket configured; engine routes will return engine_unavailable")
-		return engine.Unavailable{}, nil
+		return engine.Unavailable{}, nil, ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	client, err := engine.DialUnix(ctx, socketPath)
 	if err != nil {
 		log.Error("engine socket dial failed; starting with engine unavailable", "socket", socketPath, "err", err)
-		return engine.Unavailable{}, nil
+		return engine.Unavailable{}, nil, socketPath
 	}
 	log.Info("engine connected", "socket", socketPath)
-	return client, func() { _ = client.Close() }
+	return client, func() { _ = client.Close() }, socketPath
 }
 
 // superviseEngine starts itak-engine under the supervisor: torchd
@@ -158,13 +159,17 @@ func dialEngine(socketPath string, log *slog.Logger) (engine.Client, func()) {
 // (TODO T-9.11). A failed initial start is not fatal and is not
 // hidden, matching dialEngine's behavior: the platform runs with
 // the engine marked unavailable and /healthz says so.
-func superviseEngine(bin, model, name, socketPath string, maxRestarts int, window time.Duration, slots, maxQueued int, log *slog.Logger) (engine.Client, func()) {
+func superviseEngine(bin, model, name, socketPath string, maxRestarts int, window time.Duration, slots, maxQueued int, log *slog.Logger) (engine.Client, func(), string) {
 	if model == "" {
 		log.Error("engine-bin set without engine-model; starting with engine unavailable")
-		return engine.Unavailable{}, nil
+		return engine.Unavailable{}, nil, ""
 	}
 	if socketPath == "" {
-		socketPath = "/tmp/itak-engine.sock"
+		// No default socket: a predictable shared /tmp path would
+		// let any local process squat the engine's front door.
+		// Supervised mode requires the operator to name the path.
+		log.Error("engine-bin set without engine-socket; starting with engine unavailable (supervised mode requires an explicit -engine-socket path)")
+		return engine.Unavailable{}, nil, ""
 	}
 	args := []string{
 		"--model", model, "--socket", socketPath,
@@ -185,11 +190,11 @@ func superviseEngine(bin, model, name, socketPath string, maxRestarts int, windo
 	defer cancel()
 	if err := sup.Start(ctx); err != nil {
 		log.Error("supervised engine failed to start; starting with engine unavailable", "err", err)
-		return engine.Unavailable{}, nil
+		return engine.Unavailable{}, nil, socketPath
 	}
 	log.Info("engine supervised", "bin", bin, "model", model, "socket", socketPath,
 		"max_restarts", maxRestarts, "restart_window", window)
-	return sup, sup.Stop
+	return sup, sup.Stop, socketPath
 }
 
 // minAPIKeyLen is the shortest TORCH_API_KEY torchd will run with.

@@ -346,15 +346,38 @@ def json_float_field(body: String, key: String, default: Float64) raises -> Floa
         raise Error("serve_bad_json: field '" + key + "' is not a number")
 
 
+def _is_json_terminator(b: UInt8) -> Bool:
+    """The legal byte after a scalar literal: whitespace,
+    comma, or a closing bracket/brace (the json_float_field
+    L87 terminator set)."""
+    return (
+        b == 32
+        or b == 9
+        or b == 10
+        or b == 13
+        or b == 44  # ','
+        or b == 125  # '}'
+        or b == 93  # ']'
+    )
+
+
 def json_bool_field(body: String, key: String, default: Bool) raises -> Bool:
     var at = _key_value_start(body, key)
     if at == -1:
         return default
     var i = _skip_ws(body, at)
-    if body[byte=i : i + 4] == "true":
-        return True
-    if body[byte=i : i + 5] == "false":
-        return False
+    var bytes = body.as_bytes()
+    # Cycle-2 fix G332: the literal match must end at a legal
+    # JSON terminator (the L87 discipline json_float_field
+    # already carries); "truex" / "falsey" refuse by name
+    # instead of parsing as booleans. The slices are bounds
+    # guarded before comparing.
+    if i + 4 <= len(bytes) and body[byte=i : i + 4] == "true":
+        if i + 4 >= len(bytes) or _is_json_terminator(bytes[i + 4]):
+            return True
+    elif i + 5 <= len(bytes) and body[byte=i : i + 5] == "false":
+        if i + 5 >= len(bytes) or _is_json_terminator(bytes[i + 5]):
+            return False
     raise Error("serve_bad_json: field '" + key + "' is not a boolean")
 
 

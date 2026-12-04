@@ -59,6 +59,7 @@ from serve.http import (
 )
 from serve.json import (
     has_json_key,
+    json_bool_field,
     json_escape,
     json_float_field,
     json_int_field,
@@ -123,6 +124,25 @@ def test_json_unpaired_surrogate() raises:
     assert_equal(_string_parse_refusal('"\\udc00"'), "serve_bad_json")
     var ok = parse_json_string_at('"\\ud83d\\ude00"', 0)
     assert_equal(ok[0], "\U0001F600")
+
+
+def _bool_parse_refusal(body: String) -> String:
+    try:
+        _ = json_bool_field(body, "a", False)
+    except e:
+        return error_code_of(String(e))
+    return String("NO_REFUSAL")
+
+
+def test_json_bool_terminator() raises:
+    # G332: "truex" / "falsey" refuse; legal terminators parse.
+    assert_equal(_bool_parse_refusal('{"a":truex}'), "serve_bad_json")
+    assert_equal(_bool_parse_refusal('{"a":falsey}'), "serve_bad_json")
+    assert_true(json_bool_field('{"a":true}', "a", False))
+    assert_true(json_bool_field('{"a":true }', "a", False))
+    assert_false(json_bool_field('{"a":false,', "a", True))
+    assert_false(json_bool_field('{"a":false]', "a", True))
+    assert_true(json_bool_field('{"a":true', "a", False))
 
 
 def test_json_top_level_depth() raises:

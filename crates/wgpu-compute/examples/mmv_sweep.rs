@@ -246,6 +246,14 @@ fn variant_env_stamp(label: &str) -> String {
 /// to the tight reassociation bound (`check_close`).
 /// Returns (agrees, max abs diff).
 fn agree(got: &[f32], want: &[f32], quantized: bool) -> (bool, f32) {
+    if got.len() != want.len() {
+        eprintln!(
+            "agree: length mismatch (got {} outputs, control {}): refusing as disagreement",
+            got.len(),
+            want.len()
+        );
+        return (false, f32::INFINITY);
+    }
     let scale = want.iter().fold(0.0f32, |a, w| a.max(w.abs()));
     let max_diff = got
         .iter()

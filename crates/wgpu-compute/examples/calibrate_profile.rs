@@ -254,6 +254,14 @@ fn quant_name(quant: Dtype) -> &'static str {
 /// quantization band, an f32 form to the tight
 /// reassociation bound.
 fn agree(got: &[f32], want: &[f32], quantized: bool) -> bool {
+    if got.len() != want.len() {
+        eprintln!(
+            "agree: length mismatch (got {} outputs, control {}): refusing as disagreement",
+            got.len(),
+            want.len()
+        );
+        return false;
+    }
     let scale = want.iter().fold(0.0f32, |a, w| a.max(w.abs()));
     let max_diff = got
         .iter()

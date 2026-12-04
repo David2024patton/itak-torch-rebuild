@@ -138,6 +138,36 @@ impl Sampler {
         if logits.is_empty() || logits.iter().any(|z| !z.is_finite()) {
             return None;
         }
+        if self.is_greedy() {
+            if self.cfg.presence_penalty == 0.0 && self.cfg.frequency_penalty == 0.0 {
+                // Greedy fast path: with no penalties the adjusted
+                // row is just the logits widened to f64, so argmax
+                // directly over the f32 row (widening is exact, so
+                // the lowest-id tie rule is unchanged) and never
+                // build the full-vocabulary f64 vector at all.
+                let mut best = 0u32;
+                let mut best_val = f32::NEG_INFINITY;
+                for (i, &z) in logits.iter().enumerate() {
+                    if z > best_val {
+                        best_val = z;
+                        best = i as u32;
+                    }
+                }
+                return Some(best);
+            }
+            // Greedy with penalties: still no row to build; one
+            // pass over the penalized logits tracking the argmax.
+            let mut best = 0u32;
+            let mut best_val = f64::NEG_INFINITY;
+            for (i, &z) in logits.iter().enumerate() {
+                let value = self.adjusted(i as u32, z);
+                if value > best_val {
+                    best_val = value;
+                    best = i as u32;
+                }
+            }
+            return Some(best);
+        }
         // Penalized logits, in id order, in the reused scratch
         // buffer. (Filled with push, not extend: the extend
         // closure would borrow `self` through the `adjusted`
@@ -147,7 +177,7 @@ impl Sampler {
             let value = self.adjusted(i as u32, z);
             self.adjusted.push(value);
         }
-        if self.is_greedy() || logits.len() <= 1 {
+        if logits.len() <= 1 {
             return Some(argmax(&self.adjusted));
         }
         // Candidate set: top-k by penalized logit when top-k is
@@ -412,6 +442,25 @@ mod tests {
         assert_eq!(s.pick(&logits), Some(0));
         assert_eq!(s.pick(&logits), Some(1)); // 0 now costs 0.2, sits at 0.8
         assert_eq!(s.pick(&logits), Some(2)); // then 1 also sits at 0.75
+    }
+
+    #[test]
+    fn greedy_fast_paths_match_the_adjusted_row_argmax() {
+        // The no-penalty fast path takes argmax over the f32 row
+        // directly; ties still go to the lowest id, exactly as the
+        // f64 adjusted row's argmax ruled.
+        let mut s = Sampler::new(cfg(0.0, 0.0, 42));
+        assert_eq!(s.pick(&[1.0, 3.0, 3.0, 2.0]), Some(1));
+        assert_eq!(s.pick(&[-5.0, -9.0]), Some(0));
+        // The penalty fast path computes the same picks the
+        // adjusted-row rotation test pins, in one pass.
+        let logits = [1.0, 0.95, 0.9];
+        let mut c = cfg(0.0, 0.0, 1);
+        c.frequency_penalty = 0.2;
+        let mut penalized = Sampler::new(c);
+        assert_eq!(penalized.pick(&logits), Some(0));
+        assert_eq!(penalized.pick(&logits), Some(1));
+        assert_eq!(penalized.pick(&logits), Some(2));
     }
 
     #[test]

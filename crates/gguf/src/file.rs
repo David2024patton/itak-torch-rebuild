@@ -1,10 +1,7 @@
 //! The GGUF file parser and tensor loader.
 //!
 //! Parse order follows the format: magic, version, counts, metadata
-//! key-values, tensor directory, alignment padding, tensor data. Validation
-//! is done once at parse time for everything that can be checked without
-//! dequantizing (element counts against block geometry, tensor data ranges
-//! against file length), so a malformed file fails at open, not mid-run.
+//! key-values, tensor directory, alignment padding, tensor data. Validation is done once at parse time for everything that can be checked without dequantizing: element counts against block geometry for supported types, and the data ranges of supported tensors against the file length, so a malformed supported tensor fails at open, not mid-run. A tensor of an unsupported type has no computable length; it is refused by name when a read is attempted (see tensor_bytes).
 //!
 //! Loading is by name and fails loudly: absent tensor, unsupported type,
 //! out-of-bounds data are all hard errors. There is deliberately no API

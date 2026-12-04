@@ -20,6 +20,7 @@ from config import (
     EnvView,
     effective_lines,
     knob_specs,
+    knob_value,
     load_settings_file,
     parse_sample_top_p,
     parse_settings_text,

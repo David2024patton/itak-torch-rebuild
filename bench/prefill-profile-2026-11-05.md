@@ -269,8 +269,8 @@ everything else stays exactly as measured.
    its 5,542 ms becomes 371 ms; GPU total 1,488 ms;
    even with today's host gap untouched, wall about
    2,945 ms, about 347 tok/s. At a more conservative
-   300 GB/s: GPU 2,266 ms, wall about 3,723 ms, about
-   274 tok/s. This is the only option that moves the
+   300 GB/s: GPU 1,921 ms, wall about 3,378 ms, about
+   303 tok/s. This is the only option that moves the
    headline by multiples.
 2. **Remove the per-chunk host serialization** (submit
    chunk chains without a blocking logits readback per

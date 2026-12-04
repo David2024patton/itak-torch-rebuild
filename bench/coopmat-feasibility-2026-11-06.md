@@ -350,7 +350,7 @@ MMQ pair 5,542 ms of it, on the 1,022-token profile):
 1. **MMQ rework for occupancy** (attack 1). Ceiling:
    at the GEMV-proven 650 GB/s the pair's 5,542 ms
    becomes 371 ms, wall about 2,945 ms, about
-   347 tok/s; at 300 GB/s, about 274 tok/s. Status:
+   347 tok/s; at 300 GB/s, about 303 tok/s. Status:
    the register-organization variant (K22) is spent,
    ACO re-inflated it to the 256 cap; what remains
    inside this attack is llama's staging repack with

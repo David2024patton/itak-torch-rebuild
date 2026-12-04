@@ -37,7 +37,7 @@ def _mcp_dispatch(
     endpoints; chat runs carry source mcp into history."""
     if tool == "health":
         return _mcp_result_json(
-            tool, health_json(st.config.model.model_path, True, st.gpu)
+            tool, health_json(st.config.model.model_path, True, st.gpu, st.config.serve.attach_warn_tokens)
         )
     if tool == "stats":
         return _mcp_result_json(tool, st.stats.to_json())

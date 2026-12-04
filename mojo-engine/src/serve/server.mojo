@@ -47,7 +47,9 @@ def model_display_name(model_path: String) -> String:
     return base
 
 
-def health_json(model_path: String, model_loaded: Bool, gpu: Bool) -> String:
+def health_json(
+    model_path: String, model_loaded: Bool, gpu: Bool, attach_warn_tokens: Int
+) -> String:
     var out = String("{")
     out += '"status":"' + ("ok" if model_loaded else "degraded") + '"'
     out += ',"engine":"' + ENGINE_NAME + '"'
@@ -58,6 +60,10 @@ def health_json(model_path: String, model_loaded: Bool, gpu: Bool) -> String:
     out += ',"backend":"' + ("gpu" if gpu else "cpu") + '"'
     out += ',"sampler":{"name":"greedy","temperature":0.0,"seed":null}'
     out += ',"streaming":false'
+    # Cycle-2 fix G175: the dashboard's /health refresh reads
+    # attach_warn_tokens from this body (its header and JS
+    # always claimed the field was published); emit it.
+    out += ',"attach_warn_tokens":' + String(attach_warn_tokens)
     out += "}"
     return out
 

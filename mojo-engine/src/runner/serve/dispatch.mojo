@@ -65,7 +65,7 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
         st.stats.note_request()
         var route = route_request(req.method, req.path)
         if route == ROUTE_HEALTH:
-            body = health_json(st.config.model.model_path, True, st.gpu)
+            body = health_json(st.config.model.model_path, True, st.gpu, st.config.serve.attach_warn_tokens)
             body = _with_serve_fields(body, st)
         elif route == ROUTE_MODELS:
             body = _registry_json(st)

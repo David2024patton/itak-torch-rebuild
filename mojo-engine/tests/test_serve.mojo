@@ -393,7 +393,10 @@ def test_chat_refusals_by_name() raises:
 
 
 def test_response_and_health_shapes() raises:
-    var h = health_json("/tmp/Some-Model.gguf", True, True)
+    var h = health_json("/tmp/Some-Model.gguf", True, True, 4096)
+    # G175: /health publishes the configured attach warn
+    # threshold the dashboard refresh reads.
+    assert_true(h.find('"attach_warn_tokens":4096') != -1)
     assert_true(h.find('"sampler":{"name":"greedy","temperature":0.0') != -1)
     assert_true(h.find('"backend":"gpu"') != -1)
     var r = chat_response_json(

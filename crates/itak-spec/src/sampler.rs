@@ -285,6 +285,43 @@ pub fn correct_greedy(p_argmax: &[u32], proposal: &[u32]) -> Result<WalkOutcome>
     }
 }
 
+/// Validate one probability row a walk is about to judge or draw
+/// from: every entry must be finite and non-negative, and the row
+/// must carry positive mass. Anything else corrupts the walk
+/// silently if it flows through: a NaN entry makes the acceptance
+/// ratio NaN (and `r < NaN` is always false, so the token is
+/// rejected for a reason that is not in the math), a negative or
+/// infinite entry poisons the cumulative walk in `sample_from`,
+/// and a zero-mass row has no distribution to draw from at all.
+/// Refused by name at the entry point that was handed the row.
+fn validate_prob_row(entry: &'static str, row: &[f32], position: Option<usize>) -> Result<()> {
+    let whereabouts = match position {
+        Some(pos) => format!(" at position {pos}"),
+        None => String::new(),
+    };
+    let mut mass = 0.0f64;
+    for (i, &p) in row.iter().enumerate() {
+        if !p.is_finite() || p < 0.0 {
+            return Err(SpecError::SamplerContract {
+                entry,
+                detail: format!(
+                    "probability row{whereabouts} entry {i} is {p}; entries must be finite and non-negative"
+                ),
+            });
+        }
+        mass += f64::from(p);
+    }
+    if mass <= 0.0 {
+        return Err(SpecError::SamplerContract {
+            entry,
+            detail: format!(
+                "probability row{whereabouts} carries no mass; there is no distribution to judge or draw from"
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// The sampled walk (rejection sampling, SPEC-itak-spec Sections 4 and
 /// T-3.2). `p_rows` holds the target distributions at rows `p[0..=n]`,
 /// `q_rows` the draft distributions aligned with `proposal`. `rng` yields
@@ -322,6 +359,8 @@ pub fn correct_sampled(
         });
     }
     for k in 0..n {
+        validate_prob_row("correct_sampled", p_rows[k], Some(k))?;
+        validate_prob_row("correct_sampled", q_rows[k], Some(k))?;
         if p_rows[k].len() != q_rows[k].len() {
             return Err(SpecError::SamplerContract {
                 entry: "correct_sampled",
@@ -345,6 +384,7 @@ pub fn correct_sampled(
             });
         }
     }
+    validate_prob_row("correct_sampled", p_rows[n], Some(n))?;
     for k in 0..n {
         let token = proposal[k] as usize;
         let p_t = f64::from(p_rows[k][token]);
@@ -729,6 +769,70 @@ mod tests {
                     ..
                 }
             ),
+            "got {err:?}"
+        );
+    }
+
+    /// One bad-row probe against the sampled walk: the walk over
+    /// proposal [0] with the given target and draft rows at
+    /// position 0 (and a clean bonus row) must refuse by name.
+    fn sampled_walk_bad_row(p0: &[f32], q0: &[f32]) -> SpecError {
+        let p1: &[f32] = &[0.5, 0.5];
+        let mut rng = || 0.0f64;
+        correct_sampled(&[p0, p1], &[q0], &[0], &mut rng)
+            .expect_err("a corrupt probability row must refuse the walk")
+    }
+
+    #[test]
+    fn sampled_walk_refuses_a_nan_target_entry_by_name() {
+        let err = sampled_walk_bad_row(&[0.5, f32::NAN], &[0.25, 0.75]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sampled_walk_refuses_a_negative_target_entry_by_name() {
+        let err = sampled_walk_bad_row(&[-0.1, 1.1], &[0.25, 0.75]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sampled_walk_refuses_an_infinite_target_entry_by_name() {
+        let err = sampled_walk_bad_row(&[0.5, f32::INFINITY], &[0.25, 0.75]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sampled_walk_refuses_a_nan_draft_entry_by_name() {
+        let err = sampled_walk_bad_row(&[0.5, 0.5], &[0.25, f32::NAN]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sampled_walk_refuses_a_negative_draft_entry_by_name() {
+        let err = sampled_walk_bad_row(&[0.5, 0.5], &[-0.1, 1.1]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sampled_walk_refuses_an_all_zero_target_row_by_name() {
+        let err = sampled_walk_bad_row(&[0.0, 0.0], &[0.25, 0.75]);
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "correct_sampled", .. }),
             "got {err:?}"
         );
     }

@@ -5,6 +5,14 @@
 # other modules' probe scripts: defaults, an override,
 # and the bad-value refusal naming the env var.
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud. Telemetry we keep goes to OUR collector via
+# OTEL_EXPORTER_OTLP_ENDPOINT, which the server-side launchers
+# set; this script does not set it.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
 cd "$(dirname "$0")/../.."
 
 fail() { echo "run_tests: FAIL: $*"; exit 1; }

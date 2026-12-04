@@ -153,6 +153,14 @@
 # there, standing note, same as tests/run_tests.sh); bash -n clean.
 set -u
 
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+
 # ---- Wave B recorded CPU constants (see header) ----
 CPU_WB_MODEL_OPEN_MS=24425
 CPU_WB_PREFILL_MS=1411755

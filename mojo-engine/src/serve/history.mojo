@@ -730,6 +730,21 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
             )
     var reserved = json_int_field(obj, "reserved_vram_mib", 0)
     var kv_mib = json_int_field(obj, "kv_cache_mib", 0)
+    # Cycle-2 fix G388: the negativity rule covers every
+    # count field the record carries, not only the first
+    # three (decode_tok_s is checked at its own read, G210).
+    if reserved < 0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative count field 'reserved_vram_mib'"
+        )
+    if kv_mib < 0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative count field 'kv_cache_mib'"
+        )
     var verdict = String("")
     if has_json_key(obj, "quality_verdict"):
         verdict = json_string_field(obj, "quality_verdict")
@@ -803,6 +818,18 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
         c_pre_ns = json_int_field(obj, "prefill_ns", 0)
     if has_json_key(obj, "decode_ns"):
         c_dec_ns = json_int_field(obj, "decode_ns", 0)
+    if c_pre_ns < 0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative count field 'prefill_ns'"
+        )
+    if c_dec_ns < 0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative count field 'decode_ns'"
+        )
     if has_json_key(obj, "prev_record_sha256"):
         c_prev = json_string_field(obj, "prev_record_sha256")
     if has_json_key(obj, "record_sha256"):

@@ -808,6 +808,16 @@ def test_ingest_token_id_arrays_validated() raises:
     assert_equal(empty.prompt_ids_csv, "")
 
 
+def test_ingest_negative_counts() raises:
+    # G388: each of reserved / kv / prefill_ns / decode_ns
+    # negative refuses; zero for each still lands.
+    for field in ["reserved_vram_mib", "kv_cache_mib", "prefill_ns", "decode_ns"]:
+        var bad = _record_refusal(_GOOD_RECORD + ',"' + field + '":-1}')
+        assert_true(bad.startswith("serve_ingest_bad_record"))
+        var ok = parse_run_record(_GOOD_RECORD + ',"' + field + '":0}', 0)
+        assert_equal(ok.model, "m")
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())

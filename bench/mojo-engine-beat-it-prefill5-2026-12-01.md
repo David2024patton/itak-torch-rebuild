@@ -125,9 +125,7 @@ Root causes, from the code behind the numbers:
   the host, two kv_batch_scatter_kernel launches
   per row (1,024 launches per layer at 512, about
   5.64 us per row) - launch-bound, not
-  bandwidth-bound. Its total per prefill is
-  constant (about 289 ms at both shapes): exactly
-  linear in batch.
+  bandwidth-bound. Its total per prefill is about 144 ms at 512 and about 289 ms at 1,022 (2.888 / 5.774 ms per layer over the 50 profiled layers): exactly linear in batch.
 - upload/download: prefill_batch chains layers
   through host List[Float32] - an upload at each
   layer start and a download (with synchronize) at

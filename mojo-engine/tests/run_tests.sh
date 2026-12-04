@@ -69,7 +69,11 @@ bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
 # above only warns: it covers the gate's own shell before
 # anything runs; this leg is the standing lint gate for
 # the whole shell tree).
-command -v shellcheck >/dev/null && shellcheck -S warning tests/*.sh || fail "shellcheck gate"
+if command -v shellcheck >/dev/null; then
+    shellcheck -S warning tests/*.sh || fail "shellcheck gate"
+else
+    fail "shellcheck gate"
+fi
 
 # Mojo 1.2 has no `mojo test` subcommand; the toolchain's own
 # runner is std.testing.TestSuite, discovered and run by each

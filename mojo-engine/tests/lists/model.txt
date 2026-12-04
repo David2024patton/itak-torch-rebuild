@@ -1,4 +1,5 @@
 # model tests. One test file per line; assembled by tests/test_list.sh.
+# gpu_*_vm files here test src/model/gpu_* pure parts; src/gpu/ pure parts are in gpu.txt
 test_model_layer.mojo
 test_gpu_layer_vm.mojo
 test_gpu_model_route_vm.mojo
@@ -8,5 +9,4 @@ test_batch_invariance.mojo
 test_batch_invariance_splitdot.mojo
 test_attention_gqa_cpu.mojo
 test_attention_splitdot_cpu.mojo
-test_kv_append_batch_cpu.mojo
 test_tokenizer_parity.mojo

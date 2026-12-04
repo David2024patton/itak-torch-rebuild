@@ -6,3 +6,6 @@ test_prefix_tool_calls.mojo
 test_kv_cache_bf16.mojo
 test_kv_cache_f16.mojo
 test_kv_cache_fp8.mojo
+test_kv_append_batch_cpu.mojo
+# load plan (prices KV via kv_total_bytes)
+test_load_plan.mojo

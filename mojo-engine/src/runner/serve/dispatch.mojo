@@ -204,6 +204,18 @@ def _check_ids_csv(csv: String, vocab: Int, idx: Int, field: String) raises:
                 )
             value = value * 10 + Int(c) - 48
             digits += 1
+            # Cycle-2 fix G211: a digit run longer than 10
+            # characters can overflow the Int accumulation
+            # before the vocab range check ever sees it;
+            # refuse it with the existing bad-token error.
+            if digits > 10:
+                raise Error(
+                    "serve_token_out_of_range: record "
+                    + String(idx)
+                    + " "
+                    + field
+                    + " carries a token id longer than 10 digits"
+                )
             i += 1
         if neg:
             value = -value

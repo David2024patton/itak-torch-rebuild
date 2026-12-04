@@ -94,18 +94,26 @@ def qkv_segment(bid: Int, q_wgs: Int, k_wgs: Int) -> Tuple[Int, Int]:
 
 
 
+comptime QKV_V_WGS = QK_ROWS_PER_WG
+
+
 def qkv_v_wgs(v_rows: Int, v_type: Int) -> Int:
     """Workgroups the V segment needs for `v_rows` rows of
     a V tensor of ggml type `v_type`: one per row for the
     Q6_K pattern (one row per workgroup), one per
-    QK_ROWS_PER_WG rows for the Q4_K block-dot route, and
-    -1 for a type with no implemented V path (the layer
-    validator refuses those by name before any launch).
-    Pure host arithmetic, pinned by the helper tests."""
+    QKV_V_WGS rows for the Q4_K block-dot route, and
+    -1 for a type with no implemented V path or a Q4_K
+    row count the tile cannot serve whole (the layer
+    validator refuses those by name before any launch;
+    cycle-2 critic fix G420: the floor division used to
+    drop a partial tile's rows silently). Pure host
+    arithmetic, pinned by the helper tests."""
     if v_type == DT_Q6_K:
         return v_rows
     if v_type == DT_Q4_K:
-        return v_rows // QK_ROWS_PER_WG
+        if v_rows % QKV_V_WGS != 0:
+            return -1
+        return v_rows // QKV_V_WGS
     return -1
 
 

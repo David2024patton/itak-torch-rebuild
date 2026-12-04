@@ -229,9 +229,9 @@ or after a kernel variant covers Q4_K V.
 | Configuration | step us | logits us | argmax us | loop us | tok/s | loop vs base |
 | --- | --- | --- | --- | --- | --- | --- |
 | base (all off) | 25,931 | 1,482 | 206 | 27,651 | 36.16 | n/a |
-| wave32 | 32,136 | 1,539 | 249 | 33,940 | 29.46 | 18.5% slower |
-| fuse Gate/Up | 24,975 | 1,475 | 210 | 26,634 | 37.55 | 3.8% faster |
-| wave32 + Gate/Up | 28,428 | 1,530 | 246 | 30,249 | 33.06 | 8.6% slower |
+| wave32 | 32,136 | 1,539 | 249 | 33,940 | 29.46 | 22.7% slower |
+| fuse Gate/Up | 24,975 | 1,475 | 210 | 26,634 | 37.55 | 3.7% faster |
+| wave32 + Gate/Up | 28,428 | 1,530 | 246 | 30,249 | 33.06 | 9.4% slower |
 
 The wave32 striping is golden-clean and measurably SLOWER on gfx1100 at
 these GEMV shapes: the step median rises 23.9 percent alone, and it
@@ -274,7 +274,7 @@ is recorded as unreadable, not estimated.
 
 ### Verdicts and the promotion recommendation
 
-- MOJO_ENGINE_GEMV_WAVE32: golden-clean, 18.5 percent slower decode on
+- MOJO_ENGINE_GEMV_WAVE32: golden-clean, 22.7 percent slower decode (loop time; throughput fell 18.5 percent, 36.16 to 29.46 tok/s) on
   this card. Does NOT earn promotion. Keep it off; it stays in the tree
   as a measured experiment seam behind its flag.
 - MOJO_ENGINE_FUSE_GATE_UP: golden-clean, 3.8 percent faster decode, no

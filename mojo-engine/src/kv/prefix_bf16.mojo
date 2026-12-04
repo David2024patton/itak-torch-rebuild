@@ -118,25 +118,33 @@ struct PrefixPoolBf16(Copyable, Movable):
         must be positive; a zero anywhere refuses as
         prefix_zero_dimension (the PrefixPool rule)."""
         if num_layers <= 0:
-            raise Error(
+            var _refusal_msg_13 = (
                 "prefix_zero_dimension: num_layers must be positive, got "
                 + String(num_layers)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_13)
+            raise Error(_refusal_msg_13)
         if row_len <= 0:
-            raise Error(
+            var _refusal_msg_12 = (
                 "prefix_zero_dimension: row_len must be positive, got "
                 + String(row_len)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_12)
+            raise Error(_refusal_msg_12)
         if block_tokens <= 0:
-            raise Error(
+            var _refusal_msg_11 = (
                 "prefix_zero_dimension: block_tokens must be positive, got "
                 + String(block_tokens)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_11)
+            raise Error(_refusal_msg_11)
         if max_blocks <= 0:
-            raise Error(
+            var _refusal_msg_10 = (
                 "prefix_zero_dimension: max_blocks must be positive, got "
                 + String(max_blocks)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_10)
+            raise Error(_refusal_msg_10)
         var pool = PrefixPoolBf16(
             num_layers,
             row_len,
@@ -176,36 +184,44 @@ struct PrefixPoolBf16(Copyable, Movable):
 
     def _check_geometry(self, cache: KvCacheBf16) raises:
         if cache.layer_count() != self.num_layers:
-            raise Error(
+            var _refusal_msg_9 = (
                 "prefix_shape_mismatch: cache has "
                 + String(cache.layer_count())
                 + " layers, pool serves "
                 + String(self.num_layers)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_9)
+            raise Error(_refusal_msg_9)
         if cache.row_len() != self.row_len:
-            raise Error(
+            var _refusal_msg_8 = (
                 "prefix_shape_mismatch: cache row_len is "
                 + String(cache.row_len())
                 + ", pool serves "
                 + String(self.row_len)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_8)
+            raise Error(_refusal_msg_8)
 
     def _verify_block_tokens(
         self, idx: Int, tokens: List[Int], start: Int, salt: String
     ) raises:
         var block = self.blocks[idx].copy()
         if block.salt != salt:
-            raise Error(
+            var _refusal_msg_7 = (
                 "prefix_hash_collision: block salt disagrees with"
                 " the lookup salt under one hash; refusing to serve"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_7)
+            raise Error(_refusal_msg_7)
         for i in range(self.block_tokens):
             if block.tokens[i] != tokens[start + i]:
-                raise Error(
+                var _refusal_msg_6 = (
                     "prefix_hash_collision: block tokens disagree"
                     " with the lookup tokens under one hash;"
                     " refusing to serve"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_6)
+                raise Error(_refusal_msg_6)
 
     # -- match / release ----------------------------------------------
 
@@ -303,10 +319,12 @@ struct PrefixPoolBf16(Copyable, Movable):
         release; a dead match refuses as
         prefix_match_not_live)."""
         if not found.live:
-            raise Error(
+            var _refusal_msg_5 = (
                 "prefix_match_not_live: release against a match"
                 " that is not live"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_5)
+            raise Error(_refusal_msg_5)
         for i in range(len(found.hashes)):
             var idx = self._find(found.hashes[i])
             if idx >= 0 and self.blocks[idx].refcount > 1:
@@ -360,7 +378,7 @@ struct PrefixPoolBf16(Copyable, Movable):
         var appended = cache.next_position(0)
         for layer in range(self.num_layers):
             if cache.next_position(layer) != appended:
-                raise Error(
+                var _refusal_msg_4 = (
                     "prefix_layer_drift: layer "
                     + String(layer)
                     + " is at position "
@@ -369,14 +387,18 @@ struct PrefixPoolBf16(Copyable, Movable):
                     + String(appended)
                     + "; one prefix cannot span drifted layers"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_4)
+                raise Error(_refusal_msg_4)
         if len(tokens) != appended:
-            raise Error(
+            var _refusal_msg_3 = (
                 "prefix_shape_mismatch: token list has "
                 + String(len(tokens))
                 + " tokens, cache holds "
                 + String(appended)
                 + " appended positions"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         var added = 0
         var parent = PREFIX_ROOT_PARENT
         var content_parent = PREFIX_ROOT_PARENT
@@ -401,7 +423,7 @@ struct PrefixPoolBf16(Copyable, Movable):
             else:
                 while len(self.blocks) >= self.max_blocks:
                     if not self._evict_one():
-                        raise Error(
+                        var _refusal_msg_2 = (
                             "prefix_pool_full: pool holds "
                             + String(len(self.blocks))
                             + " blocks (cap "
@@ -410,6 +432,8 @@ struct PrefixPoolBf16(Copyable, Movable):
                             " live match; refusing to evict live"
                             " state or grow past the cap"
                         )
+                        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_2)
+                        raise Error(_refusal_msg_2)
                 var block_token_list = List[Int](capacity=self.block_tokens)
                 for i in range(self.block_tokens):
                     block_token_list.append(tokens[start + i])
@@ -482,7 +506,7 @@ struct PrefixPoolBf16(Copyable, Movable):
         self._check_geometry(cache)
         for layer in range(self.num_layers):
             if cache.next_position(layer) != 0:
-                raise Error(
+                var _refusal_msg_1 = (
                     "prefix_target_not_empty: layer "
                     + String(layer)
                     + " already holds "
@@ -490,6 +514,8 @@ struct PrefixPoolBf16(Copyable, Movable):
                     + " positions; a prefix materializes into a"
                     " fresh cache only"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_1)
+                raise Error(_refusal_msg_1)
         var found = self.match(tokens, salt)
         if found.matched_tokens == 0:
             return 0

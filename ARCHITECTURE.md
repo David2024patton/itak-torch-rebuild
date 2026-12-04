@@ -222,7 +222,7 @@ in ~/workspace/model-teardown/.
 
 | Rule | Closes | Owner |
 | --- | --- | --- |
-| Every route group sits behind auth middleware from the first server commit. API keys are per-user and hashed at rest; keys reach people through secure links, never files or chat | Platform C1 | platform/internal/auth, platform/internal/server |
+| Every route group sits behind auth middleware from the first server commit. The platform has one shared API key (TORCH_API_KEY), compared in constant time and failing closed when unset; there are no per-user keys and no sessions, so rotation or revocation means replacing that one key and restarting (README.md, platform section) | Platform C1 | platform/internal/auth, platform/internal/server |
 | The server binds 127.0.0.1 by default. Binding wider requires an explicit flag, and startup diagnostics state the bind and the auth state in one line | Platform C1 (0.0.0.0 under a localhost comment) | platform/internal/server |
 | Filesystem paths from requests are confined to configured directories and validated (the old validatePath discipline, applied everywhere, including state save and load) | Platform C2 (arbitrary path state endpoints) | platform/internal/server, itak-kv |
 | Cluster join requires the shared secret and an allowlisted peer address; there is no automatic LAN discovery unless a flag turns it on | Platform swarm finding | cluster (not yet built) |

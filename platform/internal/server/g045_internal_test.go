@@ -76,9 +76,9 @@ func newG045Server(t *testing.T, eng engine.Client, parses *atomic.Int64, extra 
 	return s, ts
 }
 
-func g045Post(t *testing.T, ts *httptest.Server, body string) (int, http.Header) {
+func g045Post(t *testing.T, ts *httptest.Server) (int, http.Header) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/chat/completions", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/chat/completions", strings.NewReader(g045Body))
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
 	}
@@ -106,14 +106,14 @@ func TestChatCacheHitPerformsZeroTemplateParses(t *testing.T) {
 	var parses atomic.Int64
 	_, ts := newG045Server(t, eng, &parses, nil)
 
-	code, hdr := g045Post(t, ts, g045Body)
+	code, hdr := g045Post(t, ts)
 	if code != http.StatusOK || hdr.Get("X-Torch-Cache") != "miss" {
 		t.Fatalf("first: status = %d, cache = %q; want 200 miss", code, hdr.Get("X-Torch-Cache"))
 	}
 	if got := parses.Load(); got != 1 {
 		t.Fatalf("after first request: parses = %d, want 1", got)
 	}
-	code, hdr = g045Post(t, ts, g045Body)
+	code, hdr = g045Post(t, ts)
 	if code != http.StatusOK || hdr.Get("X-Torch-Cache") != "hit" {
 		t.Fatalf("second: status = %d, cache = %q; want 200 hit", code, hdr.Get("X-Torch-Cache"))
 	}
@@ -138,10 +138,10 @@ func TestChatBusyRefusalHappensBeforeRender(t *testing.T) {
 	})
 
 	done := make(chan int, 2)
-	go func() { code, _ := g045Post(t, ts, g045Body); done <- code }()
+	go func() { code, _ := g045Post(t, ts); done <- code }()
 	<-eng.started // first request holds the slot, parked in Generate
 
-	go func() { code, _ := g045Post(t, ts, g045Body); done <- code }()
+	go func() { code, _ := g045Post(t, ts); done <- code }()
 	deadline := time.Now().Add(5 * time.Second)
 	for s.sched.Stats().NormalQueued != 1 {
 		if time.Now().After(deadline) {
@@ -150,7 +150,7 @@ func TestChatBusyRefusalHappensBeforeRender(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	code, _ := g045Post(t, ts, g045Body)
+	code, _ := g045Post(t, ts)
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("third request: status = %d, want 503 engine_busy", code)
 	}

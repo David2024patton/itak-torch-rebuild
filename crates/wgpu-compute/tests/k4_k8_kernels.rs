@@ -16,7 +16,10 @@
 //! policy question); the numeric tests take the backend's
 //! default policy, a discrete Vulkan GPU, and skip with a
 //! printed reason where none qualifies (this workstation, CI
-//! boxes), exactly like the K1 tests. On David's server the
+//! boxes), exactly like the K1 tests. The K4-K8 shader-compile
+//! gate lives in `shader_compile.rs`, the designated
+//! compile-gate module; this file holds the numeric gates only.
+//! On David's server the
 //! 7900 XTX answers and every test runs for real.
 
 mod common;
@@ -96,38 +99,6 @@ fn f32_view(name: &str, shape: &[u64], values: &[f32]) -> TensorView {
         shape: shape.to_vec(),
         data: Arc::from(data.into_boxed_slice()),
     }
-}
-
-#[test]
-fn k4_to_k8_shaders_compile_on_any_available_adapter() {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
-    let adapters = instance.enumerate_adapters(wgpu::Backends::all());
-    let Some(adapter) = adapters.into_iter().next() else {
-        eprintln!("skipping K4-K8 shader compile test: wgpu enumerates no adapters here");
-        return;
-    };
-    let info = adapter.get_info();
-    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("wgpu-compute K4-K8 shader compile test"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        ..Default::default()
-    }))
-    .expect("device for shader compile test");
-    K4Pipeline::new(&device).unwrap_or_else(|e| panic!("K4 must build on {}: {e}", info.name));
-    K5Pipeline::new(&device).unwrap_or_else(|e| panic!("K5 must build on {}: {e}", info.name));
-    wgpu_compute::K6Pipeline::new(&device)
-        .unwrap_or_else(|e| panic!("K6 must build on {}: {e}", info.name));
-    wgpu_compute::K7Pipeline::new(&device)
-        .unwrap_or_else(|e| panic!("K7 must build on {}: {e}", info.name));
-    K8Pipeline::new(&device).unwrap_or_else(|e| panic!("K8 must build on {}: {e}", info.name));
-    eprintln!(
-        "K4-K8 shipped shaders compiled on {} ({:?})",
-        info.name, info.backend
-    );
 }
 
 #[test]

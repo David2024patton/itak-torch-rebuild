@@ -64,9 +64,12 @@
 //! | \s+
 //! ```
 //!
-//! The two word alternatives differ only in case structure; both
-//! span the same maximal letter run, so the scanner implements them
-//! as one letter run plus the optional contraction suffix. There is
+//! The two word alternatives differ in case structure
+//! (`[upper]*[lower]+` versus `[upper]+[lower]*`), so a letter run
+//! splits where a lowercase stretch gives way to an uppercase-led
+//! stretch (`camelCase` is `camel` + `Case`); the scanner implements
+//! both alternatives, in the pattern's order, plus the optional
+//! contraction suffix. There is
 //! no standalone contraction alternative: a contraction that does
 //! not follow a word (the `'ve` in `you'd've`, the `'s` in `90's`)
 //! is picked up by the prefix-char word branch instead. An earlier

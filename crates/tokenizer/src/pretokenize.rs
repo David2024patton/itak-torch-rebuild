@@ -61,12 +61,62 @@ fn contraction_len(chars: &[(usize, char)], i: usize) -> Option<usize> {
     None
 }
 
-/// Consumes a run of letters starting at `i`; returns the end index.
-fn letter_run(chars: &[(usize, char)], mut i: usize) -> usize {
-    while i < chars.len() && is_letter(chars[i].1) {
-        i += 1;
+/// The pattern's upper letter class: `\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}`,
+/// approximated with the crate's stated `\p{L}` deviation
+/// (`char::is_alphabetic`): uppercase letters, plus alphabetic
+/// characters that are not lowercase (the Lm/Lo/M members).
+fn is_upper_class(c: char) -> bool {
+    c.is_uppercase() || (c.is_alphabetic() && !c.is_lowercase())
+}
+
+/// The pattern's lower letter class: `\p{Ll}\p{Lm}\p{Lo}\p{M}` —
+/// lowercase letters, plus the same shared Lm/Lo/M members.
+fn is_lower_class(c: char) -> bool {
+    c.is_lowercase() || (c.is_alphabetic() && !c.is_uppercase())
+}
+
+/// Consumes a word piece's letter run starting at `i`; returns the
+/// end index. The pattern's two word alternatives are
+/// `[upper]*[lower]+` and `[upper]+[lower]*`, tried in that order,
+/// so a run splits where a lowercase stretch gives way to an
+/// uppercase-led stretch: `camelCase` is `camel` + `Case`, while
+/// `Hello`, `HELLO`, and `ABCdef` are each one piece. The first
+/// alternative is tried with the same backtracking a regex engine
+/// applies: the upper-class prefix shrinks until a lower-class
+/// char can start the `[lower]+` part.
+fn letter_run(chars: &[(usize, char)], i: usize) -> usize {
+    let n = chars.len();
+    // First alternative: [upper]*[lower]+.
+    let mut upper_end = i;
+    while upper_end < n && is_upper_class(chars[upper_end].1) {
+        upper_end += 1;
     }
-    i
+    let mut s = upper_end;
+    loop {
+        if s < n && is_lower_class(chars[s].1) {
+            let mut end = s;
+            while end < n && is_lower_class(chars[end].1) {
+                end += 1;
+            }
+            return end;
+        }
+        if s == i {
+            break;
+        }
+        s -= 1;
+    }
+    // Second alternative: [upper]+[lower]*.
+    let mut end = upper_end;
+    if end > i {
+        while end < n && is_lower_class(chars[end].1) {
+            end += 1;
+        }
+        return end;
+    }
+    // Neither alternative matched (unreachable for a letter start:
+    // every letter is in at least one class). Consume the one char
+    // so the scanner always makes progress.
+    i + 1
 }
 
 /// The end of a word piece whose letters end at `end`: absorbs one
@@ -85,14 +135,14 @@ fn word_end(chars: &[(usize, char)], end: usize) -> usize {
     end
 }
 
-/// Consumes a symbol run starting at `i`, plus any `\r`/`\n` run that
-/// immediately follows it (the pattern's `[\r\n]*` tail); returns the
-/// end index.
+/// Consumes a symbol run starting at `i`, plus any `[\r\n/]` run
+/// that immediately follows it (the pattern's `[\r\n/]*` tail);
+/// returns the end index.
 fn symbol_run(chars: &[(usize, char)], mut i: usize) -> usize {
     while i < chars.len() && is_symbol(chars[i].1) {
         i += 1;
     }
-    while i < chars.len() && matches!(chars[i].1, '\r' | '\n') {
+    while i < chars.len() && matches!(chars[i].1, '\r' | '\n' | '/') {
         i += 1;
     }
     i
@@ -169,14 +219,18 @@ fn scan_whitespace(chars: &[(usize, char)], i: usize) -> usize {
         return run_end - 1;
     }
 
-    // A single whitespace char before non-whitespace. It prefixes a
-    // letter or symbol piece (the pattern's leading ` ?`); before a
-    // digit it stands alone (the number branch has no prefix).
+    // A single whitespace char before non-whitespace. Before a
+    // letter, any such char prefixes the word piece (the word
+    // alternatives' prefix class admits any non-\r\n char). Before
+    // a symbol, only a literal space prefixes (the symbol
+    // alternative's leading ` ?`); any other whitespace stands
+    // alone. Before a digit it also stands alone (the number
+    // branch has no prefix).
     let next = chars[run_end].1;
     if is_letter(next) {
         return word_end(chars, letter_run(chars, run_end));
     }
-    if is_symbol(next) {
+    if is_symbol(next) && chars[i].1 == ' ' {
         return symbol_run(chars, run_end);
     }
     run_end
@@ -220,6 +274,19 @@ mod tests {
         assert_eq!(pretokenize("one\ntwo"), vec!["one", "\n", "two"]);
         assert_eq!(pretokenize("123"), vec!["123"]);
         assert_eq!(pretokenize(" 123"), vec![" ", "123"]);
+    }
+
+    #[test]
+    fn symbol_branch_matches_the_pattern_edges() {
+        // The symbol alternative's only whitespace prefix is a
+        // literal space: a tab before a symbol stands alone.
+        assert_eq!(pretokenize("\t!"), vec!["\t", "!"]);
+        assert_eq!(pretokenize(" !"), vec![" !"]);
+        // The symbol tail class is [\r\n/]: a slash after a newline
+        // stays in the same piece.
+        assert_eq!(pretokenize("!\n/"), vec!["!\n/"]);
+        // camelCase splits at the case boundary via the letter runs.
+        assert_eq!(pretokenize("camelCase"), vec!["camel", "Case"]);
     }
 
     #[test]

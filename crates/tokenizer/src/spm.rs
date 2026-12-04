@@ -39,8 +39,10 @@
 //!    One that is not is split back through `rev_merge` (the last
 //!    symbol pair recorded for that exact text by `try_add_bigram`),
 //!    and a text with no recorded split is emitted byte by byte via
-//!    `byte_to_token`: the `<0xXX>` token, falling back to the single
-//!    byte as a one-character token. (With merges only ever forming
+//!    `byte_to_token`: the `<0xXX>` token, falling back (ASCII bytes
+//!    only) to the byte as a one-character token; a non-ASCII byte
+//!    with no byte token is `Error::MissingByteToken`. (With merges
+//!    only ever forming
 //!    vocabulary tokens, the `rev_merge` split is a path ordinary
 //!    vocabularies do not reach; it is ported anyway, because a
 //!    faithful port beats a plausible simplification.)
@@ -321,7 +323,9 @@ impl Session<'_> {
     }
 
     /// `llama_vocab::byte_to_token` for the SPM type: the `<0xXX>`
-    /// token, falling back to the byte as a one-character token.
+    /// token, falling back (ASCII bytes only) to the byte as a
+    /// one-character token; a non-ASCII byte with no byte token is
+    /// `Error::MissingByteToken`.
     fn byte_to_token(&self, byte: u8) -> Result<u32> {
         if let Some(&id) = self.vocab.get(&byte_token_name(byte)) {
             return Ok(id);

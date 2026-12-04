@@ -27,6 +27,8 @@
 
 from std.memory import bitcast
 
+from std.os import getenv
+
 from diag import log_debug
 
 # GGUF format constants (spec-level, mirrored from the Rust
@@ -38,6 +40,27 @@ from diag import log_debug
 # everywhere else.
 comptime GGUF_VERSION = 3
 comptime DEFAULT_ALIGNMENT = 32
+
+
+def resolve_gguf_read() raises -> Bool:
+    """MOJO_ENGINE_GGUF_READ, resolved per tensor_bytes
+    call (cycle-2 fix G200): True for the bulk variant
+    (one FileHandle held across the call, bulk slice
+    fill). Unset or "staged" returns False, the standing
+    route and the named opt-out. Any other spelling
+    refuses by name. Byte contents are identical by
+    construction on both routes."""
+    var raw = getenv("MOJO_ENGINE_GGUF_READ")
+    if raw == "" or raw == "staged":
+        return False
+    if raw == "bulk":
+        return True
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_GGUF_READ must be"
+        " staged or bulk, got '"
+        + raw
+        + "'"
+    )
 
 # IO staging sizes (implementation detail of the staged-read
 # choice above, not operational limits): the header reader's
@@ -1078,7 +1101,40 @@ struct GgufFile(Copyable, Movable):
         """Up to `count` raw bytes of a tensor starting at
         `chunk_offset` within the tensor. Short only at the
         tensor's own end; a short read against the file is a
-        named truncation refusal."""
+        named truncation refusal. This is the staged route:
+        the file is reopened per call. The bulk route
+        (MOJO_ENGINE_GGUF_READ=bulk, cycle-2 fix G200)
+        holds one handle across a whole tensor_bytes call
+        through _read_tensor_chunk_open."""
+        var f: FileHandle
+        try:
+            f = open(self.path, "r")
+        except e:
+            raise Error(
+                "gguf_io_error: cannot reopen " + self.path + ": " + String(e)
+            )
+        var data: List[UInt8]
+        try:
+            data = self._read_tensor_chunk_open(
+                f, name, chunk_offset, count
+            )
+        except e:
+            f.close()
+            raise e
+        f.close()
+        return data^
+
+    def _read_tensor_chunk_open(
+        self,
+        mut f: FileHandle,
+        name: String,
+        chunk_offset: Int,
+        count: Int,
+    ) raises -> List[UInt8]:
+        """read_tensor_chunk's body over a caller-held
+        handle (cycle-2 fix G200): the caller owns the
+        handle's lifetime, on success and on refusal
+        alike; this helper never closes it."""
         var info = self.tensor_info(name)
         var total = self.tensor_byte_len(name)
         if chunk_offset < 0 or count < 0 or chunk_offset > total:
@@ -1097,16 +1153,8 @@ struct GgufFile(Copyable, Movable):
         if want == 0:
             return List[UInt8]()
         var absolute = self.data_start + info.rel_offset + chunk_offset
-        var f: FileHandle
-        try:
-            f = open(self.path, "r")
-        except e:
-            raise Error(
-                "gguf_io_error: cannot reopen " + self.path + ": " + String(e)
-            )
         var landed = Int(f.seek(absolute))
         if landed != absolute:
-            f.close()
             raise Error(
                 "gguf_io_error: seek for tensor "
                 + name
@@ -1116,7 +1164,6 @@ struct GgufFile(Copyable, Movable):
                 + String(absolute)
             )
         var data = f.read_bytes(want)
-        f.close()
         if len(data) != want:
             raise Error(
                 "gguf_truncated: file ended while reading tensor data for "
@@ -1132,13 +1179,46 @@ struct GgufFile(Copyable, Movable):
         return data^
 
     def tensor_bytes(self, name: String) raises -> List[UInt8]:
-        """The tensor's full raw stored bytes, staged in chunks."""
+        """The tensor's full raw stored bytes. The staged
+        route (standing) reopens the file per chunk and
+        appends byte by byte; the bulk route
+        (MOJO_ENGINE_GGUF_READ=bulk, cycle-2 fix G200)
+        holds one handle across the call and extends the
+        output with a bulk slice copy per chunk. The byte
+        contents are identical by construction."""
         var total = self.tensor_byte_len(name)
         _ = log_debug(
             "gguf",
             "tensor_load name=" + name + " bytes=" + String(total),
         )
         var out = List[UInt8](capacity=total)
+        if resolve_gguf_read():
+            var f: FileHandle
+            try:
+                f = open(self.path, "r")
+            except e:
+                raise Error(
+                    "gguf_io_error: cannot reopen "
+                    + self.path
+                    + ": "
+                    + String(e)
+                )
+            try:
+                var off = 0
+                while off < total:
+                    var n = STAGED_READ_CHUNK_BYTES
+                    if off + n > total:
+                        n = total - off
+                    var chunk = self._read_tensor_chunk_open(
+                        f, name, off, n
+                    )
+                    out.extend(Span(chunk))
+                    off += n
+            except e:
+                f.close()
+                raise e
+            f.close()
+            return out^
         var off = 0
         while off < total:
             var n = STAGED_READ_CHUNK_BYTES

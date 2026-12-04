@@ -10,7 +10,10 @@
 # crafted bad file. The real-file half lives on the server (see
 # tests/loader_server_proof.mojo).
 
+from std.os import setenv
 from std.testing import TestSuite, assert_true, assert_equal, assert_false
+
+from kernels.iq.sha256 import sha256_hex
 
 from gguf.loader import (
     chat_template_notice,
@@ -655,6 +658,31 @@ def test_refusal_io_missing_file() raises:
     except e:
         msg = String(e)
     assert_true(msg.find("gguf_io_error") != -1)
+
+
+def test_tensor_bytes_bulk_matches_staged() raises:
+    # Cycle-2 fix G200: the bulk GGUF read route
+    # (MOJO_ENGINE_GGUF_READ=bulk: one handle per
+    # tensor_bytes call, bulk slice fill) returns
+    # byte-identical tensor contents to the staged
+    # route, hash for hash.
+    var built = build_good_file()
+    var path = "/tmp/test_loader_full_bulk.gguf"
+    write_file(path, built[0].copy())
+    var model = parse_gguf(path)
+    _ = setenv("MOJO_ENGINE_GGUF_READ", "staged")
+    var staged = List[String]()
+    for i in range(model.tensor_count()):
+        staged.append(sha256_hex(model.tensor_bytes(model.tensor_name(i))))
+    _ = setenv("MOJO_ENGINE_GGUF_READ", "bulk")
+    for i in range(model.tensor_count()):
+        var name = model.tensor_name(i)
+        assert_equal(
+            sha256_hex(model.tensor_bytes(name)),
+            staged[i],
+            "bulk tensor_bytes drifted for " + name,
+        )
+    _ = setenv("MOJO_ENGINE_GGUF_READ", "")
 
 
 def main() raises:

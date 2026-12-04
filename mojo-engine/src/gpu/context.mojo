@@ -67,6 +67,7 @@ from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
 from diag import log_debug
+from gguf.loader import resolve_gguf_read
 from gpu.scratch import ScratchPool
 
 comptime GPU_SCRATCH_ENVELOPE_BYTES = 536870912
@@ -738,6 +739,18 @@ def upload_u8(
         raise Error(_diag_msg_13)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](len(data))
     var host = rt.ctx.enqueue_create_host_buffer[DType.uint8](len(data))
+    # Cycle-2 fix G200: under MOJO_ENGINE_GGUF_READ=bulk
+    # the fill would be one bulk copy from the list's
+    # backing span, but this MAX build's HostBuffer
+    # exposes no bulk fill - the per-slot loop is the
+    # named fallback, stated in the diag line.
+    if resolve_gguf_read():
+        _ = log_debug(
+            "gpu",
+            "upload_u8 bulk host fill unavailable in this MAX"
+            " build; per-slot fill fallback elems="
+            + String(len(data)),
+        )
     for i in range(len(data)):
         host[i] = data[i]
     rt.ctx.enqueue_copy(src_buf=host, dst_buf=dev)
@@ -755,6 +768,18 @@ def upload_f32(
         raise Error(_diag_msg_14)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](len(data))
     var host = rt.ctx.enqueue_create_host_buffer[DType.float32](len(data))
+    # Cycle-2 fix G200: under MOJO_ENGINE_GGUF_READ=bulk
+    # the fill would be one bulk copy from the list's
+    # backing span, but this MAX build's HostBuffer
+    # exposes no bulk fill - the per-slot loop is the
+    # named fallback, stated in the diag line.
+    if resolve_gguf_read():
+        _ = log_debug(
+            "gpu",
+            "upload_f32 bulk host fill unavailable in this MAX"
+            " build; per-slot fill fallback elems="
+            + String(len(data)),
+        )
     for i in range(len(data)):
         host[i] = data[i]
     rt.ctx.enqueue_copy(src_buf=host, dst_buf=dev)

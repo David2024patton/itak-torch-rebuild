@@ -172,13 +172,17 @@ fn sigmoid(x: f32) -> f32 {
 /// to the first config it serves; a different shape arriving later
 /// is a refusal, not a silent rebuild (a rebuild would drop the
 /// stored sequence without anyone deciding that).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct CacheShape {
     layers: Vec<LayerKind>,
     kv_heads: u32,
     key_length: u32,
     value_length: u32,
     sliding_window: u32,
+    /// The SWA RoPE base: keys are rotated with it before they are
+    /// stored, so a different base changes the K bytes actually in
+    /// the cache even when every other shape field matches.
+    rope_freq_base_swa: f32,
 }
 
 impl CacheShape {
@@ -189,6 +193,7 @@ impl CacheShape {
             key_length: cfg.key_length,
             value_length: cfg.value_length,
             sliding_window: cfg.sliding_window,
+            rope_freq_base_swa: cfg.rope_freq_base_swa,
         }
     }
 }
@@ -812,6 +817,28 @@ mod tests {
             }
         ));
         cache.release(&handle).expect("release");
+    }
+
+    #[test]
+    fn cache_shape_guard_refuses_swa_rope_base_only_change() {
+        // The SWA RoPE base changes the K bytes stored in the cache,
+        // so a config differing only in that base must be refused by
+        // the shape guard, not silently served from rotated keys.
+        let cfg = call_cfg();
+        let state = KvState::build(&cfg, "attention").expect("kv state builds");
+        state.check_shape(&cfg, "attention").expect("same config");
+        let mut changed = cfg.clone();
+        changed.rope_freq_base_swa = 500_000.0;
+        let err = state
+            .check_shape(&changed, "attention")
+            .expect_err("base-only change must refuse");
+        assert!(matches!(
+            err,
+            GlimmerError::StepFailed {
+                step: "attention",
+                ..
+            }
+        ));
     }
 
     #[test]

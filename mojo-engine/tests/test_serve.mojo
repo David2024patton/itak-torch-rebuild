@@ -764,6 +764,29 @@ def test_ingest_malformed_optional_fields() raises:
     assert_equal(ok_absent.model, "m")
 
 
+def test_ingest_decode_tok_s_range() raises:
+    # G210: negative / non-finite decode_tok_s refuses; 0.0 lands.
+    var neg = _record_refusal(
+        '{"timestamp":1,"source":"dashboard","model":"m",'
+        '"backend_target":"b","prompt_tokens":1,"prefill_ms":1,'
+        '"decode_tok_s":-1,"tokens_generated":1}'
+    )
+    assert_true(neg.startswith("serve_ingest_bad_record"))
+    var inf = _record_refusal(
+        '{"timestamp":1,"source":"dashboard","model":"m",'
+        '"backend_target":"b","prompt_tokens":1,"prefill_ms":1,'
+        '"decode_tok_s":1e999,"tokens_generated":1}'
+    )
+    assert_true(inf.startswith("serve_ingest_bad_record"))
+    var zero = parse_run_record(
+        '{"timestamp":1,"source":"dashboard","model":"m",'
+        '"backend_target":"b","prompt_tokens":1,"prefill_ms":1,'
+        '"decode_tok_s":0.0,"tokens_generated":1}',
+        0,
+    )
+    assert_equal(zero.decode_tok_s, 0.0)
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())

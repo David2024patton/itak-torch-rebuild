@@ -59,6 +59,8 @@
 # "reference" kind; they are never history records and never
 # mixed into measured rankings silently.
 
+from std.math import isinf, isnan
+
 from serve.json import (
     has_json_key,
     json_bool_field,
@@ -605,6 +607,15 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
             + " is missing 'decode_tok_s'"
         )
     var decode_tok_s = json_float_field(obj, "decode_tok_s", 0.0)
+    # Cycle-2 fix G210: the leaderboard ranks on this figure,
+    # so a negative or non-finite value refuses by name
+    # instead of landing and winning its row forever.
+    if decode_tok_s < 0.0 or isnan(decode_tok_s) or isinf(decode_tok_s):
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a decode_tok_s that is negative or not finite"
+        )
     var fingerprint = String("")
     var fingerprint_note = String("not_provided_by_origin")
     if has_json_key(obj, "model_fingerprint"):

@@ -97,6 +97,20 @@ fn f16_round_trip_stays_inside_the_half_ulp_bound() {
         exact += 1;
     }
 
+    // Saturation, infinities, NaNs: the encoder's own contract.
+    assert_eq!(f32_to_f16_bits(65_504.0), 0x7bff);
+    assert_eq!(
+        f32_to_f16_bits(65_520.0),
+        0x7c00,
+        "the RNE midpoint above the largest finite half rounds to inf"
+    );
+    assert_eq!(f32_to_f16_bits(-65_504.0), 0xfbff);
+    assert_eq!(f32_to_f16_bits(-65_520.0), 0xfc00);
+    assert_eq!(f32_to_f16_bits(f32::INFINITY), 0x7c00);
+    assert_eq!(f32_to_f16_bits(f32::NEG_INFINITY), 0xfc00);
+    assert_eq!(f32_to_f16_bits(f32::NAN), 0x7e00);
+    assert_eq!(f32_to_f16_bits(-f32::NAN), 0xfe00);
+
     // Arbitrary f32 inputs round to the nearest f16:
     // the error is at most half an f16 ulp, which is a
     // relative 2^-11 for normal results and an absolute

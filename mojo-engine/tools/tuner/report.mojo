@@ -547,6 +547,18 @@ def runs_index(
             var dv = detail_value(decode_row.value().detail, "decode")
             if dv:
                 headline += "; default plain decode " + dv.value() + " tok/s"
+        if sweep_ids[si] == "first-card":
+            # The first sweep's filing carries a correction
+            # (2026-12-03, L119/T39): its numbers were measured
+            # with window-local harnesses and stand UNVERIFIED
+            # against the in-tree executors until the owed
+            # re-run lands. The index headline carries the
+            # qualifier so the figure never circulates bare.
+            headline += (
+                "; UNVERIFIED against the in-tree executors"
+                " (window-local harnesses timing15/depth15/spec_time15;"
+                " re-run owed, sweep filing correction 2026-12-03, L119/T39)"
+            )
         out += (
             "| - | sweep "
             + sweep_ids[si]
@@ -686,6 +698,7 @@ def best_known_section(
         var win_flags = String("")
         var win_speed = Float64(0)
         var have_win = False
+        var win_from_ledger = False
         if len(ranked) > 0:
             var best = ranked[0].copy()
             win_combo = best.combo
@@ -694,6 +707,7 @@ def best_known_section(
             win_flags = best.flags
             win_speed = best.speed
             have_win = True
+            win_from_ledger = True
         if shape[3] != "":
             var fact = _fact_candidate(facts, shape[3])
             if fact and (not have_win or fact.value()[0] > win_speed):
@@ -703,6 +717,7 @@ def best_known_section(
                 win_flags = ""
                 win_speed = fact.value()[0]
                 have_win = True
+                win_from_ledger = False
         if not have_win:
             continue
         any_row = True
@@ -712,6 +727,17 @@ def best_known_section(
             if win_flags != "":
                 note += "; flags: " + win_flags
             note += "; promotion is David's call, never the harness's"
+        if win_from_ledger and win_source == sweep_source("first-card"):
+            # Sweep-1 figures were measured by window-local
+            # harnesses and stand UNVERIFIED against the
+            # in-tree executors until the owed re-run lands
+            # (sweep filing correction, 2026-12-03); the row
+            # carries the qualifier on its own note.
+            note += (
+                "; measured by window-local harnesses"
+                " (timing15/depth15/spec_time15); UNVERIFIED against"
+                " the in-tree executors; re-run owed (sweep1 correction)"
+            )
         out += (
             "| "
             + shape[0]

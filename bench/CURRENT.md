@@ -46,10 +46,10 @@ Named exceptions the gate carries:
 
 | Shape | Best combination | tok/s | Source filing | Note |
 | :--- | :--- | :--- | :--- | :--- |
-| Prefill @512 | default | 508.94632206759445 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default |
+| Prefill @512 | default | 508.94632206759445 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
 | Prefill @1,022 | default | 456.05 | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md | the promoted default |
-| Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | NOT the default; promotion is David's call, never the harness's |
-| Decode at 512 stored | default | 26.515262397157905 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default |
+| Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | NOT the default; promotion is David's call, never the harness's; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
+| Decode at 512 stored | default | 26.515262397157905 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
 | Draft at history 20 | default | 77.32 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
 | Draft at history 2,100 | default | 30.53 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
 <!-- END tuner:best_known -->

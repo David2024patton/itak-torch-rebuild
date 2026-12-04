@@ -20,6 +20,14 @@
 # cortex-embed.service stopped/restored, VRAM bookends,
 # port 8080 checked clear, gates FIRST.
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 STAGE="$HOME/d3-stage"
 export PIXI_HOME="$HOME/mojo-probe/pixi"
 export PATH="$HOME/mojo-probe/pixi/bin:$PATH"

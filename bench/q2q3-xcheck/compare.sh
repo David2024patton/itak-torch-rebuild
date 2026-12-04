@@ -9,6 +9,14 @@
 # per-set summary, and do not by themselves fail the run, so a partial
 # staging copied back for a quick check stays usable.
 set -uo pipefail
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud. Telemetry we keep goes to OUR collector via
+# OTEL_EXPORTER_OTLP_ENDPOINT, which the server-side launchers
+# set; this script does not set it.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
 DIR=${1:?usage: compare.sh <dir>}
 cd "$DIR"
 WT=~/workspace/lanes/overnight-q2q3

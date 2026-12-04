@@ -3,6 +3,14 @@
 # Usage: bench-phase-b.sh <backend: vulkan|rocm> <model gguf path> <tag>
 # Server on port 18090, -c 131072 -np 4 (shared profile from research). Logs to /tmp/bench-results/
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 BACKEND="${1:?backend}"; MODEL="${2:?model}"; TAG="${3:?tag}"
 OUT=/tmp/bench-results; mkdir -p "$OUT"
 BIN=/home/server/llama.cpp/build-${BACKEND}/bin/llama-server

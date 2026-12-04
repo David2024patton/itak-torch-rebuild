@@ -113,6 +113,14 @@
 # Run `shellcheck bench/gpu-trace.sh` on the server before
 # the first traced verdict session and fix what it says.
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 2
 

@@ -30,6 +30,14 @@
 # MODEL defaults to the same path mmq_bench uses. Logs and
 # the summary land in /tmp/bench-results/.
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 OUT=/tmp/bench-results
 mkdir -p "$OUT"
 MODEL="${1:-/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf}"

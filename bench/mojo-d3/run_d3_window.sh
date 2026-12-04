@@ -22,6 +22,14 @@
 # down); every load-bearing number is printed by this script
 # from the runs' own stdout in the foreground.
 set -u
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 STAGE="$HOME/d3-stage"
 MODEL="${MODEL:-/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf}"
 export PIXI_HOME="$HOME/mojo-probe/pixi"

@@ -3,6 +3,14 @@
 # Run under the shared phase lock:
 #   flock -w 14400 /tmp/itak-phase.lock bash ~/overnight-q2q3/run-server.sh
 set -euo pipefail
+
+# --- telemetry lockdown (David's rule, 2026-12-01): vendor
+# telemetry is OFF, always. Modular tools never phone home to
+# a vendor cloud; the telemetry we keep goes to OUR collector
+# on this host (OTLP/HTTP), never a vendor's.
+export MODULAR_TELEMETRY_ENABLED=0
+export MAX_SERVE_DISABLE_TELEMETRY=1
+export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
 cd ~/overnight-q2q3
 exec >> ~/overnight-q2q3/run.log 2>&1
 echo "=== run-server.sh start $(date -Is) ==="

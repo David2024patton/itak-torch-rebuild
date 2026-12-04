@@ -424,6 +424,8 @@ mod tests {
     #[test]
     fn dtype_ids_match_mainline_ggml() {
         assert_eq!(Dtype::from_ggml_id(0), Dtype::F32);
+        assert_eq!(Dtype::from_ggml_id(10), Dtype::Q2K);
+        assert_eq!(Dtype::from_ggml_id(11), Dtype::Q3K);
         assert_eq!(Dtype::from_ggml_id(12), Dtype::Q4K);
         assert_eq!(Dtype::from_ggml_id(13), Dtype::Q5K);
         assert_eq!(Dtype::from_ggml_id(14), Dtype::Q6K);

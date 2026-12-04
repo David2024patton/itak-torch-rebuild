@@ -16,7 +16,7 @@ export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 cd "$(dirname "$0")/../.."
 
-fail() { echo "run_tests: FAIL: $*"; exit 1; }
+fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 
 echo "== config probe: defaults (paths) =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \

@@ -1,8 +1,7 @@
 # Q2_K / Q3_K dequantizers: port and cross-check against ggml (2026-11-05)
 
 Branch `lane/overnight-q2q3` (from main `bda7ff5`). Verdict up front:
-**both dequantizers are bit-exact against ggml's reference
-implementation on every vector tried: 223,744 values, 0 diffs.**
+**both dequantizers are bit-exact against ggml's reference implementation on every vector tried: 223,744 values, 0 diffs, measured with the cross-check harness built against a local llama.cpp checkout whose six relevant ggml texts were verified byte-identical to the server tree's by sha256 prefix; the server-tree run of the same harness was still queued at filing time (see 'Where the harness ran').**
 
 ## What landed
 
@@ -170,3 +169,12 @@ Q2_K: **exact**. Q3_K: **exact**. Support is real, not faked:
 the loader now dequantizes both types with ggml-identical output
 on synthetic edge cases, a full finite-f16 scale sweep,
 ggml-quantized blocks, and real Glimmer UD-Q3_K_XL bytes.
+Both verdicts carry the headline's qualification: measured
+with the local-checkout harness described in 'Where the
+harness ran'; the server-tree confirmation below was still
+owed at filing time.
+
+## Server-tree confirmation
+
+NOT YET RUN. The verdict above rests on the
+local-checkout harness described in 'Where the harness ran'.

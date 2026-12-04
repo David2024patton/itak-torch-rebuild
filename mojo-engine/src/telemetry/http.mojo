@@ -253,13 +253,24 @@ def post_json(base_url: String, body: String, timeout_ms: Int) -> PostResult:
         var optlen = alloc[Int32](1)
         so_error[0] = Int32(0)
         optlen[0] = Int32(4)
-        _ = external_call["getsockopt", Int32](
+        var grc = external_call["getsockopt", Int32](
             fd,
             Int32(_SOL_SOCKET),
             Int32(_SO_ERROR),
             so_error,
             optlen,
         )
+        # Cycle-2 fix G448: a failed getsockopt leaves the
+        # SO_ERROR buffer at its zero initialization, which
+        # reads as "no error" - check the call's return and
+        # treat failure as a failed connect (the exporter
+        # records the drop from the returned reason), never
+        # as a live connection.
+        if grc != 0:
+            so_error.free()
+            optlen.free()
+            _ = external_call["close", Int32](fd)
+            return PostResult(False, 0, "telemetry_http_connect")
         var connect_failed = so_error[0] != 0
         so_error.free()
         optlen.free()

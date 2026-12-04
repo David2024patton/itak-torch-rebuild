@@ -87,6 +87,14 @@ const STAGING_BYTES: u32 = 37_888;
 /// `coopmat/k23_q4k_coopmat.comp` by
 /// `coopmat/rebuild.sh`.
 const SPIRV: &[u8] = include_bytes!("coopmat/k23_q4k_coopmat.spv");
+/// SHA-256 of the checked-in artifact above, pinned so a
+/// stale or swapped binary fails the test gate: the
+/// artifact is regenerated from its `.comp` source only
+/// by the coopmat rebuild scripts, and a rebuild updates
+/// this pin in the same change.
+#[cfg(test)]
+const SPIRV_SHA256: [u8; 32] = [0xc6, 0x54, 0xf3, 0x16, 0x7a, 0x05, 0x1c, 0x32, 0x54, 0x8e, 0x2f, 0xf1, 0x8e, 0x06, 0xf9, 0xb1, 0x98, 0xfc, 0x53, 0xd1, 0xcd, 0x19, 0x98, 0x94, 0x51, 0xfd, 0xf9, 0x7e, 0x64, 0x6e, 0x70, 0x49];
+
 
 /// The artifact as SPIR-V words (the file is a whole
 /// number of words by construction of the compiler;
@@ -471,6 +479,21 @@ impl K23Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spirv_artifact_matches_its_pinned_sha256() {
+        // The op-presence walk below cannot see a stale or
+        // swapped artifact; the pin can. A rebuild that
+        // changes the artifact must update SPIRV_SHA256 in
+        // the same change, as a deliberate reviewed act.
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(SPIRV);
+        assert_eq!(
+            digest.as_slice(),
+            SPIRV_SHA256.as_slice(),
+            "the checked-in SPIR-V artifact no longer matches its pinned SHA-256"
+        );
+    }
 
     #[test]
     fn shape_contract() {

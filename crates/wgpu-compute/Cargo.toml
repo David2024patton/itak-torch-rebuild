@@ -16,6 +16,7 @@ itak-kv = { path = "../itak-kv" }
 gguf = { path = "../gguf" }
 muse-glimmer = { path = "../muse-glimmer" }
 pollster = "0.4"
+sha2 = "0.10"
 wgpu = "27"
 ash = "0.38"
 wgpu-hal = "27"

@@ -23,6 +23,13 @@ glslangValidator -V --target-env vulkan1.3 \
 spirv-val k23_q4k_coopmat.spv
 spirv-dis k23_q4k_coopmat.spv > k23_q4k_coopmat.spv.dis.txt
 
+# Source correspondence: a second compile of the checked-in
+# source must reproduce the artifact byte for byte, so a
+# stale or hand-edited binary cannot pass on op presence
+# alone.
+glslangValidator -V --target-env vulkan1.3 -o /tmp/k23_verify.spv k23_q4k_coopmat.comp
+cmp /tmp/k23_verify.spv k23_q4k_coopmat.spv || { echo "rebuild: artifact does not match a fresh compile of its source" >&2; exit 1; }
+
 for op in OpTypeCooperativeMatrixKHR OpCooperativeMatrixLoadKHR \
           OpCooperativeMatrixMulAddKHR OpCooperativeMatrixStoreKHR; do
     if ! grep -q "$op" k23_q4k_coopmat.spv.dis.txt; then

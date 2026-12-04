@@ -88,7 +88,7 @@ from diag import log_debug
 from kernels.standalone_cli.standalone_cli import (arg_int, arg_value, read_file_exact, refuse_with)
 from gpu.context import GpuRuntime
 from gpu.weights import DeviceSlotF32, DeviceSlotU8
-from kernels.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
+from kernels.f32_gemv.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
 from kernels.k1_gemv.k1_gemv import (
     SB_BYTES,
     SB_ELEMS,

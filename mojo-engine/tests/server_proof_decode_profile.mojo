@@ -45,7 +45,7 @@ from generate.sampler import greedy_argmax
 from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
 from gpu.weights import DeviceWeights
-from kernels.f32_gemv import (
+from kernels.f32_gemv.f32_gemv import (
     f16_gemv_kernel,
     f32_gemv_kernel,
     THREADS as F_THREADS,

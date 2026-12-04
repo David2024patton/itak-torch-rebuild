@@ -29,7 +29,7 @@ from gpu.weights import (
     DeviceSlotU8,
     DeviceWeights,
 )
-from kernels.f32_gemv import (
+from kernels.f32_gemv.f32_gemv import (
     F32_THREADS,
     ROWS_PER_WG as F_ROWS_PER_WG,
     THREADS as F_THREADS,

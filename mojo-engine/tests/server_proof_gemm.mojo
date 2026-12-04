@@ -97,7 +97,7 @@ from kernels.q5k_gemv.q5k_gemv import (
     THREADS as Q5_THREADS,
     ROWS_PER_WG as Q5_RPW,
 )
-from kernels.f32_gemv import (
+from kernels.f32_gemv.f32_gemv import (
     f32_gemv_kernel,
     f16_gemv_kernel,
     THREADS as F_THREADS,

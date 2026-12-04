@@ -9,7 +9,7 @@
 #
 
 from diag import log_debug
-from kernels.f32_gemv import (
+from kernels.f32_gemv.f32_gemv import (
     ROWS_PER_WG as F_ROWS_PER_WG,
 )
 from kernels.gate_up_gemv import (

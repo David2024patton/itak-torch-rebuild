@@ -37,7 +37,7 @@ from kernels.dequant.dequant_f16 import (
     q6k_dequant_f16_fast_kernel,
     q6k_dequant_f16_kernel,
 )
-from kernels.f32_gemv import (
+from kernels.f32_gemv.f32_gemv import (
     THREADS as F_THREADS,
 )
 from kernels.gemm.gemm import (

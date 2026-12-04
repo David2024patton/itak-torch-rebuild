@@ -25,7 +25,7 @@ from std.memory import bitcast
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels.dequant import dequant
-from kernels.f32_gemv import f16_to_f32_gpu, f16_quad_from_words
+from kernels.f32_gemv.f32_gemv import f16_to_f32_gpu, f16_quad_from_words
 from kernels.iq.common import iq_f16_to_f32
 
 

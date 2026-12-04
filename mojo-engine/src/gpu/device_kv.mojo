@@ -58,10 +58,7 @@
 # tests/server_proof_gpu_kv_wrap.mojo (B1 wraparound sequences
 # replayed element-exact on device, synthetic window + the
 # real 2,048 window past 2,048) - the refusal name
-# gpu_kv_window_wrapped is gone from this cache because that
-# proof passes; it survives only in the legacy host-chained
-# layer path (gpu_layer_step_hostchain), which still launches
-# attention directly on the raw buffers. A global append past
+# gpu_kv_window_wrapped is gone from this cache because that proof passes; the name survives in every layer step that still launches attention directly on the raw buffers or gates positions against the window itself: the legacy host-chained path (gpu_layer/hostchain.mojo), the resident decode step (gpu_layer/step.mojo), the batched steps and resident chain (gpu_layer_batch/step.mojo, gpu_layer_batch/resident.mojo), and the upstream-BF16 attention path (attention/upstream_bf16.mojo). A global append past
 # the configured context capacity refuses
 # gpu_kv_capacity_exceeded (B1's global store grows; a device
 # buffer cannot).

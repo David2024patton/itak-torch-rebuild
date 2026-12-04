@@ -109,6 +109,30 @@ def main():
               r.returncode == 1 and "golden_empty_fixture" in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()[:80]}")
 
+        # Identity is required: a golden meta carrying identity fields
+        # refuses a candidate with no meta, and one omitting a field.
+        meta = {"meta": {"model_file": "m.gguf", "model_sha256": "abc",
+                         "prompts_sha256": "def"}}
+        gmeta = td / "golden_meta.jsonl"
+        gmeta.write_text(json.dumps(meta) + "\n" + json.dumps(rec) + "\n")
+        r = run_compare(gmeta, cand)
+        check("compare.py: no-meta candidate exits 1",
+              r.returncode == 1 and "candidate_meta_missing" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+        partial = td / "cand_partial.jsonl"
+        partial.write_text(json.dumps({"meta": {"model_file": "m.gguf"}})
+                           + "\n" + json.dumps(rec) + "\n")
+        r = run_compare(gmeta, partial)
+        check("compare.py: partial-meta candidate exits 1 naming fields",
+              r.returncode == 1 and "candidate_meta_partial" in r.stderr
+              and "model_sha256" in r.stderr and "prompts_sha256" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:120]}")
+        full = td / "cand_full.jsonl"
+        full.write_text(json.dumps(meta) + "\n" + json.dumps(rec) + "\n")
+        r = run_compare(gmeta, full)
+        check("compare.py: full-meta matching candidate exits 0",
+              r.returncode == 0, f"rc={r.returncode}")
+
     spec = importlib.util.spec_from_file_location("compare_layers", HERE / "compare_layers.py")
     cl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cl)

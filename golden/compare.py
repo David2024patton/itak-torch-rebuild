@@ -13,11 +13,12 @@ an optional first line {"meta": {...}} followed by one record per prompt:
      "completion_text": "..."}
 
 Before any prompt is compared, the two files' meta records are checked
-against each other: when both metas carry model_file, model_sha256, or
-prompts_sha256 and any of them differ, the candidate was produced for a
-different model or a different prompt set and certification is refused
-(exit 1) without comparing prompts. A candidate with no meta record at
-all is compared with a warning. Duplicate prompt ids in either file are
+against each other: when the golden meta carries any of model_file,
+model_sha256, or prompts_sha256, the candidate meta must carry the same
+fields with the same values. A candidate with no meta record at all, or
+one omitting an identity field the golden fixture carries, is refused
+(exit 1) without comparing prompts: partial identity is not identity.
+Duplicate prompt ids in either file are
 refused: a record that silently overwrites another can certify a run
 that was never compared.
 
@@ -132,7 +133,30 @@ def main(argv):
         )
         return 1
 
-    if golden_meta is not None and cand_meta is not None:
+    if golden_meta is not None:
+        if cand_meta is None:
+            print(
+                "refusing to certify: candidate_meta_missing: the golden "
+                "fixture carries identity fields "
+                f"({', '.join(f for f in META_IDENTITY_FIELDS if f in golden_meta)}) "
+                "but the candidate has no meta record; model and prompt-set "
+                "identity cannot be verified",
+                file=sys.stderr,
+            )
+            return 1
+        missing = [
+            field
+            for field in META_IDENTITY_FIELDS
+            if field in golden_meta and field not in cand_meta
+        ]
+        if missing:
+            print(
+                "refusing to certify: candidate_meta_partial: candidate meta "
+                f"omits identity field(s) the golden fixture carries: "
+                f"{', '.join(missing)}; partial identity is not identity",
+                file=sys.stderr,
+            )
+            return 1
         mismatched = meta_mismatches(golden_meta, cand_meta)
         if mismatched:
             detail = ", ".join(
@@ -148,8 +172,8 @@ def main(argv):
             return 1
     elif cand_meta is None:
         print(
-            "warning: candidate has no meta record; model and prompt-set "
-            "identity cannot be verified",
+            "warning: neither file carries a meta record; model and "
+            "prompt-set identity cannot be verified",
             file=sys.stderr,
         )
 

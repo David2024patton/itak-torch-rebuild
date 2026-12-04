@@ -99,7 +99,7 @@ Buckets at 512: all projection stages about 44.3
 percent (the GEMM kernels alone 12.40 ms per
 layer, the dequant passes 2.04, zero_out about
 0.24); host crossings (upload plus download) 17.3
-percent; everything else about 3.6 percent.
+percent; everything else about 2.6 percent (2.4 percent in the named small stages, 0.2 percent unaccounted in the stage sum).
 
 Slot sub-stages at 512 (mean per call): ffn_down
 gemm 3.455 + dequant 0.597; ffn_up gemm 3.079 +

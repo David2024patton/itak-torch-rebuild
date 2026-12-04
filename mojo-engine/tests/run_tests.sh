@@ -124,6 +124,7 @@ bash tests/probes/probe_config_settings.sh || fail "config probe sections: setti
 bash tests/probes/probe_config_telemetry.sh || fail "config probe sections: telemetry"
 bash tests/probes/probe_config_speedmon.sh || fail "config probe sections: speedmon"
 bash tests/probes/probe_config_paths.sh || fail "config probe sections: paths"
+bash tests/probes/probe_config_reasons.sh || fail "config probe sections: reasons"
 
 # Tokenizer conformance (tiny fixture): the parity harness is
 # not a TestSuite file and is claimed in no module list; this

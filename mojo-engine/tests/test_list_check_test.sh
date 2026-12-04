@@ -11,7 +11,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 
 HELPER=tests/test_list.sh
-MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch telemetry speedmon"
+MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch telemetry speedmon reasons"
 
 fail() { echo "test_list_check_test: FAIL: $*" >&2; exit 1; }
 

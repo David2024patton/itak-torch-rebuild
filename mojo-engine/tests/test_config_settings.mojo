@@ -182,7 +182,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 122)
+    assert_equal(len(lines), 124)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -196,17 +196,17 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=121") != -1)
+    assert_true(summary.find("knobs=123") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=119") != -1)
+    assert_true(summary.find("from_default=121") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 121)
+    assert_equal(len(specs), 123)
     var sections = settings_sections()
-    assert_equal(len(sections), 17)
+    assert_equal(len(sections), 18)
     var memory = 0
     var behavior = 0
     for i in range(len(specs)):
@@ -222,7 +222,7 @@ def test_registry_completeness() raises:
         for j in range(i):
             assert_true(specs[j].env_name != specs[i].env_name)
     # The audit's classification, as implemented:
-    # 56 behavior knobs, 30 memory knobs (Beat-It
+    # 56 behavior knobs, 32 memory knobs (Beat-It
     # Wave 10 added the resident verify route knob,
     # Wave 11 added GEMV_Q5K_HOIST, and Wave 12 added
     # PREFILL_ATTN_GQA_SPLITDOT, all to behavior; the
@@ -265,9 +265,14 @@ def test_registry_completeness() raises:
     # added the speed monitor's three knobs to
     # behavior under the new [speedmon] section:
     # the monitor is built fresh per run, so
-    # nothing live is sized by them).
+    # nothing live is sized by them); the reason
+    # ledger lane (2026-12-04) added REASON_LEDGER and
+    # REASON_LEDGER_MAX_ENTRIES to memory: the ledger
+    # is constructed once at process start beside the
+    # telemetry sink and holds both values for the
+    # process's life, the OTEL endpoint's class).
     assert_equal(behavior, 84)
-    assert_equal(memory, 37)
+    assert_equal(memory, 39)
 
 
 def test_sample_min_p_registered() raises:

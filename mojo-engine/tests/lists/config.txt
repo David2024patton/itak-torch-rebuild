@@ -16,3 +16,4 @@ test_config_dispatch.mojo
 test_config_serve.mojo
 test_config_settings.mojo
 test_config_paths.mojo
+test_config_reasons.mojo

@@ -84,6 +84,9 @@ def main():
         print("speed_monitor", cfg.speedmon.enabled)
         print("speedmon_slice_ms", cfg.speedmon.slice_ms)
         print("speedmon_ring_slices", cfg.speedmon.ring_slices)
+        # Reason ledger knobs (off by default: ledger off).
+        print("reason_ledger", cfg.reasons.enabled)
+        print("reason_ledger_max_entries", cfg.reasons.max_entries)
         # Pathways Stage 1 knobs (the reference
         # combination by default).
         print("path_preset", cfg.paths.preset)

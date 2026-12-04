@@ -9,7 +9,7 @@
 # literal AND computed from the formula, so a drift in either
 # the code or the contract figures fails here by name.
 
-from std.testing import TestSuite, assert_true, assert_equal
+from std.testing import TestSuite, assert_true, assert_false, assert_equal
 
 from gpu.context import (
     GPU_SCRATCH_ENVELOPE_BYTES,

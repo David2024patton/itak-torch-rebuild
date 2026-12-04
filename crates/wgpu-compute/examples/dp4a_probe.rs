@@ -14,15 +14,24 @@
 //! - `fp32`: two fused multiply-adds per step (4 FLOPs),
 //!   the FP32 reference rate.
 //!
-//! A packed rate near 4x the fp32 FMA rate (per step) means
-//! the integer dot instruction is doing the work: the
-//! 7900 XTX issues one DP4A per lane per clock alongside the
-//! FP32 pipes. A packed rate near the fp32 rate means the
-//! "integer path" is scalar multiplies in disguise, and the
-//! MMQ kernels' measured rate must be read with that in
-//! mind. The loop bodies mix the step index into the inputs
-//! so nothing constant-folds, and each thread writes one
-//! word at the end so nothing dead-code-eliminates.
+//! Every arm runs 8 independent accumulator chains,
+//! round-robined by step (and, in the packed arm, 8
+//! independent LCG input streams), so no arm's rate is
+//! bound by one chain's latency: what is measured is
+//! issue throughput. Against that structure the rule is:
+//! a packed rate well above the fp32 FMA rate (per step)
+//! means the integer dot instruction is doing the work:
+//! the 7900 XTX issues one DP4A per lane per clock
+//! alongside the FP32 pipes. A packed rate near the fp32
+//! rate means the "integer path" is scalar multiplies in
+//! disguise, and the MMQ kernels' measured rate must be
+//! read with that in mind. (The earlier single-chain form
+//! of this probe measured a serial dependency chain's
+//! latency, not throughput, and its rates cannot be read
+//! with this rule.) The loop bodies mix the step index
+//! into the inputs so nothing constant-folds, and each
+//! thread writes one word at the end so nothing
+//! dead-code-eliminates.
 //!
 //! Usage: dp4a_probe [--iters N] [--steps N]
 
@@ -43,39 +52,129 @@ const STEPS: u32 = __STEPS__u;
 @compute @workgroup_size(256)
 fn packed_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
-    var a: u32 = 0x01020304u + idx;
+    // 8 independent LCG streams and 8 independent
+    // accumulators, round-robined by step: no chain is
+    // long enough to bind the rate, so the loop measures
+    // issue throughput, not latency.
+    var a0: u32 = 0x01020304u + idx;
+    var a1: u32 = 0x11121314u + idx;
+    var a2: u32 = 0x21222324u + idx;
+    var a3: u32 = 0x31323334u + idx;
+    var a4: u32 = 0x41424344u + idx;
+    var a5: u32 = 0x51525354u + idx;
+    var a6: u32 = 0x61626364u + idx;
+    var a7: u32 = 0x71727374u + idx;
     var b: u32 = 0x05060708u;
-    var acc: i32 = 0;
-    for (var i = 0u; i < STEPS; i++) {
-        a = a * 1664525u + 1013904223u;
-        acc += dot4I8Packed(a, b);
+    var acc0: i32 = 0;
+    var acc1: i32 = 0;
+    var acc2: i32 = 0;
+    var acc3: i32 = 0;
+    var acc4: i32 = 0;
+    var acc5: i32 = 0;
+    var acc6: i32 = 0;
+    var acc7: i32 = 0;
+    for (var i = 0u; i < STEPS; i += 8u) {
+        a0 = a0 * 1664525u + 1013904223u;
+        acc0 += dot4I8Packed(a0, b);
+        a1 = a1 * 1664525u + 1013904223u;
+        acc1 += dot4I8Packed(a1, b);
+        a2 = a2 * 1664525u + 1013904223u;
+        acc2 += dot4I8Packed(a2, b);
+        a3 = a3 * 1664525u + 1013904223u;
+        acc3 += dot4I8Packed(a3, b);
+        a4 = a4 * 1664525u + 1013904223u;
+        acc4 += dot4I8Packed(a4, b);
+        a5 = a5 * 1664525u + 1013904223u;
+        acc5 += dot4I8Packed(a5, b);
+        a6 = a6 * 1664525u + 1013904223u;
+        acc6 += dot4I8Packed(a6, b);
+        a7 = a7 * 1664525u + 1013904223u;
+        acc7 += dot4I8Packed(a7, b);
     }
-    sink[idx] = acc;
+    sink[idx] = acc0 + acc1 + acc2 + acc3 + acc4 + acc5 + acc6 + acc7;
 }
 
 @compute @workgroup_size(256)
 fn unpack_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
-    var a: u32 = 0x01020304u + idx;
+    var a0: u32 = 0x01020304u + idx;
+    var a1: u32 = 0x11121314u + idx;
+    var a2: u32 = 0x21222324u + idx;
+    var a3: u32 = 0x31323334u + idx;
+    var a4: u32 = 0x41424344u + idx;
+    var a5: u32 = 0x51525354u + idx;
+    var a6: u32 = 0x61626364u + idx;
+    var a7: u32 = 0x71727374u + idx;
     let b = vec4<i32>(5, 6, 7, 8);
-    var acc: i32 = 0;
-    for (var i = 0u; i < STEPS; i++) {
-        a = a * 1664525u + 1013904223u;
-        acc += dot(unpack4xI8(a), b);
+    var acc0: i32 = 0;
+    var acc1: i32 = 0;
+    var acc2: i32 = 0;
+    var acc3: i32 = 0;
+    var acc4: i32 = 0;
+    var acc5: i32 = 0;
+    var acc6: i32 = 0;
+    var acc7: i32 = 0;
+    for (var i = 0u; i < STEPS; i += 8u) {
+        a0 = a0 * 1664525u + 1013904223u;
+        acc0 += dot(unpack4xI8(a0), b);
+        a1 = a1 * 1664525u + 1013904223u;
+        acc1 += dot(unpack4xI8(a1), b);
+        a2 = a2 * 1664525u + 1013904223u;
+        acc2 += dot(unpack4xI8(a2), b);
+        a3 = a3 * 1664525u + 1013904223u;
+        acc3 += dot(unpack4xI8(a3), b);
+        a4 = a4 * 1664525u + 1013904223u;
+        acc4 += dot(unpack4xI8(a4), b);
+        a5 = a5 * 1664525u + 1013904223u;
+        acc5 += dot(unpack4xI8(a5), b);
+        a6 = a6 * 1664525u + 1013904223u;
+        acc6 += dot(unpack4xI8(a6), b);
+        a7 = a7 * 1664525u + 1013904223u;
+        acc7 += dot(unpack4xI8(a7), b);
     }
-    sink[idx] = acc;
+    sink[idx] = acc0 + acc1 + acc2 + acc3 + acc4 + acc5 + acc6 + acc7;
 }
 
 @compute @workgroup_size(256)
 fn fp32_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
-    var a: f32 = 1.0009765625 + f32(idx) * 0.0000001;
-    var acc: f32 = 0.0;
-    for (var i = 0u; i < STEPS; i++) {
-        acc = a * acc + 1.0000001;
-        a = a * 1.0000001 + 0.0000001;
+    // 8 independent (a, acc) chains, round-robined by step,
+    // as in the integer arms.
+    var a0: f32 = 1.0009765625 + f32(idx) * 0.0000001;
+    var a1: f32 = 1.0019531250 + f32(idx) * 0.0000002;
+    var a2: f32 = 1.0029296875 + f32(idx) * 0.0000003;
+    var a3: f32 = 1.0039062500 + f32(idx) * 0.0000004;
+    var a4: f32 = 1.0048828125 + f32(idx) * 0.0000005;
+    var a5: f32 = 1.0058593750 + f32(idx) * 0.0000006;
+    var a6: f32 = 1.0068359375 + f32(idx) * 0.0000007;
+    var a7: f32 = 1.0078125000 + f32(idx) * 0.0000008;
+    var acc0: f32 = 0.0;
+    var acc1: f32 = 0.0;
+    var acc2: f32 = 0.0;
+    var acc3: f32 = 0.0;
+    var acc4: f32 = 0.0;
+    var acc5: f32 = 0.0;
+    var acc6: f32 = 0.0;
+    var acc7: f32 = 0.0;
+    for (var i = 0u; i < STEPS; i += 8u) {
+        acc0 = a0 * acc0 + 1.0000001;
+        a0 = a0 * 1.0000001 + 0.0000001;
+        acc1 = a1 * acc1 + 1.0000002;
+        a1 = a1 * 1.0000002 + 0.0000002;
+        acc2 = a2 * acc2 + 1.0000003;
+        a2 = a2 * 1.0000003 + 0.0000003;
+        acc3 = a3 * acc3 + 1.0000004;
+        a3 = a3 * 1.0000004 + 0.0000004;
+        acc4 = a4 * acc4 + 1.0000005;
+        a4 = a4 * 1.0000005 + 0.0000005;
+        acc5 = a5 * acc5 + 1.0000006;
+        a5 = a5 * 1.0000006 + 0.0000006;
+        acc6 = a6 * acc6 + 1.0000007;
+        a6 = a6 * 1.0000007 + 0.0000007;
+        acc7 = a7 * acc7 + 1.0000008;
+        a7 = a7 * 1.0000008 + 0.0000008;
     }
-    sink[idx] = i32(acc);
+    sink[idx] = i32(acc0 + acc1 + acc2 + acc3 + acc4 + acc5 + acc6 + acc7);
 }
 ";
 
@@ -87,6 +186,9 @@ fn main() -> ExitCode {
     let steps: u32 = arg(&args, "--steps")
         .and_then(|s| s.parse().ok())
         .unwrap_or(4096);
+    // The arms run 8 round-robined chains per loop trip, so
+    // the trip count is a whole number of 8-step blocks.
+    let steps = steps.div_ceil(8) * 8;
     let backend = match WgpuCompute::with_policy(&DetectPolicy::default()) {
         Ok(b) => b,
         Err(WgpuError::NoSuitableAdapter { seen, .. }) => {

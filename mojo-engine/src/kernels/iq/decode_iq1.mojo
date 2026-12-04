@@ -85,21 +85,25 @@ def dequant_iq1_m_row(
             var dl2 = d * Float32(2 * ((scw >> (shift + 3)) & 7) + 1)
             var qh0 = Int(w[qh + 2 * ib])
             var qh1 = Int(w[qh + 2 * ib + 1])
-            var idx = List[Int](capacity=4)
-            idx.append(Int(w[qs + 4 * ib]) | ((qh0 << 8) & 0x700))
-            idx.append(Int(w[qs + 4 * ib + 1]) | ((qh0 << 4) & 0x700))
-            idx.append(Int(w[qs + 4 * ib + 2]) | ((qh1 << 8) & 0x700))
-            idx.append(Int(w[qs + 4 * ib + 3]) | ((qh1 << 4) & 0x700))
-            var delta = List[Float32](capacity=4)
-            delta.append(-IQ1S_DELTA if qh0 & 0x08 != 0 else IQ1S_DELTA)
-            delta.append(-IQ1S_DELTA if qh0 & 0x80 != 0 else IQ1S_DELTA)
-            delta.append(-IQ1S_DELTA if qh1 & 0x08 != 0 else IQ1S_DELTA)
-            delta.append(-IQ1S_DELTA if qh1 & 0x80 != 0 else IQ1S_DELTA)
+            var idx0 = Int(w[qs + 4 * ib]) | ((qh0 << 8) & 0x700)
+            var idx1 = Int(w[qs + 4 * ib + 1]) | ((qh0 << 4) & 0x700)
+            var idx2 = Int(w[qs + 4 * ib + 2]) | ((qh1 << 8) & 0x700)
+            var idx3 = Int(w[qs + 4 * ib + 3]) | ((qh1 << 4) & 0x700)
+            var d0 = -IQ1S_DELTA if qh0 & 0x08 != 0 else IQ1S_DELTA
+            var d1 = -IQ1S_DELTA if qh0 & 0x80 != 0 else IQ1S_DELTA
+            var d2 = -IQ1S_DELTA if qh1 & 0x08 != 0 else IQ1S_DELTA
+            var d3 = -IQ1S_DELTA if qh1 & 0x80 != 0 else IQ1S_DELTA
             for l in range(4):
                 var dl = dl1 if l < 2 else dl2
+                var idx_l = (
+                    idx0 if l == 0 else idx1 if l == 1 else idx2 if l == 2 else idx3
+                )
+                var delta_l = (
+                    d0 if l == 0 else d1 if l == 1 else d2 if l == 2 else d3
+                )
                 for j in range(8):
                     out[b * 256 + ib * 32 + l * 8 + j] = dl * (
-                        Float32(tables.iq1s_at(idx[l], j)) + delta[l]
+                        Float32(tables.iq1s_at(idx_l, j)) + delta_l
                     )
     _ = log_debug("iq", "decode type=IQ1_M elements=" + String(elements))
     return out^

@@ -185,6 +185,7 @@ def _gemm_u8_buf_batch(
     dequant_f16_arena: Bool = False,
     blockdecode: Bool = False,
     wmma_hdrcache: Bool = False,
+    dequant_f16_cache: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One GEMM launch for a byte-stored slot over the whole
     resident batch; tiled structure at or above
@@ -258,7 +259,7 @@ def _gemm_u8_buf_batch(
         view.name, view.type_id, view.rows, view.cols, batch, batch * view.cols
     )
     var y_dev: DeviceBuffer[DType.float32]
-    if dequant_f16 and dequant_f16_arena:
+    if dequant_f16 and (dequant_f16_arena or dequant_f16_cache):
         y_dev = rt.ctx.enqueue_create_buffer[DType.float32](
             batch * view.rows
         )
@@ -282,62 +283,84 @@ def _gemm_u8_buf_batch(
                 view.name, view.type_id, view.rows, view.cols, batch
             )
         var scratch: DeviceBuffer[DType.float16]
-        if dequant_f16_arena:
+        var skip_dequant = False
+        if dequant_f16_cache:
+            # Cycle-2 fix G084: the per-slot cache takes
+            # precedence over the arena. First prefill of
+            # a slot fills its persistent buffer with the
+            # dequant launches below; later prefills skip
+            # them entirely (the buffer already holds the
+            # slot's dequantized weights).
+            var got = rt.dequant_f16_cached(
+                view.name
+                + ":"
+                + String(view.rows)
+                + "x"
+                + String(view.cols)
+                + ":"
+                + String(view.type_id),
+                view.rows,
+                view.cols,
+            )
+            scratch = got[0].copy()
+            skip_dequant = got[1]
+        elif dequant_f16_arena:
             scratch = rt.dequant_f16_scratch(view.rows * view.cols)
         else:
             scratch = rt.ctx.enqueue_create_buffer[DType.float16](
                 view.rows * view.cols
             )
         var dq_grid = dequant_f16_grid(view.rows, view.cols)
-        if dequant_f16_fast:
-            if view.type_id == DT_Q4_K:
-                rt.ctx.enqueue_function[q4k_dequant_f16_fast_kernel](
+        if not skip_dequant:
+            if dequant_f16_fast:
+                if view.type_id == DT_Q4_K:
+                    rt.ctx.enqueue_function[q4k_dequant_f16_fast_kernel](
+                        view.buffer,
+                        scratch,
+                        Int32(view.cols),
+                        grid_dim=dq_grid,
+                        block_dim=DEQUANT_F16_FAST_THREADS,
+                    )
+                elif view.type_id == DT_Q6_K:
+                    rt.ctx.enqueue_function[q6k_dequant_f16_fast_kernel](
+                        view.buffer,
+                        scratch,
+                        Int32(view.cols),
+                        grid_dim=dq_grid,
+                        block_dim=DEQUANT_F16_FAST_THREADS,
+                    )
+                else:
+                    rt.ctx.enqueue_function[q5k_dequant_f16_fast_kernel](
+                        view.buffer,
+                        scratch,
+                        Int32(view.cols),
+                        grid_dim=dq_grid,
+                        block_dim=DEQUANT_F16_FAST_THREADS,
+                    )
+            elif view.type_id == DT_Q4_K:
+                rt.ctx.enqueue_function[q4k_dequant_f16_kernel](
                     view.buffer,
                     scratch,
                     Int32(view.cols),
                     grid_dim=dq_grid,
-                    block_dim=DEQUANT_F16_FAST_THREADS,
+                    block_dim=DEQUANT_F16_THREADS,
                 )
             elif view.type_id == DT_Q6_K:
-                rt.ctx.enqueue_function[q6k_dequant_f16_fast_kernel](
+                rt.ctx.enqueue_function[q6k_dequant_f16_kernel](
                     view.buffer,
                     scratch,
                     Int32(view.cols),
                     grid_dim=dq_grid,
-                    block_dim=DEQUANT_F16_FAST_THREADS,
+                    block_dim=DEQUANT_F16_THREADS,
                 )
             else:
-                rt.ctx.enqueue_function[q5k_dequant_f16_fast_kernel](
+                rt.ctx.enqueue_function[q5k_dequant_f16_kernel](
                     view.buffer,
                     scratch,
                     Int32(view.cols),
                     grid_dim=dq_grid,
-                    block_dim=DEQUANT_F16_FAST_THREADS,
+                    block_dim=DEQUANT_F16_THREADS,
                 )
-        elif view.type_id == DT_Q4_K:
-            rt.ctx.enqueue_function[q4k_dequant_f16_kernel](
-                view.buffer,
-                scratch,
-                Int32(view.cols),
-                grid_dim=dq_grid,
-                block_dim=DEQUANT_F16_THREADS,
-            )
-        elif view.type_id == DT_Q6_K:
-            rt.ctx.enqueue_function[q6k_dequant_f16_kernel](
-                view.buffer,
-                scratch,
-                Int32(view.cols),
-                grid_dim=dq_grid,
-                block_dim=DEQUANT_F16_THREADS,
-            )
-        else:
-            rt.ctx.enqueue_function[q5k_dequant_f16_kernel](
-                view.buffer,
-                scratch,
-                Int32(view.cols),
-                grid_dim=dq_grid,
-                block_dim=DEQUANT_F16_THREADS,
-            )
         if dequant_f16_dbuf:
             rt.ctx.enqueue_function[f16_gemm_wmma_big_dbuf_kernel](
                 scratch,
@@ -766,6 +789,7 @@ def _proj_layer_buf_batch(
     dequant_f16_arena: Bool = False,
     blockdecode: Bool = False,
     wmma_hdrcache: Bool = False,
+    dequant_f16_cache: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One per-layer projection over the whole resident
     batch against the resident weight buffer, cross-checked
@@ -848,6 +872,7 @@ def _proj_layer_buf_batch(
         dequant_f16_arena,
         blockdecode,
         wmma_hdrcache,
+        dequant_f16_cache,
     )
 
 

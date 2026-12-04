@@ -27,7 +27,10 @@ from config import (
     DEFAULT_PREFILL_RESIDENT,
     DEFAULT_PREFILL_KV_APPEND_BATCH,
     DEFAULT_PREFILL_DEQUANT_F16_ARENA,
+    DEFAULT_PREFILL_DEQUANT_F16_CACHE,
     EngineConfig,
+    PrefillKnobs,
+    validate_prefill,
     parse_gemm_tiled_min_batch,
     parse_prefill_gemm_min_batch,
     parse_prefill_wmma,
@@ -41,6 +44,7 @@ from config import (
     parse_prefill_resident,
     parse_prefill_kv_append_batch,
     parse_prefill_dequant_f16_arena,
+    parse_prefill_dequant_f16_cache,
 )
 
 
@@ -395,6 +399,39 @@ def test_parse_beat_it_dequant_f16_arena_flag_accept_and_refuse() raises:
                 String(e).find("MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA") != -1,
                 "refusal must name MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA",
             )
+
+
+def test_g084_dequant_f16_cache_flag_default_is_off() raises:
+    # Cycle-2 fix G084: the per-slot dequant cache
+    # ships off; the standing per-call/arena routes are
+    # the defaults.
+    assert_equal(DEFAULT_PREFILL_DEQUANT_F16_CACHE, False)
+    var cfg = EngineConfig.load()
+    assert_equal(cfg.prefill.dequant_f16_cache, False)
+    assert_equal(cfg.prefill.dequant_f16_cache_set, False)
+
+
+def test_g084_dequant_f16_cache_parse_and_combination() raises:
+    assert_equal(parse_prefill_dequant_f16_cache(String("1")), True)
+    assert_equal(parse_prefill_dequant_f16_cache(String("0")), False)
+    # The combination rule: cache without the
+    # dequantize-once route refuses by name at config
+    # resolution (validate_prefill); with the route on
+    # it validates.
+    var bad = PrefillKnobs(dequant_f16_cache=True)
+    var saw = False
+    try:
+        validate_prefill(bad)
+    except e:
+        saw = (
+            String(e).find(
+                "prefill_dequant_f16_cache_requires_dequant_f16"
+            )
+            != -1
+        )
+    assert_true(saw, "cache without dequant must refuse by name")
+    var good = PrefillKnobs(dequant_f16=True, dequant_f16_cache=True)
+    validate_prefill(good)
 
 
 def main() raises:

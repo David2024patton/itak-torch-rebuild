@@ -127,6 +127,7 @@ def _run_gpu_lookup(
         attn_reduce_tree=config.attention.attn_reduce == "tree",
         fuse_addnorm=config.kernels.decode_fuse_addnorm,
         attn_ring_direct=config.attention.attn_ring_direct,
+        prefill_dequant_f16_cache=config.prefill.dequant_f16_cache,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)

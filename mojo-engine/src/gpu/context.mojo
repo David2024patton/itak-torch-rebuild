@@ -339,6 +339,22 @@ struct GpuRuntime(Movable):
     var rope_span_ring_caps: List[Int]
     var rope_span_ring_next: Int
     var rope_span_ring_calls: Int
+    # The dequant F16 per-slot cache (cycle-2 fix G084,
+    # MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE): one
+    # persistent F16 buffer per weight slot identity,
+    # filled by the dequant launch on the slot's first
+    # prefill and reused by every later one. Keys are
+    # the slot identities (name+rows+cols+type) the
+    # caller composes; buffers are parallel to keys.
+    # dequant_f16_cache_bytes is the running total,
+    # charged against the scratch envelope
+    # (GPU_SCRATCH_ENVELOPE_BYTES): a slot that would
+    # push the total over the envelope refuses
+    # prefill_dequant_f16_cache_over_budget. LAST
+    # fields and LAST __init__ parameters.
+    var dequant_f16_cache_keys: List[String]
+    var dequant_f16_cache_bufs: List[DeviceBuffer[DType.float16]]
+    var dequant_f16_cache_bytes: Int
 
     def __init__(
         out self,
@@ -364,6 +380,9 @@ struct GpuRuntime(Movable):
         var rope_span_ring_caps: List[Int],
         rope_span_ring_next: Int,
         rope_span_ring_calls: Int,
+        var dequant_f16_cache_keys: List[String],
+        var dequant_f16_cache_bufs: List[DeviceBuffer[DType.float16]],
+        dequant_f16_cache_bytes: Int,
     ):
         self.ctx = ctx^
         self.budget_cap_bytes = budget_cap_bytes
@@ -387,6 +406,9 @@ struct GpuRuntime(Movable):
         self.rope_span_ring_caps = rope_span_ring_caps^
         self.rope_span_ring_next = rope_span_ring_next
         self.rope_span_ring_calls = rope_span_ring_calls
+        self.dequant_f16_cache_keys = dequant_f16_cache_keys^
+        self.dequant_f16_cache_bufs = dequant_f16_cache_bufs^
+        self.dequant_f16_cache_bytes = dequant_f16_cache_bytes
 
     @staticmethod
     def _make_context() raises -> DeviceContext:
@@ -440,6 +462,9 @@ struct GpuRuntime(Movable):
             List[HostBuffer[DType.int32]](),
             List[Int](),
             0,
+            0,
+            List[String](),
+            List[DeviceBuffer[DType.float16]](),
             0,
         )
 
@@ -762,6 +787,53 @@ struct GpuRuntime(Movable):
                 "dequant arena grow capacity=" + String(n),
             )
         return self.dequant_scratch[0].copy()
+
+    def dequant_f16_cached(
+        mut self, identity: String, rows: Int, cols: Int
+    ) raises -> Tuple[DeviceBuffer[DType.float16], Bool]:
+        """The G084 per-slot dequant cache: the slot's
+        persistent F16 buffer and whether it is already
+        filled. First sight of an identity allocates the
+        buffer (rows*cols F16) and answers False (the
+        caller runs the dequant launch into it); every
+        later call answers the same buffer with True
+        (the caller skips the launch). The cache's
+        running byte total is charged against the
+        scratch envelope: a new slot that would push it
+        over GPU_SCRATCH_ENVELOPE_BYTES refuses
+        prefill_dequant_f16_cache_over_budget by name,
+        before allocating. Buffers live for the
+        runtime's lifetime; the weights they mirror are
+        the model's own, equally long-lived."""
+        for i in range(len(self.dequant_f16_cache_keys)):
+            if self.dequant_f16_cache_keys[i] == identity:
+                return (self.dequant_f16_cache_bufs[i].copy(), True)
+        var bytes = rows * cols * 2
+        if self.dequant_f16_cache_bytes + bytes > GPU_SCRATCH_ENVELOPE_BYTES:
+            raise Error(
+                "prefill_dequant_f16_cache_over_budget: caching slot "
+                + identity
+                + " ("
+                + String(bytes)
+                + " bytes) would take the dequant cache to "
+                + String(self.dequant_f16_cache_bytes + bytes)
+                + " bytes, over the scratch envelope "
+                + String(GPU_SCRATCH_ENVELOPE_BYTES)
+            )
+        var buf = self.ctx.enqueue_create_buffer[DType.float16](rows * cols)
+        self.dequant_f16_cache_keys.append(identity)
+        self.dequant_f16_cache_bufs.append(buf.copy())
+        self.dequant_f16_cache_bytes += bytes
+        _ = log_debug(
+            "gpu",
+            "dequant f16 cache fill slot="
+            + identity
+            + " bytes="
+            + String(bytes)
+            + " total="
+            + String(self.dequant_f16_cache_bytes),
+        )
+        return (buf^, False)
 
     def upstream_q_bf16_scratch(
         mut self, n: Int

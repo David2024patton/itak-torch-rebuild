@@ -363,6 +363,15 @@ comptime DEFAULT_PREFILL_KV_APPEND_BATCH = False
 # strict "0"/"1" spellings only, and a default is
 # earned only with card proof filed in this repo.
 comptime DEFAULT_PREFILL_DEQUANT_F16_ARENA = False
+# MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE (cycle-2 fix
+# G084): the dequantize-once route's F16 scratch becomes
+# a persistent per-slot cache on the runtime: each
+# weight slot is dequantized on its first prefill only
+# and reused by every later one. Legal only with
+# MOJO_ENGINE_PREFILL_DEQUANT_F16 on (validate_prefill
+# refuses the combination by name); when both the arena
+# and the cache are on, the cache takes precedence.
+comptime DEFAULT_PREFILL_DEQUANT_F16_CACHE = False
 
 
 struct PrefillKnobs(Copyable, Movable):
@@ -429,6 +438,8 @@ struct PrefillKnobs(Copyable, Movable):
     var kv_append_batch_set: Bool
     var dequant_f16_arena: Bool
     var dequant_f16_arena_set: Bool
+    var dequant_f16_cache: Bool
+    var dequant_f16_cache_set: Bool
     var attn_upstream_bf16: Bool
     var attn_upstream_bf16_set: Bool
 
@@ -460,6 +471,8 @@ struct PrefillKnobs(Copyable, Movable):
         kv_append_batch_set: Bool = False,
         dequant_f16_arena: Bool = DEFAULT_PREFILL_DEQUANT_F16_ARENA,
         dequant_f16_arena_set: Bool = False,
+        dequant_f16_cache: Bool = DEFAULT_PREFILL_DEQUANT_F16_CACHE,
+        dequant_f16_cache_set: Bool = False,
         attn_upstream_bf16: Bool = DEFAULT_PREFILL_ATTN_UPSTREAM_BF16,
         attn_upstream_bf16_set: Bool = False,
     ):
@@ -489,6 +502,8 @@ struct PrefillKnobs(Copyable, Movable):
         self.kv_append_batch_set = kv_append_batch_set
         self.dequant_f16_arena = dequant_f16_arena
         self.dequant_f16_arena_set = dequant_f16_arena_set
+        self.dequant_f16_cache = dequant_f16_cache
+        self.dequant_f16_cache_set = dequant_f16_cache_set
         self.attn_upstream_bf16 = attn_upstream_bf16
         self.attn_upstream_bf16_set = attn_upstream_bf16_set
 
@@ -666,6 +681,14 @@ def parse_prefill_dequant_f16_arena(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA")
 
 
+def parse_prefill_dequant_f16_cache(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE: cache the
+    dequantize-once route's F16 scratch per weight slot
+    on the runtime, dequantizing each slot on its first
+    prefill only (cycle-2 fix G084)."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE")
+
+
 def load_prefill(view: EnvView) raises -> PrefillKnobs:
     """The prefill module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -785,6 +808,14 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
         knobs.dequant_f16_arena = parse_prefill_dequant_f16_arena(
             raw_prefill_dequant_f16_arena.value()
         )
+    var raw_prefill_dequant_f16_cache = view.get(
+        "MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE"
+    )
+    if raw_prefill_dequant_f16_cache:
+        knobs.dequant_f16_cache_set = True
+        knobs.dequant_f16_cache = parse_prefill_dequant_f16_cache(
+            raw_prefill_dequant_f16_cache.value()
+        )
     return knobs^
 
 
@@ -793,6 +824,13 @@ def validate_prefill(knobs: PrefillKnobs) raises:
     tiles are a variant of the WMMA path, not a path of
     their own; wide without WMMA refuses by name rather
     than silently doing nothing."""
+    if knobs.dequant_f16_cache and not knobs.dequant_f16:
+        raise Error(
+            "prefill_dequant_f16_cache_requires_dequant_f16:"
+            " MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE caches the"
+            " dequantize-once route's scratch; it stands only"
+            " with MOJO_ENGINE_PREFILL_DEQUANT_F16 on"
+        )
     if knobs.wmma_wide and not knobs.wmma:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_PREFILL_WMMA_WIDE"

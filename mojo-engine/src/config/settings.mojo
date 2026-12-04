@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 116 editable knobs, in module
+    """The registry: all 117 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -204,6 +204,9 @@ def knob_specs() -> List[KnobSpec]:
     )
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA", "prefill", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE", "prefill", False)
     )
     # spec: the draft's loading is restart-only; the
     # session knobs steer future rounds.
@@ -754,6 +757,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.prefill.kv_append_batch)
     if env_name == "MOJO_ENGINE_PREFILL_DEQUANT_F16_ARENA":
         return String(cfg.prefill.dequant_f16_arena)
+    if env_name == "MOJO_ENGINE_PREFILL_DEQUANT_F16_CACHE":
+        return String(cfg.prefill.dequant_f16_cache)
     # spec
     if env_name == "MOJO_ENGINE_SPEC_DFLASH":
         return String(cfg.spec.dflash)

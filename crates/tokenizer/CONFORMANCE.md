@@ -132,7 +132,16 @@ build 137, commit a7af149):
   the combined token's score from `tokenizer.ggml.scores`
   (`llm_bigram_spm::comparator`: highest score, ties to the
   smallest left index). TinyLlama carries the scores array (32,000
-  entries); a file without it gets all-zero scores in llama.cpp,
+  entries) in its GGUF, but the filed extraction
+  `conformance/tinyllama.tokdata` carries all-zero scores (32,000
+  values, exactly 1 distinct value, all 0.0), so the golden proof
+  below in its current filed form covers leftmost-first merging
+  only and cannot discriminate score-ordered merging; the
+  score-ordered path is proven today only by the synthetic tests
+  in `src/spm.rs` and `tests/spm_family.rs`. Regenerating the
+  fixture with genuine scores is a pending gate call, because the
+  genuine-score data does not reproduce the filed goldens. A file
+  without a scores array gets all-zero scores in llama.cpp,
   which reduces the queue to leftmost-first merging, and the crate
   mirrors that too. The merges array in the file does not drive
   this family and is not parsed for it.

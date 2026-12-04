@@ -230,6 +230,86 @@ fn load_records() -> Vec<Record> {
     records
 }
 
+/// The load-bearing guard for the golden fixture's scores section
+/// (critic cycle 2, G004): a zero-filled or mostly-zero scores array
+/// cannot exercise score-ordered SPM merging, so the golden proof
+/// must fail by name instead of passing on leftmost-first merging.
+///
+/// This guard is deliberately NOT called from `load_tinyllama` yet:
+/// the committed fixture's scores are all zero, and whether the
+/// conformance reference is that file or a regenerated genuine-score
+/// extraction is David's gate call. The guard is proven below
+/// against synthetic arrays; once the reference question is settled
+/// it is wired into the loader unchanged.
+fn assert_scores_load_bearing(scores: &[f32]) {
+    assert!(
+        scores.iter().any(|&s| s != 0.0),
+        "tinyllama scores are all zero: the golden fixture cannot exercise score-ordered SPM merging"
+    );
+    assert!(
+        scores.iter().filter(|&&s| s != 0.0).count() > scores.len() / 2,
+        "tinyllama scores are mostly zero: the golden fixture barely exercises score-ordered SPM merging"
+    );
+}
+
+#[test]
+fn scores_guard_rejects_degenerate_arrays_and_accepts_real_ones() {
+    // The guard fails on the all-zero shape the committed fixture
+    // carries today (verified by parsing the file: 32,000 values,
+    // exactly 1 distinct value, all 0.0).
+    let zeros = vec![0.0f32; 64];
+    assert!(
+        std::panic::catch_unwind(|| assert_scores_load_bearing(&zeros)).is_err(),
+        "the guard must reject an all-zero scores array"
+    );
+    let mostly_zero: Vec<f32> = (0..64).map(|i| if i < 8 { -1.0 } else { 0.0 }).collect();
+    assert!(
+        std::panic::catch_unwind(|| assert_scores_load_bearing(&mostly_zero)).is_err(),
+        "the guard must reject a mostly-zero scores array"
+    );
+    let real: Vec<f32> = (0..64).map(|i| -0.01 * i as f32 - 0.5).collect();
+    assert_scores_load_bearing(&real);
+}
+
+#[test]
+fn score_permutation_changes_spm_tokenization() {
+    // The mutation test, over a synthetic in-test fixture (the
+    // golden-fixture version waits on the same gate call as the
+    // guard above): with genuine scores, "bc" (2.0) outranks "ab"
+    // (1.0) and merges first; reversing the scores vector must
+    // change at least one encoding, or the scores are not
+    // load-bearing in the merge path.
+    let tokens: Vec<String> = ["<unk>", "▁", "a", "b", "c", "ab", "bc"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let scores: Vec<f32> = vec![0.0, -1.0, -1.0, -1.0, -1.0, 1.0, 2.0];
+    let build = |scores: Vec<f32>| {
+        Tokenizer::new(TokenizerData {
+            model: Some("llama".to_string()),
+            tokens: tokens.clone(),
+            scores: Some(scores),
+            ..Default::default()
+        })
+        .expect("synthetic spm tokenizer builds")
+    };
+    let forward = build(scores.clone());
+    // Permute the scores: swap the "ab" and "bc" entries, so "ab"
+    // now outranks "bc". (A full-vector reversal was tried first
+    // and does not discriminate here: it leaves "bc" with the
+    // higher of the two pair scores.)
+    let mut permuted_scores = scores;
+    permuted_scores.swap(5, 6);
+    let permuted = build(permuted_scores);
+    assert_eq!(forward.encode("abc").unwrap(), vec![1, 2, 6]); // ▁, a, bc
+    assert_eq!(permuted.encode("abc").unwrap(), vec![1, 5, 4]); // ▁, ab, c
+    assert_ne!(
+        forward.encode("abc").unwrap(),
+        permuted.encode("abc").unwrap(),
+        "permuting the scores must change the tokenization"
+    );
+}
+
 #[test]
 fn tinyllama_prompt_ids_match_the_golden_fixture() {
     let (tok, bos) = load_tinyllama();

@@ -187,7 +187,7 @@ impl MmvShape {
     /// Check the shape against a device's granted
     /// features and the geometry rules, naming what is
     /// missing.
-    fn validate(&self, features: wgpu::Features) -> Result<()> {
+    fn validate(&self, features: wgpu::Features, limits: &wgpu::Limits) -> Result<()> {
         if !(1..=4).contains(&self.rows) {
             return Err(WgpuError::Pipeline {
                 detail: format!(
@@ -211,6 +211,14 @@ impl MmvShape {
                 detail: format!(
                     "k19 shape {} needs the SUBGROUP device feature, which this device was not granted",
                     self.name()
+                ),
+            });
+        }
+        if self.subgroup && limits.min_subgroup_size < 16 {
+            return Err(WgpuError::Pipeline {
+                detail: format!(
+                    "k19 shape {} needs a subgroup size of at least 16 for its segmented butterfly (xor masks 1,2,4,8), which this device does not guarantee (min subgroup size {})",
+                    self.name(), limits.min_subgroup_size
                 ),
             });
         }
@@ -453,7 +461,11 @@ impl K19Pipeline {
     /// [`WgpuError::Pipeline`] on a shape the device
     /// cannot run or a shader wgpu rejects.
     pub fn new(device: &wgpu::Device) -> Result<Self> {
-        Self::with_shape(device, shipped_shape(device.features()))
+        let mut shape = shipped_shape(device.features());
+        if shape.subgroup && device.limits().min_subgroup_size < 16 {
+            shape.subgroup = false;
+        }
+        Self::with_shape(device, shape)
     }
 
     /// Compile an explicit [`MmvShape`] on `device`.
@@ -467,7 +479,7 @@ impl K19Pipeline {
     /// [`WgpuError::Pipeline`] on a shape the device
     /// cannot run or a shader wgpu rejects.
     pub fn with_shape(device: &wgpu::Device, shape: MmvShape) -> Result<Self> {
-        shape.validate(device.features())?;
+        shape.validate(device.features(), &device.limits())?;
         let this = K19Pipeline {
             shape,
             variants: RefCell::new(HashMap::new()),
@@ -689,14 +701,14 @@ mod tests {
             MmvShape::new(2, 128).with_subgroup()
         );
         let err = MmvShape::new(9, 128)
-            .validate(wgpu::Features::all())
+            .validate(wgpu::Features::all(), &wgpu::Limits::default())
             .unwrap_err();
         assert!(
             err.to_string().contains("outside 1..=4"),
             "refusal names the row range: {err}"
         );
         let err = MmvShape::new(2, 100)
-            .validate(wgpu::Features::all())
+            .validate(wgpu::Features::all(), &wgpu::Limits::default())
             .unwrap_err();
         assert!(
             err.to_string().contains("power-of-two multiple of 16"),
@@ -704,7 +716,7 @@ mod tests {
         );
         let err = MmvShape::new(2, 128)
             .with_subgroup()
-            .validate(wgpu::Features::empty())
+            .validate(wgpu::Features::empty(), &wgpu::Limits::default())
             .unwrap_err();
         assert!(
             err.to_string().contains("SUBGROUP"),
@@ -805,7 +817,7 @@ mod tests {
         for wg in [48_u32, 80, 96, 144, 240] {
             let shape = MmvShape::new(2, wg);
             let err = shape
-                .validate(wgpu::Features::empty())
+                .validate(wgpu::Features::empty(), &wgpu::Limits::default())
                 .expect_err("non-power-of-two size must refuse");
             assert!(
                 err.to_string().contains("power-of-two"),
@@ -815,9 +827,38 @@ mod tests {
         for wg in [16_u32, 32, 64, 128, 256] {
             let shape = MmvShape::new(2, wg);
             shape
-                .validate(wgpu::Features::empty())
+                .validate(wgpu::Features::empty(), &wgpu::Limits::default())
                 .expect("power-of-two size validates");
         }
     }
 
+    #[test]
+    fn subgroup_shape_refuses_below_16_lane_subgroups() {
+        // The segmented butterfly shuffles across xor masks
+        // 1, 2, 4, 8: a device guaranteeing fewer than 16
+        // subgroup lanes cannot run it, and validation must
+        // refuse by name instead of reading a neighbor
+        // subgroup's lanes.
+        let shape = MmvShape::new(2, 128).with_subgroup();
+        let small = wgpu::Limits {
+            min_subgroup_size: 8,
+            ..Default::default()
+        };
+        let err = shape
+            .validate(wgpu::Features::SUBGROUP, &small)
+            .expect_err("an 8-lane subgroup guarantee must refuse");
+        assert!(
+            err.to_string().contains("subgroup size of at least 16"),
+            "refusal names the size rule: {err}"
+        );
+        for min in [16_u32, 32] {
+            let limits = wgpu::Limits {
+                min_subgroup_size: min,
+                ..Default::default()
+            };
+            shape
+                .validate(wgpu::Features::SUBGROUP, &limits)
+                .expect("a 16+ lane subgroup guarantee validates");
+        }
+    }
 }

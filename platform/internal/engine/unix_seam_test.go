@@ -374,3 +374,45 @@ func TestEmbedAfterTimeoutNeverReturnsStaleVectors(t *testing.T) {
 		t.Fatalf("Health on fresh client = %+v, %v; want OK=true", h, err)
 	}
 }
+
+// TestHealthNotStarvedBySlowEmbed is the G339 proof: the fake
+// engine delays its embed reply by 3 seconds; a Health issued
+// meanwhile (2-second budget, the server's /healthz shape) still
+// answers OK, because probes run on their own connection instead
+// of queueing behind the embed on the control mutex.
+func TestHealthNotStarvedBySlowEmbed(t *testing.T) {
+	path := socketTrustEngine(t, true, map[string]time.Duration{"embed": 3 * time.Second})
+	ctx, cancel := dialCtx()
+	defer cancel()
+	c, err := engine.DialUnix(ctx, path)
+	if err != nil {
+		t.Fatalf("DialUnix: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+
+	embedDone := make(chan error, 1)
+	go func() {
+		ectx, ecancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer ecancel()
+		_, err := c.Embed(ectx, engine.EmbedRequest{Model: "fake-1b", Input: []string{"hello"}})
+		embedDone <- err
+	}()
+	// Let the embed settle into its 3-second reply wait on the
+	// control connection before probing.
+	time.Sleep(200 * time.Millisecond)
+
+	hctx, hcancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer hcancel()
+	start := time.Now()
+	h, err := c.Health(hctx)
+	elapsed := time.Since(start)
+	if err != nil || !h.OK {
+		t.Fatalf("Health during a slow embed = %+v, %v; want OK", h, err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Health took %s during a slow embed; want within the 2s budget", elapsed)
+	}
+	if err := <-embedDone; err != nil {
+		t.Fatalf("Embed: %v", err)
+	}
+}

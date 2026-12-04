@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -138,12 +139,33 @@ type genFrame struct {
 // queues a bounded number of jobs behind them, refusing the rest
 // with ErrEngineBusy. Embed runs the protocol's embed operation on
 // the control connection.
+//
+// The client holds TWO standing connections (G339): the control
+// connection above (Embed, ChatTemplate, the initial handshake)
+// and a probe connection reserved for Health and DebugInfo,
+// dialed lazily on first probe use. Before the split, every
+// control operation serialized on the one mutex held across its
+// full round trip, so one slow Embed (a large batch is seconds of
+// engine work) made the server's 2-second /healthz budget report
+// a live engine down. Probes and work now wait on different
+// mutexes; a poisoned probe connection retires the probes only
+// (Health reports the client closed), exactly as a poisoned
+// control connection retires the work operations.
 type UnixClient struct {
 	conn       net.Conn
 	r          *bufio.Reader
 	socketPath string
 	mu         sync.Mutex // serializes request/response frames on the control conn
-	closed     bool
+	// closed is atomic, not mutex-guarded: the probe path reads
+	// it without taking the control mutex, which a slow exchange
+	// holds across its whole round trip (G339).
+	closed atomic.Bool
+
+	// probe is the reserved Health/DebugInfo connection and its
+	// guard. It is a full UnixClient of its own (own conn, own
+	// mutex), never used for Embed or ChatTemplate.
+	probeMu sync.Mutex
+	probe   *UnixClient
 }
 
 // DialUnix connects to the engine socket and performs the handshake.
@@ -201,7 +223,7 @@ func (c *UnixClient) exchangeLocked(ctx context.Context, send frame) ([]byte, er
 func (c *UnixClient) exchangeAnyLocked(ctx context.Context, send any) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return nil, ErrClosed
 	}
 	deadline, ok := ctx.Deadline()
@@ -256,10 +278,10 @@ func (c *UnixClient) exchangeAnyLocked(ctx context.Context, send any) ([]byte, e
 // the replacement: it drops a closed client when the incarnation
 // dies and redials on the next launch.
 func (c *UnixClient) poisonLocked() {
-	if c.closed {
+	if c.closed.Load() {
 		return
 	}
-	c.closed = true
+	c.closed.Store(true)
 	_ = c.conn.Close()
 }
 
@@ -295,9 +317,43 @@ func (c *UnixClient) roundTripLocked(ctx context.Context, send frame, wantOp str
 	return nil
 }
 
-// Health pings the engine over the socket.
+// probeClient returns the reserved probe connection, dialing and
+// handshaking it on first use. A poisoned probe is returned
+// as-is: its exchanges refuse with ErrClosed and the supervisor
+// owns replacement, exactly like the control connection.
+func (c *UnixClient) probeClient(ctx context.Context) (*UnixClient, error) {
+	if c.closed.Load() {
+		return nil, ErrClosed
+	}
+	c.probeMu.Lock()
+	defer c.probeMu.Unlock()
+	if c.probe != nil {
+		return c.probe, nil
+	}
+	conn, err := dialRaw(ctx, c.socketPath)
+	if err != nil {
+		return nil, err
+	}
+	pc := &UnixClient{conn: conn, r: bufio.NewReader(conn), socketPath: c.socketPath}
+	if err := pc.handshake(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	c.probe = pc
+	return pc, nil
+}
+
+// Health pings the engine over the probe connection, so a slow
+// Embed on the control connection cannot starve it (G339).
 func (c *UnixClient) Health(ctx context.Context) (HealthStatus, error) {
-	if err := c.roundTripLocked(ctx, frame{Op: "ping"}, "pong"); err != nil {
+	pc, err := c.probeClient(ctx)
+	if err != nil {
+		if errors.Is(err, ErrClosed) {
+			return HealthStatus{OK: false, Detail: "client closed"}, nil
+		}
+		return HealthStatus{OK: false, Detail: err.Error()}, nil
+	}
+	if err := pc.roundTripLocked(ctx, frame{Op: "ping"}, "pong"); err != nil {
 		if errors.Is(err, ErrClosed) {
 			return HealthStatus{OK: false, Detail: "client closed"}, nil
 		}
@@ -309,9 +365,14 @@ func (c *UnixClient) Health(ctx context.Context) (HealthStatus, error) {
 // DebugInfo returns the engine's self-report: the loaded model, its
 // coverage-gate result, and its serving counters, as the engine
 // reported them. The platform's /debug route includes it when the
-// wired client offers it.
+// wired client offers it. It runs on the probe connection (G339),
+// beside Health.
 func (c *UnixClient) DebugInfo(ctx context.Context) (map[string]any, error) {
-	raw, err := c.exchangeLocked(ctx, frame{Op: "debug"})
+	pc, err := c.probeClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := pc.exchangeLocked(ctx, frame{Op: "debug"})
 	if err != nil {
 		return nil, err
 	}
@@ -336,10 +397,7 @@ func (c *UnixClient) DebugInfo(ctx context.Context) (map[string]any, error) {
 // reaches the caller by name instead of ending as a silently closed
 // stream (TODO T-9.12).
 func (c *UnixClient) Generate(ctx context.Context, req GenerateRequest) (<-chan TokenEvent, error) {
-	c.mu.Lock()
-	closed := c.closed
-	c.mu.Unlock()
-	if closed {
+	if c.closed.Load() {
 		return nil, ErrClosed
 	}
 	conn, err := dialRaw(ctx, c.socketPath)
@@ -602,15 +660,22 @@ func (c *UnixClient) ChatTemplate(ctx context.Context) (ChatTemplate, error) {
 	}
 }
 
-// Close shuts the control connection down. Later calls refuse with
-// ErrClosed; generations already streaming on their own connections
-// are governed by their request contexts.
+// Close shuts both standing connections down. Later calls refuse
+// with ErrClosed; generations already streaming on their own
+// connections are governed by their request contexts.
 func (c *UnixClient) Close() error {
+	c.probeMu.Lock()
+	probe := c.probe
+	c.probe = nil
+	c.probeMu.Unlock()
+	if probe != nil {
+		_ = probe.Close()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return nil
 	}
-	c.closed = true
+	c.closed.Store(true)
 	return c.conn.Close()
 }

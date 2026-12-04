@@ -8,6 +8,7 @@
 # One block per (element, KV head, split); partials bit-identical to Wave E per head.
 #
 
+from diag import log_debug
 from attention.attention import (
     ATTN_MAX_HEAD_DIM,
     ATTN_NEG_INF,
@@ -108,27 +109,33 @@ def gpu_layer_check_attention_gqa(
     head dim must fit the shared tile width the whole
     attention family stages."""
     if kv_heads <= 0 or q_heads <= 0 or q_heads % kv_heads != 0:
-        raise Error(
-            "gpu_layer_attention_gqa_unsupported: q heads "
+        var _diag_msg_1 = (
+"gpu_layer_attention_gqa_unsupported: q heads "
             + String(q_heads)
             + " do not divide into kv heads "
             + String(kv_heads)
         )
+        _ = log_debug("gpu.layer", _diag_msg_1)
+        raise Error(_diag_msg_1)
     var group = q_heads // kv_heads
     if group > ATTN_GQA_MAX_GROUP:
-        raise Error(
-            "gpu_layer_attention_gqa_unsupported: GQA group "
+        var _diag_msg_2 = (
+"gpu_layer_attention_gqa_unsupported: GQA group "
             + String(group)
             + " exceeds the grouped kernel's staged-head cap "
             + String(ATTN_GQA_MAX_GROUP)
         )
+        _ = log_debug("gpu.layer", _diag_msg_2)
+        raise Error(_diag_msg_2)
     if head_dim > ATTN_MAX_HEAD_DIM:
-        raise Error(
-            "gpu_layer_attention_gqa_unsupported: head_dim "
+        var _diag_msg_3 = (
+"gpu_layer_attention_gqa_unsupported: head_dim "
             + String(head_dim)
             + " exceeds the staged tile width "
             + String(ATTN_MAX_HEAD_DIM)
         )
+        _ = log_debug("gpu.layer", _diag_msg_3)
+        raise Error(_diag_msg_3)
 
 
 def attention_batch_gqa_partials_cpu(
@@ -162,26 +169,30 @@ def attention_batch_gqa_partials_cpu(
     var q_width = num_q_heads * head_dim
     var kv_width = num_kv_heads * head_dim
     if q_width <= 0 or kv_width <= 0 or len(q_rows) % q_width != 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention Q rows have "
+        var _diag_msg_4 = (
+"gpu_layer_bad_shape: batch attention Q rows have "
             + String(len(q_rows))
             + " elements, not a whole number of "
             + String(q_width)
             + "-wide rows"
         )
+        _ = log_debug("gpu.layer", _diag_msg_4)
+        raise Error(_diag_msg_4)
     var batch = len(q_rows) // q_width
     var total_stored = first_stored + batch - 1
     if batch <= 0 or first_stored <= 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention needs a positive batch"
+        var _diag_msg_5 = (
+"gpu_layer_bad_shape: batch attention needs a positive batch"
             " and first_stored, got "
             + String(batch)
             + "/"
             + String(first_stored)
         )
+        _ = log_debug("gpu.layer", _diag_msg_5)
+        raise Error(_diag_msg_5)
     if len(keys) != total_stored * kv_width or len(values) != len(keys):
-        raise Error(
-            "gpu_layer_bad_shape: batch attention stores have "
+        var _diag_msg_6 = (
+"gpu_layer_bad_shape: batch attention stores have "
             + String(len(keys))
             + "/"
             + String(len(values))
@@ -189,6 +200,8 @@ def attention_batch_gqa_partials_cpu(
             + String(total_stored * kv_width)
             + " each"
         )
+        _ = log_debug("gpu.layer", _diag_msg_6)
+        raise Error(_diag_msg_6)
     # Cycle-2 fix G343: splits <= 0 silently yielded
     # empty partial buffers; refuse by name, mirroring
     # the split twins' launcher check.
@@ -599,9 +612,11 @@ def _launch_batch_tiled_gqa(
             block_dim=ATTN_THREADS,
         )
     else:
-        raise Error(
-            "gpu_layer_bad_shape: attention tile "
+        var _diag_msg_7 = (
+"gpu_layer_bad_shape: attention tile "
             + String(tile)
             + " is not a compiled tile (8/16/32/64)"
         )
+        _ = log_debug("gpu.layer", _diag_msg_7)
+        raise Error(_diag_msg_7)
 

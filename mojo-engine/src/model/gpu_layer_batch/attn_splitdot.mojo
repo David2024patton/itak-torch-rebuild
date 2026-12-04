@@ -8,6 +8,7 @@
 # The team-dot restructure, intact and in the same call order as pre-split.
 #
 
+from diag import log_debug
 from attention.attention import (
     ATTN_MAX_HEAD_DIM,
     ATTN_NEG_INF,
@@ -136,13 +137,15 @@ def gpu_layer_check_attention_gqa_splitdot(tile: Int) raises:
     (gpu_layer_check_attention_gqa)."""
     attn_validate_tile(tile)
     if attention_gqa_splitdot_lds_bytes(tile) > 65536:
-        raise Error(
-            "gpu_layer_attention_gqa_splitdot_unsupported: tile "
+        var _diag_msg_1 = (
+"gpu_layer_attention_gqa_splitdot_unsupported: tile "
             + String(tile)
             + " needs "
             + String(attention_gqa_splitdot_lds_bytes(tile))
             + " shared bytes, over the 65536 device limit"
         )
+        _ = log_debug("gpu.layer", _diag_msg_1)
+        raise Error(_diag_msg_1)
 
 
 def attention_batch_gqa_splitdot_partials_cpu(
@@ -182,26 +185,30 @@ def attention_batch_gqa_splitdot_partials_cpu(
     var q_width = num_q_heads * head_dim
     var kv_width = num_kv_heads * head_dim
     if q_width <= 0 or kv_width <= 0 or len(q_rows) % q_width != 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention Q rows have "
+        var _diag_msg_2 = (
+"gpu_layer_bad_shape: batch attention Q rows have "
             + String(len(q_rows))
             + " elements, not a whole number of "
             + String(q_width)
             + "-wide rows"
         )
+        _ = log_debug("gpu.layer", _diag_msg_2)
+        raise Error(_diag_msg_2)
     var batch = len(q_rows) // q_width
     var total_stored = first_stored + batch - 1
     if batch <= 0 or first_stored <= 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention needs a positive batch"
+        var _diag_msg_3 = (
+"gpu_layer_bad_shape: batch attention needs a positive batch"
             " and first_stored, got "
             + String(batch)
             + "/"
             + String(first_stored)
         )
+        _ = log_debug("gpu.layer", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if len(keys) != total_stored * kv_width or len(values) != len(keys):
-        raise Error(
-            "gpu_layer_bad_shape: batch attention stores have "
+        var _diag_msg_4 = (
+"gpu_layer_bad_shape: batch attention stores have "
             + String(len(keys))
             + "/"
             + String(len(values))
@@ -209,6 +216,8 @@ def attention_batch_gqa_splitdot_partials_cpu(
             + String(total_stored * kv_width)
             + " each"
         )
+        _ = log_debug("gpu.layer", _diag_msg_4)
+        raise Error(_diag_msg_4)
     # Cycle-2 fix G343: splits <= 0 refuses by name, the
     # same check as the grouped twin.
     if splits <= 0:
@@ -759,8 +768,10 @@ def _launch_batch_tiled_gqa_splitdot(
             block_dim=ATTN_THREADS,
         )
     else:
-        raise Error(
-            "gpu_layer_bad_shape: attention tile "
+        var _diag_msg_5 = (
+"gpu_layer_bad_shape: attention tile "
             + String(tile)
             + " is not a compiled tile (8/16/32/64)"
         )
+        _ = log_debug("gpu.layer", _diag_msg_5)
+        raise Error(_diag_msg_5)

@@ -8,6 +8,7 @@
 # Leaf slice: kernel, CPU twin, and their one helper.
 #
 
+from diag import log_debug
 from max.gpu import (
     block_dim,
     block_idx,
@@ -45,12 +46,14 @@ def attn_gate_kernel(
 def attn_gate_cpu(a: List[Float32], g: List[Float32]) raises -> List[Float32]:
     """Host twin of attn_gate_kernel (VM tests + parity)."""
     if len(a) != len(g):
-        raise Error(
-            "gpu_layer_bad_shape: gate assembly rows differ: attn "
+        var _diag_msg_1 = (
+"gpu_layer_bad_shape: gate assembly rows differ: attn "
             + String(len(a))
             + " gate "
             + String(len(g))
         )
+        _ = log_debug("gpu.layer", _diag_msg_1)
+        raise Error(_diag_msg_1)
     var out = List[Float32](capacity=len(a))
     out.resize(len(a), Float32(0.0))
     for i in range(len(a)):

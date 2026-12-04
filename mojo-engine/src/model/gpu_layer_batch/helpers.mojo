@@ -8,6 +8,7 @@
 # Imported by every sibling; imports nothing from the package.
 #
 
+from diag import log_debug
 from attention.attention import attention_split_cpu
 from kernels.gemm_wmma_wide import WMMA_WIDE_MIN_BATCH
 from kernels.k1_gemv import (
@@ -30,8 +31,8 @@ def gpu_layer_check_proj_batch(
     """Validate one batched projection launch against its
     slot shape and the GEMM family's launch rules, by name."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_bad_shape: "
+        var _diag_msg_1 = (
+"gpu_layer_bad_shape: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -40,45 +41,55 @@ def gpu_layer_check_proj_batch(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_1)
+        raise Error(_diag_msg_1)
     if x_len != batch * cols:
-        raise Error(
-            "gpu_layer_bad_shape: "
+        var _diag_msg_2 = (
+"gpu_layer_bad_shape: "
             + name
             + " expects a flat batch input of "
             + String(batch * cols)
             + " elements, got "
             + String(x_len)
         )
+        _ = log_debug("gpu.layer", _diag_msg_2)
+        raise Error(_diag_msg_2)
     if (
         type_id != DT_Q4_K
         and type_id != DT_Q6_K
         and type_id != DT_Q5_K
         and type_id != DT_F32
     ):
-        raise Error(
-            "gpu_layer_unsupported_dtype: "
+        var _diag_msg_3 = (
+"gpu_layer_unsupported_dtype: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the prefill GEMM family covers Q4_K/Q6_K/Q5_K/F32"
         )
+        _ = log_debug("gpu.layer", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_bad_shape: "
+        var _diag_msg_4 = (
+"gpu_layer_bad_shape: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element kernel step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_4)
+        raise Error(_diag_msg_4)
     if type_id == DT_Q4_K and rows % K1_RPW != 0:
-        raise Error(
-            "gpu_layer_bad_shape: "
+        var _diag_msg_5 = (
+"gpu_layer_bad_shape: "
             + name
             + " rows "
             + String(rows)
             + " is not a multiple of the K1 workgroup tile "
             + String(K1_RPW)
         )
+        _ = log_debug("gpu.layer", _diag_msg_5)
+        raise Error(_diag_msg_5)
 
 
 def gpu_layer_check_prefill_wmma(
@@ -93,8 +104,8 @@ def gpu_layer_check_prefill_wmma(
     gpu_layer_prefill_wmma_unsupported; the WMMA path
     never silently falls back to the scalar GEMM."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_prefill_wmma_unsupported: "
+        var _diag_msg_6 = (
+"gpu_layer_prefill_wmma_unsupported: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -103,22 +114,28 @@ def gpu_layer_check_prefill_wmma(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_6)
+        raise Error(_diag_msg_6)
     if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
-        raise Error(
-            "gpu_layer_prefill_wmma_unsupported: "
+        var _diag_msg_7 = (
+"gpu_layer_prefill_wmma_unsupported: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the WMMA prefill path covers Q4_K/Q6_K/Q5_K only"
         )
+        _ = log_debug("gpu.layer", _diag_msg_7)
+        raise Error(_diag_msg_7)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_prefill_wmma_unsupported: "
+        var _diag_msg_8 = (
+"gpu_layer_prefill_wmma_unsupported: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element super-block step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_8)
+        raise Error(_diag_msg_8)
 
 
 def gpu_layer_check_prefill_wmma_wide(
@@ -137,8 +154,8 @@ def gpu_layer_check_prefill_wmma_wide(
     away (MOJO_ENGINE_PREFILL_WMMA without WIDE)."""
     gpu_layer_check_prefill_wmma(name, type_id, rows, cols, batch)
     if batch < WMMA_WIDE_MIN_BATCH:
-        raise Error(
-            "gpu_layer_prefill_wmma_unsupported: "
+        var _diag_msg_9 = (
+"gpu_layer_prefill_wmma_unsupported: "
             + name
             + " batch "
             + String(batch)
@@ -148,6 +165,8 @@ def gpu_layer_check_prefill_wmma_wide(
             + " tiles only (MOJO_ENGINE_PREFILL_WMMA without"
             + " MOJO_ENGINE_PREFILL_WMMA_WIDE covers small batches)"
         )
+        _ = log_debug("gpu.layer", _diag_msg_9)
+        raise Error(_diag_msg_9)
 
 
 def gpu_layer_check_prefill_dequant_f16(
@@ -166,8 +185,8 @@ def gpu_layer_check_prefill_dequant_f16(
     rule: the F16 kernel serves partial tiles, so any
     positive batch the batch route admits runs."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_unsupported: "
+        var _diag_msg_10 = (
+"gpu_layer_prefill_dequant_f16_unsupported: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -176,23 +195,29 @@ def gpu_layer_check_prefill_dequant_f16(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_10)
+        raise Error(_diag_msg_10)
     if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_unsupported: "
+        var _diag_msg_11 = (
+"gpu_layer_prefill_dequant_f16_unsupported: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the dequantize-once F16 prefill path covers"
             + " Q4_K/Q6_K/Q5_K only"
         )
+        _ = log_debug("gpu.layer", _diag_msg_11)
+        raise Error(_diag_msg_11)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_unsupported: "
+        var _diag_msg_12 = (
+"gpu_layer_prefill_dequant_f16_unsupported: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element super-block step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_12)
+        raise Error(_diag_msg_12)
 
 
 def gpu_layer_check_prefill_dequant_f16_big(
@@ -209,8 +234,8 @@ def gpu_layer_check_prefill_dequant_f16_big(
     gpu_layer_prefill_dequant_f16_big_unsupported; the
     path never silently falls back to another GEMM."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_big_unsupported: "
+        var _diag_msg_13 = (
+"gpu_layer_prefill_dequant_f16_big_unsupported: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -219,23 +244,29 @@ def gpu_layer_check_prefill_dequant_f16_big(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_13)
+        raise Error(_diag_msg_13)
     if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_big_unsupported: "
+        var _diag_msg_14 = (
+"gpu_layer_prefill_dequant_f16_big_unsupported: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the dequantize-once F16 prefill path covers"
             + " Q4_K/Q6_K/Q5_K only"
         )
+        _ = log_debug("gpu.layer", _diag_msg_14)
+        raise Error(_diag_msg_14)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_big_unsupported: "
+        var _diag_msg_15 = (
+"gpu_layer_prefill_dequant_f16_big_unsupported: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element super-block step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_15)
+        raise Error(_diag_msg_15)
 
 
 def gpu_layer_check_prefill_dequant_f16_fast(
@@ -253,8 +284,8 @@ def gpu_layer_check_prefill_dequant_f16_fast(
     the path never silently falls back to another
     dequant pass."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_fast_unsupported: "
+        var _diag_msg_16 = (
+"gpu_layer_prefill_dequant_f16_fast_unsupported: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -263,23 +294,29 @@ def gpu_layer_check_prefill_dequant_f16_fast(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_16)
+        raise Error(_diag_msg_16)
     if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_fast_unsupported: "
+        var _diag_msg_17 = (
+"gpu_layer_prefill_dequant_f16_fast_unsupported: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the dequantize-once F16 prefill path covers"
             + " Q4_K/Q6_K/Q5_K only"
         )
+        _ = log_debug("gpu.layer", _diag_msg_17)
+        raise Error(_diag_msg_17)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_fast_unsupported: "
+        var _diag_msg_18 = (
+"gpu_layer_prefill_dequant_f16_fast_unsupported: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element super-block step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_18)
+        raise Error(_diag_msg_18)
 
 
 def gpu_layer_check_prefill_dequant_f16_dbuf(
@@ -298,8 +335,8 @@ def gpu_layer_check_prefill_dequant_f16_dbuf(
     the path never silently falls back to another
     kernel."""
     if batch <= 0 or rows <= 0 or cols <= 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
+        var _diag_msg_19 = (
+"gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
             + name
             + " has non-positive batch/shape "
             + String(batch)
@@ -308,23 +345,29 @@ def gpu_layer_check_prefill_dequant_f16_dbuf(
             + "x"
             + String(cols)
         )
+        _ = log_debug("gpu.layer", _diag_msg_19)
+        raise Error(_diag_msg_19)
     if type_id != DT_Q4_K and type_id != DT_Q6_K and type_id != DT_Q5_K:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
+        var _diag_msg_20 = (
+"gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
             + name
             + " has ggml type id "
             + String(type_id)
             + "; the dequantize-once F16 prefill path covers"
             + " Q4_K/Q6_K/Q5_K only"
         )
+        _ = log_debug("gpu.layer", _diag_msg_20)
+        raise Error(_diag_msg_20)
     if cols % 256 != 0:
-        raise Error(
-            "gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
+        var _diag_msg_21 = (
+"gpu_layer_prefill_dequant_f16_dbuf_unsupported: "
             + name
             + " cols "
             + String(cols)
             + " is not a multiple of the 256-element super-block step"
         )
+        _ = log_debug("gpu.layer", _diag_msg_21)
+        raise Error(_diag_msg_21)
 
 
 def batch_row_slice(x: List[Float32], i: Int, width: Int) -> List[Float32]:
@@ -349,13 +392,15 @@ def batch_attention_stored(start_position: Int, index: Int) raises -> Int:
     and including its own, start_position + index + 1 in
     the no-wrap layout this module's attention reads."""
     if start_position < 0 or index < 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention stored count needs"
+        var _diag_msg_22 = (
+"gpu_layer_bad_shape: batch attention stored count needs"
             " start_position >= 0 and index >= 0, got "
             + String(start_position)
             + "/"
             + String(index)
         )
+        _ = log_debug("gpu.layer", _diag_msg_22)
+        raise Error(_diag_msg_22)
     return start_position + index + 1
 
 
@@ -381,26 +426,30 @@ def attention_batch_causal_cpu(
     var q_width = num_q_heads * head_dim
     var kv_width = num_kv_heads * head_dim
     if q_width <= 0 or kv_width <= 0 or len(q_rows) % q_width != 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention Q rows have "
+        var _diag_msg_23 = (
+"gpu_layer_bad_shape: batch attention Q rows have "
             + String(len(q_rows))
             + " elements, not a whole number of "
             + String(q_width)
             + "-wide rows"
         )
+        _ = log_debug("gpu.layer", _diag_msg_23)
+        raise Error(_diag_msg_23)
     var batch = len(q_rows) // q_width
     var total_stored = first_stored + batch - 1
     if batch <= 0 or first_stored <= 0:
-        raise Error(
-            "gpu_layer_bad_shape: batch attention needs a positive batch"
+        var _diag_msg_24 = (
+"gpu_layer_bad_shape: batch attention needs a positive batch"
             " and first_stored, got "
             + String(batch)
             + "/"
             + String(first_stored)
         )
+        _ = log_debug("gpu.layer", _diag_msg_24)
+        raise Error(_diag_msg_24)
     if len(keys) != total_stored * kv_width or len(values) != len(keys):
-        raise Error(
-            "gpu_layer_bad_shape: batch attention stores have "
+        var _diag_msg_25 = (
+"gpu_layer_bad_shape: batch attention stores have "
             + String(len(keys))
             + "/"
             + String(len(values))
@@ -408,6 +457,8 @@ def attention_batch_causal_cpu(
             + String(total_stored * kv_width)
             + " each"
         )
+        _ = log_debug("gpu.layer", _diag_msg_25)
+        raise Error(_diag_msg_25)
     var out = List[Float32](capacity=len(q_rows))
     out.resize(len(q_rows), Float32(0.0))
     for i in range(batch):

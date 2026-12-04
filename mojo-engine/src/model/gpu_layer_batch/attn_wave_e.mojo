@@ -8,6 +8,7 @@
 # attention_batch_tiled_kernel + attention_batch_merge_kernel, unchanged.
 #
 
+from diag import log_debug
 from attention.attention import (
     ATTN_MAX_HEAD_DIM,
     ATTN_NEG_INF,
@@ -315,9 +316,11 @@ def _launch_batch_tiled(
             block_dim=ATTN_THREADS,
         )
     else:
-        raise Error(
-            "gpu_layer_bad_shape: attention tile "
+        var _diag_msg_1 = (
+"gpu_layer_bad_shape: attention tile "
             + String(tile)
             + " is not a compiled tile (8/16/32/64)"
         )
+        _ = log_debug("gpu.layer", _diag_msg_1)
+        raise Error(_diag_msg_1)
 

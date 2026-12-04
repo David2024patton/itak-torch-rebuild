@@ -356,6 +356,30 @@ def test_minp_defaults_off_and_config() raises:
     assert_true(refused, "min-p filter refuses a bad threshold by name")
 
 
+def test_minp_filter_bad_probs_refuse_by_name() raises:
+    # Cycle-2 fix G428: a NaN or negative probability in
+    # the row itself refuses sampler_bad_probs.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var refused = False
+    try:
+        _ = sampler_minp_filter(
+            _row([Float32(0.5), nan_val, Float32(0.5)]), Float32(0.1)
+        )
+    except e:
+        refused = String(e).find("sampler_bad_probs") != -1
+    assert_true(refused, "NaN probability must refuse by name")
+    refused = False
+    try:
+        _ = sampler_minp_filter(
+            _row([Float32(0.5), Float32(-0.1), Float32(0.6)]),
+            Float32(0.1),
+        )
+    except e:
+        refused = String(e).find("sampler_bad_probs") != -1
+    assert_true(refused, "negative probability must refuse by name")
+
+
 def test_minp_filter_exact() raises:
     # Probs [0.5, 0.3, 0.15, 0.05], min_p 0.4: threshold is
     # 0.4 * 0.5 = 0.2, so {0, 1} survive and renormalize by

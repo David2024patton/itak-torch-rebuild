@@ -297,6 +297,23 @@ def sampler_minp_filter(
             " the filter), got "
             + String(min_p)
         )
+    # Cycle-2 fix G428: the probability row itself is
+    # validated too - a NaN or negative entry would pass
+    # through the filter unrenormalized and be sampled
+    # from downstream, far from the cause.
+    for i in range(len(probs)):
+        if (
+            isnan(Float64(probs[i]))
+            or isinf(Float64(probs[i]))
+            or probs[i] < Float32(0.0)
+        ):
+            raise Error(
+                "sampler_bad_probs: probability at index "
+                + String(i)
+                + " is negative or not finite ("
+                + String(probs[i])
+                + ")"
+            )
     var out = List[Float32](capacity=len(probs))
     for i in range(len(probs)):
         out.append(probs[i])

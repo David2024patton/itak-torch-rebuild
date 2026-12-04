@@ -88,6 +88,9 @@ from kv.cache import (
     checked_add,
     checked_mul,
     kv_size_accounting,
+    KV_APPEND_DIAG_EVERY,
+    KV_APPEND_DIAG_SAMPLED,
+    resolve_kv_append_diag,
 )
 from kv.prefix import (
     PREFIX_ROOT_PARENT,
@@ -538,6 +541,11 @@ struct KvCheckpointFp8(Copyable, Movable):
     # release refuse a checkpoint whose generation is not
     # the cache's live one.
     var generation: Int
+    # Cycle-2 fix G072: the append diag gate, resolved
+    # once in new() (see kv.cache's resolve_kv_append_diag).
+    var append_diag_mode: Int
+    var append_diag_every: Int
+    var append_diag_count: Int
     var snap_layer: List[Int]
     var snap_slot: List[Int]
     var snap_position: List[Int]
@@ -623,6 +631,9 @@ struct KvCacheFp8(Copyable, Movable):
         self.head_dim = head_dim
         self.checkpoint_active = False
         self.generation = 0
+        self.append_diag_mode = 0
+        self.append_diag_every = 0
+        self.append_diag_count = 0
 
     @staticmethod
     def new(
@@ -695,7 +706,11 @@ struct KvCacheFp8(Copyable, Movable):
             + " bytes_per_position="
             + String(device_fp8_bytes_per_position(row, num_kv_heads)),
         )
-        return KvCacheFp8(layers^, num_kv_heads, head_dim)
+        var cache = KvCacheFp8(layers^, num_kv_heads, head_dim)
+        var diag = resolve_kv_append_diag()
+        cache.append_diag_mode = diag[0]
+        cache.append_diag_every = diag[1]
+        return cache^
 
     # -- inventory ----------------------------------------------------
 
@@ -848,19 +863,24 @@ struct KvCacheFp8(Copyable, Movable):
                 self.layers[layer].value_scales[sstart + h] = v_scales[h]
             self.layers[layer].slot_position[slot] = position
         self.layers[layer].appended += 1
-        _ = log_debug(
-            "kv.cache",
-            "append route=cache_fp8 layer="
-            + String(layer)
-            + " position="
-            + String(position)
-            + " stored="
-            + ("1" if stored else "0")
-            + " kind="
-            + self.layers[layer].kind.describe()
-            + " stored_len="
-            + String(self.layers[layer].stored()),
-        )
+        # Cycle-2 fix G072: the diag line is gated by the
+        # construction-time mode (off / sampled / every).
+        self.append_diag_count += 1
+        if self.append_diag_mode == KV_APPEND_DIAG_EVERY or (
+            self.append_diag_mode == KV_APPEND_DIAG_SAMPLED
+            and self.append_diag_count % self.append_diag_every == 0
+        ):
+            _ = log_debug(
+                "kv.cache",
+                "append route=cache_fp8 layer="
+                + String(layer)
+                + " position="
+                + String(position)
+                + " kind="
+                + self.layers[layer].kind.describe()
+                + " stored="
+                + String(self.layers[layer].stored()),
+            )
 
     def append(
         mut self,

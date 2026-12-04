@@ -46,10 +46,63 @@
 # kv_out_of_order_position / kv_position_evicted /
 # kv_position_not_written / kv_invalid_kv_head.
 
+from std.os import getenv
+
 from config.paths import cache_bytes_per_element
 from diag import log_debug
 
 comptime INT_MAX = 9223372036854775807
+
+# Cycle-2 fix G072: the append diag line's modes, from
+# MOJO_ENGINE_KV_APPEND_DIAG (off / sampled / every),
+# resolved once per cache at construction: the standing
+# code built the line (and paid log_debug's getenv) on
+# every append of every layer.
+comptime KV_APPEND_DIAG_OFF = 0
+comptime KV_APPEND_DIAG_SAMPLED = 1
+comptime KV_APPEND_DIAG_EVERY = 2
+
+
+def resolve_kv_append_diag() raises -> Tuple[Int, Int]:
+    """(mode, every) for MOJO_ENGINE_KV_APPEND_DIAG,
+    resolved from the environment (the diag module's
+    getenv precedent). Unset reads as off, the default.
+    sampled requires MOJO_ENGINE_KV_APPEND_DIAG_EVERY as
+    a positive integer; any other spelling refuses by
+    name, here at construction, never mid-run."""
+    var raw = getenv("MOJO_ENGINE_KV_APPEND_DIAG")
+    if raw == "" or raw == "off":
+        return (KV_APPEND_DIAG_OFF, 0)
+    if raw == "every":
+        return (KV_APPEND_DIAG_EVERY, 0)
+    if raw == "sampled":
+        var n_raw = getenv("MOJO_ENGINE_KV_APPEND_DIAG_EVERY")
+        var n: Int
+        try:
+            n = Int(n_raw)
+        except:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_KV_APPEND_DIAG"
+                "=sampled needs MOJO_ENGINE_KV_APPEND_DIAG_EVERY"
+                " as a positive integer, got '"
+                + n_raw
+                + "'"
+            )
+        if n <= 0:
+            raise Error(
+                "mojo_engine_config: MOJO_ENGINE_KV_APPEND_DIAG"
+                "=sampled needs MOJO_ENGINE_KV_APPEND_DIAG_EVERY"
+                " as a positive integer, got '"
+                + n_raw
+                + "'"
+            )
+        return (KV_APPEND_DIAG_SAMPLED, n)
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_KV_APPEND_DIAG must"
+        " be off, sampled, or every, got '"
+        + raw
+        + "'"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +477,12 @@ struct KvCache(Copyable, Movable):
     # Cycle-1 fix L1: bumped on every checkpoint take; the
     # live checkpoint carries the value it was taken at.
     var generation: Int
+    # Cycle-2 fix G072: the append diag gate, resolved
+    # once in new() (mode + sample period + the running
+    # append counter the sampled mode counts on).
+    var append_diag_mode: Int
+    var append_diag_every: Int
+    var append_diag_count: Int
 
     def __init__(
         out self, var layers: List[LayerCache], num_kv_heads: Int, head_dim: Int
@@ -433,6 +492,9 @@ struct KvCache(Copyable, Movable):
         self.head_dim = head_dim
         self.checkpoint_active = False
         self.generation = 0
+        self.append_diag_mode = KV_APPEND_DIAG_OFF
+        self.append_diag_every = 0
+        self.append_diag_count = 0
 
     @staticmethod
     def new(
@@ -494,7 +556,11 @@ struct KvCache(Copyable, Movable):
             + " head_dim="
             + String(head_dim),
         )
-        return KvCache(layers^, num_kv_heads, head_dim)
+        var cache = KvCache(layers^, num_kv_heads, head_dim)
+        var diag = resolve_kv_append_diag()
+        cache.append_diag_mode = diag[0]
+        cache.append_diag_every = diag[1]
+        return cache^
 
     # -- inventory ----------------------------------------------------
 
@@ -625,17 +691,26 @@ struct KvCache(Copyable, Movable):
                 self.layers[layer].values[start + i] = v_row[i]
             self.layers[layer].slot_position[slot] = position
         self.layers[layer].appended += 1
-        _ = log_debug(
-            "kv.cache",
-            "append layer="
-            + String(layer)
-            + " position="
-            + String(position)
-            + " kind="
-            + self.layers[layer].kind.describe()
-            + " stored="
-            + String(self.layers[layer].stored()),
-        )
+        # Cycle-2 fix G072: the diag line is gated by the
+        # construction-time mode: off builds nothing,
+        # sampled emits on every Nth append, every emits
+        # the standing line unchanged.
+        self.append_diag_count += 1
+        if self.append_diag_mode == KV_APPEND_DIAG_EVERY or (
+            self.append_diag_mode == KV_APPEND_DIAG_SAMPLED
+            and self.append_diag_count % self.append_diag_every == 0
+        ):
+            _ = log_debug(
+                "kv.cache",
+                "append layer="
+                + String(layer)
+                + " position="
+                + String(position)
+                + " kind="
+                + self.layers[layer].kind.describe()
+                + " stored="
+                + String(self.layers[layer].stored()),
+            )
 
     # -- reads (the device seam: B2 consumes only these) ----------------
 

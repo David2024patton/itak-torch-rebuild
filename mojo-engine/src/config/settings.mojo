@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 94 editable knobs, in module
+    """The registry: all 103 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -240,6 +240,12 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX", "prefix", False)
     )
+    # kv: the host and device KV caches' own toggles,
+    # resolved by the kv modules directly at cache
+    # construction (the MOJO_ENGINE_DEBUG precedent);
+    # all behavior: they steer future work, size nothing.
+    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG", "kv", False))
+    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG_EVERY", "kv", False))
     # sampler: the whole family steers future sampling.
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TEMPERATURE", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_K", "sampler", False))
@@ -334,7 +340,9 @@ def settings_sections() -> List[String]:
     one to one. [core] is legal and empty by design: the
     core owns no editable knob (BUILD_SHA is a stamp and
     SETTINGS_FILE is env-only), so any key under it
-    refuses as settings_unknown_key."""
+    refuses as settings_unknown_key. [kv] is the KV
+    caches' section: its knobs are resolved by the kv
+    modules themselves at cache construction."""
     var sections = List[String]()
     sections.append("core")
     sections.append("model")
@@ -345,6 +353,7 @@ def settings_sections() -> List[String]:
     sections.append("lookup")
     sections.append("load_plan")
     sections.append("prefix")
+    sections.append("kv")
     sections.append("sampler")
     sections.append("dispatch")
     sections.append("serve")

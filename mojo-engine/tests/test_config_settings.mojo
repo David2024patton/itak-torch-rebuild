@@ -181,7 +181,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 102)
+    assert_equal(len(lines), 104)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -195,17 +195,17 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=101") != -1)
+    assert_true(summary.find("knobs=103") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=99") != -1)
+    assert_true(summary.find("from_default=101") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 101)
+    assert_equal(len(specs), 103)
     var sections = settings_sections()
-    assert_equal(len(sections), 15)
+    assert_equal(len(sections), 16)
     var memory = 0
     var behavior = 0
     for i in range(len(specs)):
@@ -256,8 +256,11 @@ def test_registry_completeness() raises:
     # added MOJO_ENGINE_TELEMETRY, OTEL_FLUSH_MODE,
     # SERVE_HISTORY_CACHE, SERVE_REGISTRY_CACHE, and
     # SERVE_MODEL_LIFETIME to memory (each binds once
-    # at startup), and SERVE_READ_MODE to behavior).
-    assert_equal(behavior, 64)
+    # at startup), and SERVE_READ_MODE to behavior;
+    # G072 added KV_APPEND_DIAG and
+    # KV_APPEND_DIAG_EVERY to behavior under the new
+    # [kv] section).
+    assert_equal(behavior, 66)
     assert_equal(memory, 37)
 
 

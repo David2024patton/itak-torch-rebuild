@@ -44,6 +44,8 @@ fn dtype_id(dtype: Dtype) -> u32 {
         Dtype::F16 => 1,
         Dtype::Q4_0 => 2,
         Dtype::Q8_0 => 8,
+        Dtype::Q2K => 10,
+        Dtype::Q3K => 11,
         Dtype::Q4K => 12,
         Dtype::Q5K => 13,
         Dtype::Q6K => 14,

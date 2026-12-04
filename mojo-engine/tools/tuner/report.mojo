@@ -337,7 +337,7 @@ def generate_report(
             var row = row_for(rows, dups[i], "resolve").value().copy()
             out += "- " + dups[i] + ": " + row.detail + "\n"
         out += "\n"
-    out += "## Held routes (named but UNBUILT on this tree)\n\n"
+    out += "## Held routes (named in a lane overlay, not rowed on this tree)\n\n"
     if len(inv.held) == 0:
         out += "None read.\n\n"
     else:
@@ -351,7 +351,7 @@ def generate_report(
                 + h.kind
                 + " | "
                 + h.lane
-                + " | UNBUILT |\n"
+                + " | HELD |\n"
             )
         out += "\n"
     _ = tlog("report", "sweep " + sweep + " ranked tables generated")

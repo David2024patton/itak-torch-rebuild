@@ -190,7 +190,7 @@ def test_overlay_held_routes() raises:
     )
     assert_true(
         list_contains(names, "attn_upstream_bf16"),
-        "attn_upstream_bf16 (Half B) is unbuilt; it must be held",
+        "attn_upstream_bf16 is rowed in no seeded table and named by no paths slot; it must be held",
     )
     assert_true(not list_contains(names, "vdr"), "vdr must not be held")
 

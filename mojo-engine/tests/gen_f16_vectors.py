@@ -49,9 +49,9 @@ subnormal ladder and its ties, normal ties at several
 binades, the saturation boundary at 65504 / 65520 /
 65536 and beyond, infinities, NaN payloads, f32
 subnormals) plus seeded random patterns in three
-families (in-range magnitudes, any finite exponent,
-and exact f16 values jittered by a few f32 ulps and
-midpoints).
+families (any finite f32 pattern, exponents 80..150
+around the f16 range, and exact f16 values with a
+small exact-arithmetic nudge).
 
 Regenerate after any codec semantics change:
   python3 tests/gen_f16_vectors.py
@@ -237,9 +237,13 @@ def random_bits(rng):
         exp = rng.randint(80, 150)
         mant = rng.getrandbits(23)
         out.append((sign << 31) | (exp << 23) | mant)
-    # Family 3: exact f16 values jittered in f32 space:
-    # the value itself, +-1..3 f32 ulps, and the exact
-    # midpoints to the neighboring f16 values.
+    # Family 3: exact f16 values, each widened to f32,
+    # plus the value perturbed by +-2**-30 in exact
+    # arithmetic before f32 rounding (a sub-ulp nudge
+    # for large magnitudes, a few-ulp step only for
+    # values near the f16 subnormal scale). No midpoint
+    # vectors are generated here; midpoint ties are
+    # covered by the curated anchors in curated_bits().
     for _ in range(1500):
         p = rng.getrandbits(15)  # finite patterns (exp < 31)
         if (p >> 10) & 0x1F == 0x1F:

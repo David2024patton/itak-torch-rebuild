@@ -81,7 +81,8 @@ from gpu.device_kv import (
     kv_capacity_positions,
     kv_slot_of,
     kv_total_bytes,
-    kv_visible_slot,
+    kv_visible_slot,,
+    resolve_kv_gather_sync,
 )
 from gpu.kv_store import DeviceKvStore
 from kv.cache import LayerKind, checked_mul
@@ -204,6 +205,9 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
     var total_bytes: Int
     var reservation_released: Bool
     var checkpoint_active: Bool
+    # Cycle-2 fix G059: the gather sync gate,
+    # resolved once in build (True = queued variant).
+    var gather_queued: Bool
     # The cast-on-read widening pair (the BF16 store's
     # card-stage fix, 2026-12-02, inherited by this
     # store from birth): gather_visible materializes
@@ -244,6 +248,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
         self.total_bytes = total_bytes
         self.reservation_released = False
         self.checkpoint_active = False
+        self.gather_queued = False
         self.wide_k = List[DeviceBuffer[DType.float32]]()
         self.wide_v = List[DeviceBuffer[DType.float32]]()
         self.wide_capacity = 0
@@ -295,9 +300,11 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
                 + " bytes_per_position="
                 + String(device_kv_f16_bytes_per_position(row)),
             )
-            return DeviceKvCacheF16(
+            var cache = DeviceKvCacheF16(
                 layers^, num_kv_heads, head_dim, context_len, total
             )
+            cache.gather_queued = resolve_kv_gather_sync()
+            return cache^
         except e:
             rt.unreserve_kv(total)
             raise e
@@ -800,7 +807,11 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
             grid_dim=max(1, stored),
             block_dim=_KV_F16_BLOCK,
         )
-        rt.ctx.synchronize()
+        # Cycle-2 fix G059: the queued variant
+        # skips this drain; enqueue order is the
+        # contract (see resolve_kv_gather_sync).
+        if not self.gather_queued:
+            rt.ctx.synchronize()
         _ = log_debug(
             "gpu",
             "kv gather_visible route=cache_f16 layer="

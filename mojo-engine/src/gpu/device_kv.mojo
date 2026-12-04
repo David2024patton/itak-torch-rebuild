@@ -68,6 +68,8 @@
 
 from max.gpu.host import DeviceBuffer
 
+from std.os import getenv
+
 from diag import log_debug
 from gpu.context import (
     GpuRuntime,
@@ -192,6 +194,28 @@ struct DeviceKvCheckpoint(Movable):
         )
 
 
+def resolve_kv_gather_sync() raises -> Bool:
+    """MOJO_ENGINE_KV_GATHER_SYNC, resolved once per store
+    at build (cycle-2 fix G059): True for the queued
+    variant (gather_visible / gather_visible_bf16 do not
+    synchronize; the queue's enqueue order is the
+    contract, and every read-back path synchronizes for
+    itself). Unset or "standing" returns False, the
+    standing route. Any other spelling refuses by name
+    here, at build, never mid-run."""
+    var raw = getenv("MOJO_ENGINE_KV_GATHER_SYNC")
+    if raw == "" or raw == "standing":
+        return False
+    if raw == "queued":
+        return True
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_KV_GATHER_SYNC must"
+        " be standing or queued, got '"
+        + raw
+        + "'"
+    )
+
+
 struct DeviceKvCache(Movable, DeviceKvStore):
     """A device KV cache for one sequence: one K and one V
     device buffer per layer, B1 layout and (except the stated
@@ -209,6 +233,9 @@ struct DeviceKvCache(Movable, DeviceKvStore):
     # Wave GPU-SPEC: one live checkpoint at a time (spec
     # rounds never nest checkpoints, the CPU cache's rule).
     var checkpoint_active: Bool
+    # Cycle-2 fix G059: the gather sync gate,
+    # resolved once in build (True = queued variant).
+    var gather_queued: Bool
 
     def __init__(
         out self,
@@ -225,6 +252,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         self.total_bytes = total_bytes
         self.reservation_released = False
         self.checkpoint_active = False
+        self.gather_queued = False
 
     @staticmethod
     def build(
@@ -267,9 +295,11 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 + " kv_bytes="
                 + String(total),
             )
-            return DeviceKvCache(
+            var cache = DeviceKvCache(
                 layers^, num_kv_heads, head_dim, context_len, total
             )
+            cache.gather_queued = resolve_kv_gather_sync()
+            return cache^
         except e:
             rt.unreserve_kv(total)
             raise e
@@ -694,7 +724,11 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             grid_dim=stored,
             block_dim=_KV_BLOCK,
         )
-        rt.ctx.synchronize()
+        # Cycle-2 fix G059: the queued variant
+        # skips this drain; enqueue order is the
+        # contract (see resolve_kv_gather_sync).
+        if not self.gather_queued:
+            rt.ctx.synchronize()
         _ = log_debug(
             "gpu",
             "kv gather_visible layer="

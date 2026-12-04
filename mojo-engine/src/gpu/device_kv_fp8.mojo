@@ -76,7 +76,8 @@ from gpu.device_kv import (
     kv_capacity_positions,
     kv_row_copy_kernel,
     kv_slot_of,
-    kv_visible_slot,
+    kv_visible_slot,,
+    resolve_kv_gather_sync,
 )
 from gpu.kv_store import DeviceKvStore
 from kv.cache import LayerKind
@@ -233,6 +234,9 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
     var total_bytes: Int
     var reservation_released: Bool
     var checkpoint_active: Bool
+    # Cycle-2 fix G059: the gather sync gate,
+    # resolved once in build (True = queued variant).
+    var gather_queued: Bool
     # The widen-on-read pair (the bf16 store's card
     # stage fix, carried here from birth): gather_
     # visible materializes into these two store-owned
@@ -262,6 +266,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         self.total_bytes = total_bytes
         self.reservation_released = False
         self.checkpoint_active = False
+        self.gather_queued = False
         self.wide_k = List[DeviceBuffer[DType.float32]]()
         self.wide_v = List[DeviceBuffer[DType.float32]]()
         self.wide_capacity = 0
@@ -322,9 +327,11 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                 + " bytes_per_position="
                 + String(device_fp8_bytes_per_position(row, num_kv_heads)),
             )
-            return DeviceKvCacheFp8(
+            var cache = DeviceKvCacheFp8(
                 layers^, num_kv_heads, head_dim, context_len, total
             )
+            cache.gather_queued = resolve_kv_gather_sync()
+            return cache^
         except e:
             rt.unreserve_kv(total)
             raise e
@@ -873,7 +880,11 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
             grid_dim=max(1, stored),
             block_dim=_KV_FP8_BLOCK,
         )
-        rt.ctx.synchronize()
+        # Cycle-2 fix G059: the queued variant
+        # skips this drain; enqueue order is the
+        # contract (see resolve_kv_gather_sync).
+        if not self.gather_queued:
+            rt.ctx.synchronize()
         _ = log_debug(
             "gpu",
             "kv gather_visible route=cache_fp8 layer="

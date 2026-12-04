@@ -189,11 +189,19 @@ impl DflashModel {
 
         let cfg = &self.config;
         let rows = positions.len();
-        for (layer, w) in self.weights.layers.iter().enumerate() {
+        // Stage every layer's rows before storing any of them: a
+        // refusal partway through the layer loop (a bad tensor on a
+        // later layer) must leave the cache exactly as the caller
+        // handed it in, never holding a partial commit that
+        // cache.len() would then report as complete.
+        let mut staged: Vec<Vec<(usize, KvRow)>> =
+            Vec::with_capacity(self.weights.layers.len());
+        for w in self.weights.layers.iter() {
             let k_all = proj_rows(&w.attn_k, &fused, rows)?;
             let v_all = proj_rows(&w.attn_v, &fused, rows)?;
             let k_w = cfg.k_width() as usize;
             let v_w = cfg.v_width() as usize;
+            let mut layer_rows: Vec<(usize, KvRow)> = Vec::with_capacity(rows);
             for (r, &position) in positions.iter().enumerate() {
                 let k_row = per_head_norm(
                     &k_all[r * k_w..(r + 1) * k_w],
@@ -209,14 +217,19 @@ impl DflashModel {
                     position,
                     cfg.rope_freq_base,
                 )?;
-                cache.insert(
-                    layer,
+                layer_rows.push((
                     position,
                     KvRow {
                         k: k_row,
                         v: v_all[r * v_w..(r + 1) * v_w].to_vec(),
                     },
-                );
+                ));
+            }
+            staged.push(layer_rows);
+        }
+        for (layer, layer_rows) in staged.into_iter().enumerate() {
+            for (position, row) in layer_rows {
+                cache.insert(layer, position, row);
             }
         }
         self.diag
@@ -1025,6 +1038,33 @@ mod tests {
         assert!(
             refusals.iter().any(|(_, d)| d == &block_err.to_string()),
             "the forward_block refusal must carry its reason, got {refusals:?}"
+        );
+    }
+
+    #[test]
+    fn inject_failure_on_a_later_layer_commits_nothing() {
+        // Layer 1's attn_k_norm carries the wrong length (shape
+        // says 4, data holds 3), swapped in after load so the
+        // failure surfaces inside inject, on the second layer,
+        // after layer 0's rows are already computed. The injection
+        // stages every layer before storing any, so the refusal
+        // must leave the cache exactly as it was: empty, with no
+        // partial commit for cache.len() to report as complete.
+        let (mut model, cfg) = analytic_model();
+        model.weights.layers[1].attn_k_norm.data = vec![1.0; 3];
+        let mut cache = DflashCache::new(&cfg);
+        let features = vec![0.25f32; 2 * 16];
+        let err = model
+            .inject(&mut cache, &features, &[0, 1])
+            .expect_err("wrong-length layer 1 norm must refuse");
+        assert!(
+            matches!(err, DflashError::Math(_)),
+            "expected a math refusal, got {err:?}"
+        );
+        assert!(
+            cache.is_empty(),
+            "a refused injection must commit nothing, cache holds {:?}",
+            cache.positions()
         );
     }
 

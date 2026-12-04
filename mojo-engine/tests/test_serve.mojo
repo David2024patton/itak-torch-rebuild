@@ -58,8 +58,11 @@ from serve.http import (
     route_request,
 )
 from serve.json import (
+    has_json_key,
     json_escape,
     json_float_field,
+    json_int_field,
+    json_raw_field,
     json_string_array_field,
     json_string_field,
     parse_json_string_at,
@@ -103,6 +106,23 @@ def test_json_escape_and_parse() raises:
     var arr = json_string_array_field('{"a":["x","y"]}', "a")
     assert_equal(len(arr), 2)
     assert_equal(arr[1], "y")
+
+
+def test_json_top_level_depth() raises:
+    # G031: a nested field must not shadow or impersonate a
+    # top-level field of the same name.
+    assert_false(has_json_key('{"a":{"temperature":0.7}}', "temperature"))
+    assert_equal(
+        json_int_field('{"metadata":{"max_tokens":5},"max_tokens":4096}', "max_tokens", 0),
+        4096,
+    )
+    assert_equal(
+        json_int_field('{"a":{"max_tokens":1},"max_tokens":64}', "max_tokens", 0),
+        64,
+    )
+    # A sub-object extracted whole keeps its own root at depth 1.
+    var samp = json_raw_field('{"sampler":{"name":"greedy"}}', "sampler")
+    assert_equal(json_string_field(samp, "name"), "greedy")
 
 
 def test_split_json_array() raises:

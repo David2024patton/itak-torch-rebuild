@@ -197,27 +197,40 @@ def parse_json_string_at(text: String, start: Int) raises -> Tuple[String, Int]:
 
 
 def _key_value_start(body: String, key: String) raises -> Int:
-    """Index of the first byte of the value for `"key":`, or -1
-    when the key is absent. A `"key"` occurrence not followed
-    by a colon is skipped (it was a value, not a field).
+    """Index of the first byte of the value for the top-level
+    field `"key":`, or -1 when the key is absent at top level.
+    A `"key"` occurrence not followed by a colon is skipped
+    (it was a value, not a field).
 
     Cycle-1 fix L27: the scan walks string tokens with the
     module's own string scanner (parse_json_string_at), so
     a key-shaped text inside a string VALUE is consumed as
     part of that string and never matches as a field - the
-    old raw substring search matched it."""
+    old raw substring search matched it.
+
+    Cycle-2 fix G031: the scan is depth-aware. Bracket depth
+    is tracked outside string tokens and a key matches only
+    at depth 1 (the root object), so a nested field can no
+    longer shadow or impersonate a top-level field of the
+    same name. Callers that pass an extracted sub-object get
+    that object's own root at depth 1, unchanged."""
     var bytes = body.as_bytes()
     var i = 0
+    var depth = 0
     while i < len(bytes):
         if bytes[i] == 34:  # '"': a string token starts here.
             var parsed = parse_json_string_at(body, i)
             var token_end = parsed[1]
-            if parsed[0] == key:
+            if parsed[0] == key and depth == 1:
                 var j = _skip_ws(body, token_end)
                 if j < len(bytes) and bytes[j] == 58:  # ':'
                     return _skip_ws(body, j + 1)
             i = token_end
         else:
+            if bytes[i] == 123 or bytes[i] == 91:  # '{' or '['
+                depth += 1
+            elif bytes[i] == 125 or bytes[i] == 93:  # '}' or ']'
+                depth -= 1
             i += 1
     return -1
 

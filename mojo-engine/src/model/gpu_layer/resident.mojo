@@ -49,13 +49,19 @@ from kernels.k1_gemv import (
 from kernels.q5k_gemv import (
     ROWS_PER_WG as Q5_ROWS_PER_WG,
     THREADS as Q5_THREADS,
-    VDR_R2_ROWS as Q5_VDR_R2_ROWS,
-    VDR_THREADS as Q5_VDR_THREADS,
-    W32_THREADS as Q5_W32_THREADS,
     q5k_gemv_kernel,
+)
+from kernels.q5k_gemv_r2 import (
+    VDR_R2_ROWS as Q5_VDR_R2_ROWS,
+    q5k_gemv_kernel_vdr_hoist_r2,
+)
+from kernels.q5k_gemv_vdr import (
+    VDR_THREADS as Q5_VDR_THREADS,
     q5k_gemv_kernel_vdr,
     q5k_gemv_kernel_vdr_hoist,
-    q5k_gemv_kernel_vdr_hoist_r2,
+)
+from kernels.q5k_gemv_w32 import (
+    W32_THREADS as Q5_W32_THREADS,
     q5k_gemv_kernel_w32,
 )
 from kernels.q6k_gemv import (

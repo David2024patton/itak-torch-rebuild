@@ -31,10 +31,12 @@ from kernels.q5k_gemv import (
     q5k_packed_scales,
     q5k_qh_bit_quads,
     q5k_vdr_assignment,
+    unpack4_f32,
+)
+from kernels.q5k_gemv_w32 import (
     q5k_w32_assignment,
     q5k_w32_bit_pair,
     q5k_w32_scale_pair,
-    unpack4_f32,
 )
 
 

@@ -15,8 +15,11 @@
 //!    every space with `▁` (U+2581). The type defaults for SPM set
 //!    `add_space_prefix = true`, `add_bos = true`, `add_eos = false`
 //!    (the `type == LLAMA_VOCAB_TYPE_SPM` branch of the vocab load);
-//!    a file can override the prefix via `tokenizer.ggml.add_space_prefix`,
-//!    which this crate does not plumb yet, so the type default is used.
+//!    a file can override the prefix via
+//!    `tokenizer.ggml.add_space_prefix`; `TokenizerData::add_space_prefix`
+//!    carries that override into `Tokenizer::new`, which resolves it
+//!    against the family default (true for SentencePiece) and passes
+//!    the result to `encode_segment` as `prefix_space`.
 //!    BOS/EOS injection is the caller's job in this crate, as with the
 //!    byte-level family.
 //! 2. `llm_tokenizer_spm_session::tokenize`: the escaped text is

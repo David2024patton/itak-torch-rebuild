@@ -28,8 +28,8 @@
 //! its `measure_depth` helper in `crates/itak-spec/src/sweep.rs`
 //! to be generic over the session's `TargetDriver` (a two-line
 //! signature change; the CPU callers infer the CPU driver
-//! unchanged). That widening is part of this lane's patch set
-//! and must land with this example.
+//! unchanged). That widening landed with this example and is
+//! the signature `run_sweep` carries today.
 
 use std::io::Write;
 use std::path::Path;

@@ -23,7 +23,9 @@
 //! Validation happens before any cache mutation: token range and
 //! the context bound are checked up front, and every tensor shape
 //! was checked at load, so a refused pass leaves the cache exactly
-//! as it found it.
+//! as it found it, unless a checkpoint was already outstanding,
+//! in which case the checkpoint owner owns rollback (see
+//! forward_inner).
 //!
 //! [`forward`]: LlamaModel::forward
 //! [`step`]: LlamaModel::step
@@ -91,7 +93,12 @@ impl LlamaModel {
     /// the next-token logits for the final position.
     ///
     /// On any refusal the cache is untouched (all validation happens
-    /// before the first append) and the error names what failed.
+    /// before the first append, and a mid-loop refusal is rewound by
+    /// this method's checkpoint guard) and the error names what
+    /// failed. Exception: when a checkpoint is already outstanding
+    /// on the cache, this method installs no guard and rollback is
+    /// the checkpoint owner's responsibility; a mid-loop refusal can
+    /// then leave rows appended.
     pub fn forward(&self, tokens: &[u32], cache: &mut KvCache) -> Result<Vec<f32>> {
         let result = self.forward_inner(tokens, cache, None);
         if let Err(err) = &result {

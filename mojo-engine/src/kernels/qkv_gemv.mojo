@@ -49,6 +49,7 @@ from std.memory import stack_allocation
 from diag import log_debug
 from kernels.standalone_cli import (arg_int, arg_present, read_file_exact, refuse_with)
 from kernels.gate_up_gemv import gate_up_block_dot
+from kernels.dequant import DT_Q4_K, DT_Q6_K
 from kernels.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
 from kernels.q6k_gemv import (
     SB_BYTES as Q6_SB_BYTES,
@@ -91,8 +92,6 @@ def qkv_segment(bid: Int, q_wgs: Int, k_wgs: Int) -> Tuple[Int, Int]:
 # only types with no implemented path, and only when the
 # operator enabled MOJO_ENGINE_FUSE_QKV_MIXED_V.
 
-comptime GGML_Q4_K = 12
-comptime GGML_Q6_K = 14
 
 
 def qkv_v_wgs(v_rows: Int, v_type: Int) -> Int:
@@ -103,9 +102,9 @@ def qkv_v_wgs(v_rows: Int, v_type: Int) -> Int:
     -1 for a type with no implemented V path (the layer
     validator refuses those by name before any launch).
     Pure host arithmetic, pinned by the helper tests."""
-    if v_type == GGML_Q6_K:
+    if v_type == DT_Q6_K:
         return v_rows
-    if v_type == GGML_Q4_K:
+    if v_type == DT_Q4_K:
         return v_rows // QK_ROWS_PER_WG
     return -1
 
@@ -458,7 +457,7 @@ def main() raises:
     var q_wgs = q_rows // QK_ROWS_PER_WG
     var k_wgs = k_rows // QK_ROWS_PER_WG
     var grid = q_wgs + k_wgs + qkv_v_wgs(
-        v_rows, GGML_Q4_K if v_q4k else GGML_Q6_K
+        v_rows, DT_Q4_K if v_q4k else DT_Q6_K
     )
 
     var q_src = ctx.enqueue_create_host_buffer[DType.uint8](q_bytes)

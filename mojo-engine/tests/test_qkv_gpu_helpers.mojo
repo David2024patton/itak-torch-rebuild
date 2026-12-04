@@ -30,9 +30,8 @@ from kernels.k1_gemv import (
     unpack_q_f32,
 )
 from kernels.q6k_gemv import q6k_gemv_cpu
+from kernels.dequant import DT_Q4_K, DT_Q6_K
 from kernels.qkv_gemv import (
-    GGML_Q4_K,
-    GGML_Q6_K,
     qkv_gemv_cpu,
     qkv_gemv_cpu_vq4k,
     qkv_segment,
@@ -194,9 +193,9 @@ def check_mirror(w: List[UInt8], x: List[Float32], label: String) raises:
 def test_v_wgs_dispatch() raises:
     # Tuning wave C1: the V segment's workgroup count is a
     # per-type dispatch, pinned exactly.
-    assert_equal(qkv_v_wgs(1024, GGML_Q6_K), 1024, "q6k v: one wg per row")
-    assert_equal(qkv_v_wgs(1024, GGML_Q4_K), 256, "q4k v: one wg per 4 rows")
-    assert_equal(qkv_v_wgs(8, GGML_Q4_K), 2, "q4k v small")
+    assert_equal(qkv_v_wgs(1024, DT_Q6_K), 1024, "q6k v: one wg per row")
+    assert_equal(qkv_v_wgs(1024, DT_Q4_K), 256, "q4k v: one wg per 4 rows")
+    assert_equal(qkv_v_wgs(8, DT_Q4_K), 2, "q4k v small")
     assert_equal(qkv_v_wgs(1024, 13), -1, "q5k v: no implemented path")
     assert_equal(qkv_v_wgs(1024, 0), -1, "f32 v: no implemented path")
     # The mixed grid's segment boundaries: q 16 rows (4

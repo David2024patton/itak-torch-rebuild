@@ -116,13 +116,9 @@ from kernels.q6k_gemv import (
     SB_ELEMS as Q6K_SB_ELEMS,
 )
 
-# ggml type ids, the gpu_embedding.mojo local-constant
-# pattern (this module sits below model/ in the layering).
-comptime DT_F32 = 0
-comptime DT_F16 = 1
-comptime DT_Q4_K = 12
-comptime DT_Q5_K = 13
-comptime DT_Q6_K = 14
+# ggml type ids: the single source is kernels/dequant
+# (cycle-2 critic fix G380, S3-R01-F9).
+from kernels.dequant import DT_F16, DT_F32, DT_Q4_K, DT_Q5_K, DT_Q6_K
 
 # Q6_K verify geometry (q6k_gemv_kernel's assignment).
 comptime Q6K_THREADS = 256

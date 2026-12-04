@@ -31,7 +31,12 @@ SentencePiece section at the end of this file.
   ever read through its normal API; it was not restarted or
   reconfigured.
 - **Comparison**: `cargo run --release -p tokenizer --example
-  conformance -- <glimmer.tokdata> conformance/glimmer.tokref`. The
+  conformance -- <glimmer.tokdata> conformance/glimmer.tokref`. This
+  run is NOT reproducible from this repo alone: the Glimmer
+  `.tokdata` (9.7 MB) is not committed; only
+  `conformance/glimmer.tokref` is. Reproduction requires re-running
+  the gguf crate's `tokenizer_extract` example against the
+  production GGUF on the server first. The
   example adapts `gguf::TokenizerInfo` into `TokenizerData` (the
   gguf crate is a dev-dependency of the harness only; the library
   stays decoupled), encodes every prompt, compares id sequences

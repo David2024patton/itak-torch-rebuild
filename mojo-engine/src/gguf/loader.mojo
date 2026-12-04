@@ -1191,6 +1191,11 @@ def parse_gguf(path: String) raises -> GgufFile:
     validated once here (element counts against block geometry,
     tensor data ranges against file length), mirroring the Rust
     loader, so a malformed file fails at open, not mid-run.
+
+    The handle opened here is closed on EVERY path out
+    (cycle-2 fix G201): the parse itself lives in
+    parse_gguf_open, and this wrapper closes the handle
+    whether the parse returns or refuses, then re-raises.
     """
     _ = log_debug("gguf", "file_open path=" + path)
     var handle: FileHandle
@@ -1201,7 +1206,23 @@ def parse_gguf(path: String) raises -> GgufFile:
     var file_len = Int(handle.seek(0, 2))
     _ = handle.seek(0, 0)
     var reader = Reader(handle^, file_len)
+    var parsed: GgufFile
+    try:
+        parsed = parse_gguf_open(reader, path)
+    except e:
+        reader.handle.close()
+        raise e
+    reader.handle.close()
+    return parsed^
 
+
+def parse_gguf_open(mut reader: Reader, path: String) raises -> GgufFile:
+    """Parse an already-open GGUF stream (parse_gguf's body,
+    split out by cycle-2 fix G201 so the wrapper owns the
+    handle's lifetime). `path` is carried for refusal
+    messages. Does NOT close the handle: the caller does,
+    on success and on refusal alike."""
+    var file_len = reader.file_len
     var magic = reader.read_exact(4, "magic")
     if not (
         magic[0] == 0x47
@@ -1442,7 +1463,6 @@ def parse_gguf(path: String) raises -> GgufFile:
                 chat_template_len = -1
             break
 
-    reader.handle.close()
     _ = log_debug(
         "gguf",
         "parse_done tensors="

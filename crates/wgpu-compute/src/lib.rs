@@ -74,6 +74,7 @@
 #![warn(missing_docs)]
 
 pub mod compute;
+pub mod routing;
 pub mod coopmat_bridge;
 pub mod detect;
 pub mod device;

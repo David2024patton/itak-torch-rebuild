@@ -62,9 +62,16 @@ fn main() -> ExitCode {
             }
         },
     };
-    let n_tokens: usize = args.get(4).map_or(default_sweep.tokens_per_depth, |a| {
-        a.parse().unwrap_or(default_sweep.tokens_per_depth)
-    });
+    let n_tokens: usize = match args.get(4) {
+        None => default_sweep.tokens_per_depth,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: n_tokens must be a positive integer, got {a:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     let prompt = args
         .get(5)
         .map_or("The capital of France is", String::as_str);

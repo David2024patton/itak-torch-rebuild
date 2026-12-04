@@ -107,9 +107,18 @@ fn simulate(
     (rounds, proposed, accepted_total)
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    let depth: usize = args.get(1).map_or(6, |a| a.parse().unwrap_or(6));
+    let depth: usize = match args.get(1) {
+        None => 6,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: depth must be a positive integer, got {a:?}");
+                return std::process::ExitCode::from(2);
+            }
+        },
+    };
 
     let mut repetitive_text = String::new();
     for _ in 0..6 {
@@ -140,4 +149,5 @@ fn main() {
             stream.len()
         );
     }
+    std::process::ExitCode::SUCCESS
 }

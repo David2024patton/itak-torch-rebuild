@@ -64,7 +64,7 @@ impl Cache for PositionCache {
     }
 
     fn rewind_to(&mut self, position: usize) {
-        debug_assert!(
+        assert!(
             position <= self.position,
             "rewind target {position} is ahead of the current position {}",
             self.position
@@ -98,5 +98,15 @@ mod tests {
         assert_eq!(cache.position(), 7);
         cache.rewind_to(0);
         assert_eq!(cache.position(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "rewind target 5 is ahead of the current position 3")]
+    fn position_rewind_forward_panics() {
+        let mut cache = PositionCache::new();
+        cache.advance(3);
+        // Rolling forward is not a rewind: the contract refuses in
+        // every profile, not only debug builds.
+        cache.rewind_to(5);
     }
 }

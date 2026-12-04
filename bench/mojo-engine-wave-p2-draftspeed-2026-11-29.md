@@ -185,7 +185,7 @@ consumes whole distributions. The DraftSource trait is
 untouched; Medusa and other sources are unaffected.
 
 Transfer removed: the draft logits download,
-[16][vocab] f32 = 12,935,168 bytes (vocab 202,048) plus
+[16][vocab] f32 = 12,931,072 bytes (vocab 202,048) plus
 its queue synchronize, per propose_block call. Now: 16
 Int32 = 64 bytes. Safe because greedy propose consumed
 only the per-row argmax of those logits, and the device

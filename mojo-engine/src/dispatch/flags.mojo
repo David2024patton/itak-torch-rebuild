@@ -493,8 +493,11 @@ def apply_dispatch(
       dispatched_flags, after this function, through
       the paths resolution.
     A miss never clears an operator-set flag and never
-    sets one: dispatch advises from evidence, the operator
-    flags remain the floor.
+    sets one. The named exceptions above are not misses:
+    a measured-loser verdict (wave32) and the dequant
+    family's opt-out vetoes (big, fast, dbuf, arena) DO
+    clear operator-set flags, by name, with the decision
+    recorded.
     """
     var decisions = List[DispatchDecision]()
     var out_wave32 = gemv_wave32

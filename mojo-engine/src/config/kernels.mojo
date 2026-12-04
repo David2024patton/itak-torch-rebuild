@@ -211,6 +211,15 @@ def parse_dequant_iq_grid(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_DEQUANT_IQ_GRID")
 
 
+def parse_iq_tables_dir(raw: String) raises -> String:
+    """MOJO_ENGINE_IQ_TABLES_DIR: the IQ tables directory,
+    parsed by the same named parser as every other text
+    knob (cycle-2 critic fix G270: this knob and
+    MODEL_PATH used to bypass the parse_* layer
+    entirely)."""
+    return parse_serve_dir(raw, "MOJO_ENGINE_IQ_TABLES_DIR")
+
+
 def load_kernels(view: EnvView) raises -> KernelsKnobs:
     """The kernels module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -246,5 +255,5 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
         knobs.dequant_iq_grid_set = True
     var raw_iq_dir = view.get("MOJO_ENGINE_IQ_TABLES_DIR")
     if raw_iq_dir:
-        knobs.iq_tables_dir = raw_iq_dir.value()
+        knobs.iq_tables_dir = parse_iq_tables_dir(raw_iq_dir.value())
     return knobs^

@@ -30,6 +30,7 @@ from config import (
     parse_context_len,
     parse_gpu_budget_bytes,
     parse_head_dim,
+    parse_model_path,
     parse_hidden,
     parse_logit_scale,
     parse_logit_softcap,
@@ -193,6 +194,24 @@ def test_parse_glimmer_op_knobs_refuse_by_name() raises:
             )
             saw += 1
     assert_equal(saw, len(cases))
+
+
+def test_parse_model_path_refuses_empty_by_name() raises:
+    # Cycle-2 critic fix G270: the model path goes
+    # through the same non-empty-text refusal as the
+    # other text knobs; a set-but-empty value refuses
+    # naming MOJO_ENGINE_MODEL_PATH instead of loading
+    # as the empty default.
+    var refused = String("")
+    try:
+        _ = parse_model_path("")
+    except e:
+        refused = String(e)
+    assert_true(refused.find("MOJO_ENGINE_MODEL_PATH") != -1)
+    assert_equal(
+        parse_model_path("/models/qwen.gguf"),
+        String("/models/qwen.gguf"),
+    )
 
 
 def main() raises:

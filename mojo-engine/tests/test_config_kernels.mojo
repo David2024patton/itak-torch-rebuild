@@ -35,6 +35,7 @@ from config import (
     parse_gemv_q5k_hoist,
     parse_gemv_vdr,
     parse_gemv_wave32,
+    parse_iq_tables_dir,
     parse_settings_text,
 )
 
@@ -219,6 +220,23 @@ def test_parse_f1b_flags_accept_and_refuse() raises:
             String(e).find("MOJO_ENGINE_TEST_FLAG") != -1,
             "parse_flag refusal must carry the caller's env name",
         )
+
+
+def test_parse_iq_tables_dir_refuses_empty_by_name() raises:
+    # Cycle-2 critic fix G270: the IQ tables dir goes
+    # through the same non-empty-text refusal as the
+    # other text knobs; a set-but-empty value refuses
+    # naming MOJO_ENGINE_IQ_TABLES_DIR.
+    var refused = String("")
+    try:
+        _ = parse_iq_tables_dir("")
+    except e:
+        refused = String(e)
+    assert_true(refused.find("MOJO_ENGINE_IQ_TABLES_DIR") != -1)
+    assert_equal(
+        parse_iq_tables_dir("/opt/iq-tables"),
+        String("/opt/iq-tables"),
+    )
 
 
 def main() raises:

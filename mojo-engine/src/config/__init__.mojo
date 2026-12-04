@@ -69,6 +69,7 @@ from config.kernels import (
     parse_gemv_q6k_r2,
     parse_gemv_vdr,
     parse_gemv_wave32,
+    parse_iq_tables_dir,
 )
 from config.load_plan import (
     DEFAULT_LOAD_PLAN,
@@ -121,6 +122,7 @@ from config.model import (
     parse_hidden,
     parse_logit_scale,
     parse_logit_softcap,
+    parse_model_path,
     parse_rms_eps,
     parse_rope_base,
     parse_vocab,

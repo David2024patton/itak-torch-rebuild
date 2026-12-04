@@ -129,6 +129,14 @@ def parse_context_len(raw: String) raises -> Int:
     return parsed
 
 
+def parse_model_path(raw: String) raises -> String:
+    """MOJO_ENGINE_MODEL_PATH: the model file path, parsed
+    by the same named parser as every other text knob
+    (cycle-2 critic fix G270: this knob and IQ_TABLES_DIR
+    used to bypass the parse_* layer entirely)."""
+    return parse_serve_dir(raw, "MOJO_ENGINE_MODEL_PATH")
+
+
 def parse_gpu_budget_bytes(raw: String) raises -> Int:
     """Parse and validate a GPU budget byte count.
 

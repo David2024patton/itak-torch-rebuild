@@ -1,5 +1,5 @@
 # core tests: the suite trust machinery (diag seam, poison-gate
-# negative controls). One test file per line; tests/test_list.sh
-# assembles the module lists in its documented order.
+# negative controls). One test file per line; assembled by tests/test_list.sh.
+# test_list.sh assembles the module lists in its documented order.
 test_diag.mojo
 test_poison_gates.mojo

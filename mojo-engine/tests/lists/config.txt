@@ -1,6 +1,7 @@
 # config tests. One test file per line; assembled by tests/test_list.sh.
 # One file per config module since the config split (2026-11-30):
-# test_config.mojo became the per-module files below.
+# test_config.mojo became the per-module files below, plus
+# test_config_telemetry.mojo, which is listed in telemetry.txt.
 test_config_core.mojo
 test_config_model.mojo
 test_config_attention.mojo

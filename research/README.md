@@ -8,7 +8,10 @@ inside the repo so the evidence travels with the code it justifies.
 - `streaming-rate-research-2026-11-04.md` — the full report of the
   exhaustive streaming-rate research run of 2026-11-04: why two
   shared-weight small-batch kernels streamed at 70-130 GB/s while the
-  per-row GEMV kernels reach up to 676 GB/s on the same RX 7900 XTX, what
+  per-row GEMV kernels reach up to 676 GB/s on the same RX 7900 XTX
+  (676 GB/s and the 70-130 GB/s small-batch figures are the requesting
+  run's own measurements, not published data: see the report's Could
+  Not Verify section), what
   the profiling tooling on RADV/RDNA3 can and cannot show, which
   driver-level levers exist, and the kernel-design techniques the
   register-streaming prototypes (K19/K20/K21) were built from.

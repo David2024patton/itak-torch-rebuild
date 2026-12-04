@@ -262,6 +262,8 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
             " 0); the CPU attention path is the fallback past the"
             " window"
         )
+    if batch <= 0 or start_position < 0:
+        raise Error("gpu_layer_bad_shape: batch attention batch " + String(batch) + " start_position " + String(start_position) + " is not a real span")
     var span = start_position + batch
     if span > stored_total:
         raise Error(

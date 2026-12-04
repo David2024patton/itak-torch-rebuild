@@ -2353,5 +2353,64 @@ def test_by_name_asks_record_miss_decisions() raises:
     assert_true(saw_q5k)
 
 
+def test_loser_at_other_shape_clears_hit() raises:
+    # Cycle-2 critic fix G185: a measured loser at one
+    # shape clears a hit at another; hit-only and
+    # loser-only tables resolve as they did before.
+    var both = parse_dispatch_table(
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_dbuf|1|0\n"
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_dbuf|0|0"
+    )
+    var eff_both = apply_dispatch(
+        both,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff_both.prefill_dequant_f16_dbuf)
+    var hit_only = parse_dispatch_table(
+        "prefill.gemm|Q4_K|tokens_512|gfx1100|b12p"
+        "|dequant_f16_dbuf|1|0"
+    )
+    var eff_hit = apply_dispatch(
+        hit_only,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_true(eff_hit.prefill_dequant_f16_dbuf)
+    var loser_only = parse_dispatch_table(
+        "prefill.gemm|Q4_K|tokens_1022plus|gfx1100|b12p"
+        "|dequant_f16_dbuf|0|0"
+    )
+    var eff_loser = apply_dispatch(
+        loser_only,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    assert_false(eff_loser.prefill_dequant_f16_dbuf)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

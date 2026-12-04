@@ -10,44 +10,28 @@ from diag import log_debug
 from dispatch.keys import (
     ARCH_GFX1100,
     SHAPE_ANY,
-    SHAPE_PREFILL_1022,
-    SHAPE_PREFILL_512,
     SHAPE_ROW,
     SITE_DECODE_ATTENTION,
     SITE_DECODE_FFN_PAIR,
     SITE_DECODE_GEMV,
     SITE_DECODE_QKV,
-    SITE_PREFILL_ATTENTION,
-    SITE_PREFILL_GEMM,
-    SITE_PREFILL_KV_APPEND,
-    SITE_PREFILL_RESIDENCY,
     SITE_SPEC_VERIFY_RESIDENCY,
-    VARIANT_ATTN_GQA,
-    VARIANT_ATTN_GQA_SPLITDOT,
-    VARIANT_DEQUANT_F16,
-    VARIANT_DEQUANT_F16_ARENA,
-    VARIANT_DEQUANT_F16_BIG,
-    VARIANT_DEQUANT_F16_DBUF,
-    VARIANT_DEQUANT_F16_FAST,
     VARIANT_FUSE_GATE_UP,
     VARIANT_FUSE_QKV,
     VARIANT_FUSE_QKV_MIXED_V,
     VARIANT_GATE_UP_SEPARATE_VDR,
-    VARIANT_PREFILL_KV_APPEND_BATCH,
-    VARIANT_PREFILL_RESIDENT,
     VARIANT_Q5K_VDR_HOIST,
     VARIANT_Q6K_VDR_R2,
     VARIANT_VDR,
     VARIANT_VERIFY_RESIDENT,
     VARIANT_WAVE32,
-    VARIANT_WMMA,
-    VARIANT_WMMA_WIDE,
     DispatchDecision,
     DispatchKey,
     batch_class_of,
     type_name_of,
 )
 from dispatch.parser import parse_dispatch_table
+from dispatch.prefill_asks import apply_prefill_asks
 from dispatch.resolution import DispatchTable
 from dispatch.seeded import seeded_table
 
@@ -678,165 +662,44 @@ def apply_dispatch(
         # even when the operator set it beside the
         # opt-out.
         out_dequant_f16_arena = False
-    for shape in [SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
-        if (
-            not dequant_opt_out
-            and not big_opt_out
-            and not dbuf_opt_out
-        ):
-            var du = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_DEQUANT_F16_DBUF,
-            )
-            if du.hit:
-                out_dequant_f16_dbuf = True
-                out_dequant_f16_big = True
-                out_dequant_f16 = True
-            if du.loser:
-                _ = log_debug("dispatch", du.alarm)
-            decisions.append(du^)
-        if not attn_gqa_opt_out:
-            var da = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_ATTENTION, "any", shape, arch, "b12p"
-                ),
-                VARIANT_ATTN_GQA,
-            )
-            if da.hit:
-                out_attn_gqa = True
-            if da.loser:
-                _ = log_debug("dispatch", da.alarm)
-            decisions.append(da^)
-        # The split-dot ask runs only when the table
-        # rows the variant at all: the seeded table
-        # rows it since the wave-12 landing (David
-        # granted the summation-regrouping exception
-        # 2026-12-02), and an operator table without
-        # the rows never wakes the ask, so such a
-        # table resolves attention exactly as before
-        # this wave.
-        var splitdot_rowed = False
-        for ei in range(len(table.entries)):
-            if table.entries[ei].variant == VARIANT_ATTN_GQA_SPLITDOT:
-                splitdot_rowed = True
-                break
-        if (
-            splitdot_rowed
-            and not attn_gqa_opt_out
-            and not attn_splitdot_opt_out
-        ):
-            var ds = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_ATTENTION, "any", shape, arch, "b12p"
-                ),
-                VARIANT_ATTN_GQA_SPLITDOT,
-            )
-            if ds.hit:
-                out_attn_gqa_splitdot = True
-                out_attn_gqa = True
-            if ds.loser:
-                _ = log_debug("dispatch", ds.alarm)
-            decisions.append(ds^)
-        if not resident_opt_out:
-            var dr = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_RESIDENCY, "any", shape, arch, "b12p"
-                ),
-                VARIANT_PREFILL_RESIDENT,
-            )
-            if dr.hit:
-                out_resident = True
-            if dr.loser:
-                _ = log_debug("dispatch", dr.alarm)
-            decisions.append(dr^)
-        if not kv_append_batch_opt_out:
-            var dk = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_KV_APPEND, "any", shape, arch, "b12p"
-                ),
-                VARIANT_PREFILL_KV_APPEND_BATCH,
-            )
-            if dk.hit:
-                out_kv_append_batch = True
-            if dk.loser:
-                _ = log_debug("dispatch", dk.alarm)
-            decisions.append(dk^)
-        if not dequant_opt_out and not arena_opt_out:
-            var dn = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_DEQUANT_F16_ARENA,
-            )
-            if dn.hit:
-                out_dequant_f16_arena = True
-            if dn.loser:
-                _ = log_debug("dispatch", dn.alarm)
-            decisions.append(dn^)
-        if not dequant_opt_out and not fast_opt_out:
-            var df = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_DEQUANT_F16_FAST,
-            )
-            if df.hit:
-                out_dequant_f16_fast = True
-                out_dequant_f16 = True
-            if df.loser:
-                _ = log_debug("dispatch", df.alarm)
-            decisions.append(df^)
-        if not dequant_opt_out and not big_opt_out:
-            var db = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_DEQUANT_F16_BIG,
-            )
-            if db.hit:
-                out_dequant_f16_big = True
-                out_dequant_f16 = True
-            if db.loser:
-                _ = log_debug("dispatch", db.alarm)
-            decisions.append(db^)
-        if not dequant_opt_out:
-            var dd = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_DEQUANT_F16,
-            )
-            if dd.hit:
-                out_dequant_f16 = True
-            if dd.loser:
-                _ = log_debug("dispatch", dd.alarm)
-            decisions.append(dd^)
-        if wide_opt_out:
-            var d = table.variant_decision(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                ),
-                VARIANT_WMMA,
-            )
-            if d.hit:
-                out_wmma = True
-            if d.loser or not d.hit:
-                _ = log_debug("dispatch", d.alarm)
-            decisions.append(d^)
-        else:
-            var d = table.resolve_and_log(
-                DispatchKey(
-                    SITE_PREFILL_GEMM, "Q4_K", shape, arch, "b12p"
-                )
-            )
-            if d.hit and d.variant == VARIANT_WMMA_WIDE:
-                out_wmma = True
-                out_wide = True
-            elif d.hit and d.variant == VARIANT_WMMA:
-                out_wmma = True
-            decisions.append(d^)
+    var prefill = apply_prefill_asks(
+        table,
+        arch,
+        out_dequant_f16,
+        out_dequant_f16_big,
+        out_dequant_f16_fast,
+        out_dequant_f16_dbuf,
+        out_dequant_f16_arena,
+        out_attn_gqa,
+        out_attn_gqa_splitdot,
+        out_resident,
+        out_kv_append_batch,
+        out_wmma,
+        out_wide,
+        wide_opt_out,
+        dequant_opt_out,
+        big_opt_out,
+        fast_opt_out,
+        dbuf_opt_out,
+        attn_gqa_opt_out,
+        attn_splitdot_opt_out,
+        resident_opt_out,
+        kv_append_batch_opt_out,
+        arena_opt_out,
+        decisions,
+    )
+    out_dequant_f16 = prefill.dequant_f16
+    out_dequant_f16_big = prefill.dequant_f16_big
+    out_dequant_f16_fast = prefill.dequant_f16_fast
+    out_dequant_f16_dbuf = prefill.dequant_f16_dbuf
+    out_dequant_f16_arena = prefill.dequant_f16_arena
+    out_attn_gqa = prefill.attn_gqa
+    out_attn_gqa_splitdot = prefill.attn_gqa_splitdot
+    out_resident = prefill.resident
+    out_kv_append_batch = prefill.kv_append_batch
+    out_wmma = prefill.wmma
+    out_wide = prefill.wmma_wide
+
     # Beat-It Wave 10: the resident verify route is
     # asked BY NAME once (it is a property of the
     # verify forward, not of a prefill shape), unless

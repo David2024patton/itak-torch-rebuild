@@ -194,9 +194,10 @@ is named as unbuilt, not implied.
   verified the geometry on the real file (related pair cosine
   0.899662 against 0.370221 and 0.389486 for unrelated pairs).
 - One model per engine process, a configured number of generation
-  slots, token events as JSON text on the socket. The
-  shared-memory token rings of ARCHITECTURE.md Section 4 are the
-  later data plane, not this one.
+  slots, token events as JSON text on the socket. There is no
+  shared-memory data plane: ARCHITECTURE.md Section 4 defines the
+  seam as NDJSON frames over the Unix socket for control, tensors,
+  and tokens alike (DECISIONS.md, 2026-12-03).
 
 The 2026-10-30 smoke transcript (build, engine start, refusal
 checks, the end-to-end completion, and the engine-alone reference

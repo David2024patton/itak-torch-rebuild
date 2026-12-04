@@ -51,7 +51,7 @@ counterparts are both priced):
 | logits finish + argmax (host wrapper) | 3,399 | (buffer form priced by the wall) |
 
 CPU twins (the CPU-then-GPU law; the twins are correctness
-references and run five orders below the card, as filed in every
+references and run four orders below the card, as filed in every
 wave): Q projection twin 76,683 us against the device's 11; gate
 projection twin 6,118,440 us against the device's 274. Unpaired
 stages, named: the resident step's internal device phases have

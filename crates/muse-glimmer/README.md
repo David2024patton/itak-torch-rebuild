@@ -34,7 +34,7 @@ Real today:
   The untied output head is never replaced by the embedding table.
 - `GlimmerModel::forward`: input validation, the complete per-layer
   loop (norm, Q/K/V, QK norms, attention by layer kind, gate, output,
-  residual, post norm, norm, SwiGLU, residual, post norm), final norm,
+  post norm, residual add, norm, SwiGLU, post norm, residual add), final norm,
   head, and the real softcap-and-scale logit finishing (scale applied
   first, then the tanh softcap, matching the reference).
 - Diagnostics trait with every refusal emitted; errors are typed and

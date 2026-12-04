@@ -100,7 +100,7 @@
 //! ```
 //! use tokenizer::{Tokenizer, TokenizerData};
 //!
-//! // A two-token vocabulary: "a" and " a" (stored byte-mapped as "Ġa").
+//! // A three-token vocabulary: "a", "Ġ" (a space), and "Ġa" (" a", stored byte-mapped).
 //! let data = TokenizerData {
 //!     tokens: vec!["a".into(), "Ġ".into(), "Ġa".into()],
 //!     merges: vec!["Ġ a".into()],

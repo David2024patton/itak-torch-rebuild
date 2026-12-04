@@ -69,6 +69,40 @@ def test_softmax_refusal_by_name() raises:
     assert_true(refused, "ragged row must refuse by name")
 
 
+def test_softmax_non_finite_rows_refuse_by_name() raises:
+    # Cycle-2 fix G275: an all -Inf row (the fully-masked
+    # case) and a NaN-bearing row refuse softmax_cpu_non_finite
+    # instead of returning a NaN row; a row with one -Inf entry
+    # among finite scores still softmaxes exactly.
+    var neg_inf = Float32(0.0) - Float32(1.0) / Float32(0.0)
+    var all_neg = List[Float32](capacity=2)
+    all_neg.append(neg_inf)
+    all_neg.append(neg_inf)
+    var refused = False
+    try:
+        _ = softmax_cpu(all_neg, 2)
+    except e:
+        refused = String(e).find("softmax_cpu_non_finite") != -1
+    assert_true(refused, "all -Inf row must refuse by name")
+    var nan_row = List[Float32](capacity=2)
+    nan_row.append(Float32(1.0))
+    nan_row.append(Float32(0.0) * neg_inf)
+    refused = False
+    try:
+        _ = softmax_cpu(nan_row, 2)
+    except e:
+        refused = String(e).find("softmax_cpu_non_finite") != -1
+    assert_true(refused, "NaN-bearing row must refuse by name")
+    var mixed = List[Float32](capacity=2)
+    mixed.append(Float32(1.0))
+    mixed.append(neg_inf)
+    var got = softmax_cpu(mixed, 2)
+    assert_true(
+        got[0] == Float32(1.0) and got[1] == Float32(0.0),
+        "one -Inf entry among finite scores keeps [1, 0]",
+    )
+
+
 def test_final_logit_rust_recorded_case() raises:
     var x = List[Float32](capacity=4)
     x.resize(4, Float32(0.0))

@@ -17,9 +17,11 @@
 # keys is the attention layer's NoVisibleKeys case upstream, and
 # silently returning an empty row here would hide it.
 #
-# Named refusal: softmax_cpu_bad_shape.
+# Named refusals: softmax_cpu_bad_shape, softmax_cpu_non_finite
+# (a row whose maximum is NaN or infinite has no finite softmax;
+# cycle-2 fix G275).
 
-from std.math import exp
+from std.math import exp, isinf, isnan
 from max.gpu import thread_idx, block_idx, block_dim, barrier
 from max.gpu.memory import AddressSpace
 from std.memory import stack_allocation
@@ -50,8 +52,29 @@ def softmax_cpu(x: List[Float32], width: Int) raises -> List[Float32]:
         var base = r * width
         var mx = x[base]
         for i in range(1, width):
+            if isnan(Float64(x[base + i])):
+                raise Error(
+                    "softmax_cpu_non_finite: row "
+                    + String(r)
+                    + " element "
+                    + String(i)
+                    + " is NaN"
+                )
             if x[base + i] > mx:
                 mx = x[base + i]
+        # Cycle-2 fix G275: a NaN maximum (any NaN in the row
+        # reaches the max scan's comparisons) or an infinite
+        # maximum (an all -Inf row, the fully-masked case)
+        # would make every term exp(NaN) and return a NaN row
+        # silently; refuse by name at the op seam.
+        if isnan(Float64(mx)) or isinf(Float64(mx)):
+            raise Error(
+                "softmax_cpu_non_finite: row "
+                + String(r)
+                + " maximum is not finite ("
+                + String(mx)
+                + ")"
+            )
         var sum = Float64(0.0)
         for i in range(width):
             sum += exp(Float64(x[base + i]) - Float64(mx))

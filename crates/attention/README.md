@@ -14,6 +14,7 @@ sliding-window (window 2048) and 13 global, 32 query heads sharing
 | Piece | File | Job |
 | :--- | :--- | :--- |
 | `KvCache`, `CacheView`, `LayerKind` | `src/cache.rs` | Per-layer K/V storage. Global layers grow; windowed layers are ring buffers of exactly `window` slots (slot = position % window, oldest evicted). Layer kind is chosen per layer at construction from a pattern; `glimmer_layer_pattern()` returns Glimmer's 39/13 split. |
+| `Checkpoint`, `KvCache::checkpoint` / `rewind_to` / `release` | `src/cache.rs` | Speculative-round rollback: a checkpoint snapshots the ring slots a round may touch (global layers rewind by truncation, windowed layers by restoring the saved slots); `rewind_to` commits or aborts a round, `release` drops the snapshot and retains its buffers for the next checkpoint. |
 | `gqa_attention`, `AttentionParams` | `src/attention.rs` | f32 reference scaled dot-product attention over a cache view: causal mask everywhere, window mask `(p - window, p]` on windowed layers, contiguous GQA head groups. RoPE is applied by the caller; the score scale defaults to 1/sqrt(head_dim) and is a parameter. |
 | `AttentionError` | `src/error.rs` | Named errors for every refusal. No panics on shape mismatches. |
 | `diag` | `src/diag.rs` | Debug logging behind a runtime flag (`diag::set_debug_enabled`), stderr lines prefixed `[attention::diag]`. `KvCache::stats()` returns per-layer state programmatically. |

@@ -9,6 +9,12 @@
 //! called: here the cache is the only way attention can obtain keys
 //! and values, so the wiring cannot be skipped.
 //!
+//! The cache also carries the public checkpoint/rewind API
+//! speculative decoding rolls back through: [`KvCache::checkpoint`]
+//! snapshots the ring slots a round may touch,
+//! [`KvCache::rewind_to`] commits or aborts the round against that
+//! snapshot, and [`KvCache::release`] drops it.
+//!
 //! Everything is f32 reference math: clarity first, no unsafe, named
 //! errors instead of panics on shape mismatches, and debug logging
 //! behind a flag (see [`diag`]).

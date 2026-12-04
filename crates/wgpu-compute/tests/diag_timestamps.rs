@@ -14,6 +14,12 @@ use wgpu_compute::{DiagMode, WgpuCompute, WgpuError};
 #[test]
 fn off_mode_context_carries_no_recorder() {
     if DiagMode::from_env() != DiagMode::Off {
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!(
+                "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but this process runs with diag on; \
+                 the off-mode contract cannot be checked in-process"
+            );
+        }
         eprintln!("skipping off-mode check: this process runs with diag on");
         return;
     }

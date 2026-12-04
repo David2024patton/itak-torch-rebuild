@@ -148,8 +148,12 @@ struct Session<'a> {
     scores: &'a [f32],
     symbols: Vec<Symbol>,
     work_queue: BinaryHeap<Bigram>,
-    /// Combined text to the symbol pair last recorded for it.
-    rev_merge: HashMap<String, (usize, usize)>,
+    /// Combined text to the two sub-texts last recorded for it.
+    /// Keyed by text, not symbol indices: merges mutate the symbol
+    /// array (the left symbol grows, the right one's length becomes
+    /// 0), so indices recorded at queue time are stale by the time
+    /// re-segmentation reads them (critic cycle 2, G281).
+    rev_merge: HashMap<String, (String, String)>,
 }
 
 /// Tokenizes one raw-text segment the SentencePiece way.
@@ -260,13 +264,20 @@ impl Session<'_> {
             dbglog!("skipping bigram for token {token}: no score entry");
             return;
         }
+        // Capture the two sub-texts before pushing: the split is
+        // recorded as text because the symbols themselves will be
+        // mutated by later merges.
+        let l = &self.symbols[left];
+        let r = &self.symbols[right];
+        let left_text = self.text[l.start..l.start + l.n].to_string();
+        let right_text = self.text[r.start..r.start + r.n].to_string();
         self.work_queue.push(Bigram {
             left,
             right,
             score: self.scores[token as usize],
             size: text.len(),
         });
-        self.rev_merge.insert(text, (left, right));
+        self.rev_merge.insert(text, (left_text, right_text));
     }
 
     /// The concatenated text of two chain-adjacent symbols, from
@@ -285,24 +296,24 @@ impl Session<'_> {
     /// one was recorded, and raw bytes otherwise. Iterative, like
     /// the original: merge chains can be deep.
     fn resegment(&self, root: usize, output: &mut Vec<u32>) -> Result<()> {
-        let mut todo = vec![root];
-        while let Some(idx) = todo.pop() {
-            let sym = self.symbols[idx];
-            let text = &self.text[sym.start..sym.start + sym.n];
-            if let Some(&token) = self.vocab.get(text) {
+        let sym = self.symbols[root];
+        let root_text = self.text[sym.start..sym.start + sym.n].to_string();
+        let mut todo = vec![root_text];
+        while let Some(text) = todo.pop() {
+            if let Some(&token) = self.vocab.get(&text) {
                 output.push(token);
                 continue;
             }
-            match self.rev_merge.get(text) {
+            match self.rev_merge.get(&text) {
                 None => {
                     // Output any symbols that did not form tokens as bytes.
                     for &byte in text.as_bytes() {
                         output.push(self.byte_to_token(byte)?);
                     }
                 }
-                Some(&(left, right)) => {
-                    todo.push(right);
-                    todo.push(left);
+                Some((left, right)) => {
+                    todo.push(right.clone());
+                    todo.push(left.clone());
                 }
             }
         }
@@ -448,6 +459,34 @@ mod tests {
         ]);
         let ids = encode_segment(&vocab, &scores, "\u{e9}", true).unwrap();
         assert_eq!(ids, vec![1, 2, 3]); // ▁, <0xC3>, <0xA9>
+    }
+
+    #[test]
+    fn resegment_walks_the_recorded_text_split() {
+        // A final symbol whose text is not a token but has a
+        // recorded split must re-segment through the recorded
+        // sub-texts (G281). Driven at the Session level: through
+        // encode_segment this state is not reachable with a static
+        // vocabulary, which is exactly why the stale-index bug hid.
+        let (vocab, scores) = vocab(&[("<unk>", 0.0), ("x", -1.0), ("y", -1.0)]);
+        let mut rev_merge = HashMap::new();
+        rev_merge.insert("xy".to_string(), ("x".to_string(), "y".to_string()));
+        let session = Session {
+            text: "xy",
+            vocab: &vocab,
+            scores: &scores,
+            symbols: vec![Symbol {
+                start: 0,
+                n: 2,
+                prev: -1,
+                next: -1,
+            }],
+            work_queue: BinaryHeap::new(),
+            rev_merge,
+        };
+        let mut out = Vec::new();
+        session.resegment(0, &mut out).unwrap();
+        assert_eq!(out, vec![1, 2]); // x, y
     }
 
     #[test]

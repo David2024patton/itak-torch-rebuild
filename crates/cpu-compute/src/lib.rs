@@ -7,8 +7,9 @@
 //! [`CpuCompute`] does the real arithmetic: dequantization through
 //! the `gguf` crate, dense math through `torch-math`, and grouped-
 //! query attention over the `attention` crate's KV cache. It is a
-//! correctness reference, not a speed contender: weights are
-//! dequantized on every call and attention runs one query row at a
+//! correctness reference, not a speed contender: each weight
+//! tensor is dequantized once and cached until
+//! [`CpuCompute::reset`], and attention runs one query row at a
 //! time, so the specialized kernels that come later can be verified
 //! against simple, obviously-correct code.
 //!

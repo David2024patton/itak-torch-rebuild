@@ -11,7 +11,10 @@
 //! zero-filled, or silently skipped, which is the audit lesson this
 //! whole rebuild exists to apply.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use attention::{AttentionParams, Checkpoint, KvCache, LayerKind as AttnLayerKind};
 use gguf::dequant::dequantize;
@@ -237,13 +240,44 @@ impl KvState {
     }
 }
 
-/// The CPU reference [`Compute`] backend. Stateful in exactly one
-/// way: it owns the KV cache of the one sequence it is serving.
-/// Construct one per sequence (or per model run), and call
-/// [`CpuCompute::reset`] to abandon a sequence and start over.
+/// Identity of a weight tensor for the dequantized-weight cache:
+/// the tensor's name, the identity of its stored bytes (data
+/// pointer and length), and its dtype. Two views that name
+/// different bytes never share a cache entry, even under one name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct WeightKey {
+    name: String,
+    data_ptr: usize,
+    data_len: usize,
+    dtype_id: u32,
+}
+
+impl WeightKey {
+    fn of(view: &TensorView) -> Self {
+        WeightKey {
+            name: view.name.clone(),
+            data_ptr: Arc::as_ptr(&view.data) as *const u8 as usize,
+            data_len: view.data.len(),
+            dtype_id: dtype_id(view.dtype),
+        }
+    }
+}
+
+/// The CPU reference [`Compute`] backend. Stateful in two ways:
+/// it owns the KV cache of the one sequence it is serving, and a
+/// cache of dequantized weights so a tensor is dequantized once,
+/// not once per call (per decode token, for a projection). Both
+/// are dropped by [`CpuCompute::reset`]. Construct one per
+/// sequence (or per model run), and call [`CpuCompute::reset`] to
+/// abandon a sequence and start over.
 #[derive(Debug, Default)]
 pub struct CpuCompute {
     kv: RefCell<Option<KvState>>,
+    weights: RefCell<HashMap<WeightKey, Rc<Vec<f32>>>>,
+    /// How many tensors this backend has actually dequantized;
+    /// the cache-hit proof reads it, and it is the diagnostic
+    /// counter for the cache's behaviour.
+    dequantizations: Cell<usize>,
 }
 
 impl CpuCompute {
@@ -254,10 +288,32 @@ impl CpuCompute {
 
     /// Drop all stored KV state. The next attention call rebuilds
     /// the cache from its config and expects the caller's sequence
-    /// position to be 0 again.
+    /// position to be 0 again. The dequantized-weight cache is
+    /// dropped too: `reset` is its only invalidation point.
     pub fn reset(&self) {
         dbg_log!("kv state reset");
         *self.kv.borrow_mut() = None;
+        self.weights.borrow_mut().clear();
+    }
+
+    /// The dequantized f32 form of `view`, from the weight cache
+    /// when this exact tensor was already dequantized. The first
+    /// use of a tensor populates the cache; later calls with the
+    /// same tensor identity reuse it until [`CpuCompute::reset`].
+    fn dequantized(&self, view: &TensorView, step: &'static str) -> Result<Rc<Vec<f32>>> {
+        let key = WeightKey::of(view);
+        if let Some(w) = self.weights.borrow().get(&key) {
+            return Ok(Rc::clone(w));
+        }
+        let w = Rc::new(dequantize_view(view, step)?);
+        self.dequantizations.set(self.dequantizations.get() + 1);
+        dbg_log!(
+            "dequantized tensor {} ({} values) into the weight cache",
+            view.name,
+            w.len()
+        );
+        self.weights.borrow_mut().insert(key, Rc::clone(&w));
+        Ok(w)
     }
 
     /// Checkpoint the backend's KV cache before a speculative round
@@ -362,7 +418,7 @@ impl CpuCompute {
                 ),
             ));
         }
-        let w = dequantize_view(weight, step)?;
+        let w = self.dequantized(weight, step)?;
         if rows == 1 {
             // Decode shape: one token against the whole matrix.
             return torch_math::matvec(&w, out, inn, x)
@@ -448,7 +504,7 @@ impl Compute for CpuCompute {
             ));
         }
         let width = x.len() / rows;
-        let w = dequantize_view(weight, step)?;
+        let w = self.dequantized(weight, step)?;
         if w.len() != width {
             return Err(step_failed(
                 step,
@@ -725,7 +781,7 @@ impl Compute for CpuCompute {
                 ),
             ));
         }
-        let w = dequantize_view(head, step)?;
+        let w = self.dequantized(head, step)?;
         torch_math::matvec(&w, vocab, inn, x).map_err(|e| step_failed(step, e.to_string()))
     }
 }
@@ -869,6 +925,32 @@ mod tests {
         assert_eq!(one, vec![17.0, 39.0]);
         let two = c.proj(&[5.0, 6.0, 7.0, 8.0], &w, 2).expect("matmul path");
         assert_eq!(two, vec![17.0, 39.0, 23.0, 53.0]);
+    }
+
+    #[test]
+    fn dequantized_weights_are_cached_across_calls() {
+        // Two consecutive steps over the same tensor must invoke
+        // the dequantizer once for that tensor, not once per call;
+        // the counter is the proof, not a timing guess.
+        let c = CpuCompute::new();
+        let w = f32_view("w", &[2, 2], &[1.0, 2.0, 3.0, 4.0]);
+        let one = c.proj(&[5.0, 6.0], &w, 1).expect("first proj");
+        let two = c.proj(&[5.0, 6.0], &w, 1).expect("second proj");
+        assert_eq!(one, two);
+        assert_eq!(
+            c.dequantizations.get(),
+            1,
+            "the second call must reuse the cached dequantization"
+        );
+        // A distinct tensor dequantizes separately.
+        let other = f32_view("other", &[2, 2], &[1.0, 0.0, 0.0, 1.0]);
+        let _ = c.proj(&[5.0, 6.0], &other, 1).expect("other tensor");
+        assert_eq!(c.dequantizations.get(), 2);
+        // reset() is the cache's only invalidation: the same tensor
+        // dequantizes again after it.
+        c.reset();
+        let _ = c.proj(&[5.0, 6.0], &w, 1).expect("proj after reset");
+        assert_eq!(c.dequantizations.get(), 3);
     }
 
     #[test]

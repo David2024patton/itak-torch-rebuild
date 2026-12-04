@@ -98,7 +98,7 @@ Verified at landing:
   the environment killed the single-process run
   twice (zero failures in everything that had run -
   the filing records it plainly). Tuner self-tests
-  15/15 unchanged. Per-file: test_kv_cache_f16 12/12,
+  16/16. Per-file: test_kv_cache_f16 12/12,
   test_device_kv_f16_vm 6/6, test_config_paths 20/20,
   test_gpu_model_route_vm 4/4.
 - Card stage OWED (the filing's list): construction

@@ -5,7 +5,7 @@ State: LANDED 2026-12-02 on mojo-max-engine (rebased from build base 28e060618 o
 ## What stands
 
 - The sweep harness in `mojo-engine/tools/tuner/` (11 Mojo modules + 3 shell scripts + 3 data files + README + self-tests). Full build record and landing note: `bench/mojo-engine-tuner-design-2026-12-02.md`.
-- Tuner self-tests: 15/15 pass (`bash tools/tuner/run_tuner_tests.sh` from mojo-engine, pixi on PATH).
+- Tuner self-tests: 16/16 pass (`bash tools/tuner/run_tuner_tests.sh` from mojo-engine, pixi on PATH).
 - Engine suite on the landed tree: 673 run / 673 passed / 0 failed (`pixi run bash tests/run_tests.sh`), identical to the base tree's recorded count; the harness adds nothing under `tests/`.
 - Host runs on the landed tree (sweeps landing-t1 / landing-t2): inventory 82 knobs / 24 boolean / 9 sites / 20 (site, variant) pairs / held = 0 (the paths switchboard and the split-dot route are in the tree now and enumerate as real combinations, exactly as the build predicted). Tiers 0–1: 85 combinations; referee 26 canonical, 10 refused (all by name: the WMMA_WIDE dependency refusal, seven path_route_unbuilt, path_combo_paged_needs_trigger, dispatch_loser wave32), 49 duplicates. Tiers 0–2: 1,189 combinations; referee 115 canonical, 56 refused, 1,018 duplicates.
 - Standing facts reconciled at landing: the battery's reference fingerprint pair is the wave-12 promoted pair (368.83943708986044 @512 / 99.86595419794321 @1,022); The fingerprint is the Float64 sum of every element of the final hidden row (as computed by `_leg_fingerprint` in mojo-engine/tests/server_proof_paths_bf16.mojo). the old pair is the split-dot OFF route's reading and is swept as a combination. The golden first-8 token record is unchanged (the promoted default reproduced it 8/8).

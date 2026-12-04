@@ -15,7 +15,7 @@ from std.math import sin, cos, pow, sqrt
 from std.testing import TestSuite, assert_true
 
 from config import DEFAULT_ROPE_BASE
-from ops.rope import rope_cpu
+from ops.rope import RopeAngleTable, rope_cpu, rope_cpu_tabled
 
 
 def _ref(
@@ -120,6 +120,56 @@ def test_rope_refusals_by_name() raises:
         if String(e).find("rope_cpu_bad_shape") != -1:
             saw += 1
     assert_true(saw == 3, "all three refusals must be named")
+
+
+def test_rope_tabled_bit_identical_and_cached() raises:
+    # Cycle-2 fix G359 proof: the table angle source
+    # returns bit-identical rows to the compute source
+    # over parity positions (0, 1, window-1, window,
+    # window+1 for the 2048 sliding window, plus a deep
+    # position), builds each position's row exactly once,
+    # and refuses a table built for another head_dim or
+    # base by name.
+    comptime HD = 128
+    var positions = List[Int]()
+    for p in [0, 1, 7, 2047, 2048, 2049, 131071]:
+        positions.append(p)
+    var x = List[Float32](capacity=HD)
+    x.resize(HD, Float32(0.0))
+    for i in range(HD):
+        x[i] = Float32(((i * 31) % 23) - 11) / Float32(7.0)
+    var table = RopeAngleTable(HD, DEFAULT_ROPE_BASE)
+    var one = List[Int](capacity=1)
+    one.resize(1, 0)
+    for pi in range(len(positions)):
+        one[0] = positions[pi]
+        var want = rope_cpu(x, one, HD, DEFAULT_ROPE_BASE)
+        var got = rope_cpu_tabled(x, one, HD, DEFAULT_ROPE_BASE, table)
+        for i in range(HD):
+            assert_true(
+                got[i] == want[i],
+                "tabled rope must be bit-identical to compute",
+            )
+    assert_true(
+        table.built_positions() == len(positions),
+        "each position built exactly once",
+    )
+    # A repeat call at a built position adds no rows.
+    one[0] = 2048
+    _ = rope_cpu_tabled(x, one, HD, DEFAULT_ROPE_BASE, table)
+    assert_true(
+        table.built_positions() == len(positions),
+        "repeat call must reuse the built row",
+    )
+    var wrong_dim = RopeAngleTable(64, DEFAULT_ROPE_BASE)
+    var saw_mismatch = False
+    try:
+        _ = rope_cpu_tabled(x, one, HD, DEFAULT_ROPE_BASE, wrong_dim)
+    except e:
+        saw_mismatch = (
+            String(e).find("rope_cpu_angle_table_mismatch") != -1
+        )
+    assert_true(saw_mismatch, "mismatched table must refuse by name")
 
 
 def main() raises:

@@ -144,6 +144,7 @@ def _build_gpu_model(st: ServeState) raises -> GpuGlimmerModel:
                 cfg.model.model_path,
                 cfg.kernels.dequant_iq_grid,
                 cfg.kernels.iq_tables_dir,
+                cfg.model.rope_angle_source,
             )
         var context_len = cfg.model.context_len
         if cfg.load_plan.enabled:
@@ -215,6 +216,7 @@ def _build_cpu_adapter(st: ServeState) raises -> GlimmerForwardAdapter:
         cfg.model.model_path,
         cfg.kernels.dequant_iq_grid,
         cfg.kernels.iq_tables_dir,
+        cfg.model.rope_angle_source,
     )
     return GlimmerForwardAdapter(cpu^)
 

@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 109 editable knobs, in module
+    """The registry: all 110 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -110,6 +110,11 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_GPU", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_RMS_EPS", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_ROPE_BASE", "model", True))
+    # RoPE angle source (cycle-2 fix G359): a behavior
+    # choice between two bit-identical angle evaluations;
+    # sizes nothing in the config itself (the table is
+    # caller-owned model state).
+    specs.append(KnobSpec("MOJO_ENGINE_ROPE_ANGLE_SOURCE", "model", False))
     specs.append(KnobSpec("MOJO_ENGINE_LOGIT_SCALE", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_LOGIT_SOFTCAP", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_HEAD_DIM", "model", True))
@@ -655,6 +660,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.model.rms_eps)
     if env_name == "MOJO_ENGINE_ROPE_BASE":
         return String(cfg.model.rope_base)
+    if env_name == "MOJO_ENGINE_ROPE_ANGLE_SOURCE":
+        return cfg.model.rope_angle_source
     if env_name == "MOJO_ENGINE_LOGIT_SCALE":
         return String(cfg.model.logit_scale)
     if env_name == "MOJO_ENGINE_LOGIT_SOFTCAP":

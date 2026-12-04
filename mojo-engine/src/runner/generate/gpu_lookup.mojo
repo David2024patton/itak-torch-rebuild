@@ -64,7 +64,8 @@ def _run_gpu_lookup(
     tel.flush()
     var t0 = perf_counter_ns()
     var cpu_model = GlimmerModel.open_configured(
-        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir,
+        config.model.rope_angle_source,
     )
     var m_layers = cpu_model.cfg.layers
     var m_hidden = cpu_model.cfg.hidden

@@ -171,5 +171,49 @@ def test_final_logit_glimmer_values_and_no_cap() raises:
     assert_true(saw == 2, "bad scale and bad cap refuse by name")
 
 
+def test_softmax_staged_exp_bit_identical() raises:
+    # Cycle-2 fix G359 proof: softmax_cpu stages each
+    # element's exp once and divides the staged values;
+    # the result must be bit-identical to the pre-fix
+    # evaluation order (exp recomputed in the write
+    # pass), which this test reproduces independently
+    # in Float64 exactly as the old body did.
+    from std.math import exp as fexp
+
+    var rows = List[List[Float32]]()
+    var r1 = List[Float32]()
+    for v in [0.0, 1.0, -1.0, 2.5, -3.25]:
+        r1.append(Float32(v))
+    rows.append(r1^)
+    var r2 = List[Float32]()
+    for i in range(37):
+        r2.append(Float32(((i * 17) % 29) - 14) / Float32(3.0))
+    rows.append(r2^)
+    var r3 = List[Float32]()
+    r3.append(Float32(100.0))
+    r3.append(Float32(-100.0))
+    r3.append(Float32(0.5))
+    rows.append(r3^)
+    for ri in range(len(rows)):
+        var row = rows[ri].copy()
+        var got = softmax_cpu(row, len(row))
+        # The old body's evaluation: max, sum of exps,
+        # then exp recomputed per element in the write
+        # pass, all Float64 until the final store.
+        var mx = Float64(row[0])
+        for i in range(1, len(row)):
+            if Float64(row[i]) > mx:
+                mx = Float64(row[i])
+        var total = Float64(0.0)
+        for i in range(len(row)):
+            total += fexp(Float64(row[i]) - mx)
+        for i in range(len(row)):
+            var want = Float32(fexp(Float64(row[i]) - mx) / total)
+            assert_true(
+                got[i] == want,
+                "staged softmax must be bit-identical to recomputed",
+            )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

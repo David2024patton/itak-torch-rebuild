@@ -50,12 +50,17 @@ from std.math import exp
 from diag import log_debug
 from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
 from kv.cache import KvCache, LayerKind, glimmer_layer_pattern
-from attention.attention import attention_cpu_rotated_cache, ROPE_NONE
+from attention.attention import (
+    attention_cpu_rotated_cache,
+    attention_cpu_rotated_cache_tabled,
+    ROPE_NONE,
+)
 from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
 from config.kernels import DEFAULT_DEQUANT_IQ_GRID, DEFAULT_IQ_TABLES_DIR
+from config.model import DEFAULT_ROPE_ANGLE_SOURCE
 from kernels.dequant.dequant import (
     q4k_element_list,
     q6k_element_list,
@@ -66,7 +71,7 @@ from kernels.dequant.dequant import (
 )
 from kernels.iq.tables import IqTables, load_iq_tables
 from ops.rms_norm import rms_norm_cpu, rms_norm_plain_cpu
-from ops.rope import rope_cpu
+from ops.rope import RopeAngleTable, rope_cpu, rope_cpu_tabled
 from ops.swiglu import swiglu_cpu
 from ops.final_logit import final_logit_cpu
 from ops.residual import residual_add_cpu
@@ -427,6 +432,14 @@ struct GlimmerModel(Movable):
     # forward before they are handed out.
     var multi_capture_layers: List[Int]
     var multi_captures: List[Float32]
+    # RoPE angle source (cycle-2 fix G359): the resolved
+    # MOJO_ENGINE_ROPE_ANGLE_SOURCE and the caller-owned
+    # angle table the `table` source reads. The table is
+    # built for the SWA base (the only base layer_step
+    # rotates with) and the model's head_dim; under the
+    # standing `compute` source it is never touched.
+    var rope_angle_source: String
+    var rope_angle_table: RopeAngleTable
 
     def __init__(
         out self,
@@ -434,8 +447,13 @@ struct GlimmerModel(Movable):
         var gf: GgufFile,
         iq_grid_decode: Bool = DEFAULT_DEQUANT_IQ_GRID,
         iq_tables_dir: String = DEFAULT_IQ_TABLES_DIR,
+        rope_angle_source: String = DEFAULT_ROPE_ANGLE_SOURCE,
     ) raises:
         self.cfg = cfg^
+        self.rope_angle_source = rope_angle_source
+        self.rope_angle_table = RopeAngleTable(
+            self.cfg.head_dim, self.cfg.rope_base_swa
+        )
         self.layer_weights = List[TensorSlot]()
         # IQ codebook tables: loaded once, here, only when
         # the file actually holds a tabled IQ tensor (grid
@@ -478,7 +496,10 @@ struct GlimmerModel(Movable):
                     Self._load_slot(gf, name, iq_grid_decode, iq_tables)
                 )
         self.cache = KvCache.new(
-            self.cfg.kinds.copy(), self.cfg.kv_heads, self.cfg.head_dim
+            self.cfg.kinds.copy(),
+            self.cfg.kv_heads,
+            self.cfg.head_dim,
+            self.cfg.context_len,
         )
         self.capture_enabled = False
         self.capture_layer = -1
@@ -503,15 +524,22 @@ struct GlimmerModel(Movable):
 
     @staticmethod
     def open_configured(
-        path: String, iq_grid_decode: Bool, iq_tables_dir: String
+        path: String,
+        iq_grid_decode: Bool,
+        iq_tables_dir: String,
+        rope_angle_source: String = DEFAULT_ROPE_ANGLE_SOURCE,
     ) raises -> GlimmerModel:
         """open() with the grid IQ decode switch and tables
         directory from EngineConfig (the runners' entry:
-        MOJO_ENGINE_DEQUANT_IQ_GRID / MOJO_ENGINE_IQ_TABLES_DIR).
+        MOJO_ENGINE_DEQUANT_IQ_GRID / MOJO_ENGINE_IQ_TABLES_DIR),
+        plus the RoPE angle source (cycle-2 fix G359:
+        MOJO_ENGINE_ROPE_ANGLE_SOURCE).
         """
         var gf = parse_gguf(path)
         var cfg = load_model_config(gf)
-        return GlimmerModel(cfg^, gf^, iq_grid_decode, iq_tables_dir)
+        return GlimmerModel(
+            cfg^, gf^, iq_grid_decode, iq_tables_dir, rope_angle_source
+        )
 
     @staticmethod
     def _load_slot(
@@ -756,7 +784,12 @@ struct GlimmerModel(Movable):
             var kpos = List[Int]()
             for _ in range(cfg.kv_heads):
                 kpos.append(position)
-            k = rope_cpu(k, kpos, cfg.head_dim, base)
+            if self.rope_angle_source == "table":
+                k = rope_cpu_tabled(
+                    k, kpos, cfg.head_dim, base, self.rope_angle_table
+                )
+            else:
+                k = rope_cpu(k, kpos, cfg.head_dim, base)
         self.cache.append(layer, k, v, position)
         # Gather the visible rows in position order, flat
         # [stored][kv_heads][head_dim] per head-major layout of
@@ -774,18 +807,34 @@ struct GlimmerModel(Movable):
                 keys.append(row_k[j])
             for j in range(len(row_v)):
                 values.append(row_v[j])
-        var attn = attention_cpu_rotated_cache(
-            q,
-            keys,
-            values,
-            first_vis,
-            stored,
-            cfg.q_heads,
-            cfg.kv_heads,
-            cfg.head_dim,
-            position,
-            base,
-        )
+        var attn: List[Float32]
+        if self.rope_angle_source == "table":
+            attn = attention_cpu_rotated_cache_tabled(
+                q,
+                keys,
+                values,
+                first_vis,
+                stored,
+                cfg.q_heads,
+                cfg.kv_heads,
+                cfg.head_dim,
+                position,
+                base,
+                self.rope_angle_table,
+            )
+        else:
+            attn = attention_cpu_rotated_cache(
+                q,
+                keys,
+                values,
+                first_vis,
+                stored,
+                cfg.q_heads,
+                cfg.kv_heads,
+                cfg.head_dim,
+                position,
+                base,
+            )
         var gate = self.proj(self.slot(layer, 7), h)
         if len(gate) != len(attn):
             raise Error(

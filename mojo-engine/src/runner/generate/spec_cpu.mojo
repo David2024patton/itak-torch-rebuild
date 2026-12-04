@@ -39,7 +39,8 @@ def _run_spec(
     print("SPEC_DRAFT_PATH", config.spec.draft_path)
     var t0 = perf_counter_ns()
     var model = GlimmerModel.open_configured(
-        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir,
+        config.model.rope_angle_source,
     )
     var m_layers = model.cfg.layers
     var m_hidden = model.cfg.hidden
@@ -97,7 +98,8 @@ def _run_spec(
     tel.flush()
 
     var fresh = GlimmerModel.open_configured(
-        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir
+        path, config.kernels.dequant_iq_grid, config.kernels.iq_tables_dir,
+        config.model.rope_angle_source,
     )
     var t_pf0 = perf_counter_ns()
     _ = fresh.forward_rows(prompt.copy())

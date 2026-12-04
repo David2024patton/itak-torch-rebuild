@@ -134,7 +134,7 @@ from max.gpu.memory import AddressSpace
 from std.memory import stack_allocation
 
 from diag import log_debug
-from ops.rope import rope_cpu
+from ops.rope import RopeAngleTable, rope_cpu, rope_cpu_tabled
 from ops.softmax import softmax_cpu
 
 comptime ROPE_NONE = Float32(0.0)
@@ -267,6 +267,8 @@ def _attention_impl(
     position: Int,
     rope_base: Float32,
     rotate_keys: Bool,
+    angle_source: String,
+    mut angle_table: RopeAngleTable,
 ) raises -> List[Float32]:
     """Shared single-position implementation. NUMERICS BASIS:
     scores, the 1/sqrt(head_dim) scale, and the output
@@ -323,16 +325,30 @@ def _attention_impl(
     var q_rot: List[Float32]
     var k_rot: List[Float32]
     if rope_base != ROPE_NONE:
+        # Cycle-2 fix G359: the angle source selects
+        # between the standing per-pair evaluation and
+        # the caller-owned angle table; the table stores
+        # the same formula's results, so both sources
+        # rotate bit-identically.
+        var tabled = angle_source == "table"
         var q_pos = List[Int](capacity=num_q_heads)
         q_pos.resize(num_q_heads, position)
-        q_rot = rope_cpu(q, q_pos, head_dim, rope_base)
+        if tabled:
+            q_rot = rope_cpu_tabled(q, q_pos, head_dim, rope_base, angle_table)
+        else:
+            q_rot = rope_cpu(q, q_pos, head_dim, rope_base)
         if rotate_keys:
             var k_pos = List[Int](capacity=stored * num_kv_heads)
             k_pos.resize(stored * num_kv_heads, 0)
             for i in range(stored):
                 for kv in range(num_kv_heads):
                     k_pos[i * num_kv_heads + kv] = first_visible + i
-            k_rot = rope_cpu(keys, k_pos, head_dim, rope_base)
+            if tabled:
+                k_rot = rope_cpu_tabled(
+                    keys, k_pos, head_dim, rope_base, angle_table
+                )
+            else:
+                k_rot = rope_cpu(keys, k_pos, head_dim, rope_base)
         else:
             k_rot = keys.copy()
     else:
@@ -402,6 +418,7 @@ def attention_cpu(
 
     NUMERICS BASIS: Float64 reference, not a Float32 mirror.
     """
+    var angle_table = RopeAngleTable(head_dim, rope_base)
     return _attention_impl(
         q,
         keys,
@@ -414,6 +431,8 @@ def attention_cpu(
         position,
         rope_base,
         True,
+        "compute",
+        angle_table,
     )
 
 
@@ -436,6 +455,7 @@ def attention_cpu_rotated_cache(
 
     NUMERICS BASIS: Float64 reference, not a Float32 mirror.
     """
+    var angle_table = RopeAngleTable(head_dim, rope_base)
     return _attention_impl(
         q,
         keys,
@@ -448,6 +468,44 @@ def attention_cpu_rotated_cache(
         position,
         rope_base,
         False,
+        "compute",
+        angle_table,
+    )
+
+
+def attention_cpu_rotated_cache_tabled(
+    q: List[Float32],
+    keys: List[Float32],
+    values: List[Float32],
+    first_visible: Int,
+    stored: Int,
+    num_q_heads: Int,
+    num_kv_heads: Int,
+    head_dim: Int,
+    position: Int,
+    rope_base: Float32,
+    mut angle_table: RopeAngleTable,
+) raises -> List[Float32]:
+    """attention_cpu_rotated_cache with the G359 `table`
+    angle source: the Q rotation reads its (cos, sin)
+    pairs from the caller-owned table (built with the
+    identical formula on first use of each position), so
+    the output is bit-identical to the compute source's.
+    """
+    return _attention_impl(
+        q,
+        keys,
+        values,
+        first_visible,
+        stored,
+        num_q_heads,
+        num_kv_heads,
+        head_dim,
+        position,
+        rope_base,
+        False,
+        "table",
+        angle_table,
     )
 
 

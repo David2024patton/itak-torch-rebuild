@@ -54,6 +54,11 @@ comptime DEFAULT_GPU_BUDGET_BYTES = GPU_CARD_TOTAL_BYTES - GPU_RESERVE_BYTES
 # =====================================================================
 comptime DEFAULT_RMS_EPS = Float32(1.0e-5)
 comptime DEFAULT_ROPE_BASE = Float32(500000.0)
+# RoPE angle source (cycle-2 fix G359): compute evaluates
+# pow/sin/cos per pair per call (the standing route);
+# table reads (cos, sin) pairs from a caller-owned
+# per-position table built with the identical formula.
+comptime DEFAULT_ROPE_ANGLE_SOURCE = "compute"
 comptime DEFAULT_LOGIT_SCALE = Float32(0.1961161345243454)
 comptime DEFAULT_LOGIT_SOFTCAP = Float32(20.0)
 comptime DEFAULT_HEAD_DIM = 128
@@ -72,6 +77,7 @@ struct ModelKnobs(Copyable, Movable):
     var use_gpu: Bool
     var rms_eps: Float32
     var rope_base: Float32
+    var rope_angle_source: String
     var logit_scale: Float32
     var logit_softcap: Float32
     var head_dim: Int
@@ -86,6 +92,7 @@ struct ModelKnobs(Copyable, Movable):
         use_gpu: Bool = False,
         rms_eps: Float32 = DEFAULT_RMS_EPS,
         rope_base: Float32 = DEFAULT_ROPE_BASE,
+        rope_angle_source: String = DEFAULT_ROPE_ANGLE_SOURCE,
         logit_scale: Float32 = DEFAULT_LOGIT_SCALE,
         logit_softcap: Float32 = DEFAULT_LOGIT_SOFTCAP,
         head_dim: Int = DEFAULT_HEAD_DIM,
@@ -98,6 +105,7 @@ struct ModelKnobs(Copyable, Movable):
         self.use_gpu = use_gpu
         self.rms_eps = rms_eps
         self.rope_base = rope_base
+        self.rope_angle_source = rope_angle_source
         self.logit_scale = logit_scale
         self.logit_softcap = logit_softcap
         self.head_dim = head_dim
@@ -198,6 +206,21 @@ def parse_rope_base(raw: String) raises -> Float32:
     return v
 
 
+def parse_rope_angle_source(raw: String) raises -> String:
+    """MOJO_ENGINE_ROPE_ANGLE_SOURCE: where the CPU RoPE
+    op's angles come from (cycle-2 fix G359). compute is
+    the standing per-pair evaluation; table reads a
+    caller-owned per-position table built with the
+    identical Float64 formula (bit-identical output)."""
+    if raw == "compute" or raw == "table":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_ROPE_ANGLE_SOURCE value '"
+        + raw
+        + "' is not an angle source (legal: compute, table)"
+    )
+
+
 def parse_logit_scale(raw: String) raises -> Float32:
     """MOJO_ENGINE_LOGIT_SCALE: final-logit scale; any finite
     value is legal (the op refuses only non-finite)."""
@@ -259,6 +282,11 @@ def load_model(view: EnvView) raises -> ModelKnobs:
     var raw_base = view.get("MOJO_ENGINE_ROPE_BASE")
     if raw_base:
         knobs.rope_base = parse_rope_base(raw_base.value())
+    var raw_angle_source = view.get("MOJO_ENGINE_ROPE_ANGLE_SOURCE")
+    if raw_angle_source:
+        knobs.rope_angle_source = parse_rope_angle_source(
+            raw_angle_source.value()
+        )
     var raw_scale = view.get("MOJO_ENGINE_LOGIT_SCALE")
     if raw_scale:
         knobs.logit_scale = parse_logit_scale(raw_scale.value())

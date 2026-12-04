@@ -76,11 +76,20 @@ def softmax_cpu(x: List[Float32], width: Int) raises -> List[Float32]:
                 + ")"
             )
         var sum = Float64(0.0)
-        for i in range(width):
-            sum += exp(Float64(x[base + i]) - Float64(mx))
+        # Cycle-2 fix G359: each element's exp is evaluated
+        # ONCE and staged in a Float64 row; the write pass
+        # divides the staged values by the sum. The staged
+        # values are the same Float64 exps the two-pass form
+        # recomputed, accumulated in the same order, so the
+        # output is bit-identical to the recomputing form.
+        var staged = List[Float64](capacity=width)
+        staged.resize(width, Float64(0.0))
         for i in range(width):
             var e = exp(Float64(x[base + i]) - Float64(mx))
-            out[base + i] = Float32(e / sum)
+            staged[i] = e
+            sum += e
+        for i in range(width):
+            out[base + i] = Float32(staged[i] / sum)
     _ = log_debug(
         "ops.softmax.cpu", "rows " + String(rows) + " width " + String(width)
     )

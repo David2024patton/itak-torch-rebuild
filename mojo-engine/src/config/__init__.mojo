@@ -112,6 +112,7 @@ from config.model import (
     DEFAULT_LOGIT_SOFTCAP,
     DEFAULT_MODEL_PATH,
     DEFAULT_RMS_EPS,
+    DEFAULT_ROPE_ANGLE_SOURCE,
     DEFAULT_ROPE_BASE,
     DEFAULT_VOCAB,
     GPU_CARD_TOTAL_BYTES,
@@ -126,6 +127,7 @@ from config.model import (
     parse_logit_softcap,
     parse_model_path,
     parse_rms_eps,
+    parse_rope_angle_source,
     parse_rope_base,
     parse_vocab,
 )

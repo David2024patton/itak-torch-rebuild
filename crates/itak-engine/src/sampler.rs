@@ -58,6 +58,17 @@ pub struct Sampler {
     cfg: SamplerConfig,
     state: u64,
     counts: HashMap<u32, u32>,
+    /// Scratch buffers for [`Sampler::select`], kept across picks
+    /// so a generation does not allocate four fresh vectors per
+    /// token. Cleared and refilled on every pick; never read
+    /// outside `select`.
+    adjusted: Vec<f64>,
+    /// See `adjusted`: the top-k candidate set scratch.
+    candidates: Vec<u32>,
+    /// See `adjusted`: the softmax probability scratch.
+    probs: Vec<(u32, f64)>,
+    /// See `adjusted`: the nucleus-ordering scratch.
+    order: Vec<usize>,
 }
 
 impl Sampler {
@@ -71,6 +82,10 @@ impl Sampler {
                 cfg.seed
             },
             counts: HashMap::new(),
+            adjusted: Vec::new(),
+            candidates: Vec::new(),
+            probs: Vec::new(),
+            order: Vec::new(),
         }
     }
 
@@ -123,73 +138,84 @@ impl Sampler {
         if logits.is_empty() || logits.iter().any(|z| !z.is_finite()) {
             return None;
         }
-        // Penalized logits, in id order.
-        let adjusted: Vec<f64> = logits
-            .iter()
-            .enumerate()
-            .map(|(i, &z)| self.adjusted(i as u32, z))
-            .collect();
+        // Penalized logits, in id order, in the reused scratch
+        // buffer. (Filled with push, not extend: the extend
+        // closure would borrow `self` through the `adjusted`
+        // method while the buffer itself is mutably borrowed.)
+        self.adjusted.clear();
+        for (i, &z) in logits.iter().enumerate() {
+            let value = self.adjusted(i as u32, z);
+            self.adjusted.push(value);
+        }
         if self.is_greedy() || logits.len() <= 1 {
-            return Some(argmax(&adjusted));
+            return Some(argmax(&self.adjusted));
         }
         // Candidate set: top-k by penalized logit when top-k is
         // set and smaller than the row, else the whole row.
-        let mut candidates: Vec<u32> = (0..logits.len() as u32).collect();
-        if self.cfg.top_k > 0 && self.cfg.top_k < candidates.len() {
-            candidates.sort_by(|&a, &b| {
-                adjusted[b as usize]
-                    .partial_cmp(&adjusted[a as usize])
+        self.candidates.clear();
+        self.candidates.extend(0..logits.len() as u32);
+        if self.cfg.top_k > 0 && self.cfg.top_k < self.candidates.len() {
+            self.candidates.sort_by(|&a, &b| {
+                self.adjusted[b as usize]
+                    .partial_cmp(&self.adjusted[a as usize])
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then(a.cmp(&b))
             });
-            candidates.truncate(self.cfg.top_k);
-            candidates.sort_unstable();
+            self.candidates.truncate(self.cfg.top_k);
+            self.candidates.sort_unstable();
         }
         // Stable softmax in f64 over the candidates.
         let temp = self.cfg.temperature;
-        let max = candidates
+        let max = self
+            .candidates
             .iter()
-            .map(|&id| adjusted[id as usize])
+            .map(|&id| self.adjusted[id as usize])
             .fold(f64::NEG_INFINITY, f64::max);
-        let mut probs: Vec<(u32, f64)> = candidates
-            .iter()
-            .map(|&id| (id, ((adjusted[id as usize] - max) / temp).exp()))
-            .collect();
-        let total: f64 = probs.iter().map(|(_, p)| p).sum();
-        for (_, p) in probs.iter_mut() {
+        self.probs.clear();
+        self.probs.extend(
+            self.candidates
+                .iter()
+                .map(|&id| (id, ((self.adjusted[id as usize] - max) / temp).exp())),
+        );
+        let total: f64 = self.probs.iter().map(|(_, p)| p).sum();
+        for (_, p) in self.probs.iter_mut() {
             *p /= total;
         }
         // Nucleus truncation on the probability-sorted order.
-        let mut order: Vec<usize> = (0..probs.len()).collect();
-        order.sort_by(|&a, &b| {
-            probs[b]
+        self.order.clear();
+        self.order.extend(0..self.probs.len());
+        self.order.sort_by(|&a, &b| {
+            self.probs[b]
                 .1
-                .partial_cmp(&probs[a].1)
+                .partial_cmp(&self.probs[a].1)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(probs[a].0.cmp(&probs[b].0))
+                .then(self.probs[a].0.cmp(&self.probs[b].0))
         });
-        let mut keep = probs.len();
+        let mut keep = self.probs.len();
         if self.cfg.top_p > 0.0 && self.cfg.top_p < 1.0 {
             let mut cumulative = 0.0;
-            for (rank, &idx) in order.iter().enumerate() {
-                cumulative += probs[idx].1;
+            for (rank, &idx) in self.order.iter().enumerate() {
+                cumulative += self.probs[idx].1;
                 if cumulative >= self.cfg.top_p {
                     keep = rank + 1;
                     break;
                 }
             }
         }
-        let kept_mass: f64 = order[..keep].iter().map(|&idx| probs[idx].1).sum();
+        let kept_mass: f64 = self.order[..keep]
+            .iter()
+            .map(|&idx| self.probs[idx].1)
+            .sum();
         let draw = self.next_f64() * kept_mass;
         let mut cumulative = 0.0;
-        for &idx in &order[..keep] {
-            cumulative += probs[idx].1;
+        for &idx in &self.order[..keep] {
+            cumulative += self.probs[idx].1;
             if draw < cumulative {
-                return Some(probs[idx].0);
+                return Some(self.probs[idx].0);
             }
         }
         // Floating-point edge: the draw rounded up to the kept mass.
-        Some(probs[order[keep - 1]].0)
+        Some(self.probs[self.order[keep - 1]].0)
     }
 
     fn next_u64(&mut self) -> u64 {

@@ -213,7 +213,7 @@ def _leg_c(arm: String) raises -> Bool:
     else:
         row = model.prefill_batch_resident(tokens, 0)
     var total: Float64 = 0.0
-    var hash: UInt64 = 1469598103934665603
+    var hash: UInt64 = 14695981039346656037
     for i in range(len(row)):
         total += Float64(row[i])
         hash = (hash ^ UInt64(_f32_bits(row[i]))) * 1099511628211
@@ -226,7 +226,7 @@ def _leg_c(arm: String) raises -> Bool:
         String(hash),
         sep="",
     )
-    return True
+    return total == Float64(369.1010090652853)
 
 
 def main() raises:
@@ -245,7 +245,13 @@ def main() raises:
             print("PREFILL_RESIDENT_PROOF FAIL")
             exit(1)
     elif arm == "host" or arm == "resident":
-        _ = _leg_c(arm)
+        if not _leg_c(arm):
+            print(
+                "PREFILL_RESIDENT_PROOF FAIL leg C fingerprint"
+                " mismatch (expected sum 369.1010090652853)"
+            )
+            exit(1)
+        print("PREFILL_RESIDENT_PROOF PASS leg C")
     else:
         print("unknown arm: ", arm)
         exit(2)

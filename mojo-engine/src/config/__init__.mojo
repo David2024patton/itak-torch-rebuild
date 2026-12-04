@@ -208,6 +208,7 @@ from config.serve import (
     DEFAULT_SERVE_DEFAULT_MAX_TOKENS,
     DEFAULT_SERVE_MODELS_DIR,
     DEFAULT_SERVE_PORT,
+    DEFAULT_SERVE_READ_MODE,
     DEFAULT_SERVE_REQUEST_TIMEOUT_MS,
     ServeKnobs,
     load_serve,
@@ -222,6 +223,7 @@ from config.serve import (
     parse_serve_max_tokens,
     parse_serve_default_max_tokens,
     parse_serve_port,
+    parse_serve_read_mode,
     parse_serve_request_timeout_ms,
     validate_serve,
 )

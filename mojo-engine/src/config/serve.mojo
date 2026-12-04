@@ -55,6 +55,15 @@ comptime DEFAULT_SERVE_MAX_CONTEXT_BYTES = 32768
 # archive budget pre-check threshold (Piece 3 guardrail): the
 # page enforces it, the value is published so the page and the
 # operator agree on one number.
+# Cycle-2 fix G251: the request-read mode. reconvert is
+# the standing behavior (the accumulated buffer is
+# re-converted to a String after every 8 KB chunk - the
+# opt-out, kept for A/B timing purity); incremental scans
+# for the header end on the raw byte list and converts to
+# String exactly once when the request is complete. The
+# landed default is reconvert until the timing pair
+# (1 MB body, both variants) promotes incremental.
+comptime DEFAULT_SERVE_READ_MODE = "reconvert"
 comptime DEFAULT_SERVE_HISTORY_DIR = "serve_history"
 comptime DEFAULT_SERVE_MODELS_DIR = "/mnt/models"
 comptime DEFAULT_SERVE_BACKEND_TARGET = "gfx1100 / MAX 26.7"
@@ -82,6 +91,7 @@ struct ServeKnobs(Copyable, Movable):
     var backend_target: String
     var attach_warn_tokens: Int
     var gpu_peak_bandwidth_gbps: Float64
+    var read_mode: String
 
     def __init__(
         out self,
@@ -98,6 +108,7 @@ struct ServeKnobs(Copyable, Movable):
         backend_target: String = DEFAULT_SERVE_BACKEND_TARGET,
         attach_warn_tokens: Int = DEFAULT_SERVE_ATTACH_WARN_TOKENS,
         gpu_peak_bandwidth_gbps: Float64 = DEFAULT_GPU_PEAK_BANDWIDTH_GBPS,
+        read_mode: String = DEFAULT_SERVE_READ_MODE,
     ):
         self.host = host
         self.port = port
@@ -112,6 +123,19 @@ struct ServeKnobs(Copyable, Movable):
         self.backend_target = backend_target
         self.attach_warn_tokens = attach_warn_tokens
         self.gpu_peak_bandwidth_gbps = gpu_peak_bandwidth_gbps
+        self.read_mode = read_mode
+
+
+def parse_serve_read_mode(raw: String) raises -> String:
+    """MOJO_ENGINE_SERVE_READ_MODE: reconvert | incremental
+    (cycle-2 fix G251)."""
+    if raw == "reconvert" or raw == "incremental":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_SERVE_READ_MODE value '"
+        + raw
+        + "' is not a read mode (legal: reconvert, incremental)"
+    )
 
 
 def parse_serve_port(raw: String) raises -> Int:
@@ -331,6 +355,9 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
         knobs.gpu_peak_bandwidth_gbps = parse_gpu_peak_bandwidth_gbps(
             raw_peak.value()
         )
+    var raw_read_mode = view.get("MOJO_ENGINE_SERVE_READ_MODE")
+    if raw_read_mode:
+        knobs.read_mode = parse_serve_read_mode(raw_read_mode.value())
     return knobs^
 
 

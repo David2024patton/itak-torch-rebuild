@@ -136,8 +136,28 @@ def _recv_chunk(fd: Int32, mut out: List[UInt8]) raises -> Int:
     return n
 
 
+def _find_header_end_bytes(bytes: List[UInt8]) -> Int:
+    """find_header_end's byte-list twin (cycle-2 fix G251):
+    index just past the blank line ending the headers, or
+    -1. The header block is ASCII, so the scan runs on the
+    raw bytes with no String conversion."""
+    var n = len(bytes)
+    var i = 0
+    while i + 1 < n:
+        if bytes[i] == 13 and bytes[i + 1] == 10:
+            if i + 3 < n and bytes[i + 2] == 13 and bytes[i + 3] == 10:
+                return i + 4
+        if bytes[i] == 10 and bytes[i + 1] == 10:
+            return i + 2
+        i += 1
+    return -1
+
+
 def read_request(
-    fd: Int32, max_body_bytes: Int, request_timeout_ms: Int = 0
+    fd: Int32,
+    max_body_bytes: Int,
+    request_timeout_ms: Int = 0,
+    read_mode: String = "reconvert",
 ) raises -> String:
     """Read one full HTTP request from a connection.
 
@@ -180,10 +200,44 @@ def read_request(
     var bytes = List[UInt8]()
     var header_end = -1
     var content_length = 0
+    # Cycle-2 fix G251: the incremental variant scans for
+    # the header end on the raw byte list and converts to
+    # String exactly once, when the request is complete;
+    # reconvert (the default until the timing pair promotes
+    # incremental) keeps the standing per-chunk conversion
+    # below. Same refusals on both variants.
+    var incremental = read_mode == "incremental"
     while True:
         if request_timeout_ms > 0 and Int(perf_counter_ns()) - started_ns > request_timeout_ms * 1_000_000:
             raise Error("serve_socket_recv: request read deadline exceeded")
         var n = _recv_chunk(fd, bytes)
+        if incremental:
+            if header_end == -1:
+                header_end = _find_header_end_bytes(bytes)
+                if header_end != -1:
+                    var head_bytes = List[UInt8]()
+                    for k in range(header_end):
+                        head_bytes.append(bytes[k])
+                    var head_text = string_from_bytes_lossy(head_bytes^)
+                    content_length = header_content_length(head_text)
+                    if content_length > max_body_bytes:
+                        raise Error(
+                            "serve_body_too_large: Content-Length "
+                            + String(content_length)
+                            + " exceeds the configured cap "
+                            + String(max_body_bytes)
+                        )
+                elif len(bytes) > _HEADER_ALLOWANCE_BYTES:
+                    raise Error(
+                        "serve_body_too_large: header block exceeds "
+                        + String(_HEADER_ALLOWANCE_BYTES)
+                        + " bytes"
+                    )
+            if header_end != -1 and len(bytes) >= header_end + content_length:
+                return string_from_bytes_lossy(bytes.copy())
+            if n == 0:
+                return string_from_bytes_lossy(bytes.copy())
+            continue
         var text = string_from_bytes_lossy(bytes.copy())
         header_end = find_header_end(text)
         if header_end != -1:

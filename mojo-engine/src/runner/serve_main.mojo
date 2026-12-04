@@ -244,6 +244,7 @@ def run() raises:
                 cfd,
                 st.config.serve.max_body_bytes,
                 st.config.serve.request_timeout_ms,
+                st.config.serve.read_mode,
             )
             var response = _dispatch(st, raw)
             send_all(cfd, response)

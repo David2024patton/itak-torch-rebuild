@@ -64,6 +64,13 @@
 # dequantized weights and f16-rounded activations with f32
 # accumulation, and the host tests hold the mirrors against
 # the Wave D GEMM CPU twins at rel <= 5e-3 on the tamed
+#
+# Relative-error definition for every bar stated in this
+# module: rel = max_i |got_i - ref_i| / max(1.0, max_i |ref_i|),
+# computed in Float64 over the whole output row. A bar
+# "rel <= B" means exactly this quantity <= B. Per-element
+# relative error is never used (it is undefined at ref_i = 0).
+#
 # fixtures (f16 has ~3 decimal digits; the recorded GEMV
 # f32 bars near 1e-7 do not transfer to an f16-operand
 # path, stated plainly). Device-vs-mirror agreement is the

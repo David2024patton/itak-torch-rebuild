@@ -38,6 +38,13 @@
 # the kernel's accumulation order differs (grouped partials),
 # so its bar is the family bar, rel <= 1e-4 against the twin,
 # proven on the card in the coordinator's window - on host,
+#
+# Relative-error definition for every bar stated in this
+# module: rel = max_i |got_i - ref_i| / max(1.0, max_i |ref_i|),
+# computed in Float64 over the whole output row. A bar
+# "rel <= B" means exactly this quantity <= B. Per-element
+# relative error is never used (it is undefined at ref_i = 0).
+#
 # this module's tests prove the twin, the T validator, and
 # the layout helpers, and the kernel standalone-compiles for
 # gfx1100.

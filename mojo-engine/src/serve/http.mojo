@@ -145,7 +145,13 @@ def parse_http_request(raw: String) raises -> HttpRequest:
     var path = target if q == -1 else _slice(target, 0, q)
     var query = String("") if q == -1 else _slice(target, q + 1, target.byte_length())
     var clen = header_content_length(raw)
-    var body = _slice(raw, hend, raw.byte_length())
+    # Cycle-2 fix G242: the body is bounded to the declared
+    # Content-Length; trailing bytes (a pipelined request or
+    # garbage in the same recv chunk) are not request fields.
+    # _slice clamps to the string length, so a short body
+    # stays short and the existing parsers refuse it as
+    # they do today.
+    var body = _slice(raw, hend, hend + clen)
     return HttpRequest(method, path, query, body, clen)
 
 

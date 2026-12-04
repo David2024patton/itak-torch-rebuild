@@ -201,6 +201,23 @@ def test_http_parse_and_query() raises:
     assert_true(resp.startswith("HTTP/1.1 200 OK"))
 
 
+def test_http_body_bounded_to_content_length() raises:
+    # G242: bytes past Content-Length are not part of the
+    # body and cannot supply or trip request fields.
+    var body_text = '{"prompt":"hi"}'
+    var raw = (
+        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: "
+        + String(body_text.byte_length())
+        + "\r\n\r\n"
+        + body_text
+        + '{"temperature":2}'
+    )
+    var req = parse_http_request(raw)
+    assert_equal(req.body, body_text)
+    var chat = parse_chat_request(req.body, 64, 512, 32768)
+    assert_equal(chat.prompt_text, "hi")
+
+
 def test_routing() raises:
     assert_equal(route_request("POST", "/v1/chat/completions"), ROUTE_CHAT)
     assert_equal(route_request("GET", "/history"), ROUTE_HISTORY)

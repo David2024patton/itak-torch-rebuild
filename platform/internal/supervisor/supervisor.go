@@ -339,11 +339,40 @@ func (s *Supervisor) monitor() {
 		}
 		s.restarts = kept
 		if len(s.restarts) >= s.cfg.MaxRestarts {
+			// Exhaustion is temporary, not a death sentence: the
+			// budget refills as the oldest restart ages out of
+			// the window. The monitor parks until then (Stop
+			// interrupts) instead of returning, which used to
+			// leave the engine down forever because the pruning
+			// above only ever ran when a new death was observed,
+			// and a down engine produces no new deaths.
 			s.exhausted = true
+			var park <-chan time.Time
+			if len(s.restarts) > 0 {
+				wait := time.Until(s.restarts[0].Add(s.cfg.Window))
+				if wait < 0 {
+					wait = 0
+				}
+				park = time.After(wait)
+			}
 			s.mu.Unlock()
 			s.log.Error("engine died and the restart budget is exhausted; engine stays down",
 				"last_exit", s.lastExit, "restarts", len(s.restarts), "window", s.cfg.Window)
-			return
+			select {
+			case <-park:
+			case <-s.stopCh:
+				return
+			}
+			s.mu.Lock()
+			if s.stopping {
+				s.mu.Unlock()
+				return
+			}
+			s.exhausted = false
+			s.mu.Unlock()
+			s.log.Info("restart budget refilled as the oldest restart aged out of the window; resuming the engine watch",
+				"window", s.cfg.Window)
+			continue
 		}
 		backoff := s.cfg.MinBackoff << len(s.restarts)
 		if backoff > s.cfg.MaxBackoff || backoff <= 0 {

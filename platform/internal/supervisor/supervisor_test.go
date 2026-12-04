@@ -152,13 +152,18 @@ func serveFakeConn(conn net.Conn) {
 
 func startSupervisor(t *testing.T, maxRestarts int) *supervisor.Supervisor {
 	t.Helper()
+	return startSupervisorWithWindow(t, maxRestarts, time.Minute)
+}
+
+func startSupervisorWithWindow(t *testing.T, maxRestarts int, window time.Duration) *supervisor.Supervisor {
+	t.Helper()
 	socket := filepath.Join(t.TempDir(), "engine.sock")
 	sup := supervisor.New(supervisor.Config{
 		Command:     os.Args[0],
 		Args:        []string{"-test.run=TestHelperProcess"},
 		SocketPath:  socket,
 		MaxRestarts: maxRestarts,
-		Window:      time.Minute,
+		Window:      window,
 		MinBackoff:  20 * time.Millisecond,
 		MaxBackoff:  100 * time.Millisecond,
 		DialTimeout: 10 * time.Second,
@@ -269,6 +274,41 @@ func TestSupervisorRestartBudgetExhaustion(t *testing.T) {
 	if err != nil || h.OK || !strings.Contains(h.Detail, "restart budget exhausted") {
 		t.Fatalf("Health after exhaustion = %+v, %v; want not-OK naming the budget", h, err)
 	}
+	// Exhaustion is temporary (G288) but window-bound: inside the
+	// window (a minute here) it must NOT clear on its own.
+	time.Sleep(250 * time.Millisecond)
+	if !sup.State().Exhausted {
+		t.Fatal("exhaustion cleared inside the budget window; the refill must wait for the oldest restart to age out")
+	}
+}
+
+// TestSupervisorBudgetRefillsAfterWindow is the G288 proof: with
+// a short window, an exhausted budget refills on its own once the
+// oldest restart ages out, the monitor relaunches the engine,
+// and State reports it running again, with no operator action.
+func TestSupervisorBudgetRefillsAfterWindow(t *testing.T) {
+	sup := startSupervisorWithWindow(t, 1, 300*time.Millisecond)
+
+	generate(t, sup, "die once")
+	waitFor(t, "first restart", func() bool {
+		return sup.State().Restarts == 1 && healthy(sup)
+	})
+
+	generate(t, sup, "die twice")
+	// Sample tightly: exhaustion shows, then clears by itself.
+	sawExhausted := false
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st := sup.State()
+		if st.Exhausted {
+			sawExhausted = true
+		}
+		if sawExhausted && !st.Exhausted && st.Running && healthy(sup) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("budget never refilled: sawExhausted=%v, final state %+v", sawExhausted, sup.State())
 }
 
 // TestSupervisorStopDuringRestartLaunchLeavesNothing is the

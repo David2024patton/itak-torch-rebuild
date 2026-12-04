@@ -6,7 +6,7 @@
 # rule is per-value, and the sampler module refuses the
 # same values again at construction (sampler_bad_*).
 
-from config.core import EnvView, _parse_float
+from config.core import EnvView, _parse_float, parse_flag
 
 # Wave S1 sampler knobs (2026-11-29): the full sampler
 # family (src/sampler/, node PL-SAMPLER). The defaults are
@@ -33,6 +33,11 @@ comptime DEFAULT_SAMPLE_MIN_P = Float32(0.0)
 # bounded-selection construction that produces the same
 # distribution without sorting the whole row.
 comptime DEFAULT_SAMPLE_DISTRIBUTION = "full_sort"
+# Cycle-2 fix G321: the upstream device sampler's pooled
+# route. 0 (default) is the standing per-call proof
+# surface; 1 selects the caller-owned UpstreamSampler
+# Context whose buffers are allocated once per run.
+comptime DEFAULT_SAMPLE_UPSTREAM_POOL = False
 
 
 struct SamplerKnobs(Copyable, Movable):
@@ -44,6 +49,7 @@ struct SamplerKnobs(Copyable, Movable):
     var seed: UInt64
     var min_p: Float32
     var distribution: String
+    var upstream_pool: Bool
 
     def __init__(
         out self,
@@ -53,6 +59,7 @@ struct SamplerKnobs(Copyable, Movable):
         seed: UInt64 = DEFAULT_SAMPLE_SEED,
         min_p: Float32 = DEFAULT_SAMPLE_MIN_P,
         distribution: String = DEFAULT_SAMPLE_DISTRIBUTION,
+        upstream_pool: Bool = DEFAULT_SAMPLE_UPSTREAM_POOL,
     ):
         self.temperature = temperature
         self.top_k = top_k
@@ -60,6 +67,7 @@ struct SamplerKnobs(Copyable, Movable):
         self.seed = seed
         self.min_p = min_p
         self.distribution = distribution
+        self.upstream_pool = upstream_pool
 
 
 def _parse_nonnegative_sampler(raw: String, env_name: String) raises -> Int:
@@ -162,6 +170,13 @@ def parse_sample_distribution(raw: String) raises -> String:
     )
 
 
+def parse_sample_upstream_pool(raw: String) raises -> Bool:
+    """MOJO_ENGINE_SAMPLE_UPSTREAM_POOL: route the
+    upstream device sampler through the pooled context
+    (cycle-2 fix G321)."""
+    return parse_flag(raw, "MOJO_ENGINE_SAMPLE_UPSTREAM_POOL")
+
+
 def load_sampler(view: EnvView) raises -> SamplerKnobs:
     """The sampler module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -186,5 +201,10 @@ def load_sampler(view: EnvView) raises -> SamplerKnobs:
     if raw_sample_dist:
         knobs.distribution = parse_sample_distribution(
             raw_sample_dist.value()
+        )
+    var raw_sample_pool = view.get("MOJO_ENGINE_SAMPLE_UPSTREAM_POOL")
+    if raw_sample_pool:
+        knobs.upstream_pool = parse_sample_upstream_pool(
+            raw_sample_pool.value()
         )
     return knobs^

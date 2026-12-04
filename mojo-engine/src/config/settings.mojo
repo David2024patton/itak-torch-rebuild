@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 88 editable knobs, in module
+    """The registry: all 89 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -236,6 +236,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_MIN_P", "sampler", False))
     specs.append(
         KnobSpec("MOJO_ENGINE_SAMPLE_DISTRIBUTION", "sampler", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SAMPLE_UPSTREAM_POOL", "sampler", False)
     )
     # dispatch: the rows are data, consulted at
     # construction; the arch keys the table to the card.
@@ -729,6 +732,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.sampler.min_p)
     if env_name == "MOJO_ENGINE_SAMPLE_DISTRIBUTION":
         return cfg.sampler.distribution
+    if env_name == "MOJO_ENGINE_SAMPLE_UPSTREAM_POOL":
+        return String(cfg.sampler.upstream_pool)
     # dispatch
     if env_name == "MOJO_ENGINE_TUNED_DISPATCH":
         return String(cfg.dispatch.tuned_dispatch)

@@ -178,6 +178,7 @@ from config.prefix import (
 from config.sampler import (
     DEFAULT_SAMPLE_DISTRIBUTION,
     DEFAULT_SAMPLE_MIN_P,
+    DEFAULT_SAMPLE_UPSTREAM_POOL,
     DEFAULT_SAMPLE_SEED,
     DEFAULT_SAMPLE_TEMPERATURE,
     DEFAULT_SAMPLE_TOP_K,
@@ -186,6 +187,7 @@ from config.sampler import (
     load_sampler,
     parse_sample_distribution,
     parse_sample_min_p,
+    parse_sample_upstream_pool,
     parse_sample_seed,
     parse_sample_temperature,
     parse_sample_top_k,

@@ -65,7 +65,7 @@ bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
 
 # Shell lint gate (cycle-2 fix G189): every shell file in
 # tests/ is clean at -S warning, and the gate FAILS when
-# shellcheck is absent on the gate host (the G434 step
+# the lint tool is absent on the gate host (the G434 step
 # above only warns: it covers the gate's own shell before
 # anything runs; this leg is the standing lint gate for
 # the whole shell tree).

@@ -111,7 +111,7 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
         tokens,
         token_types,
         merges,
-        scores: Some(scores),
+        scores: if n_scores == 0 { None } else { Some(scores) },
         bos_token_id: bos,
         eos_token_id: eos,
         unknown_token_id: unk,

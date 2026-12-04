@@ -43,6 +43,12 @@ const (
 	// throttleIdle drops a source's count after this long without
 	// a failure; entries are swept lazily when the map grows.
 	throttleIdle = 10 * time.Minute
+	// throttleMaxSources is the hard cap on tracked failure
+	// sources. Past it, the idle sweep runs and then
+	// least-recently-failed entries are evicted until the cap
+	// holds, so distinct-source failure sweeps cannot grow the
+	// map without bound inside the idle window (G344).
+	throttleMaxSources = 1024
 )
 
 // Middleware returns a handler wrapper enforcing the API key.
@@ -113,11 +119,26 @@ func (m *Middleware) throttle(r *http.Request) {
 	st.count++
 	st.last = now
 	over := st.count - throttleThreshold
-	if len(m.failures) > 1024 {
+	if len(m.failures) > throttleMaxSources {
 		for k, v := range m.failures {
 			if now.Sub(v.last) > throttleIdle {
 				delete(m.failures, k)
 			}
+		}
+		// The idle sweep can free nothing (a distributed sweep
+		// inside the idle window keeps every entry fresh), so the
+		// cap is also enforced by eviction: least-recently-failed
+		// entries go first, until the cap holds (G344).
+		for len(m.failures) > throttleMaxSources {
+			var oldest string
+			var oldestT time.Time
+			first := true
+			for k, v := range m.failures {
+				if first || v.last.Before(oldestT) {
+					oldest, oldestT, first = k, v.last, false
+				}
+			}
+			delete(m.failures, oldest)
 		}
 	}
 	m.mu.Unlock()

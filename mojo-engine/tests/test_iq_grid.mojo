@@ -310,6 +310,28 @@ def test_iq4nl_codebook_single_source() raises:
         )
 
 
+def test_table_loader_manifest_row_fields_checked() raises:
+    # Cycle-2 fix G215: a manifest row whose elem column
+    # was edited away from the format's fixed element
+    # type refuses as malformed, naming the recorded and
+    # fixed values, before any table file is read.
+    var msg = String("")
+    try:
+        _ = load_iq_tables("tests/fixtures/iq_tables_badelem")
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("iq_tables_manifest_malformed") != -1,
+        "elem-edited manifest must refuse as"
+        + " iq_tables_manifest_malformed, got: "
+        + msg,
+    )
+    assert_true(
+        msg.find("uint32_t") != -1 and msg.find("uint8_t") != -1,
+        "the refusal names recorded and fixed elem, got: " + msg,
+    )
+
+
 def test_table_loader_manifest_version_row() raises:
     # Cycle-2 fix G214: the manifest's first data row is
     # the format version. A manifest with the row removed

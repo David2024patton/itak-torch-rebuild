@@ -155,10 +155,15 @@ def _read_table_file(path: String, name: String) raises -> List[UInt8]:
     return data^
 
 
-def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
-    """(table name, byte size, sha256 hex) rows from
-    tables/manifest.tsv, after the format_version row
-    (cycle-2 fix G214). A recorded digest that is not
+def _manifest_sizes(
+    dir: String,
+) raises -> List[Tuple[String, String, String, Int, Int, String]]:
+    """(table name, file, elem, entries, byte size,
+    sha256 hex) rows from tables/manifest.tsv, after the
+    format_version row (cycle-2 fix G214); all six fields
+    ride along since cycle-2 fix G215 so _load_one can
+    check the recorded row against the format's fixed
+    file/elem/entries. A recorded digest that is not
     exactly 64 lowercase hex characters refuses the
     manifest as malformed (cycle-1 fix T22)."""
     var path = dir + "/manifest.tsv"
@@ -174,7 +179,7 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
             + ": "
             + String(e)
         )
-    var rows = List[Tuple[String, Int, String]]()
+    var rows = List[Tuple[String, String, String, Int, Int, String]]()
     var lines = text.split("\n")
     # Cycle-2 fix G214: the first data row is the format
     # version (format_version<TAB>1), written by
@@ -225,6 +230,16 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
                 + " fields, expected 6: "
                 + line
             )
+        var entries: Int
+        try:
+            entries = Int(fields[3])
+        except:
+            raise Error(
+                "iq_tables_manifest_malformed: manifest line "
+                + String(li + 1)
+                + " entry count is not an integer: "
+                + fields[3]
+            )
         var size: Int
         try:
             size = Int(fields[4])
@@ -251,23 +266,40 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
                 + " sha256 is not 64 lowercase hex characters: "
                 + digest
             )
-        rows.append((String(fields[0]), size, digest))
+        rows.append(
+            (
+                String(fields[0]),
+                String(fields[1]),
+                String(fields[2]),
+                entries,
+                size,
+                digest,
+            )
+        )
     return rows^
 
 
 def _load_one(
     dir: String,
-    sizes: List[Tuple[String, Int, String]],
+    sizes: List[Tuple[String, String, String, Int, Int, String]],
     name: String,
-    file: String,
+    expect_file: String,
+    expect_elem: String,
+    expect_entries: Int,
     format_bytes: Int,
 ) raises -> List[UInt8]:
     var recorded = -1
+    var recorded_file = String("")
+    var recorded_elem = String("")
+    var recorded_entries = -1
     var recorded_hash = String("")
     for i in range(len(sizes)):
         if sizes[i][0] == name:
-            recorded = sizes[i][1]
-            recorded_hash = sizes[i][2].copy()
+            recorded_file = sizes[i][1].copy()
+            recorded_elem = sizes[i][2].copy()
+            recorded_entries = sizes[i][3]
+            recorded = sizes[i][4]
+            recorded_hash = sizes[i][5].copy()
             break
     if recorded == -1:
         raise Error(
@@ -275,7 +307,36 @@ def _load_one(
             + " for IQ table "
             + name
         )
-    var data = _read_table_file(dir + "/" + file, name)
+    # Cycle-2 fix G215: the manifest row must record the
+    # file, element type, and entry count the format
+    # fixes for this table; a row edited to name another
+    # file or type refuses here, before any file is read.
+    # (This is also the cycle-2 fix G401 check: the file
+    # column is compared against the very name this loader
+    # is about to open, expect_file.)
+    if (
+        recorded_file != expect_file
+        or recorded_elem != expect_elem
+        or recorded_entries != expect_entries
+    ):
+        raise Error(
+            "iq_tables_manifest_malformed: manifest row for"
+            " IQ table "
+            + name
+            + " records file/elem/entries "
+            + recorded_file
+            + "/"
+            + recorded_elem
+            + "/"
+            + String(recorded_entries)
+            + "; the format fixes "
+            + expect_file
+            + "/"
+            + expect_elem
+            + "/"
+            + String(expect_entries)
+        )
+    var data = _read_table_file(dir + "/" + expect_file, name)
     if len(data) != format_bytes or len(data) != recorded:
         raise Error(
             "iq_tables_bad_size: IQ table "
@@ -305,31 +366,31 @@ def load_iq_tables(dir: String) raises -> IqTables:
     directory holding manifest.tsv and the .bin files)."""
     var sizes = _manifest_sizes(dir)
     var kmask = _load_one(
-        dir, sizes, "kmask_iq2xs", "kmask_iq2xs.bin", IQ_TABLE_KMASK_BYTES
+        dir, sizes, "kmask_iq2xs", "kmask_iq2xs.bin", "uint8_t", 8, IQ_TABLE_KMASK_BYTES
     )
     var ksigns = _load_one(
-        dir, sizes, "ksigns_iq2xs", "ksigns_iq2xs.bin", IQ_TABLE_KSIGNS_BYTES
+        dir, sizes, "ksigns_iq2xs", "ksigns_iq2xs.bin", "uint8_t", 128, IQ_TABLE_KSIGNS_BYTES
     )
     var iq2xxs = _load_one(
-        dir, sizes, "iq2xxs_grid", "iq2xxs_grid.bin", IQ_TABLE_IQ2XXS_BYTES
+        dir, sizes, "iq2xxs_grid", "iq2xxs_grid.bin", "uint64_t", 256, IQ_TABLE_IQ2XXS_BYTES
     )
     var iq2xs = _load_one(
-        dir, sizes, "iq2xs_grid", "iq2xs_grid.bin", IQ_TABLE_IQ2XS_BYTES
+        dir, sizes, "iq2xs_grid", "iq2xs_grid.bin", "uint64_t", 512, IQ_TABLE_IQ2XS_BYTES
     )
     var iq2s = _load_one(
-        dir, sizes, "iq2s_grid", "iq2s_grid.bin", IQ_TABLE_IQ2S_BYTES
+        dir, sizes, "iq2s_grid", "iq2s_grid.bin", "uint64_t", 1024, IQ_TABLE_IQ2S_BYTES
     )
     var iq3xxs = _load_one(
-        dir, sizes, "iq3xxs_grid", "iq3xxs_grid.bin", IQ_TABLE_IQ3XXS_BYTES
+        dir, sizes, "iq3xxs_grid", "iq3xxs_grid.bin", "uint32_t", 256, IQ_TABLE_IQ3XXS_BYTES
     )
     var iq3s = _load_one(
-        dir, sizes, "iq3s_grid", "iq3s_grid.bin", IQ_TABLE_IQ3S_BYTES
+        dir, sizes, "iq3s_grid", "iq3s_grid.bin", "uint32_t", 512, IQ_TABLE_IQ3S_BYTES
     )
     var iq1s = _load_one(
-        dir, sizes, "iq1s_grid", "iq1s_grid.bin", IQ_TABLE_IQ1S_BYTES
+        dir, sizes, "iq1s_grid", "iq1s_grid.bin", "uint64_t", 2048, IQ_TABLE_IQ1S_BYTES
     )
     var kvalues = _load_one(
-        dir, sizes, "kvalues_iq4nl", "kvalues_iq4nl.bin", IQ_TABLE_KVALUES_BYTES
+        dir, sizes, "kvalues_iq4nl", "kvalues_iq4nl.bin", "int8_t", 16, IQ_TABLE_KVALUES_BYTES
     )
     _ = log_debug(
         "iq",

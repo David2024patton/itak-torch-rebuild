@@ -7,7 +7,7 @@
 //! sliding-window mask on windowed layers), the GQA head sharing, and
 //! the softmax.
 
-use crate::cache::CacheView;
+use crate::cache::{check_finite, CacheView};
 use crate::error::AttentionError;
 
 /// Attention knobs. The score scale defaults to `1 / sqrt(head_dim)`
@@ -157,6 +157,7 @@ pub fn gqa_attention(
             what: "attention scale",
         });
     }
+    check_finite("q", q)?;
     let window = view.window();
     crate::diag!(
         "gqa_attention queries={} q_heads={} kv_heads={} view_len={} window={:?} scale={}",

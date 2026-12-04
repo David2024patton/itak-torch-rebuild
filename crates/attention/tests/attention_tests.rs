@@ -140,6 +140,36 @@ fn gqa_head_sharing_smaller_ratio_4_to_2() {
 }
 
 #[test]
+fn gqa_attention_refuses_non_finite_queries_by_name() {
+    // G154: the NonFinite guard covers tensor data, not only the
+    // scalar scale: a NaN query refuses by name instead of
+    // propagating NaN outputs.
+    let rows = vec![(vec![1.0, 0.0], vec![3.0, 4.0])];
+    let cache = cache_with(LayerKind::Global, 1, 2, &rows);
+    let view = cache.view(0).unwrap();
+    let err = gqa_attention(
+        &[f32::NAN, 0.0],
+        1,
+        1,
+        &[0],
+        &view,
+        &AttentionParams::new(),
+    )
+    .unwrap_err();
+    assert_eq!(err, AttentionError::NonFinite { what: "q" });
+    let err = gqa_attention(
+        &[f32::INFINITY, 0.0],
+        1,
+        1,
+        &[0],
+        &view,
+        &AttentionParams::new(),
+    )
+    .unwrap_err();
+    assert_eq!(err, AttentionError::NonFinite { what: "q" });
+}
+
+#[test]
 fn scale_defaults_to_one_over_sqrt_head_dim_and_is_a_parameter() {
     let params = AttentionParams::new();
     assert!(close(params.scale_for(128), 0.088_388_35, 1e-7));

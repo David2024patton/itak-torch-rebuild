@@ -27,6 +27,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::AttentionError;
 
+/// The fail-loud finite guard every tensor entry point in this
+/// crate runs before storing or consuming data: a single NaN or
+/// infinite element refuses the whole call by name, so non-finite
+/// data is never stored in the cache and never propagated through
+/// attention. (The scalar score scale has its own guard in
+/// `gqa_attention`; this is the tensor-data counterpart.)
+pub(crate) fn check_finite(what: &'static str, data: &[f32]) -> Result<(), AttentionError> {
+    if data.iter().any(|v| !v.is_finite()) {
+        return Err(AttentionError::NonFinite { what });
+    }
+    Ok(())
+}
+
 /// Instance ids for caches, so a [`Checkpoint`] handle presented to
 /// the wrong cache is stale by construction rather than by luck.
 static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(1);
@@ -442,11 +455,8 @@ impl KvCache {
                 actual: v.len(),
             });
         }
-        if k.iter().chain(v.iter()).any(|x| !x.is_finite()) {
-            return Err(AttentionError::NonFinite {
-                what: "kv_append_non_finite: refusing a non-finite K/V row",
-            });
-        }
+        check_finite("k", k)?;
+        check_finite("v", v)?;
         // While a checkpoint is live, an append may not land at or
         // beyond the first position the checkpoint did not save: it
         // would write a ring slot no snapshot holds, and a later
@@ -534,6 +544,8 @@ impl KvCache {
             });
         }
         let rows = keys.len() / row;
+        check_finite("bulk restore keys", keys)?;
+        check_finite("bulk restore values", values)?;
         let lc = self.layer_mut(layer)?;
         if lc.appended != 0 {
             return Err(AttentionError::BulkRestoreNotFresh {

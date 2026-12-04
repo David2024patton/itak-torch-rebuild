@@ -29,6 +29,23 @@ fn append_refuses_non_finite_rows_by_name() {
 }
 
 #[test]
+fn bulk_restore_refuses_non_finite_rows_by_name() {
+    // G154: restore_bulk is a tensor entry point too: non-finite
+    // rows refuse by name and install nothing.
+    let mut cache = KvCache::new(&[LayerKind::Global], 1, 2).unwrap();
+    let err = cache
+        .restore_bulk(0, 0, &[1.0, f32::NAN], &[0.0, 0.0])
+        .expect_err("NaN bulk key row must refuse");
+    assert!(matches!(err, AttentionError::NonFinite { .. }), "{err}");
+    assert_eq!(cache.stored_len(0).unwrap(), 0);
+    let err = cache
+        .restore_bulk(0, 0, &[1.0, 1.0], &[0.0, f32::NEG_INFINITY])
+        .expect_err("infinite bulk value row must refuse");
+    assert!(matches!(err, AttentionError::NonFinite { .. }), "{err}");
+    assert_eq!(cache.stored_len(0).unwrap(), 0);
+}
+
+#[test]
 fn glimmer_pattern_is_39_windowed_13_global() {
     let pattern = glimmer_layer_pattern();
     assert_eq!(pattern.len(), 52);

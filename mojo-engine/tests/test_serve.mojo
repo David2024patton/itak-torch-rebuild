@@ -108,6 +108,23 @@ def test_json_escape_and_parse() raises:
     assert_equal(arr[1], "y")
 
 
+def _string_parse_refusal(text: String) -> String:
+    try:
+        _ = parse_json_string_at(text, 0)
+    except e:
+        return error_code_of(String(e))
+    return String("NO_REFUSAL")
+
+
+def test_json_unpaired_surrogate() raises:
+    # G467: unpaired surrogates refuse serve_bad_json; the
+    # valid pair still decodes to the single astral codepoint.
+    assert_equal(_string_parse_refusal('"\\ud800x"'), "serve_bad_json")
+    assert_equal(_string_parse_refusal('"\\udc00"'), "serve_bad_json")
+    var ok = parse_json_string_at('"\\ud83d\\ude00"', 0)
+    assert_equal(ok[0], "\U0001F600")
+
+
 def test_json_top_level_depth() raises:
     # G031: a nested field must not shadow or impersonate a
     # top-level field of the same name.

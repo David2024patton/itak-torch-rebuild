@@ -138,6 +138,13 @@ def _parse_unicode_escape(text: String, i: Int) raises -> Tuple[Int, Int]:
             if 0xDC00 <= lo and lo <= 0xDFFF:
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
                 nxt += 6
+    # Cycle-2 fix G467: a codepoint still in the surrogate
+    # range here is unpaired (an uncombined high surrogate,
+    # or a first escape that is itself a low surrogate);
+    # encoding it would manufacture invalid UTF-8 (CESU-8),
+    # so refuse by name instead.
+    if 0xD800 <= cp and cp <= 0xDFFF:
+        raise Error("serve_bad_json: unpaired \\u surrogate")
     return (cp, nxt)
 
 

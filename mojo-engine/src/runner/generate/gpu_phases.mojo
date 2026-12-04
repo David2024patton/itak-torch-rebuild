@@ -165,9 +165,9 @@ def _gpu_prefill_phase(
     verify_resident: Bool,
     gemv_q5k_hoist: Bool,
     prefill_attn_gqa_splitdot: Bool,
-    cache_dtype: String,
     dequant_iq_grid: Bool,
     iq_tables_dir: String,
+    cache_dtype: String,
     prefill_attn_upstream_bf16: Bool,
     gemv_q6k_r2: Bool,
 ) raises -> Int:

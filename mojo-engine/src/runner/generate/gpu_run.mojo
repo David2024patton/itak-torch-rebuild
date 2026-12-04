@@ -149,9 +149,9 @@ def _run_gpu(
         verify_resident,
         gemv_q5k_hoist,
         prefill_attn_gqa_splitdot,
-        cache_dtype,
         dequant_iq_grid,
         iq_tables_dir,
+        cache_dtype,
         prefill_attn_upstream_bf16,
         gemv_q6k_r2,
     )

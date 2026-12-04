@@ -581,6 +581,14 @@ struct DflashModel(Movable):
             all_v.append(v_all^)
         var k_w = self.cfg.k_width()
         var v_w = self.cfg.v_width()
+        # Cycle-2 fix G165 (site 2): build every row's block
+        # first, validate every row against the cache's
+        # rules (widths and the gap rule, simulated over
+        # the run), and only then insert - the standing
+        # loop inserted row by row, so a later row's
+        # insert refusal left the earlier rows committed.
+        var all_k_blocks = List[List[Float32]]()
+        var all_v_blocks = List[List[Float32]]()
         for r in range(rows):
             var k_block = List[Float32]()
             var v_block = List[Float32]()
@@ -607,7 +615,53 @@ struct DflashModel(Movable):
                     k_block.append(k_row[i])
                 for i in range(v_w):
                     v_block.append(all_v[layer][r * v_w + i])
-            cache.insert_block(positions[r], k_block, v_block)
+            all_k_blocks.append(k_block^)
+            all_v_blocks.append(v_block^)
+        # Validation pass (inserts nothing): insert_block's
+        # own checks under its own names - the block widths
+        # against the cache's geometry, and each position
+        # against the gap rule simulated over the run, so
+        # a refusing round leaves the cache byte-identical.
+        var sim_len = cache.len()
+        for r in range(rows):
+            if len(all_k_blocks[r]) != cache.layers * cache.k_width:
+                var _diag_msg_k = (
+                    "spec_dflash_cache_shape: insert k rows have "
+                    + String(len(all_k_blocks[r]))
+                    + " floats, expected layers * k_width = "
+                    + String(cache.layers * cache.k_width)
+                )
+                _ = log_debug("spec.dflash.cache", _diag_msg_k)
+                raise Error(_diag_msg_k)
+            if len(all_v_blocks[r]) != cache.layers * cache.v_width:
+                var _diag_msg_v = (
+                    "spec_dflash_cache_shape: insert v rows have "
+                    + String(len(all_v_blocks[r]))
+                    + " floats, expected layers * v_width = "
+                    + String(cache.layers * cache.v_width)
+                )
+                _ = log_debug("spec.dflash.cache", _diag_msg_v)
+                raise Error(_diag_msg_v)
+            var position = positions[r]
+            if position == sim_len:
+                sim_len += 1
+            elif position < 0 or position >= sim_len:
+                var _diag_msg_gap = (
+                    "spec_dflash_cache_gap: insert at position "
+                    + String(position)
+                    + " with cache length "
+                    + String(sim_len)
+                    + "; positions arrive contiguously or overwrite"
+                    + " a held position"
+                )
+                _ = log_debug("spec.dflash.cache", _diag_msg_gap)
+                raise Error(_diag_msg_gap)
+        # Insert pass: every check above passed, so no
+        # insert here can refuse.
+        for r in range(rows):
+            cache.insert_block(
+                positions[r], all_k_blocks[r], all_v_blocks[r]
+            )
         _ = log_debug(
             "spec.dflash.inject",
             "rows="

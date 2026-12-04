@@ -666,5 +666,56 @@ def test_draft_refusals_are_named() raises:
     assert_equal(nb[3], 15)
 
 
+def test_inject_gap_refusal_leaves_cache_unchanged() raises:
+    # Cycle-2 fix G165 (site 2): inject validates every
+    # row before inserting any - a run whose second row
+    # gaps against the cache refuses spec_dflash_cache_gap
+    # and leaves the cache byte-identical (the standing
+    # loop committed the first row, then refused).
+    var path = "/tmp/tiny_spec_dflash_model.gguf"
+    var specs = build_draft(path)
+    _ = specs
+    var gf = parse_gguf(path)
+    var cfg = load_dflash_config(gf)
+    var embd = load_draft_slot(gf, "token_embd.weight")
+    var output = load_draft_slot(gf, "output.weight")
+    var model = DflashModel(cfg^, gf^, embd^, output^)
+    var cache = DflashCache(2, KVH * HD, KVH * HD)
+    var features = List[Float32]()
+    for i in range(2 * 2 * TH):
+        features.append(_w(77, i) * Float32(2.0))
+    var positions = List[Int]()
+    positions.append(0)
+    positions.append(1)
+    model.inject(cache, features, positions)
+    assert_equal(cache.len(), 2)
+    var keys_before = List[Float32]()
+    for i in range(len(cache.keys)):
+        keys_before.append(cache.keys[i])
+    var values_before = List[Float32]()
+    for i in range(len(cache.values)):
+        values_before.append(cache.values[i])
+    var bad_positions = List[Int]()
+    bad_positions.append(2)
+    bad_positions.append(4)
+    var refused = False
+    try:
+        model.inject(cache, features, bad_positions)
+    except e:
+        refused = String(e).find("spec_dflash_cache_gap") != -1
+    assert_true(refused, "gapping second row must refuse by name")
+    assert_equal(cache.len(), 2)
+    assert_equal(len(cache.keys), len(keys_before))
+    for i in range(len(keys_before)):
+        assert_true(
+            cache.keys[i] == keys_before[i], "cache keys unchanged"
+        )
+    assert_equal(len(cache.values), len(values_before))
+    for i in range(len(values_before)):
+        assert_true(
+            cache.values[i] == values_before[i], "cache values unchanged"
+        )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

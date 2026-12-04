@@ -31,7 +31,7 @@ def load_f32(path: Path) -> list[float]:
     return list(struct.unpack(f"<{len(data) // 4}f", data))
 
 
-def compare(name_a: str, a: list[float], name_b: str, b: list[float]) -> None:
+def compare(name_a: str, a: list[float], name_b: str, b: list[float]) -> bool:
     if len(a) != len(b):
         raise SystemExit(f"{name_a} has {len(a)} values, {name_b} has {len(b)}")
     max_abs = 0.0
@@ -45,13 +45,17 @@ def compare(name_a: str, a: list[float], name_b: str, b: list[float]) -> None:
         dot += x * y
         norm_a += x * x
         norm_b += y * y
-    cosine = dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
+    denom = math.sqrt(norm_a) * math.sqrt(norm_b)
+    cosine = dot / denom if denom > 0 else (1.0 if norm_a == 0.0 and norm_b == 0.0 else 0.0)
     rel = max_abs / max(1.0, scale)
+    ok = rel < 1e-4 and cosine > 0.999999
     print(
         f"{name_a} vs {name_b}: outputs {len(a)}: "
         f"max_abs_err {max_abs:.6f} at output scale {scale:.3f} "
         f"(rel {rel:.3e}), cosine {cosine:.9f}"
     )
+    print(f"K1 CHECK {'PASS' if ok else 'FAIL'}: {name_a} vs {name_b}")
+    return ok
 
 
 def main() -> int:
@@ -61,14 +65,14 @@ def main() -> int:
     fixture = Path(sys.argv[1])
     ref = load_f32(fixture / "ref_f32.bin")
     gpu = load_f32(fixture / "gpu_f32.bin")
-    compare("gpu", gpu, "ref", ref)
+    ok = compare("gpu", gpu, "ref", ref)
     candidates = sys.argv[2:] or [str(fixture / "mojo_out_f32.bin")]
     for cand in candidates:
         values = load_f32(Path(cand))
         label = Path(cand).name.removesuffix(".bin")
-        compare(label, values, "ref", ref)
-        compare(label, values, "gpu", gpu)
-    return 0
+        ok = compare(label, values, "ref", ref) and ok
+        ok = compare(label, values, "gpu", gpu) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

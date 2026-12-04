@@ -42,18 +42,20 @@ def _string_array(
     var out = List[String]()
     if not file.has_metadata(key):
         if required:
-            raise Error(
-                "tokenizer_missing_vocab_metadata: GGUF file carries no " + key
-            )
+            var _refusal_msg_3 = "tokenizer_missing_vocab_metadata: GGUF file carries no " + key
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         return out^
     var idx = file.require_metadata(key)
     var value = file.metadata[idx].value.copy()
     if value.type_id != META_ARRAY or value.array_elem_type != META_STRING:
-        raise Error(
+        var _refusal_msg_2 = (
             "tokenizer_gguf_type_mismatch: "
             + key
             + " must be an array of strings"
         )
+        _ = log_debug("tokenizer", "refusing: " + _refusal_msg_2)
+        raise Error(_refusal_msg_2)
     for s in value.array_strings:
         out.append(s)
     return out^
@@ -78,11 +80,13 @@ def _float_array(file: GgufFile, key: String) raises -> List[Float64]:
     if value.type_id != META_ARRAY or (
         value.array_elem_type != META_F32 and value.array_elem_type != META_F64
     ):
-        raise Error(
+        var _refusal_msg_1 = (
             "tokenizer_gguf_type_mismatch: "
             + key
             + " must be an array of floats"
         )
+        _ = log_debug("tokenizer", "refusing: " + _refusal_msg_1)
+        raise Error(_refusal_msg_1)
     for v in value.array_floats:
         out.append(v)
     return out^

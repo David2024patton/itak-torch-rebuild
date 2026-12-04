@@ -84,8 +84,10 @@ def choose_slot_or_refuse(
     """choose_slot for callers that cannot place a request
     without a slot: an empty slot field refuses BY NAME."""
     if len(histories) == 0:
-        raise Error(
+        var _refusal_msg_1 = (
             "prefix_no_slot_available: no sequence slots to"
             " choose from"
         )
+        _ = log_debug("kv.prefix", "refusing: " + _refusal_msg_1)
+        raise Error(_refusal_msg_1)
     return choose_slot(histories, prompt)

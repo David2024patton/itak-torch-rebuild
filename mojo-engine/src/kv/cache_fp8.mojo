@@ -389,22 +389,30 @@ def kv_fp8_scale_bytes(
     (the B1 accounting's name, shared). At Glimmer
     geometry: 28,540,928 B."""
     if len(pattern) == 0:
-        raise Error("kv_zero_dimension: layer pattern must not be empty")
+        var _refusal_msg_44 = "kv_zero_dimension: layer pattern must not be empty"
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_44)
+        raise Error(_refusal_msg_44)
     if num_kv_heads <= 0:
-        raise Error(
+        var _refusal_msg_43 = (
             "kv_zero_dimension: num_kv_heads must be positive, got "
             + String(num_kv_heads)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_43)
+        raise Error(_refusal_msg_43)
     if head_dim <= 0:
-        raise Error(
+        var _refusal_msg_42 = (
             "kv_zero_dimension: head_dim must be positive, got "
             + String(head_dim)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_42)
+        raise Error(_refusal_msg_42)
     if context_len <= 0:
-        raise Error(
+        var _refusal_msg_41 = (
             "kv_zero_dimension: context_len must be positive, got "
             + String(context_len)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_41)
+        raise Error(_refusal_msg_41)
     var per_position = checked_mul(
         num_kv_heads, 4, "fp8 scale bytes per position (one of K/V)"
     )
@@ -415,11 +423,13 @@ def kv_fp8_scale_bytes(
         var positions = context_len
         if not kind.is_global:
             if kind.window <= 0:
-                raise Error(
+                var _refusal_msg_40 = (
                     "kv_invalid_window: sliding window must be positive,"
                     " got "
                     + String(kind.window)
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_40)
+                raise Error(_refusal_msg_40)
             # Cycle-1 fix L93: cap at the context, as
             # kv_size_accounting does - a wider window
             # holds at most context_len positions.
@@ -626,17 +636,23 @@ struct KvCacheFp8(Copyable, Movable):
         line (route, bytes per position incl. scales)
         through the diag seam at build."""
         if len(pattern) == 0:
-            raise Error("kv_zero_dimension: layer pattern must not be empty")
+            var _refusal_msg_39 = "kv_zero_dimension: layer pattern must not be empty"
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_39)
+            raise Error(_refusal_msg_39)
         if num_kv_heads <= 0:
-            raise Error(
+            var _refusal_msg_38 = (
                 "kv_zero_dimension: num_kv_heads must be positive, got "
                 + String(num_kv_heads)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_38)
+            raise Error(_refusal_msg_38)
         if head_dim <= 0:
-            raise Error(
+            var _refusal_msg_37 = (
                 "kv_zero_dimension: head_dim must be positive, got "
                 + String(head_dim)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_37)
+            raise Error(_refusal_msg_37)
         var row = checked_mul(num_kv_heads, head_dim, "kv row length")
         var sp = fp8_scales_per_row(num_kv_heads)
         var layers = List[LayerCacheFp8](capacity=len(pattern))
@@ -649,11 +665,13 @@ struct KvCacheFp8(Copyable, Movable):
             var slot_position = List[Int]()
             if not kind.is_global:
                 if kind.window <= 0:
-                    raise Error(
+                    var _refusal_msg_36 = (
                         "kv_invalid_window: sliding window must be"
                         " positive, got "
                         + String(kind.window)
                     )
+                    _ = log_debug("kv.cache", "refusing: " + _refusal_msg_36)
+                    raise Error(_refusal_msg_36)
                 var slots = checked_mul(
                     kind.window, row, "windowed layer storage"
                 )
@@ -710,13 +728,15 @@ struct KvCacheFp8(Copyable, Movable):
 
     def _check_layer(self, layer: Int) raises:
         if layer < 0 or layer >= len(self.layers):
-            raise Error(
+            var _refusal_msg_35 = (
                 "kv_invalid_layer: layer "
                 + String(layer)
                 + " out of range, cache has "
                 + String(len(self.layers))
                 + " layers"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_35)
+            raise Error(_refusal_msg_35)
 
     def layer_kind(self, layer: Int) raises -> LayerKind:
         self._check_layer(layer)
@@ -791,7 +811,7 @@ struct KvCacheFp8(Copyable, Movable):
         var row = self.row_len()
         var sp = self.scales_per_row()
         if len(k_codes) != row or len(v_codes) != row:
-            raise Error(
+            var _refusal_msg_34 = (
                 "kv_shape_mismatch: k/v code rows have "
                 + String(len(k_codes))
                 + "/"
@@ -800,8 +820,10 @@ struct KvCacheFp8(Copyable, Movable):
                 + String(row)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_34)
+            raise Error(_refusal_msg_34)
         if len(k_scales) != sp or len(v_scales) != sp:
-            raise Error(
+            var _refusal_msg_33 = (
                 "kv_shape_mismatch: k/v scale rows have "
                 + String(len(k_scales))
                 + "/"
@@ -810,9 +832,11 @@ struct KvCacheFp8(Copyable, Movable):
                 + String(sp)
                 + " (one per kv head)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_33)
+            raise Error(_refusal_msg_33)
         self._check_layer(layer)
         if position != self.layers[layer].appended:
-            raise Error(
+            var _refusal_msg_32 = (
                 "kv_out_of_order_position: layer "
                 + String(layer)
                 + " appends must be in order: expected position "
@@ -820,6 +844,8 @@ struct KvCacheFp8(Copyable, Movable):
                 + ", got "
                 + String(position)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_32)
+            raise Error(_refusal_msg_32)
         if self.layers[layer].kind.is_global:
             for i in range(row):
                 self.layers[layer].keys.append(k_codes[i])
@@ -868,21 +894,25 @@ struct KvCacheFp8(Copyable, Movable):
         kv_out_of_order_position."""
         var expected_len = self.row_len()
         if len(k_row) != expected_len:
-            raise Error(
+            var _refusal_msg_31 = (
                 "kv_shape_mismatch: k row has "
                 + String(len(k_row))
                 + " elements, expected "
                 + String(expected_len)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_31)
+            raise Error(_refusal_msg_31)
         if len(v_row) != expected_len:
-            raise Error(
+            var _refusal_msg_30 = (
                 "kv_shape_mismatch: v row has "
                 + String(len(v_row))
                 + " elements, expected "
                 + String(expected_len)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_30)
+            raise Error(_refusal_msg_30)
         var k = narrow_row_fp8(k_row, self.head_dim)
         var v = narrow_row_fp8(v_row, self.head_dim)
         self._place(layer, k[0], k[1], v[0], v[1], position, False)
@@ -913,16 +943,18 @@ struct KvCacheFp8(Copyable, Movable):
     def _check_visible(self, layer: Int, position: Int, kv_head: Int) raises:
         self._check_layer(layer)
         if kv_head < 0 or kv_head >= self.num_kv_heads:
-            raise Error(
+            var _refusal_msg_29 = (
                 "kv_invalid_kv_head: kv head "
                 + String(kv_head)
                 + " out of range, layer has "
                 + String(self.num_kv_heads)
                 + " kv heads"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_29)
+            raise Error(_refusal_msg_29)
         var first = self.layers[layer].first_visible_position()
         if position < first:
-            raise Error(
+            var _refusal_msg_28 = (
                 "kv_position_evicted: layer "
                 + String(layer)
                 + " position "
@@ -930,8 +962,10 @@ struct KvCacheFp8(Copyable, Movable):
                 + " was evicted; first visible position is "
                 + String(first)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_28)
+            raise Error(_refusal_msg_28)
         if position >= self.layers[layer].appended:
-            raise Error(
+            var _refusal_msg_27 = (
                 "kv_position_not_written: layer "
                 + String(layer)
                 + " position "
@@ -939,10 +973,12 @@ struct KvCacheFp8(Copyable, Movable):
                 + " has not been appended yet; next position is "
                 + String(self.layers[layer].appended)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_27)
+            raise Error(_refusal_msg_27)
         if not self.layers[layer].kind.is_global:
             var slot = position % self.layers[layer].kind.window
             if self.layers[layer].slot_position[slot] != position:
-                raise Error(
+                var _refusal_msg_26 = (
                     "kv_position_evicted: layer "
                     + String(layer)
                     + " position "
@@ -953,6 +989,8 @@ struct KvCacheFp8(Copyable, Movable):
                     + " position "
                     + String(self.layers[layer].slot_position[slot])
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_26)
+                raise Error(_refusal_msg_26)
 
     def _head_offset(self, layer: Int, position: Int, kv_head: Int) -> Int:
         var slot = self.layers[layer].slot_of(position)
@@ -1087,16 +1125,20 @@ struct KvCacheFp8(Copyable, Movable):
         KvCache.checkpoint contract and refusal family,
         with FP8 code + scale snapshots."""
         if rows <= 0:
-            raise Error(
+            var _refusal_msg_25 = (
                 "kv_checkpoint_bad_bound: checkpoint bound must be"
                 " positive, got "
                 + String(rows)
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_25)
+            raise Error(_refusal_msg_25)
         if self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_24 = (
                 "kv_checkpoint_busy: a checkpoint is already live;"
                 " rounds never nest checkpoints"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_24)
+            raise Error(_refusal_msg_24)
         var base = self.layers[0].appended
         var row = self.row_len()
         var sp = self.scales_per_row()
@@ -1110,7 +1152,7 @@ struct KvCacheFp8(Copyable, Movable):
         var snap_value_scales = List[Float32]()
         for layer in range(len(self.layers)):
             if self.layers[layer].appended != base:
-                raise Error(
+                var _refusal_msg_23 = (
                     "kv_checkpoint_layer_drift: layer "
                     + String(layer)
                     + " is at position "
@@ -1119,11 +1161,13 @@ struct KvCacheFp8(Copyable, Movable):
                     + String(base)
                     + "; one checkpoint cannot span drifted layers"
                 )
+                _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_23)
+                raise Error(_refusal_msg_23)
             if self.layers[layer].kind.is_global:
                 continue
             var window = self.layers[layer].kind.window
             if rows > window:
-                raise Error(
+                var _refusal_msg_22 = (
                     "kv_checkpoint_bound_exceeds_window: bound "
                     + String(rows)
                     + " exceeds layer "
@@ -1133,6 +1177,8 @@ struct KvCacheFp8(Copyable, Movable):
                     + "; the block could overwrite a slot twice and"
                     + " one snapshot per slot could not restore it"
                 )
+                _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_22)
+                raise Error(_refusal_msg_22)
             for p in range(base, base + rows):
                 var slot = p % window
                 var start = slot * row
@@ -1189,20 +1235,24 @@ struct KvCacheFp8(Copyable, Movable):
         KvCache.rewind_to contract, restoring codes and
         scales together."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_21 = (
                 "kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_21)
+            raise Error(_refusal_msg_21)
         if cp.generation != self.generation:
-            raise Error(
+            var _refusal_msg_20 = (
                 "kv_checkpoint_not_live: checkpoint generation "
                 + String(cp.generation)
                 + " is not the cache's live generation "
                 + String(self.generation)
                 + " (a stale copy or another cache's checkpoint)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_20)
+            raise Error(_refusal_msg_20)
         if to < cp.base or to > cp.base + cp.rows:
-            raise Error(
+            var _refusal_msg_19 = (
                 "kv_rewind_out_of_range: rewind target "
                 + String(to)
                 + " outside the checkpoint span ["
@@ -1211,8 +1261,10 @@ struct KvCacheFp8(Copyable, Movable):
                 + String(cp.base + cp.rows)
                 + "]"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_19)
+            raise Error(_refusal_msg_19)
         if to > self.layers[0].appended:
-            raise Error(
+            var _refusal_msg_18 = (
                 "kv_rewind_out_of_range: rewind target "
                 + String(to)
                 + " exceeds the layers' appended count "
@@ -1220,6 +1272,8 @@ struct KvCacheFp8(Copyable, Movable):
                 + "; rewinding there would fabricate positions"
                 " that were never written"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_18)
+            raise Error(_refusal_msg_18)
         var row = self.row_len()
         var sp = self.scales_per_row()
         var from_pos = self.layers[0].appended
@@ -1267,18 +1321,22 @@ struct KvCacheFp8(Copyable, Movable):
     def release_checkpoint(mut self, cp: KvCheckpointFp8) raises:
         """Drop a live checkpoint without rewinding."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_17 = (
                 "kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_17)
+            raise Error(_refusal_msg_17)
         if cp.generation != self.generation:
-            raise Error(
+            var _refusal_msg_16 = (
                 "kv_checkpoint_not_live: checkpoint generation "
                 + String(cp.generation)
                 + " is not the cache's live generation "
                 + String(self.generation)
                 + " (a stale copy or another cache's checkpoint)"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_16)
+            raise Error(_refusal_msg_16)
         self.checkpoint_active = False
         _ = log_debug(
             "kv.checkpoint",
@@ -1406,31 +1464,41 @@ struct PrefixPoolFp8(Copyable, Movable):
         be positive; a zero anywhere refuses as
         prefix_zero_dimension (the PrefixPool rule)."""
         if num_layers <= 0:
-            raise Error(
+            var _refusal_msg_15 = (
                 "prefix_zero_dimension: num_layers must be positive, got "
                 + String(num_layers)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_15)
+            raise Error(_refusal_msg_15)
         if row_len <= 0:
-            raise Error(
+            var _refusal_msg_14 = (
                 "prefix_zero_dimension: row_len must be positive, got "
                 + String(row_len)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_14)
+            raise Error(_refusal_msg_14)
         if scales_per_row <= 0:
-            raise Error(
+            var _refusal_msg_13 = (
                 "prefix_zero_dimension: scales_per_row must be"
                 " positive, got "
                 + String(scales_per_row)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_13)
+            raise Error(_refusal_msg_13)
         if block_tokens <= 0:
-            raise Error(
+            var _refusal_msg_12 = (
                 "prefix_zero_dimension: block_tokens must be positive, got "
                 + String(block_tokens)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_12)
+            raise Error(_refusal_msg_12)
         if max_blocks <= 0:
-            raise Error(
+            var _refusal_msg_11 = (
                 "prefix_zero_dimension: max_blocks must be positive, got "
                 + String(max_blocks)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_11)
+            raise Error(_refusal_msg_11)
         var pool = PrefixPoolFp8(
             num_layers,
             row_len,
@@ -1470,43 +1538,53 @@ struct PrefixPoolFp8(Copyable, Movable):
 
     def _check_geometry(self, cache: KvCacheFp8) raises:
         if cache.layer_count() != self.num_layers:
-            raise Error(
+            var _refusal_msg_10 = (
                 "prefix_shape_mismatch: cache has "
                 + String(cache.layer_count())
                 + " layers, pool serves "
                 + String(self.num_layers)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_10)
+            raise Error(_refusal_msg_10)
         if cache.row_len() != self.row_len:
-            raise Error(
+            var _refusal_msg_9 = (
                 "prefix_shape_mismatch: cache row_len is "
                 + String(cache.row_len())
                 + ", pool serves "
                 + String(self.row_len)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_9)
+            raise Error(_refusal_msg_9)
         if cache.scales_per_row() != self.scales_per_row:
-            raise Error(
+            var _refusal_msg_8 = (
                 "prefix_shape_mismatch: cache scales_per_row is "
                 + String(cache.scales_per_row())
                 + ", pool serves "
                 + String(self.scales_per_row)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_8)
+            raise Error(_refusal_msg_8)
 
     def _verify_block_tokens(
         self, idx: Int, tokens: List[Int], start: Int, salt: String
     ) raises:
         var block = self.blocks[idx].copy()
         if block.salt != salt:
-            raise Error(
+            var _refusal_msg_7 = (
                 "prefix_hash_collision: block salt disagrees with"
                 " the lookup salt under one hash; refusing to serve"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_7)
+            raise Error(_refusal_msg_7)
         for i in range(self.block_tokens):
             if block.tokens[i] != tokens[start + i]:
-                raise Error(
+                var _refusal_msg_6 = (
                     "prefix_hash_collision: block tokens disagree"
                     " with the lookup tokens under one hash;"
                     " refusing to serve"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_6)
+                raise Error(_refusal_msg_6)
 
     # -- match / release ----------------------------------------------
 
@@ -1585,10 +1663,12 @@ struct PrefixPoolFp8(Copyable, Movable):
         release; a dead match refuses as
         prefix_match_not_live)."""
         if not found.live:
-            raise Error(
+            var _refusal_msg_5 = (
                 "prefix_match_not_live: release against a match"
                 " that is not live"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_5)
+            raise Error(_refusal_msg_5)
         for i in range(len(found.hashes)):
             var idx = self._find(found.hashes[i])
             if idx >= 0 and self.blocks[idx].refcount > 1:
@@ -1642,7 +1722,7 @@ struct PrefixPoolFp8(Copyable, Movable):
         var appended = cache.next_position(0)
         for layer in range(self.num_layers):
             if cache.next_position(layer) != appended:
-                raise Error(
+                var _refusal_msg_4 = (
                     "prefix_layer_drift: layer "
                     + String(layer)
                     + " is at position "
@@ -1651,14 +1731,18 @@ struct PrefixPoolFp8(Copyable, Movable):
                     + String(appended)
                     + "; one prefix cannot span drifted layers"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_4)
+                raise Error(_refusal_msg_4)
         if len(tokens) != appended:
-            raise Error(
+            var _refusal_msg_3 = (
                 "prefix_shape_mismatch: token list has "
                 + String(len(tokens))
                 + " tokens, cache holds "
                 + String(appended)
                 + " appended positions"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         var added = 0
         var parent = PREFIX_ROOT_PARENT
         var content_parent = PREFIX_ROOT_PARENT
@@ -1683,7 +1767,7 @@ struct PrefixPoolFp8(Copyable, Movable):
             else:
                 while len(self.blocks) >= self.max_blocks:
                     if not self._evict_one():
-                        raise Error(
+                        var _refusal_msg_2 = (
                             "prefix_pool_full: pool holds "
                             + String(len(self.blocks))
                             + " blocks (cap "
@@ -1692,6 +1776,8 @@ struct PrefixPoolFp8(Copyable, Movable):
                             " live match; refusing to evict live"
                             " state or grow past the cap"
                         )
+                        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_2)
+                        raise Error(_refusal_msg_2)
                 var block_token_list = List[Int](capacity=self.block_tokens)
                 for i in range(self.block_tokens):
                     block_token_list.append(tokens[start + i])
@@ -1765,7 +1851,7 @@ struct PrefixPoolFp8(Copyable, Movable):
         self._check_geometry(cache)
         for layer in range(self.num_layers):
             if cache.next_position(layer) != 0:
-                raise Error(
+                var _refusal_msg_1 = (
                     "prefix_target_not_empty: layer "
                     + String(layer)
                     + " already holds "
@@ -1773,6 +1859,8 @@ struct PrefixPoolFp8(Copyable, Movable):
                     + " positions; a prefix materializes into a"
                     " fresh cache only"
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_1)
+                raise Error(_refusal_msg_1)
         var found = self.match(tokens, salt)
         if found.matched_tokens == 0:
             return 0

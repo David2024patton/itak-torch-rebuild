@@ -140,7 +140,7 @@ def _string_from_bytes(
 
 def _check_role(role: String, id: Int, vocab_size: Int) raises:
     if id >= 0 and id >= vocab_size:
-        raise Error(
+        var _refusal_msg_8 = (
             "tokenizer_special_token_out_of_range: "
             + role
             + " token id "
@@ -148,6 +148,8 @@ def _check_role(role: String, id: Int, vocab_size: Int) raises:
             + " is outside the vocabulary of size "
             + String(vocab_size)
         )
+        _ = log_debug("tokenizer", "refusing: " + _refusal_msg_8)
+        raise Error(_refusal_msg_8)
 
 
 struct Tokenizer(Movable):
@@ -234,12 +236,14 @@ struct Tokenizer(Movable):
         var scores = List[Float64]()
         if data.has_scores:
             if len(data.scores) != len(data.tokens):
-                raise Error(
+                var _refusal_msg_7 = (
                     "tokenizer_scores_length_mismatch: scores length "
                     + String(len(data.scores))
                     + " does not match tokens length "
                     + String(len(data.tokens))
                 )
+                _ = log_debug("tokenizer", "refusing: " + _refusal_msg_7)
+                raise Error(_refusal_msg_7)
             for s in data.scores:
                 scores.append(s)
         else:
@@ -251,12 +255,14 @@ struct Tokenizer(Movable):
         if len(data.token_types) != 0 and len(data.token_types) != len(
             data.tokens
         ):
-            raise Error(
+            var _refusal_msg_6 = (
                 "tokenizer_token_type_length_mismatch: token_types length "
                 + String(len(data.token_types))
                 + " does not match tokens length "
                 + String(len(data.tokens))
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_6)
+            raise Error(_refusal_msg_6)
         var types_supplied = len(data.token_types) != 0
         var token_types = List[Int]()
         if types_supplied:
@@ -270,10 +276,12 @@ struct Tokenizer(Movable):
         for idx in range(len(data.tokens)):
             var token = data.tokens[idx]
             if token in vocab:
-                raise Error(
+                var _refusal_msg_5 = (
                     "tokenizer_duplicate_token: duplicate token in vocabulary: "
                     + token
                 )
+                _ = log_debug("tokenizer", "refusing: " + _refusal_msg_5)
+                raise Error(_refusal_msg_5)
             vocab[token] = idx
         # Merge ranks drive only the byte-level family; the
         # SentencePiece family does not parse the array at all.
@@ -297,12 +305,14 @@ struct Tokenizer(Movable):
                             break
                     valid = not right_has_space
                 if not valid:
-                    raise Error(
+                    var _refusal_msg_4 = (
                         "tokenizer_invalid_merge: merge entry "
                         + String(index)
                         + " is not two token strings separated by one space: "
                         + merge
                     )
+                    _ = log_debug("tokenizer", "refusing: " + _refusal_msg_4)
+                    raise Error(_refusal_msg_4)
                 var left = _string_from_bytes(mb, 0, split)
                 var right = _string_from_bytes(mb, split + 1, len(mb))
                 merge_ranks[left + sep + right] = index
@@ -552,11 +562,13 @@ struct Tokenizer(Movable):
 
     def _append_token_bytes(self, id: Int, mut out: List[UInt8]) raises:
         if not self.has_token(id):
-            raise Error(
+            var _refusal_msg_3 = (
                 "tokenizer_invalid_token_id: token id "
                 + String(id)
                 + " is outside the vocabulary"
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         var text = self.tokens[id]
         var ty = self.token_types[id]
         if self.family == FAMILY_SENTENCEPIECE:
@@ -565,11 +577,13 @@ struct Tokenizer(Movable):
         if ty == TT_BYTE:
             var byte = parse_byte_token(text)
             if byte < 0:
-                raise Error(
+                var _refusal_msg_2 = (
                     "tokenizer_malformed_byte_token: byte token is"
                     " not in <0xXX> form: "
                     + text
                 )
+                _ = log_debug("tokenizer", "refusing: " + _refusal_msg_2)
+                raise Error(_refusal_msg_2)
             out.append(UInt8(byte))
             return
         if ty == TT_CONTROL or ty == TT_USER_DEFINED:
@@ -598,11 +612,13 @@ struct Tokenizer(Movable):
         if ty == TT_BYTE:
             var byte = parse_byte_token(text)
             if byte < 0:
-                raise Error(
+                var _refusal_msg_1 = (
                     "tokenizer_malformed_byte_token: byte token is"
                     " not in <0xXX> form: "
                     + text
                 )
+                _ = log_debug("tokenizer", "refusing: " + _refusal_msg_1)
+                raise Error(_refusal_msg_1)
             out.append(UInt8(byte))
             return
         if ty == TT_CONTROL or ty == TT_USER_DEFINED or ty == TT_UNKNOWN:

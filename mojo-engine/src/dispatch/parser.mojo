@@ -85,7 +85,7 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
             continue
         var f = _split_fields(line)
         if len(f) != 8:
-            raise Error(
+            var _refusal_msg_12 = (
                 "dispatch_table_bad_entry: line "
                 + String(li + 1)
                 + " has "
@@ -187,7 +187,7 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
                 and prev.key.batch_class == f[4]
                 and prev.variant == f[5]
             ):
-                raise Error(
+                var _refusal_msg_1 = (
                     "dispatch_table_duplicate_row: line "
                     + String(li + 1)
                     + " repeats the key and variant of an"
@@ -196,6 +196,8 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
                     + "'); the duplicate could never fire"
                     + " under first-match resolution"
                 )
+                _ = log_debug("dispatch", "refusing: " + _refusal_msg_1)
+                raise Error(_refusal_msg_1)
         entries.append(
             DispatchEntry(
                 DispatchKey(f[0], f[1], f[2], f[3], f[4]),

@@ -9,6 +9,9 @@
 # Variant names (the strings the seeded table and operator
 # tables use; the flag-application seam below maps them
 # onto the engine's existing kernel-variant knobs).
+
+from diag import log_debug
+
 comptime VARIANT_REFERENCE = "reference"
 comptime VARIANT_VDR = "vdr"
 comptime VARIANT_WAVE32 = "wave32"
@@ -106,10 +109,12 @@ def batch_class_of(batch: Int) raises -> String:
     caller bug and refuses by name.
     """
     if batch <= 0:
-        raise Error(
+        var _refusal_msg_1 = (
             "dispatch_bad_batch: batch width must be positive, got "
             + String(batch)
         )
+        _ = log_debug("dispatch", "refusing: " + _refusal_msg_1)
+        raise Error(_refusal_msg_1)
     if batch == 1:
         return "b1"
     if batch < 12:

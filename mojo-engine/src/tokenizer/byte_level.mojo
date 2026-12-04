@@ -19,6 +19,8 @@
 # (Utf8Error::valid_up_to on the Rust side).
 
 
+from diag import log_debug
+
 def is_direct_byte(b: Int) -> Bool:
     """True when byte `b` maps to the codepoint with its value."""
     return (
@@ -217,27 +219,33 @@ def decode_utf8_strict(bytes: List[UInt8]) raises -> List[Int]:
             cp = b0 & 0x07
             hi2 = 0x8F
         else:
-            raise Error(
+            var _refusal_msg_4 = (
                 "tokenizer_invalid_utf8: decoded bytes are not valid"
                 " UTF-8 (valid up to byte "
                 + String(i)
                 + ")"
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_4)
+            raise Error(_refusal_msg_4)
         if i + need > n:
-            raise Error(
+            var _refusal_msg_3 = (
                 "tokenizer_invalid_utf8: decoded bytes are not valid"
                 " UTF-8 (valid up to byte "
                 + String(i)
                 + ")"
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         var b1 = Int(bytes[i + 1])
         if b1 < lo2 or b1 > hi2:
-            raise Error(
+            var _refusal_msg_2 = (
                 "tokenizer_invalid_utf8: decoded bytes are not valid"
                 " UTF-8 (valid up to byte "
                 + String(i)
                 + ")"
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_2)
+            raise Error(_refusal_msg_2)
         cp = (cp << 6) | (b1 & 0x3F)
         var ok = True
         for k in range(2, need):
@@ -247,12 +255,14 @@ def decode_utf8_strict(bytes: List[UInt8]) raises -> List[Int]:
                 break
             cp = (cp << 6) | (bk & 0x3F)
         if not ok:
-            raise Error(
+            var _refusal_msg_1 = (
                 "tokenizer_invalid_utf8: decoded bytes are not valid"
                 " UTF-8 (valid up to byte "
                 + String(i)
                 + ")"
             )
+            _ = log_debug("tokenizer", "refusing: " + _refusal_msg_1)
+            raise Error(_refusal_msg_1)
         out.append(cp)
         i += need
     return out^

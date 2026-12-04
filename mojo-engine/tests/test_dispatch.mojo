@@ -2441,5 +2441,17 @@ def test_bucketed_resolution_keeps_first_match() raises:
     assert_false(d3.loser)
 
 
+def test_batch_zero_refuses_by_name() raises:
+    # G074 diag-seam coverage for dispatch/keys.mojo:
+    # the refusal raises by name (and, with the seam on,
+    # emits the same line through log_debug first).
+    var refused = String("")
+    try:
+        _ = batch_class_of(0)
+    except e:
+        refused = String(e)
+    assert_true(refused.startswith("dispatch_bad_batch"))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

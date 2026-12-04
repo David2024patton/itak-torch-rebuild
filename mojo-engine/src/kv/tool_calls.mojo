@@ -82,11 +82,13 @@ struct ToolCallCache(Copyable, Movable):
         """Build an empty cache capped at max_entries ids.
         A non-positive cap refuses as prefix_zero_dimension."""
         if max_entries <= 0:
-            raise Error(
+            var _refusal_msg_1 = (
                 "prefix_zero_dimension: tool cache max_entries"
                 " must be positive, got "
                 + String(max_entries)
             )
+            _ = log_debug("kv.toolcache", "refusing: " + _refusal_msg_1)
+            raise Error(_refusal_msg_1)
         var cache = ToolCallCache(
             max_entries, List[String](), List[String]()
         )

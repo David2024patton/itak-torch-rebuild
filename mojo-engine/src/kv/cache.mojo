@@ -59,7 +59,7 @@ comptime INT_MAX = 9223372036854775807
 
 def checked_mul(a: Int, b: Int, what: String) raises -> Int:
     if a < 0 or b < 0:
-        raise Error(
+        var _refusal_msg_31 = (
             "kv_zero_dimension: "
             + what
             + " must not be negative, got "
@@ -67,8 +67,10 @@ def checked_mul(a: Int, b: Int, what: String) raises -> Int:
             + " * "
             + String(b)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_31)
+        raise Error(_refusal_msg_31)
     if a != 0 and b > INT_MAX // a:
-        raise Error(
+        var _refusal_msg_30 = (
             "kv_size_overflow: "
             + what
             + " ("
@@ -77,14 +79,16 @@ def checked_mul(a: Int, b: Int, what: String) raises -> Int:
             + String(b)
             + ") overflows the addressable size"
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_30)
+        raise Error(_refusal_msg_30)
     return a * b
 
 
 def checked_add(a: Int, b: Int, what: String) raises -> Int:
     if b > 0 and a > INT_MAX - b:
-        raise Error(
-            "kv_size_overflow: " + what + " overflows the addressable size"
-        )
+        var _refusal_msg_29 = "kv_size_overflow: " + what + " overflows the addressable size"
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_29)
+        raise Error(_refusal_msg_29)
     return a + b
 
 
@@ -119,10 +123,12 @@ struct LayerKind(Copyable, Equatable, Movable):
     @staticmethod
     def make_windowed(window: Int) raises -> LayerKind:
         if window <= 0:
-            raise Error(
+            var _refusal_msg_28 = (
                 "kv_invalid_window: sliding window must be positive, got "
                 + String(window)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_28)
+            raise Error(_refusal_msg_28)
         return LayerKind(False, window)
 
     def window_size(self) -> Int:
@@ -212,22 +218,30 @@ def kv_size_accounting(
     cache_dtype (default f32, the standing route).
     """
     if len(pattern) == 0:
-        raise Error("kv_zero_dimension: layer pattern must not be empty")
+        var _refusal_msg_27 = "kv_zero_dimension: layer pattern must not be empty"
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_27)
+        raise Error(_refusal_msg_27)
     if num_kv_heads <= 0:
-        raise Error(
+        var _refusal_msg_26 = (
             "kv_zero_dimension: num_kv_heads must be positive, got "
             + String(num_kv_heads)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_26)
+        raise Error(_refusal_msg_26)
     if head_dim <= 0:
-        raise Error(
+        var _refusal_msg_25 = (
             "kv_zero_dimension: head_dim must be positive, got "
             + String(head_dim)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_25)
+        raise Error(_refusal_msg_25)
     if context_len <= 0:
-        raise Error(
+        var _refusal_msg_24 = (
             "kv_zero_dimension: context_len must be positive, got "
             + String(context_len)
         )
+        _ = log_debug("kv.cache", "refusing: " + _refusal_msg_24)
+        raise Error(_refusal_msg_24)
     var row = checked_mul(num_kv_heads, head_dim, "kv row length")
     var per_position = checked_mul(
         checked_mul(
@@ -255,10 +269,12 @@ def kv_size_accounting(
             )
         else:
             if kind.window <= 0:
-                raise Error(
+                var _refusal_msg_23 = (
                     "kv_invalid_window: sliding window must be positive, got "
                     + String(kind.window)
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_23)
+                raise Error(_refusal_msg_23)
             # Cycle-1 fix L93: a window wider than the
             # context can never hold more positions than
             # the context has; charge the capped count.
@@ -428,17 +444,23 @@ struct KvCache(Copyable, Movable):
         and any size whose product overflows (kv_size_overflow).
         """
         if len(pattern) == 0:
-            raise Error("kv_zero_dimension: layer pattern must not be empty")
+            var _refusal_msg_22 = "kv_zero_dimension: layer pattern must not be empty"
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_22)
+            raise Error(_refusal_msg_22)
         if num_kv_heads <= 0:
-            raise Error(
+            var _refusal_msg_21 = (
                 "kv_zero_dimension: num_kv_heads must be positive, got "
                 + String(num_kv_heads)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_21)
+            raise Error(_refusal_msg_21)
         if head_dim <= 0:
-            raise Error(
+            var _refusal_msg_20 = (
                 "kv_zero_dimension: head_dim must be positive, got "
                 + String(head_dim)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_20)
+            raise Error(_refusal_msg_20)
         var row = checked_mul(num_kv_heads, head_dim, "kv row length")
         var layers = List[LayerCache](capacity=len(pattern))
         for i in range(len(pattern)):
@@ -448,11 +470,13 @@ struct KvCache(Copyable, Movable):
             var slot_position = List[Int]()
             if not kind.is_global:
                 if kind.window <= 0:
-                    raise Error(
+                    var _refusal_msg_19 = (
                         "kv_invalid_window: sliding window must be"
                         " positive, got "
                         + String(kind.window)
                     )
+                    _ = log_debug("kv.cache", "refusing: " + _refusal_msg_19)
+                    raise Error(_refusal_msg_19)
                 var slots = checked_mul(
                     kind.window, row, "windowed layer storage"
                 )
@@ -490,13 +514,15 @@ struct KvCache(Copyable, Movable):
 
     def _check_layer(self, layer: Int) raises:
         if layer < 0 or layer >= len(self.layers):
-            raise Error(
+            var _refusal_msg_18 = (
                 "kv_invalid_layer: layer "
                 + String(layer)
                 + " out of range, cache has "
                 + String(len(self.layers))
                 + " layers"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_18)
+            raise Error(_refusal_msg_18)
 
     def layer_kind(self, layer: Int) raises -> LayerKind:
         """The storage kind of one layer."""
@@ -554,24 +580,28 @@ struct KvCache(Copyable, Movable):
         """
         var expected_len = self.row_len()
         if len(k_row) != expected_len:
-            raise Error(
+            var _refusal_msg_17 = (
                 "kv_shape_mismatch: k row has "
                 + String(len(k_row))
                 + " elements, expected "
                 + String(expected_len)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_17)
+            raise Error(_refusal_msg_17)
         if len(v_row) != expected_len:
-            raise Error(
+            var _refusal_msg_16 = (
                 "kv_shape_mismatch: v row has "
                 + String(len(v_row))
                 + " elements, expected "
                 + String(expected_len)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_16)
+            raise Error(_refusal_msg_16)
         self._check_layer(layer)
         if position != self.layers[layer].appended:
-            raise Error(
+            var _refusal_msg_15 = (
                 "kv_out_of_order_position: layer "
                 + String(layer)
                 + " appends must be in order: expected position "
@@ -579,6 +609,8 @@ struct KvCache(Copyable, Movable):
                 + ", got "
                 + String(position)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_15)
+            raise Error(_refusal_msg_15)
         var row = expected_len
         if self.layers[layer].kind.is_global:
             for i in range(row):
@@ -609,16 +641,18 @@ struct KvCache(Copyable, Movable):
     def _check_visible(self, layer: Int, position: Int, kv_head: Int) raises:
         self._check_layer(layer)
         if kv_head < 0 or kv_head >= self.num_kv_heads:
-            raise Error(
+            var _refusal_msg_14 = (
                 "kv_invalid_kv_head: kv head "
                 + String(kv_head)
                 + " out of range, layer has "
                 + String(self.num_kv_heads)
                 + " kv heads"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_14)
+            raise Error(_refusal_msg_14)
         var first = self.layers[layer].first_visible_position()
         if position < first:
-            raise Error(
+            var _refusal_msg_13 = (
                 "kv_position_evicted: layer "
                 + String(layer)
                 + " position "
@@ -626,8 +660,10 @@ struct KvCache(Copyable, Movable):
                 + " was evicted; first visible position is "
                 + String(first)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_13)
+            raise Error(_refusal_msg_13)
         if position >= self.layers[layer].appended:
-            raise Error(
+            var _refusal_msg_12 = (
                 "kv_position_not_written: layer "
                 + String(layer)
                 + " position "
@@ -635,10 +671,12 @@ struct KvCache(Copyable, Movable):
                 + " has not been appended yet; next position is "
                 + String(self.layers[layer].appended)
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_12)
+            raise Error(_refusal_msg_12)
         if not self.layers[layer].kind.is_global:
             var slot = position % self.layers[layer].kind.window
             if self.layers[layer].slot_position[slot] != position:
-                raise Error(
+                var _refusal_msg_11 = (
                     "kv_position_evicted: layer "
                     + String(layer)
                     + " position "
@@ -649,6 +687,8 @@ struct KvCache(Copyable, Movable):
                     + " position "
                     + String(self.layers[layer].slot_position[slot])
                 )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_11)
+                raise Error(_refusal_msg_11)
 
     def _head_offset(self, layer: Int, position: Int, kv_head: Int) -> Int:
         var slot = self.layers[layer].slot_of(position)
@@ -718,16 +758,20 @@ struct KvCache(Copyable, Movable):
         layer's window refuses by name instead of silently
         under-snapshotting."""
         if rows <= 0:
-            raise Error(
+            var _refusal_msg_10 = (
                 "kv_checkpoint_bad_bound: checkpoint bound must be"
                 " positive, got "
                 + String(rows)
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_10)
+            raise Error(_refusal_msg_10)
         if self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_9 = (
                 "kv_checkpoint_busy: a checkpoint is already live;"
                 " rounds never nest checkpoints"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_9)
+            raise Error(_refusal_msg_9)
         var base = self.layers[0].appended
         var row = self.row_len()
         var snap_layer = List[Int]()
@@ -738,7 +782,7 @@ struct KvCache(Copyable, Movable):
         var snap_values = List[Float32]()
         for layer in range(len(self.layers)):
             if self.layers[layer].appended != base:
-                raise Error(
+                var _refusal_msg_8 = (
                     "kv_checkpoint_layer_drift: layer "
                     + String(layer)
                     + " is at position "
@@ -747,11 +791,13 @@ struct KvCache(Copyable, Movable):
                     + String(base)
                     + "; one checkpoint cannot span drifted layers"
                 )
+                _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_8)
+                raise Error(_refusal_msg_8)
             if self.layers[layer].kind.is_global:
                 continue
             var window = self.layers[layer].kind.window
             if rows > window:
-                raise Error(
+                var _refusal_msg_7 = (
                     "kv_checkpoint_bound_exceeds_window: bound "
                     + String(rows)
                     + " exceeds layer "
@@ -761,6 +807,8 @@ struct KvCache(Copyable, Movable):
                     + "; the block could overwrite a slot twice and"
                     + " one snapshot per slot could not restore it"
                 )
+                _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_7)
+                raise Error(_refusal_msg_7)
             for p in range(base, base + rows):
                 var slot = p % window
                 var start = slot * row
@@ -807,20 +855,24 @@ struct KvCache(Copyable, Movable):
         slots at positions >= `to` return to their snapshot).
         The checkpoint stays live until release()."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_6 = (
                 "kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_6)
+            raise Error(_refusal_msg_6)
         if cp.generation != self.generation:
-            raise Error(
+            var _refusal_msg_5 = (
                 "kv_checkpoint_not_live: checkpoint generation "
                 + String(cp.generation)
                 + " is not the cache's live generation "
                 + String(self.generation)
                 + " (a stale copy or another cache's checkpoint)"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_5)
+            raise Error(_refusal_msg_5)
         if to < cp.base or to > cp.base + cp.rows:
-            raise Error(
+            var _refusal_msg_4 = (
                 "kv_rewind_out_of_range: rewind target "
                 + String(to)
                 + " outside the checkpoint span ["
@@ -829,8 +881,10 @@ struct KvCache(Copyable, Movable):
                 + String(cp.base + cp.rows)
                 + "]"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_4)
+            raise Error(_refusal_msg_4)
         if to > self.layers[0].appended:
-            raise Error(
+            var _refusal_msg_3 = (
                 "kv_rewind_out_of_range: rewind target "
                 + String(to)
                 + " exceeds the layers' appended count "
@@ -838,6 +892,8 @@ struct KvCache(Copyable, Movable):
                 + "; rewinding there would fabricate positions"
                 " that were never written"
             )
+            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
         var row = self.row_len()
         var from_pos = self.layers[0].appended
         for layer in range(len(self.layers)):
@@ -877,18 +933,22 @@ struct KvCache(Copyable, Movable):
         """Drop a live checkpoint without rewinding (the round
         committed, or a rewind already restored the state)."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
+            var _refusal_msg_2 = (
                 "kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_2)
+            raise Error(_refusal_msg_2)
         if cp.generation != self.generation:
-            raise Error(
+            var _refusal_msg_1 = (
                 "kv_checkpoint_not_live: checkpoint generation "
                 + String(cp.generation)
                 + " is not the cache's live generation "
                 + String(self.generation)
                 + " (a stale copy or another cache's checkpoint)"
             )
+            _ = log_debug("kv.checkpoint", "refusing: " + _refusal_msg_1)
+            raise Error(_refusal_msg_1)
         self.checkpoint_active = False
         _ = log_debug(
             "kv.checkpoint",

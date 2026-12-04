@@ -80,7 +80,7 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     prefill_attn_gqa, prefill_attn_gqa_splitdot,
     prefill_resident, prefill_kv_append_batch,
     prefill_dequant_f16_arena, verify_resident,
-    prefill_attn_upstream_bf16), then
+    prefill_attn_upstream_bf16, gemv_q6k_r2), then
     the path resolution's text fields (preset,
     cache_dtype, cache_layout, matmul_operand,
     activation_dtype, rope_recipe, weight_format,
@@ -92,7 +92,14 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     split-dot opt-out single resolved to the default's
     signature, which misnamed a distinct route (the
     grouped kernel, on the old fingerprint pair) as a
-    duplicate of the default."""
+    duplicate of the default.
+    Landing note (2026-12-03, the Q6K landing): the
+    gemv_q6k_r2 bit joined when the L172 lane landed;
+    without it the knob-on combination (a distinct,
+    card-proven route) signed identically to the
+    default and the sweep would have recorded it as a
+    duplicate of its knob-off twin - the same omission
+    class as critic 1's F4."""
     var bits = String("")
     bits += _flag_bit(eff.gemv_wave32)
     bits += _flag_bit(eff.fuse_gate_up)
@@ -113,6 +120,7 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     bits += _flag_bit(eff.prefill_dequant_f16_arena)
     bits += _flag_bit(eff.verify_resident)
     bits += _flag_bit(eff.prefill_attn_upstream_bf16)
+    bits += _flag_bit(eff.gemv_q6k_r2)
     var paths = String(":p=")
     paths += eff.preset
     paths += "/" + eff.cache_dtype

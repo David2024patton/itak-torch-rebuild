@@ -454,6 +454,23 @@ def test_default_resolves_and_signatures_move() raises:
         upstream_result.signature != first.signature,
         "the upstream route must sign differently from the default",
     )
+    # Q6K landing (2026-12-03): the L172 knob's single
+    # must sign distinctly from the default - signature_of
+    # carried no bit for gemv_q6k_r2 when the lane was
+    # built, so the knob-on combination would have signed
+    # as its knob-off twin and been skipped as a duplicate
+    # (the F4 omission class, named by the lane itself).
+    var q6k = Combination("planted-q6k-r2", 1, "knob", "planted")
+    q6k.set_knob("MOJO_ENGINE_GEMV_Q6K_R2", "1")
+    var q6k_result = resolve_combination(q6k, inv)
+    assert_true(
+        q6k_result.ok,
+        "the Q6_K r2 single must resolve: " + q6k_result.detail,
+    )
+    assert_true(
+        q6k_result.signature != first.signature,
+        "the Q6_K r2 route must sign differently from the default",
+    )
 
 
 def test_ledger_resume_and_malformed() raises:

@@ -216,21 +216,22 @@ def main() -> int:
     if "--check" in sys.argv:
         with open("tests/golden/cache_fp8_record.txt") as fh:
             committed = fh.read()
-        # Compare the frozen facts only: the source line is
-        # provenance and changed with this generator.
-        def facts_of(t):
-            return [ln for ln in t.splitlines()
-                    if "_hash:" in ln or "first key bits" in ln
-                    or "first value bits" in ln]
-        if facts_of(committed) == facts_of(text):
-            print("gen_fp8_golden: committed record facts match the"
-                  " independent transcription")
+        # Full-text comparison: every line of the record is part
+        # of what the gate certifies, provenance lines included.
+        # A partial comparison certifies lines it never read.
+        if committed == text:
+            print("gen_fp8_golden: committed record matches the"
+                  " independent transcription in full")
             return 0
         print("gen_fp8_golden: MISMATCH against committed record")
-        for a, b in zip(facts_of(committed), facts_of(text)):
+        committed_lines = committed.splitlines()
+        derived_lines = text.splitlines()
+        for i in range(max(len(committed_lines), len(derived_lines))):
+            a = committed_lines[i] if i < len(committed_lines) else "<absent>"
+            b = derived_lines[i] if i < len(derived_lines) else "<absent>"
             if a != b:
-                print(f"  committed: {a}")
-                print(f"  derived:   {b}")
+                print(f"  line {i + 1} committed: {a}")
+                print(f"  line {i + 1} derived:   {b}")
         return 1
     sys.stdout.write(text)
     return 0

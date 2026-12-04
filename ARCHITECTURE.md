@@ -235,9 +235,7 @@ about 120 tests, 165 of 167 FFI tests skipping, no lint config anywhere,
 an assembly ABI mismatch in a hot kernel, a mandatory undocumented
 sibling folder to build at all). The rebuild's rules:
 
-- The repo carries .golangci.yml and clippy configuration from Stage 0,
-  plus CI that runs build, vet, lint, and tests on every push. A red
-  gate stops the line; nothing commits on red (commit-gates skill).
+- The target state is .golangci.yml and clippy configuration in the tree plus CI that runs build, vet, lint, and tests on every push. That gate work is not landed: TODO T-1.7 (and the secret scan, T-1.5) is still open and no gate script or CI exists in the tree today (docs/RULES.md). Until it lands, gates are run locally and read back before any push. A red gate stops the line; nothing commits on red (commit-gates skill).
 - Every package carries tests in proportion to its risk, and the
   training stack carries tests from its first commit.
 - Tests that skip for a missing environment piece fail CI unless the

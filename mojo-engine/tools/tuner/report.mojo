@@ -536,12 +536,18 @@ def runs_index(
 # bench/CURRENT.md - the standing stats page
 
 
-def load_facts(text: String) -> Dict[String, List[String]]:
+def load_facts(text: String) raises -> Dict[String, List[String]]:
     """The standing facts table (tools/tuner/
     standing_facts.txt): `section | key | value |
     filing` lines, grouped by section as rendered
     table rows. Every figure carries its filing; a
-    fact without a filing is not rendered."""
+    fact without a filing is not rendered. A
+    non-comment line that does not split into
+    exactly 4 fields refuses with
+    tuner_facts_malformed naming the line number,
+    mirroring load_golden_records: a silently
+    skipped line would drop a standing figure from
+    CURRENT.md without anyone noticing."""
     var facts = Dict[String, List[String]]()
     var lines = text.split("\n")
     for li in range(len(lines)):
@@ -550,7 +556,11 @@ def load_facts(text: String) -> Dict[String, List[String]]:
             continue
         var fields = line.split("|")
         if len(fields) != 4:
-            continue
+            raise Error(
+                "tuner_facts_malformed: line "
+                + String(li + 1)
+                + ": expected 'section | key | value | filing'"
+            )
         var section = trim(String(fields[0]))
         var key = trim(String(fields[1]))
         var value = trim(String(fields[2]))

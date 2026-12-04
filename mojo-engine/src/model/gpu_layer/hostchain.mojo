@@ -49,6 +49,7 @@ from kernels.q6k_gemv import (
 from max.gpu import block_dim
 from max.gpu.host import DeviceBuffer
 from model.gpu_layer.gate import attn_gate_kernel
+from model.gpu_layer_batch.attn_gqa import gpu_layer_check_attention_gqa
 from model.gpu_layer.helpers import (
     GATE_THREADS,
     gpu_layer_check_norm,
@@ -401,6 +402,7 @@ def _attention_device[Store: DeviceKvStore](
             + " got kv_heads "
             + String(kv_heads)
         )
+    gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     var first_vis = kv.first_visible_position(layer)
     if first_vis != 0:
         raise Error(

@@ -1020,9 +1020,8 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
             rt, kv, layer, q_buf, batch, start_position, q_heads,
             kv_heads, head_dim, upstream_scratch_pooled,
         )
+    gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     attn_validate_tile(tile)
-    if attn_gqa or attn_splitdot:
-        gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     if attn_splitdot:
         gpu_layer_check_attention_gqa_splitdot(tile)
     # Cycle-1 fix L20: the plain route's launcher

@@ -80,6 +80,7 @@ from model.gpu_layer.helpers import (
     rope_launch_shape,
 )
 from model.gpu_layer.hostchain import _check_view
+from model.gpu_layer_batch.attn_gqa import gpu_layer_check_attention_gqa
 from model.model import (
     DT_F16,
     DT_F32,
@@ -772,6 +773,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             + " got kv_heads "
             + String(kv_heads)
         )
+    gpu_layer_check_attention_gqa(q_heads, kv_heads, head_dim)
     if q_heads * head_dim <= 0:
         raise Error("gpu_layer_bad_shape: attention Q row shape is empty")
     attn_validate_tile(tile)

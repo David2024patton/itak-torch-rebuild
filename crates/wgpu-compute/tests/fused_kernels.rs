@@ -489,6 +489,152 @@ fn check_flash(geom: AttendGeom, seed: u64) {
     assert!(d < 1e-6, "flash attention drifted from two-pass: {d}");
 }
 
+/// The host attention reference: the K6 mask and score law
+/// (causal everywhere, plus the window on windowed layers;
+/// keys slotted modulo the ring; scale 1/sqrt(head_dim))
+/// computed on the host from the same inputs, so the flash
+/// form is checked against an independent implementation
+/// rather than against the two-pass form of the same shader
+/// code. `k` and `v` are the full resident buffers, indexed
+/// by slot exactly as the device reads them.
+fn host_attention(geom: &AttendGeom, q: &[f32], k: &[f32], v: &[f32]) -> Vec<f32> {
+    let qw = geom.q_heads * geom.head_dim;
+    let kw = geom.kv_heads * geom.head_dim;
+    let group = geom.q_heads / geom.kv_heads;
+    let scale = 1.0f32 / (geom.head_dim as f32).sqrt();
+    let mut out = vec![0.0f32; geom.rows * qw];
+    for row in 0..geom.rows {
+        let p = geom.start_pos + row;
+        for head in 0..geom.q_heads {
+            let kv_head = head / group;
+            let q_base = (row * geom.q_heads + head) * geom.head_dim;
+            let mut scores = Vec::with_capacity(geom.stored);
+            for idx in 0..geom.stored {
+                let kp = geom.first_pos + idx;
+                let visible = kp <= p && geom.window.map_or(true, |w| kp + w > p);
+                if !visible {
+                    scores.push(f32::NEG_INFINITY);
+                    continue;
+                }
+                let slot = geom.ring.map_or(kp, |r| kp % r);
+                let k_base = slot * kw + kv_head * geom.head_dim;
+                let mut s = 0.0f32;
+                for d in 0..geom.head_dim {
+                    s += q[q_base + d] * k[k_base + d];
+                }
+                scores.push(s * scale);
+            }
+            let m = scores.iter().fold(f32::NEG_INFINITY, |a, &s| a.max(s));
+            let mut sum = 0.0f32;
+            let mut acc = vec![0.0f32; geom.head_dim];
+            for (idx, &sc) in scores.iter().enumerate() {
+                if !sc.is_finite() {
+                    continue;
+                }
+                let w = (sc - m).exp();
+                sum += w;
+                let kp = geom.first_pos + idx;
+                let slot = geom.ring.map_or(kp, |r| kp % r);
+                let v_base = slot * kw + kv_head * geom.head_dim;
+                for d in 0..geom.head_dim {
+                    acc[d] += w * v[v_base + d];
+                }
+            }
+            for d in 0..geom.head_dim {
+                out[q_base + d] = acc[d] / sum;
+            }
+        }
+    }
+    out
+}
+
+/// The flash form against the host reference above, on a
+/// windowed geometry (the mask must bite and the slots must
+/// wrap the ring) and on a global one. This is the flash
+/// correctness check: flipping the window predicate in the
+/// flash shader alone fails here while the two-pass
+/// comparison above still passes.
+#[test]
+fn k6_flash_matches_host_reference() {
+    let Some(gpu) = backend_or_skip() else {
+        return;
+    };
+    let ctx = gpu.context();
+    let k6 = K6Pipeline::new(&ctx.device).expect("k6 pipeline");
+    for (geom, seed) in [
+        (
+            AttendGeom {
+                rows: 1,
+                q_heads: 4,
+                kv_heads: 2,
+                head_dim: 64,
+                stored: 64,
+                first_pos: 40,
+                start_pos: 103,
+                window: Some(16),
+                ring: Some(64),
+            },
+            33,
+        ),
+        (
+            AttendGeom {
+                rows: 3,
+                q_heads: 4,
+                kv_heads: 2,
+                head_dim: 64,
+                stored: 37,
+                first_pos: 5,
+                start_pos: 5,
+                window: None,
+                ring: None,
+            },
+            35,
+        ),
+    ] {
+        let q_width = geom.q_heads * geom.head_dim;
+        let kv_width = geom.kv_heads * geom.head_dim;
+        let capacity = geom.ring.unwrap_or(geom.first_pos + geom.stored);
+        let q_host = lcg(seed, geom.rows * q_width);
+        let k_host = lcg(seed + 1, capacity * kv_width);
+        let v_host = lcg(seed + 2, capacity * kv_width);
+        let q = ctx.upload_f32("flash host-ref q", &q_host);
+        let kv = LayerKv {
+            k: ctx.upload_f32("flash host-ref kv k", &k_host),
+            v: ctx.upload_f32("flash host-ref kv v", &v_host),
+            capacity,
+            storage: KvStorage::F32,
+        };
+        let out_flash = ctx.scratch_buffer("flash host-ref out", (geom.rows * q_width * 4) as u64);
+        let flash = k6
+            .prepare_flash(ctx, &q, &kv, &out_flash, &geom)
+            .expect("prepare flash");
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
+            flash.encode_into(&mut pass);
+        }
+        ctx.queue.submit([encoder.finish()]);
+        let got = ctx
+            .read_f32(&out_flash, geom.rows * q_width)
+            .expect("read flash");
+        let want = host_attention(&geom, &q_host, &k_host, &v_host);
+        let d = max_abs(&got, &want);
+        eprintln!(
+            "k6 flash vs host reference (rows={}, stored={}, window={:?}): max abs diff {d:.3e}",
+            geom.rows, geom.stored, geom.window
+        );
+        assert!(
+            d < 1e-5,
+            "flash attention drifted from the host reference: {d}"
+        );
+    }
+}
+
 #[test]
 fn k6_flash_matches_two_pass() {
     // Global layer, decode row, a stored count that crosses

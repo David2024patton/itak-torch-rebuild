@@ -106,6 +106,16 @@ func serveScripted(conn net.Conn, mode string) {
 				}
 			}
 		case "generate":
+			if mode == "endless" {
+				// 1 MiB token frames forever, never Done: each
+				// frame is legal, the aggregate is not.
+				for i := 0; i < 64; i++ {
+					if !write(map[string]any{"op": "token", "text": strings.Repeat("z", 1<<20), "token_id": 1}) {
+						return
+					}
+				}
+				return
+			}
 			if !write(map[string]any{"op": "token", "text": " Paris", "token_id": 13796}) {
 				return
 			}
@@ -178,6 +188,39 @@ func TestOversizedGenerateFrameRefusedByName(t *testing.T) {
 	}
 	if !errors.Is(events[1].Err, engine.ErrFrameTooLarge) {
 		t.Fatalf("terminal err = %v, want ErrFrameTooLarge", events[1].Err)
+	}
+}
+
+// TestUnixGenerateAggregateOutputRefusedByName is the G198 proof:
+// a peer streaming an endless run of individually legal token
+// frames is stopped by the aggregate cap; the terminal event wraps
+// ErrGenerationFailed and names the cap.
+func TestUnixGenerateAggregateOutputRefusedByName(t *testing.T) {
+	c := dialScripted(t, "endless")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ch, err := c.Generate(ctx, engine.GenerateRequest{Model: "fake-1b", Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var events []engine.TokenEvent
+	for ev := range ch {
+		events = append(events, ev)
+	}
+	if len(events) < 2 {
+		t.Fatalf("events = %d, want streamed tokens plus the terminal refusal", len(events))
+	}
+	last := events[len(events)-1]
+	if !errors.Is(last.Err, engine.ErrGenerationFailed) {
+		t.Fatalf("terminal err = %v, want ErrGenerationFailed", last.Err)
+	}
+	if !strings.Contains(last.Err.Error(), "16777216") {
+		t.Fatalf("terminal err = %v, want it to name the 16 MiB cap", last.Err)
+	}
+	for _, ev := range events[:len(events)-1] {
+		if ev.Err != nil || ev.Done {
+			t.Fatalf("mid-stream event = %+v, want plain tokens before the refusal", ev)
+		}
 	}
 }
 

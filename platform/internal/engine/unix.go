@@ -27,6 +27,15 @@ const protoVersion = 1
 // the platform out of memory.
 const maxFrameBytes = 4 << 20
 
+// maxGenerationBytes caps the aggregate text one Generate may
+// stream. The per-frame cap alone does not bound a generation: a
+// peer emitting an endless run of small token frames would grow
+// the server's assembled reply without limit. 16 MiB matches the
+// chat template package's render-output budget
+// (chattemplate.maxRenderOutput); a generation past it ends with a
+// named ErrGenerationFailed terminal event.
+const maxGenerationBytes = 16 << 20
+
 // readFrame reads one newline-terminated frame from r, refusing
 // past maxFrameBytes. bufio.Reader.ReadBytes would accumulate
 // without bound; ReadSlice fragments are assembled here under the
@@ -396,6 +405,9 @@ func (c *UnixClient) streamGenerate(ctx context.Context, out chan<- TokenEvent, 
 		case <-ctx.Done():
 		}
 	}
+	// total is the aggregate streamed text, bounded by
+	// maxGenerationBytes (see the constant).
+	var total int
 	for {
 		raw, _, err := readFrame(c.r)
 		if err != nil {
@@ -431,6 +443,11 @@ func (c *UnixClient) streamGenerate(ctx context.Context, out chan<- TokenEvent, 
 		switch f.Op {
 		case "token":
 			signal(nil)
+			total += len(f.Text)
+			if total > maxGenerationBytes {
+				fail(fmt.Errorf("%w: generation produced more than %d bytes", ErrGenerationFailed, maxGenerationBytes))
+				return
+			}
 			ev := TokenEvent{
 				Text:         f.Text,
 				TokenID:      f.TokenID,

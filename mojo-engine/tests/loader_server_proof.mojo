@@ -20,8 +20,15 @@ from gguf.loader import parse_gguf
 
 
 def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
+    for i in range(len(args)):
         if args[i] == flag:
+            if i + 1 >= len(args):
+                print(
+                    "REFUSAL loader_arg_missing_value: flag "
+                    + flag
+                    + " is the last argument and carries no value"
+                )
+                exit(2)
             return args[i + 1]
     return default
 

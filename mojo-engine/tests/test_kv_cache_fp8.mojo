@@ -215,7 +215,7 @@ def test_codec_round_trip_error_distribution() raises:
         + ", mean rel err "
         + String(mean)
     )
-    assert_true(worst <= Float32(0.063))
+    assert_true(worst <= Float32(0.0625))
     assert_true(mean <= Float32(0.03))
 
 

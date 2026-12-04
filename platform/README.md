@@ -23,10 +23,10 @@ is documented in the repo's SERVING.md.
 | `cmd/torchd` | Daemon entrypoint: flags, env, signals, wiring |
 | `internal/server` | HTTP routes, validation, SSE streaming, error mapping, generation caps |
 | `internal/auth` | The one API-key middleware (constant-time, fails closed, repeated failures throttled per source) |
-| `internal/engine` | Client interface, named errors, Unix-socket client (handshake, ping, debug self-report, streamed generate, embed, chat template) with bounded frame reads |
+| `internal/engine` | Client interface, named errors, Unix-socket client (handshake, ping, debug self-report, streamed generate, embed, chat template) with bounded frame reads; the frame cap and the aggregate generation cap are compiled-in safety limits, named in the package, not operator-tunable |
 | `internal/scheduler` | Priority-lane concurrency gate; lanes are server-side only, queue-capped, and provably drain |
 | `internal/cache` | Exact-match response cache with TTL, an entry cap with expiry-first eviction, a purge janitor, and an injectable clock |
-| `internal/chattemplate` | Renderer for the model's own GGUF chat template (a bounded Jinja subset), with render budgets so a hostile template refuses by name instead of hanging or blowing the stack |
+| `internal/chattemplate` | Renderer for the model's own GGUF chat template (a bounded Jinja subset), with render budgets so a hostile template refuses by name instead of hanging or blowing the stack; the render budgets are compiled-in safety limits, named in the package, not operator-tunable |
 | `internal/supervisor` | Engine process lifecycle: start, health wait, restart within a budget, an allowlisted child environment (PATH plus ITAK_ENGINE_* only) |
 | `internal/diag` | Diagnostics registry behind `/debug` (debugging from birth) |
 

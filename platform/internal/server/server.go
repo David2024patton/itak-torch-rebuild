@@ -16,10 +16,10 @@
 //     replaying the first caller's sample would freeze the
 //     variation the caller asked the temperature for. Seeded and
 //     temperature-0 requests are deterministic and do cache.
-//   - Every operational limit (generation cap and deadline, body
-//     size, header and idle timeouts, lane queue caps, cache size)
-//     is operator config with a default, threaded from torchd's
-//     flags; nothing is a compiled-in literal.
+//   - Every serving limit threaded from torchd's flags is operator
+//     config; the chattemplate render budgets and the engine frame
+//     cap are compiled-in safety limits, named in their packages,
+//     and are not operator-tunable.
 //   - /debug (behind auth) serves the diag registry plus scheduler and
 //     cache stats, so the running system can explain itself.
 package server

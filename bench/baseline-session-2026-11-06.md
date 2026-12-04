@@ -520,9 +520,7 @@ the LDS axis alone does not change the (h) verdict.
   single-row context in the session). Decode with the
   switch on (glimmer_generate --gpu, 128 tokens) reads a
   mean step of 26.04 ms (38.4 tok/s) against this
-  session's plain control reading of 34.21 ms (29.2
-  tok/s) from leg 1(b) and 30.01 ms (33.3 tok/s) from the
-  (j) tax arm: the glimmer step clock scatters widely
+  session's plain control reading of 34.17 ms (29.3 tok/s) from leg 1(b) and 30.01 ms (33.3 tok/s) from the (j) tax comparison's timing-only arm (the capture arm read 30.16 ms): the glimmer step clock scatters widely
   under this session's parallel CPU collection, so the
   recorded 35.5 to 35.7 band is neither reproduced nor
   refuted on that surface. On the stable surface (the

@@ -482,6 +482,10 @@ def test_session_bad_temperature_and_top_p_refuse_by_name() raises:
     # Cycle-2 fix G104: NaN / +Inf / negative temperature
     # and NaN / 0.0 / 1.5 top_p refuse spec_sampler_contract
     # at construction; 0.0 / 1.0 and 0.7 / 0.9 construct.
+    # Builds its own fixtures first (like every sibling in
+    # this file) so it passes cold, first, in any order.
+    build_target(TARGET_PATH)
+    build_draft(DRAFT_PATH)
     var inf = Float32(1.0) / Float32(0.0)
     var nan_val = Float32(0.0) * inf
     var bad_temps = List[Float32]()

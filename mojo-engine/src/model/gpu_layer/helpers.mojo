@@ -21,7 +21,7 @@ from kernels.k1_gemv.k1_gemv import (
 from kernels.q5k_gemv.q5k_gemv import (
     ROWS_PER_WG as Q5_ROWS_PER_WG,
 )
-from kernels.qkv_gemv import QK_ROWS_PER_WG
+from kernels.qkv_gemv.qkv_gemv import QK_ROWS_PER_WG
 from model.model import (
     DT_F16,
     DT_F32,

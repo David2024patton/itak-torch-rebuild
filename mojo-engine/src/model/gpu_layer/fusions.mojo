@@ -16,7 +16,7 @@ from kernels.gate_up_gemv.gate_up_gemv import (
     THREADS as GU_THREADS,
     gate_up_gemv_kernel,
 )
-from kernels.qkv_gemv import (
+from kernels.qkv_gemv.qkv_gemv import (
     THREADS as QKV_THREADS,
     QK_ROWS_PER_WG,
     qkv_gemv_kernel,

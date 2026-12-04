@@ -219,6 +219,35 @@ def test_sampler_empty_refuses_by_name() raises:
     assert_true(refused, "empty logits must refuse by name")
 
 
+def test_sampler_nan_logit_refuses_by_name() raises:
+    # Cycle-2 fix G209: a NaN logit anywhere refuses
+    # greedy_argmax_nan_logit; +Inf still wins the argmax.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var a = List[Float32]()
+    a.append(nan_val)
+    a.append(Float32(1.0))
+    var refused = False
+    try:
+        _ = greedy_argmax(a)
+    except e:
+        refused = String(e).find("greedy_argmax_nan_logit") != -1
+    assert_true(refused, "leading NaN must refuse by name")
+    var b = List[Float32]()
+    b.append(Float32(1.0))
+    b.append(nan_val)
+    refused = False
+    try:
+        _ = greedy_argmax(b)
+    except e:
+        refused = String(e).find("greedy_argmax_nan_logit") != -1
+    assert_true(refused, "trailing NaN must refuse by name")
+    var c = List[Float32]()
+    c.append(Float32(1.0))
+    c.append(inf)
+    assert_equal(greedy_argmax(c), 1, "+Inf remains the argmax winner")
+
+
 def test_generate_empty_prompt_refuses() raises:
     var model = MockModel()
     var prompt = List[Int]()

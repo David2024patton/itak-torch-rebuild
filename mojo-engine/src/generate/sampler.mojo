@@ -15,12 +15,16 @@
 # would change the golden greedy stream the Wave B contract
 # pins.
 #
-# Named refusal: greedy_argmax_empty_logits (an empty logits
+# Named refusals: greedy_argmax_empty_logits (an empty logits
 # row has no argmax; the Rust sampler's select() returns 0
 # for empty in its stochastic path, but a silent 0 in the
 # greedy engine loop would mint a fake token, so this twin
 # refuses by name instead - stated here plainly as a
-# deliberate divergence in the failure case only).
+# deliberate divergence in the failure case only) and
+# greedy_argmax_nan_logit (a NaN logit anywhere in the row;
+# cycle-2 fix G209 - +Inf stays a legitimate argmax winner).
+
+from std.math import isnan
 
 from diag import log_debug
 
@@ -36,6 +40,13 @@ def greedy_argmax(logits: List[Float32]) raises -> Int:
         raise Error(
             "greedy_argmax_empty_logits: argmax over an empty logits row"
         )
+    for i in range(len(logits)):
+        if isnan(Float64(logits[i])):
+            raise Error(
+                "greedy_argmax_nan_logit: logit at index "
+                + String(i)
+                + " is NaN; refusing to argmax a non-finite row"
+            )
     var best = 0
     var best_val = logits[0]
     for i in range(1, len(logits)):

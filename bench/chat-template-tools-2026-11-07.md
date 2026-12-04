@@ -11,7 +11,7 @@ ATEM template (`platform/internal/chattemplate/testdata/glimmer-atem.jinja`).
 `chattemplate.Message` carried only `Role` and `Content`, and `Render`
 built each message dict with only those two keys. The fixture's tool
 branch looks up `message.get('name')`, falls back to a `tool_call_id`
-search over `tool_calls` — neither could exist — and ended with an
+search over `tool_calls` - neither could exist - and ended with an
 empty name.
 
 ### Before evidence
@@ -56,9 +56,9 @@ are ABSENT when unset rather than present-but-empty, so
 the reference environment does.
 
 Name resolution: `Render` resolves every tool message's name before
-rendering — the explicit `Name`, else the function name of the tool
+rendering - the explicit `Name`, else the function name of the tool
 call whose id equals the message's `ToolCallID` (the same lookup the
-template itself performs) — and refuses the render with the new
+template itself performs) - and refuses the render with the new
 `ErrUnresolvableTool` when neither yields a name. The refusal is
 deliberately template-independent: a name the ATEM protocol prompt
 would print empty is a malformed conversation for this platform,
@@ -95,7 +95,7 @@ Executed probe on the base tree: `{{ 'x' | tojson }}` returned
   Jinja's semantics for the shapes involved:
   - Default form is Python `json.dumps` compact output: separators
     `,` and `:` with no spaces, mapping keys SORTED (Jinja's
-    `sort_keys` defaults to true — the ATEM schema dump's key order
+    `sort_keys` defaults to true - the ATEM schema dump's key order
     depends on it), integral floats without a fraction, `true` /
     `false` / `null`, NaN and infinities as Python's bare tokens.
   - String escaping follows the plain `json.dumps` form for the
@@ -170,13 +170,13 @@ The panel's MEDIUM (render.go, Category E): `dict.items()` iterated
 in sorted-key order while Jinja iterates insertion order, and the
 ATEM renderer prints one parameter block per pair, so the order IS
 prompt text. The panel notes it "lands the moment that gap is
-fixed" — this lane is that moment.
+fixed" - this lane is that moment.
 
 Decision: CARRY INSERTION ORDER; the change was contained.
 
 - `value` gains a `keys []string` field: the iteration order of a
   dict's keys, nil meaning "no recorded order, iterate sorted"
-  (dict literals, `namespace()` state — orders authored in the
+  (dict literals, `namespace()` state - orders authored in the
   template or accumulated as state, which keep their historical
   sorted iteration; templates like the fixture's keep their named
   state in lists anyway).
@@ -256,16 +256,16 @@ asserts the orphan tool message returns 502 `chat_template_error`.
 New and extended tests (all passing; the failing-before captures
 are the executed probes quoted above):
 
-- `TestToJSONFilter` — 11 encodings, including the HTML-safe
+- `TestToJSONFilter` - 11 encodings, including the HTML-safe
   escapes, sorted mapping keys, nesting, and both indent forms.
-- `TestToJSONFilterRefusals` — positional indent, boolean indent,
+- `TestToJSONFilterRefusals` - positional indent, boolean indent,
   unknown kwarg, builtin, undefined: all `ErrUnsupported`.
-- `TestGlimmerToolMessageWithName` — explicit name renders.
-- `TestGlimmerToolMessageResolvedByCallID` — id-resolved name
+- `TestGlimmerToolMessageWithName` - explicit name renders.
+- `TestGlimmerToolMessageResolvedByCallID` - id-resolved name
   renders, and the assistant call renders its arguments.
-- `TestGlimmerToolMessageUnresolvableRefuses` — orphan tool
+- `TestGlimmerToolMessageUnresolvableRefuses` - orphan tool
   message returns `ErrUnresolvableTool`.
-- `TestGlimmerATEMTemplateWithTools` — the end-to-end golden:
+- `TestGlimmerATEMTemplateWithTools` - the end-to-end golden:
   one tool definition (metadata line through `tojson`, schema
   line with sorted nested keys), user turn, tool call (ATEM form,
   argument blocks in sorted order as recorded above), tool result
@@ -277,16 +277,16 @@ are the executed probes quoted above):
 
 ## Gates (lane tree, as observed)
 
-- `go build ./...` — clean.
-- `go test ./...` — all 9 packages ok; 115 `--- PASS` lines
+- `go build ./...` - clean.
+- `go test ./...` - all 9 packages ok; 115 `--- PASS` lines
   (107 at base; +6 chattemplate tests, +2 server tests).
-- `go test -race ./internal/chattemplate/ ./internal/server/` —
+- `go test -race ./internal/chattemplate/ ./internal/server/` -
   both ok.
-- `go vet ./...` — clean. `gofmt -l .` — empty (gofumpt via
+- `go vet ./...` - clean. `gofmt -l .` - empty (gofumpt via
   golangci-lint also clean).
-- `golangci-lint run ./...` — 0 issues (gosec enabled; no new
+- `golangci-lint run ./...` - 0 issues (gosec enabled; no new
   dependency added, so no new govulncheck surface).
-- `cargo check --workspace` from the repo root — clean; the Rust
+- `cargo check --workspace` from the repo root - clean; the Rust
   tree is untouched by this lane.
 
 ## Deliberately left

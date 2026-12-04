@@ -23,34 +23,34 @@ New surface on `ResidentSession` (all in
 `crates/wgpu-compute/src/session.rs`, next to `reset()`):
 
 - `ResidentSession::prefix_store_open() -> Option<Result<PrefixStore, KvError>>`
-  — `None` when the switch is off (the store is never constructed, so
+  - `None` when the switch is off (the store is never constructed, so
   its directory is never created); `Some` carries the foundation's
   env-resolved store otherwise.
 - `capture_prefix_snapshot(&mut self, model_fingerprint) -> Result<KvSnapshot>`
-  — reads the device KV back into a snapshot. Per layer it computes
+  - reads the device KV back into a snapshot. Per layer it computes
   the visible range (below), reads each slot run out of the layer's
   device K and V buffers with ranged readback, assembles a snapshot
   whose geometry is derived from the session config, and validates it
   before returning. The fingerprint is the caller's (the GGUF sha256
   at the call site; the session does not hash files).
 - `install_prefix_snapshot(&mut self, snapshot, expected_fingerprint) -> Result<usize>`
-  — validates everything first (see refusals), then `reset()`, then
+  - validates everything first (see refusals), then `reset()`, then
   uploads each layer's rows into freshly ensured device KV buffers at
   remapped slots, sets `position` to the snapshot token count, and
   returns the matched length. The next `forward` continues from the
   first unmatched token.
 - `restore_prefix_from_store(&mut self, store, tokens, fingerprint) -> Result<Option<usize>>`
-  — the session-start flow: longest-prefix lookup, geometry and
+  - the session-start flow: longest-prefix lookup, geometry and
   fingerprint re-verified at lookup, snapshot re-validated by the
   install validator, install on a hit. A miss, a store read failure,
   or a hit that fails validation is logged with its reason and
   reported as `Ok(None)` so the caller falls back to cold prefill; a
   device failure during install is the one hard error.
 - `capture_and_store_prefix(&mut self, store, tokens, fingerprint)`
-  — capture after prefill and `PrefixStore::put`; refuses unless the
+  - capture after prefill and `PrefixStore::put`; refuses unless the
   session position is exactly `tokens.len()`.
 - `forward_with_prefix_store(&mut self, store, tokens, fingerprint) -> Result<Vec<f32>>`
-  — the one-call flow: switch off or session not fresh means plain
+  - the one-call flow: switch off or session not fresh means plain
   `forward`. On a partial hit it forwards only the unmatched suffix.
   On a full hit the snapshot carries no logits, so it installs in
   full, rewinds one token, and re-forwards the last token so the
@@ -96,8 +96,8 @@ Capture reads each run with ranged device readback (new
 install writes each run with one queue `write_buffer` at the same
 offset. At the fixture geometry (window 4, chunk cap 64, ring 67), a
 70-token prefix stores windowed positions 66..70 at slots 66, 0, 1, 2
-— two runs, `{row 0, slot 66, count 1}` and `{row 1, slot 0, count 3}`
-— pinned by a unit test, plus a sweep over chunk caps 1/4/32/64 and
+- two runs, `{row 0, slot 66, count 1}` and `{row 1, slot 0, count 3}`
+- pinned by a unit test, plus a sweep over chunk caps 1/4/32/64 and
 positions 0..300 asserting at most two runs, exact row coverage, and
 slot order equal to `position % ring`.
 

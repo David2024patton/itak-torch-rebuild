@@ -1,4 +1,4 @@
-# Model Suite — every model on the drive, one engine, one test set (2026-10-28)
+# Model Suite - every model on the drive, one engine, one test set (2026-10-28)
 
 Engine: llama.cpp master a7af149, **Vulkan** build, RX 7900 XTX (24 GB), one model at a
 time with the GPU exclusive, full offload (`-ngl 999`), fixed 16K test context, temperature 0.

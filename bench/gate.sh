@@ -32,11 +32,11 @@
 # exist in the tree, surveyed file by file 2026-11-07:
 #
 #   A. "skipping <name>: no suitable adapter (enumerated:
-#      [...])" — printed by the per-file backend_or_skip()
+#      [...])" - printed by the per-file backend_or_skip()
 #      helpers and their inline variants when
 #      WgpuCompute::new() refuses with NoSuitableAdapter.
 #   B. "skipping <name>: wgpu enumerates no adapters here"
-#      — the shader-compile suites' wording for the same
+#      - the shader-compile suites' wording for the same
 #      absence.
 #
 # A line counts as an ADAPTER SKIP when it contains
@@ -113,7 +113,7 @@
 # use to skip. The tests skip when WgpuCompute::new()
 # refuses: detect() (crates/wgpu-compute/src/detect.rs)
 # enumerates Vulkan adapters through a wgpu instance and
-# ranks them under DetectPolicy::default() — a discrete
+# ranks them under DetectPolicy::default() - a discrete
 # Vulkan adapter qualifies, an integrated or other adapter
 # qualifies only under an explicit non-default policy, and
 # a CPU-type adapter (llvmpipe) NEVER qualifies (BACKEND.md

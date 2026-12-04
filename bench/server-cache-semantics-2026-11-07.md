@@ -13,7 +13,7 @@ server package.
 ## Finding 1 (HIGH, Operability seat): the cache key's distinctness was untested
 
 `chatCacheKey` hashes the full marshaled request, and the comment
-beside it shows the collision risk was understood — but the only
+beside it shows the collision risk was understood - but the only
 cache test repeated one identical request and asserted a hit.
 Seat 5 mutated the key to hash only `req.Model` and
 `go test ./internal/server/` stayed fully green: a key that stops
@@ -63,13 +63,13 @@ pin it:
 Applied seat 5's exact mutation (`json.Marshal(req.Model)` in
 place of `json.Marshal(req)`), with the new tests in the tree:
 
-- `TestChatCacheKeyFieldByFieldDistinct`: FAIL — 28 variant arms
+- `TestChatCacheKeyFieldByFieldDistinct`: FAIL - 28 variant arms
   report "key equals the base key" (every non-model field), plus
   pairwise collisions.
-- `TestChatCacheDistinctRequestsGetDistinctEntries`: FAIL — the
+- `TestChatCacheDistinctRequestsGetDistinctEntries`: FAIL - the
   first same-model variant is served as a hit.
 - `TestChatCompletionAndCache` (the pre-existing test): PASS
-  under the mutation — the original hole, reproduced verbatim.
+  under the mutation - the original hole, reproduced verbatim.
 
 Mutation reverted; all three pass. The reverted tree's diff for
 `chatCacheKey` is comment-only (a pointer to these tests).
@@ -79,7 +79,7 @@ Mutation reverted; all three pass. The reverted tree's diff for
 `cache.Set` ran after any successful non-streaming completion
 with no temperature/seed guard. Two identical unseeded
 temperature > 0 requests share a key, so the second caller got
-the first caller's sampled output byte-identical for the TTL —
+the first caller's sampled output byte-identical for the TTL -
 the variation the temperature was set to obtain, frozen.
 
 ### Fix: cache semantics, stated where the cache is defined
@@ -114,13 +114,13 @@ engine call) and `TestChatZeroTemperatureRequestsStillCache`
 ## Finding 3 (MEDIUM, Failure seat): a template-fetch error silently flattened, and the flattening was cached
 
 `buildPrompt` returned `flattenMessages(msgs), nil` whenever
-`resolveTemplate` returned nil — and `resolveTemplate` returned
+`resolveTemplate` returned nil - and `resolveTemplate` returned
 nil WITHOUT setting `tplDone` on any fetch error other than
 `ErrNoChatTemplate`. So a transient engine hiccup during the
 template fetch produced a role-flattened prompt for that request
 with no error anywhere, and the handler's unconditional
 `cache.Set` then replayed the wrongly-prompted generation for
-the TTL — contradicting the handler's own comment that a bad
+the TTL - contradicting the handler's own comment that a bad
 prompt build is "never a silent fallback". Secondary defect in
 the same function: `resolveTemplate` held `tplMu` across the
 5-second network fetch, serializing every concurrent chat
@@ -149,10 +149,10 @@ request behind one slow fetch.
 ### Evidence
 
 Fails before: `TestChatTemplateFetchFailureIsNamedNotFlattened`
-— against the unmodified code the failing-fetch request
+- against the unmodified code the failing-fetch request
 answered 200 with the flattened generation (the test wants 502
 `chat_template_error`); `TestChatTemplateFetchDoesNotSerializeRequests`
-— with one fetch parked inside a blocking fake, a second
+- with one fetch parked inside a blocking fake, a second
 request never reached its own fetch within 3 s.
 
 Passes after: the failing-fetch request answers 502
@@ -168,16 +168,16 @@ fetch while the first is still parked, and both complete 200.
 
 From `platform/`:
 
-- `go build ./...` — clean.
-- `go test ./...` — all 9 packages pass; `--- PASS` count 123,
+- `go build ./...` - clean.
+- `go test ./...` - all 9 packages pass; `--- PASS` count 123,
   counted as `go test ./... -v | grep -c -- "--- PASS"`
   (baseline at 012396a by the same count: 115; +8 new tests =
   2 key pins + 6 HTTP tests in this lane, no test removed).
-- `go test -race ./internal/server/` — clean (the concurrency
+- `go test -race ./internal/server/` - clean (the concurrency
   test above runs under it).
-- `go vet ./...` — clean.
-- `gofmt -l .` — empty.
-- `golangci-lint run ./...` (v2.15.0, built with go1.26.9) —
+- `go vet ./...` - clean.
+- `gofmt -l .` - empty.
+- `golangci-lint run ./...` (v2.15.0, built with go1.26.9) -
   0 issues. One annotation added on the way: gosec G101
   pattern-matches the literal text `max_tokens` inside the HTTP
   test's request bodies, the same false-positive shape the
@@ -185,7 +185,7 @@ From `platform/`:
   trip if they sat in a map literal; the variants map carries a
   `//nolint:gosec` with the reason, in the repo's existing
   nolint-with-reason style.
-- `cargo check --workspace` from the repo root — clean (the
+- `cargo check --workspace` from the repo root - clean (the
   tree is shared; no Rust file changed).
 
 ## Left alone, deliberately

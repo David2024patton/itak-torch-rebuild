@@ -48,7 +48,7 @@ of configuration/capability prints. Surveyed file by file:
 Adapter-absence idioms (the vacuity signal):
 
 - **A. `skipping <name>: no suitable adapter (enumerated:
-  [...])`** — printed when `WgpuCompute::new()` refuses with
+  [...])`** - printed when `WgpuCompute::new()` refuses with
   `NoSuitableAdapter`, by the per-file `backend_or_skip()`
   helpers in 24 wgpu-compute integration files (chunked_gemv,
   dflash_session, fused_kernels, k10_k11_gemm, k12_k14_mmq,
@@ -63,7 +63,7 @@ Adapter-absence idioms (the vacuity signal):
   itak-spec (src/speculator.rs, the gpu arm test), and by
   itak-spec's ngram_gpu_runner integration test.
 - **B. `skipping <name>: wgpu enumerates no adapters
-  here`** — the shader-compile wording: shader_compile.rs
+  here`** - the shader-compile wording: shader_compile.rs
   (14 print sites) and one site in k4_k8_kernels.rs.
 
 Named exceptions (printed skips that are NOT adapter absence;
@@ -129,8 +129,8 @@ listed as T-1.7's explicit exception set; until CI exists,
 gate reports state the skip count beside the pass count.
 
 `bench/gate.sh` runs the first of the RUNBOOK's plain gate
-commands — and only that one; clippy, fmt, cargo deny, and
-the Go platform suite stay the plain commands beside it —
+commands - and only that one; clippy, fmt, cargo deny, and
+the Go platform suite stay the plain commands beside it -
 with two changes of lens:
 
 1. It runs `cargo test --workspace -- --nocapture`, tee'd to
@@ -192,8 +192,8 @@ clean.
 
 ### Demonstration 1: adapterless (the probe path), this VM
 
-The probe's full readout on this machine is one line —
-`adapter_features: no Vulkan adapters enumerated` — so the
+The probe's full readout on this machine is one line -
+`adapter_features: no Vulkan adapters enumerated` - so the
 decision is ABSENT on enumeration alone, before the policy
 question even arises. The wrapper's own lines, verbatim:
 
@@ -210,7 +210,7 @@ Exit code 0. The 127/7 against the survey's 126/8 is the
 interleaving tolerance described above (raw idiom totals
 112 + 15 identical in both logs); the drift note firing on a
 one-line interleave difference is the conservative direction
-— it asks for a review, it does not hide one.
+- it asks for a review, it does not hide one.
 
 ### Demonstration 2: forced adapter-present (GATE_ASSUME_ADAPTER=1)
 
@@ -293,11 +293,11 @@ and is unchanged.
 
 ## Gates, as observed on this lane's tree
 
-- `bench/gate.sh` (adapterless, probe path): PASS — 781
+- `bench/gate.sh` (adapterless, probe path): PASS - 781
   passed, 0 failed, 1 ignored; 127 adapter skips
   (adapterless-expected), 7 other. This is the full
   workspace test suite on the final tree.
-- `GATE_ASSUME_ADAPTER=1 bench/gate.sh`: FAIL by design —
+- `GATE_ASSUME_ADAPTER=1 bench/gate.sh`: FAIL by design -
   same tallies, 127 adapter skips named as the excess,
   exit 1 (demonstration 2).
 - `cargo test -p itak-spec`: 70 passed, 0 failed (includes
@@ -307,7 +307,7 @@ and is unchanged.
   clean.
 - `cargo fmt --check`: clean.
 - `cargo check --workspace`: clean.
-- `bash -n bench/gate.sh`: clean. shellcheck: not run —
+- `bash -n bench/gate.sh`: clean. shellcheck: not run -
   the tool is absent on this VM (see the wrapper section).
 - Platform (untouched by this lane, run for the record):
   `go build ./...`, `go vet ./...` clean; `go test ./...`:

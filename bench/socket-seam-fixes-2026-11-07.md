@@ -121,11 +121,11 @@ engine answers `debug` after 400 ms; caller context 100 ms; then
 
 - Before: `DebugInfo` returns `ErrTimeout`; the next `Health`
   returns `ok=false, "engine: handshake failed: got op
-  \"debug_info\", want \"pong\""` — the healthy engine reported
+  \"debug_info\", want \"pong\""` - the healthy engine reported
   down by the stale frame. BUG REPRODUCED, matching the seat's
   probe output.
 - After: the same probe's `Health` returns `ok=false, "client
-  closed"` — the client was retired by the timed-out exchange and
+  closed"` - the client was retired by the timed-out exchange and
   the stale frame was never consumed. (The scratch probe was
   deleted after serving as the before/after witness; its shape
   lives on as `TestTimeoutPoisonsControlConnection`.)
@@ -134,7 +134,7 @@ engine answers `debug` after 400 ms; caller context 100 ms; then
   so the before-state evidence for Finding 1 is the seat's code
   read plus the behavioral fact the probe relies on: on the
   unfixed tree the squatter-shaped listener (no 0600 pin) dials
-  and handshakes successfully — every pre-existing fake-engine
+  and handshakes successfully - every pre-existing fake-engine
   test did exactly that, which is why the fakes had to learn the
   pin (below).
 
@@ -157,7 +157,7 @@ New, in `platform/internal/engine/unix_seam_test.go` and
   the stat wrapper under the owner's uid (pass) and a foreign uid
   (refuse).
 - `TestTimeoutPoisonsControlConnection`: the probe as a
-  regression — timeout, then Health reports `client closed`,
+  regression - timeout, then Health reports `client closed`,
   then exchanges refuse with `ErrClosed`.
 - `TestEmbedAfterTimeoutNeverReturnsStaleVectors`: a timed-out
   Embed's late reply can never answer the next Embed; a fresh

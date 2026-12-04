@@ -14,12 +14,15 @@
 //! numerically stable softmax in f64, truncated again to the
 //! smallest nucleus whose mass reaches top-p (top-p outside (0, 1)
 //! disables truncation), and one token is drawn from the
-//! renormalized nucleus with a seeded xorshift64* generator. The
+//! renormalized nucleus with the shared seeded xorshift64*
+//! generator (`itak_types::rng::Rng`). The
 //! seed is an explicit input so a sampled run is reproducible end
 //! to end (TODO T-9.13); the server seeds from the clock only when
 //! the request carries no seed.
 
 use std::collections::HashMap;
+
+use itak_types::rng::Rng;
 
 /// One generation's sampling parameters, all from the request.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,7 +59,7 @@ impl Default for SamplerConfig {
 /// repetition state for the penalties.
 pub struct Sampler {
     cfg: SamplerConfig,
-    state: u64,
+    rng: Rng,
     counts: HashMap<u32, u32>,
     /// Scratch buffers for [`Sampler::select`], kept across picks
     /// so a generation does not allocate four fresh vectors per
@@ -76,11 +79,10 @@ impl Sampler {
     pub fn new(cfg: SamplerConfig) -> Self {
         Sampler {
             cfg,
-            state: if cfg.seed == 0 {
-                0x9e37_79b9_7f4a_7c15
-            } else {
-                cfg.seed
-            },
+            // The shared generator (itak_types::rng) remaps a zero
+            // seed to its fixed nonzero constant, as this sampler
+            // always did inline.
+            rng: Rng::new(cfg.seed),
             counts: HashMap::new(),
             adjusted: Vec::new(),
             candidates: Vec::new(),
@@ -248,19 +250,10 @@ impl Sampler {
         Some(self.probs[self.order[keep - 1]].0)
     }
 
-    fn next_u64(&mut self) -> u64 {
-        // xorshift64* (Marsaglia): full period over nonzero states.
-        let mut x = self.state;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.state = x;
-        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
     fn next_f64(&mut self) -> f64 {
-        // 53 random bits, uniform on [0, 1).
-        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+        // The shared xorshift64* generator: 53 random bits,
+        // uniform on [0, 1).
+        self.rng.next_f64()
     }
 }
 

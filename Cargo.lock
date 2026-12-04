@@ -408,6 +408,7 @@ dependencies = [
  "cpu-compute",
  "gguf",
  "itak-loader",
+ "itak-types",
  "libc",
  "muse-glimmer",
  "tokenizer",
@@ -441,10 +442,15 @@ dependencies = [
  "dflash",
  "gguf",
  "itak-loader",
+ "itak-types",
  "muse-glimmer",
  "tokenizer",
  "wgpu-compute",
 ]
+
+[[package]]
+name = "itak-types"
+version = "0.1.0"
 
 [[package]]
 name = "jni-sys"

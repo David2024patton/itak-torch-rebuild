@@ -1,0 +1,10 @@
+[package]
+name = "itak-types"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The shared Rust types of the iTaK Torch engine (docs/RULES.md contracts home): the pieces more than one engine crate must agree on bit for bit, the seeded xorshift64* generator, the diagnostic sink seam, and the sampler core (argmax tie rules and nucleus ordering), each defined exactly once here"
+
+[lints]
+workspace = true

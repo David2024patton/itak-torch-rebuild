@@ -28,7 +28,7 @@ use crate::diag::Diag;
 use crate::driver::{CpuTarget, TargetDriver};
 use crate::error::{Result, SpecError};
 use crate::ngram::NgramProposer;
-use crate::rng::Rng;
+use itak_types::rng::Rng;
 use crate::sampler;
 use crate::speculator::{cache_refused, DflashSpeculator, DraftArm, Proposal, Speculator};
 

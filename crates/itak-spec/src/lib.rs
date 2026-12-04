@@ -45,7 +45,6 @@ pub mod driver;
 pub mod error;
 pub mod ngram;
 pub mod resident;
-pub mod rng;
 pub mod sampler;
 pub mod session;
 pub mod speculator;
@@ -60,7 +59,7 @@ pub use driver::{CpuTarget, TargetDriver};
 pub use error::{Result, SpecError};
 pub use ngram::{NgramConfig, NgramProposer};
 pub use resident::ResidentTarget;
-pub use rng::Rng;
+pub use itak_types::rng::Rng;
 pub use session::{RoundOutcome, SpecSession, SpecStats};
 pub use speculator::{
     BlockProposal, DflashSpeculator, DraftArm, DraftDist, Proposal, SharedCompute, Speculator,

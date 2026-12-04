@@ -1,12 +1,13 @@
-//! The loop's random source (SPEC-itak-spec open question Q6, settled by
-//! this crate: the session owns one seeded generator, injected at
-//! construction through [`crate::SpecConfig::seed`], never global state).
-//!
-//! The generator is xorshift64*, the same one the engine's sampler uses
-//! (`crates/itak-engine/src/sampler.rs`), so a seed means the same stream
-//! of draws in both places. Greedy rounds draw nothing; the generator only
-//! advances when temperature sampling actually consumes a draw, which
-//! keeps greedy runs perfectly reproducible regardless of the seed.
+//! The shared random source: xorshift64*, defined once here so a
+//! seed means the same stream of draws in every crate that draws.
+//! The speculative loop's session owns one seeded generator,
+//! injected at construction through its config's seed field, never
+//! global state (SPEC-itak-spec open question Q6); the engine
+//! sampler seeds the same generator from its request seed.
+//! Consumers draw nothing on greedy paths: the generator only
+//! advances when temperature sampling actually consumes a draw,
+//! which keeps greedy runs perfectly reproducible regardless of
+//! the seed.
 
 /// A seeded xorshift64* generator.
 #[derive(Debug, Clone)]

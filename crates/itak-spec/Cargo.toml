@@ -8,6 +8,7 @@ description = "The speculative decoding loop of the iTaK Torch Rust engine (ARCH
 
 [dependencies]
 cpu-compute = { path = "../cpu-compute" }
+itak-types = { path = "../itak-types" }
 dflash = { path = "../dflash" }
 muse-glimmer = { path = "../muse-glimmer" }
 wgpu-compute = { path = "../wgpu-compute" }

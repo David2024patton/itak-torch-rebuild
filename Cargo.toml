@@ -20,6 +20,7 @@ members = [
     "crates/itak-kv",
     "crates/itak-loader",
     "crates/itak-spec",
+    "crates/itak-types",
     "crates/muse-glimmer",
     "crates/dflash",
     "crates/engine-diag",

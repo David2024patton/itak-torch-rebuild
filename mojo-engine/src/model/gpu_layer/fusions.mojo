@@ -20,6 +20,7 @@ from kernels.qkv_gemv.qkv_gemv import (
     THREADS as QKV_THREADS,
     QK_ROWS_PER_WG,
     qkv_gemv_kernel,
+    qkv_gemv_kernel_vdr,
     qkv_gemv_kernel_vq4k,
     qkv_v_wgs,
 )
@@ -165,6 +166,7 @@ def _proj_qkv_buf(
     x_len: Int,
     wave32: Bool,
     mixed_v: Bool = False,
+    vdr: Bool = False,
 ) raises -> _QkvTriple:
     """The attention Q (suffix 1), K (suffix 2), and V
     (suffix 3) projections of one layer in ONE fused
@@ -240,6 +242,27 @@ def _proj_qkv_buf(
     var v_wgs = qkv_v_wgs(v_view.rows, v_view.type_id)
     if v_view.type_id == DT_Q4_K:
         rt.ctx.enqueue_function[qkv_gemv_kernel_vq4k](
+            q_view.buffer,
+            k_view.buffer,
+            v_view.buffer,
+            x_buf,
+            y_q,
+            y_k,
+            y_v,
+            Int32(q_view.cols),
+            Int32(q_view.rows // QK_ROWS_PER_WG),
+            Int32(k_view.rows // QK_ROWS_PER_WG),
+            grid_dim=q_view.rows // QK_ROWS_PER_WG
+            + k_view.rows // QK_ROWS_PER_WG
+            + v_wgs,
+            block_dim=QKV_THREADS,
+        )
+    elif vdr:
+        # Critic cycle-2 fix round (G196): the VDR V
+        # segment (kernels/qkv_gemv's qkv_gemv_kernel_vdr,
+        # MOJO_ENGINE_FUSE_QKV_VDR) - identical launch
+        # shape, the value-decomposition-resident V read.
+        rt.ctx.enqueue_function[qkv_gemv_kernel_vdr](
             q_view.buffer,
             k_view.buffer,
             v_view.buffer,

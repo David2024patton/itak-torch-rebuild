@@ -94,9 +94,11 @@ def test_reference_vectors_all_tabled_types() raises:
     assert_equal(Int(blob[3]), 0x31)  # '1'
     var n_types = _u32_at(blob, 4)
     assert_equal(n_types, 8)
+    var seen_ids = List[Int]()
     var off = 8
     for _ in range(n_types):
         var type_id = _u32_at(blob, off)
+        seen_ids.append(type_id)
         var block_bytes = _u32_at(blob, off + 4)
         var n_blocks = _u32_at(blob, off + 8)
         off += 12
@@ -128,6 +130,31 @@ def test_reference_vectors_all_tabled_types() raises:
             + " decode must reproduce the reference values exactly; worst_abs_diff="
             + String(worst),
         )
+    # The vector file must carry exactly the eight tabled
+    # types: an unknown id would silently rename to IQ1_M in
+    # _type_name and the gate would prove the wrong decoder.
+    # Sort the collected ids (insertion sort; eight entries)
+    # and compare position by position with the expected set.
+    var sorted_ids = seen_ids.copy()
+    for i in range(1, len(sorted_ids)):
+        var j = i
+        while j > 0 and sorted_ids[j - 1] > sorted_ids[j]:
+            var tmp = sorted_ids[j - 1]
+            sorted_ids[j - 1] = sorted_ids[j]
+            sorted_ids[j] = tmp
+            j -= 1
+    var expected_ids = List[Int]()
+    expected_ids.append(16)  # IQ2_XXS
+    expected_ids.append(17)  # IQ2_XS
+    expected_ids.append(18)  # IQ3_XXS
+    expected_ids.append(19)  # IQ1_S
+    expected_ids.append(21)  # IQ3_S
+    expected_ids.append(22)  # IQ2_S
+    expected_ids.append(23)  # IQ4_XS
+    expected_ids.append(29)  # IQ1_M
+    assert_equal(len(sorted_ids), len(expected_ids))
+    for i in range(len(expected_ids)):
+        assert_equal(sorted_ids[i], expected_ids[i])
 
 
 def test_table_loader_refusals_are_named() raises:

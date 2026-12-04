@@ -438,7 +438,7 @@ fn embed_batch(
         out.push(l2_normalize(&pooled).ok_or_else(|| {
             (
                 "forward_failed".to_string(),
-                "embedding pooled to a zero vector".to_string(),
+                "embedding pooled to a zero or non-finite vector".to_string(),
             )
         })?);
     }
@@ -483,12 +483,28 @@ fn mean_pool(rows: &[f32], hidden: usize, n: usize) -> Vec<f32> {
 }
 
 /// Scale a vector to unit length; None when it has no length.
+/// The sum of squares accumulates in f64 (the file's stated
+/// reduction standard, the same one `mean_pool` follows): in f32
+/// a large-but-finite vector like [1.0e20, 1.0e20] squares to
+/// infinity and the old code refused it as if it were zero.
 fn l2_normalize(v: &[f32]) -> Option<Vec<f32>> {
-    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm = v
+        .iter()
+        .map(|x| {
+            let x = f64::from(*x);
+            x * x
+        })
+        .sum::<f64>()
+        .sqrt();
     if norm == 0.0 || !norm.is_finite() {
         return None;
     }
-    Some(v.iter().map(|x| x / norm).collect())
+    Some(
+        v.iter()
+            .map(|x| f64::from(*x) / norm)
+            .map(|x| x as f32)
+            .collect(),
+    )
 }
 
 /// Assemble the id sequence a job runs on: the tokenized body,
@@ -907,6 +923,20 @@ mod tests {
         let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-6);
         assert!(l2_normalize(&[0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn l2_normalize_handles_large_finite_vectors() {
+        // 1.0e20 squared overflows f32, so the old f32 accumulation
+        // produced an infinite norm and refused a perfectly good
+        // vector (and the caller then misreported it as zero). The
+        // f64 accumulation normalizes it to a unit vector.
+        let v = l2_normalize(&[1.0e20, 1.0e20]).expect("large finite vector normalizes");
+        let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((v[0] - inv_sqrt2).abs() < 1e-6 && (v[1] - inv_sqrt2).abs() < 1e-6);
+        // A genuinely non-finite input still refuses.
+        assert!(l2_normalize(&[f32::INFINITY, 1.0]).is_none());
+        assert!(l2_normalize(&[f32::NAN, 1.0]).is_none());
     }
 
     /// Stable fixture values in [-0.25, 0.25): the same LCG the

@@ -89,6 +89,10 @@ fn main() {
         .nth(1)
         .and_then(|a| a.parse().ok())
         .unwrap_or(512);
+    if size_mib == 0 {
+        eprintln!("mmap_rss: size argument must be at least 1 MiB, got 0");
+        std::process::exit(2);
+    }
     let data_bytes = size_mib * 1024 * 1024;
     let dir = std::env::args()
         .nth(2)

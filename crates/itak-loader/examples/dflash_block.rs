@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use cpu_compute::CpuCompute;
 use dflash::{DflashCache, DflashModel, StderrDiag, TargetTensors};
-use muse_glimmer::{GlimmerModel, PositionCache};
+use muse_glimmer::{GlimmerModel, LayerInputCapture, PositionCache};
 use tokenizer::{TokenType, Tokenizer, TokenizerData};
 
 fn main() -> ExitCode {
@@ -47,6 +47,35 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Assemble the draft's conditioning features in `target_layers`
+/// order: channel block `k` of every position's feature row is the
+/// captured input of layer `target_layers[k]`, found by layer index
+/// in `captures`. The capture list's own order is whatever the
+/// forward produced (layer execution order); assembling in that
+/// order instead of the config's order swaps the channel blocks
+/// whenever `target_layers` is not sorted, silently conditioning
+/// the draft on the wrong layers.
+fn assemble_features(
+    captures: &[LayerInputCapture],
+    target_layers: &[u32],
+    hidden: usize,
+    n_pos: usize,
+) -> Result<Vec<f32>, String> {
+    let width = target_layers.len() * hidden;
+    let mut features = vec![0.0f32; n_pos * width];
+    for (k, target) in target_layers.iter().enumerate() {
+        let cap = captures
+            .iter()
+            .find(|c| c.layer == *target as usize)
+            .ok_or_else(|| format!("no capture for target layer {target}"))?;
+        for p in 0..n_pos {
+            features[p * width + k * hidden..p * width + (k + 1) * hidden]
+                .copy_from_slice(&cap.rows[p * hidden..(p + 1) * hidden]);
+        }
+    }
+    Ok(features)
 }
 
 fn phase(label: &str, t: Instant) {
@@ -207,12 +236,14 @@ fn run(draft_path: &str, target_path: &str, prompt: &str, block_len: usize) -> R
     let hidden = gcfg.hidden as usize;
     let n_pos = prompt_ids.len();
     let width = draft.weights().conditioning_width();
-    let mut features = vec![0.0f32; n_pos * width];
-    for (k, cap) in captures.iter().enumerate() {
-        for p in 0..n_pos {
-            features[p * width + k * hidden..p * width + (k + 1) * hidden]
-                .copy_from_slice(&cap.rows[p * hidden..(p + 1) * hidden]);
-        }
+    let features = assemble_features(&captures, &dcfg.target_layers, hidden, n_pos)?;
+    if features.len() != n_pos * width {
+        return Err(format!(
+            "assembled {} feature values, conditioning width {width} over {n_pos} positions \
+             expects {}",
+            features.len(),
+            n_pos * width
+        ));
     }
     let positions: Vec<usize> = (0..n_pos).collect();
     let mut dcache = DflashCache::new(&dcfg);
@@ -266,4 +297,65 @@ fn run(draft_path: &str, target_path: &str, prompt: &str, block_len: usize) -> R
     println!("PASS: E3 real-file draft block forward complete");
     phase("total", total);
     Ok(())
+}
+
+#[cfg(test)]
+mod assembly_tests {
+    use super::assemble_features;
+    use muse_glimmer::LayerInputCapture;
+
+    /// Captures in forward (ascending layer) order: layer 2's rows
+    /// are all 2.0, layer 50's rows are all 50.0, hidden = 2,
+    /// n_pos = 1.
+    fn captures() -> Vec<LayerInputCapture> {
+        vec![
+            LayerInputCapture {
+                layer: 2,
+                rows: vec![2.0, 2.0],
+            },
+            LayerInputCapture {
+                layer: 50,
+                rows: vec![50.0, 50.0],
+            },
+        ]
+    }
+
+    #[test]
+    fn unsorted_targets_assemble_in_config_order() {
+        // target_layers [50, 2]: channel block 0 is layer 50's rows,
+        // block 1 is layer 2's rows.
+        let features = assemble_features(&captures(), &[50, 2], 2, 1).unwrap();
+        assert_eq!(features, vec![50.0, 50.0, 2.0, 2.0]);
+    }
+
+    #[test]
+    fn unsorted_targets_differ_from_ascending_assembly_by_channel_swap() {
+        let caps = captures();
+        let configured = assemble_features(&caps, &[50, 2], 2, 1).unwrap();
+        let ascending = assemble_features(&caps, &[2, 50], 2, 1).unwrap();
+        assert_eq!(ascending, vec![2.0, 2.0, 50.0, 50.0]);
+        // Same values, exactly the two channel blocks swapped.
+        assert_eq!(configured[..2], ascending[2..]);
+        assert_eq!(configured[2..], ascending[..2]);
+        assert_ne!(configured, ascending);
+    }
+
+    #[test]
+    fn sorted_targets_match_capture_order_assembly() {
+        let caps = captures();
+        let sorted = assemble_features(&caps, &[2, 50], 2, 1).unwrap();
+        // Assembling in capture order gives the same result when the
+        // targets are already sorted.
+        let mut in_capture_order = Vec::new();
+        for cap in &caps {
+            in_capture_order.extend_from_slice(&cap.rows);
+        }
+        assert_eq!(sorted, in_capture_order);
+    }
+
+    #[test]
+    fn missing_capture_refuses_by_layer() {
+        let err = assemble_features(&captures(), &[50, 7], 2, 1).unwrap_err();
+        assert!(err.contains('7'), "error names the missing layer: {err}");
+    }
 }

@@ -149,6 +149,24 @@ def _check_partials_exact(
             assert_equal(merged[i], causal[b * q_width + i])
 
 
+def test_gqa_partials_bad_splits_refuse_by_name() raises:
+    # Cycle-2 fix G343: splits <= 0 refuses
+    # attention_split_bad_splits instead of silently
+    # yielding empty partial buffers.
+    var q_rows = _make(1 * 4 * 4, 3)
+    var keys = _make(2 * 2 * 4, 5)
+    var values = _make(2 * 2 * 4, 7)
+    for bad in [0, -3]:
+        var refused = False
+        try:
+            _ = attention_batch_gqa_partials_cpu(
+                q_rows, keys, values, 2, 4, 2, 4, bad, 4
+            )
+        except e:
+            refused = String(e).find("attention_split_bad_splits") != -1
+        assert_true(refused, "splits <= 0 must refuse by name")
+
+
 def test_gqa_partials_bit_identical() raises:
     # Group 2, two splits, small tile.
     _check_partials_exact(3, 4, 2, 8, 5, 2, 8)

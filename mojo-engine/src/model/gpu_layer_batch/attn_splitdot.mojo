@@ -209,6 +209,13 @@ def attention_batch_gqa_splitdot_partials_cpu(
             + String(total_stored * kv_width)
             + " each"
         )
+    # Cycle-2 fix G343: splits <= 0 refuses by name, the
+    # same check as the grouped twin.
+    if splits <= 0:
+        raise Error(
+            "attention_split_bad_splits: splits must be > 0, got "
+            + String(splits)
+        )
     attn_validate_tile(tile)
     # Cycle-1 fix T27: the device route's geometry gate
     # runs here too (see attention_batch_gqa_partials_cpu).

@@ -189,6 +189,14 @@ def attention_batch_gqa_partials_cpu(
             + String(total_stored * kv_width)
             + " each"
         )
+    # Cycle-2 fix G343: splits <= 0 silently yielded
+    # empty partial buffers; refuse by name, mirroring
+    # the split twins' launcher check.
+    if splits <= 0:
+        raise Error(
+            "attention_split_bad_splits: splits must be > 0, got "
+            + String(splits)
+        )
     attn_validate_tile(tile)
     # Cycle-1 fix T27: the device route's geometry gate
     # runs here too - the twin previously divided by a

@@ -140,10 +140,17 @@ def effective_bandwidth_gbps(
     return bytes_streamed / seconds / 1_000_000_000.0
 
 
-def _opt_float(obj: String, key: String) raises -> Tuple[Float64, Bool]:
+def _opt_float(
+    obj: String, key: String, idx: Int
+) raises -> Tuple[Float64, Bool]:
     """An optional numeric-or-null field: (value, present).
     Absent key or JSON null reads as not present; a present
-    number parses through the raw field text."""
+    number parses through the raw field text.
+
+    Cycle-2 fix G134: a present, non-null value that does
+    not parse is a malformed record, not an absent field -
+    it refuses serve_ingest_bad_record naming the field
+    instead of silently landing as null."""
     if not has_json_key(obj, key):
         return (Float64(0.0), False)
     var raw = json_raw_field(obj, key)
@@ -152,7 +159,11 @@ def _opt_float(obj: String, key: String) raises -> Tuple[Float64, Bool]:
     try:
         return (Float64(raw), True)
     except:
-        return (Float64(0.0), False)
+        raise Error(
+            "serve_ingest_bad_record: optional numeric field '"
+            + key
+            + "' is present but not a number"
+        )
 
 
 comptime ZERO_RECORD_HASH = (
@@ -600,7 +611,17 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
         try:
             fingerprint = json_string_field(obj, "model_fingerprint")
             fingerprint_note = String("")
-        except:
+        except e:
+            # Cycle-2 fix G134: a present fingerprint that is
+            # not a string is a malformed record, not an
+            # honest omission; only an explicit JSON null
+            # keeps the documented not-provided landing.
+            if json_raw_field(obj, "model_fingerprint") != "null":
+                raise Error(
+                    "serve_ingest_bad_record: record "
+                    + String(idx)
+                    + " has a model_fingerprint that is not a string"
+                )
             fingerprint = String("")
     if has_json_key(obj, "fingerprint_note"):
         try:
@@ -657,17 +678,17 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
                 + level
                 + "', not benchmark|profile|trace"
             )
-    var bw = _opt_float(obj, "effective_bandwidth_gbps")
-    var pct = _opt_float(obj, "bandwidth_pct_of_peak")
+    var bw = _opt_float(obj, "effective_bandwidth_gbps", idx)
+    var pct = _opt_float(obj, "bandwidth_pct_of_peak", idx)
     var bw_note = String("")
     if has_json_key(obj, "bandwidth_note"):
         bw_note = json_string_field(obj, "bandwidth_note")
-    var clock0 = _opt_float(obj, "gpu_clock_mhz_start")
-    var clock1 = _opt_float(obj, "gpu_clock_mhz_end")
-    var temp0 = _opt_float(obj, "gpu_temp_c_start")
-    var temp1 = _opt_float(obj, "gpu_temp_c_end")
-    var pow0 = _opt_float(obj, "gpu_power_w_start")
-    var pow1 = _opt_float(obj, "gpu_power_w_end")
+    var clock0 = _opt_float(obj, "gpu_clock_mhz_start", idx)
+    var clock1 = _opt_float(obj, "gpu_clock_mhz_end", idx)
+    var temp0 = _opt_float(obj, "gpu_temp_c_start", idx)
+    var temp1 = _opt_float(obj, "gpu_temp_c_end", idx)
+    var pow0 = _opt_float(obj, "gpu_power_w_start", idx)
+    var pow1 = _opt_float(obj, "gpu_power_w_end", idx)
     var has_gpu_tel = (
         clock0[1] or clock1[1] or temp0[1] or temp1[1] or pow0[1] or pow1[1]
     )
@@ -682,11 +703,11 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
     if has_json_key(obj, "op_timings_ms"):
         var ops = json_raw_field(obj, "op_timings_ms")
         if ops != "" and ops != "null":
-            op_emb = _opt_float(ops, "embedding")
-            op_proj = _opt_float(ops, "projection")
-            op_attn = _opt_float(ops, "attention_or_state")
-            op_ffn = _opt_float(ops, "ffn")
-            op_sync = _opt_float(ops, "host_device_sync")
+            op_emb = _opt_float(ops, "embedding", idx)
+            op_proj = _opt_float(ops, "projection", idx)
+            op_attn = _opt_float(ops, "attention_or_state", idx)
+            op_ffn = _opt_float(ops, "ffn", idx)
+            op_sync = _opt_float(ops, "host_device_sync", idx)
     var has_ops = op_emb[1] or op_proj[1] or op_attn[1] or op_ffn[1] or op_sync[1]
     var op_note = String(OP_TIMINGS_NOTE)
     if has_json_key(obj, "op_timings_note"):

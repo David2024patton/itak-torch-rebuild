@@ -728,6 +728,42 @@ def test_ingest_validation_by_name() raises:
     assert_equal(len(good), 0)
 
 
+def _record_refusal(obj: String) -> String:
+    try:
+        _ = parse_run_record(obj, 7)
+    except e:
+        return String(e)
+    return String("NO_REFUSAL")
+
+
+comptime _GOOD_RECORD = (
+    '{"timestamp":1,"source":"dashboard","model":"m",'
+    '"backend_target":"b","prompt_tokens":1,"prefill_ms":1,'
+    '"decode_tok_s":1.0,"tokens_generated":1'
+)
+
+
+def test_ingest_malformed_optional_fields() raises:
+    # G134: a present but non-numeric optional field refuses
+    # naming the field; a non-string fingerprint refuses;
+    # absent and explicit-null still land.
+    var bad_bw = _record_refusal(
+        _GOOD_RECORD + ',"effective_bandwidth_gbps":"fast"}'
+    )
+    assert_true(bad_bw.startswith("serve_ingest_bad_record"))
+    assert_true(bad_bw.find("effective_bandwidth_gbps") != -1)
+    var bad_fp = _record_refusal(_GOOD_RECORD + ',"model_fingerprint":123}')
+    assert_true(bad_fp.startswith("serve_ingest_bad_record"))
+    var ok_null = parse_run_record(
+        _GOOD_RECORD + ',"effective_bandwidth_gbps":null,'
+        '"model_fingerprint":null}',
+        0,
+    )
+    assert_equal(ok_null.model_fingerprint, "")
+    var ok_absent = parse_run_record(_GOOD_RECORD + "}", 0)
+    assert_equal(ok_absent.model, "m")
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())

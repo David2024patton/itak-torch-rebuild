@@ -43,6 +43,17 @@ struct ServeState(Movable):
     var hist_stamp_exists: Bool
     var hist_stamp_mtime_sec: Int64
     var hist_stamp_mtime_nsec: Int64
+    # Cycle-2 fix G199: the registry cache (knob
+    # MOJO_ENGINE_SERVE_REGISTRY_CACHE=cached): the computed
+    # /v1/models body, per-id detail bodies, and the models
+    # directory's stat stamp they were computed under.
+    var reg_cache_body: String
+    var reg_cache_valid: Bool
+    var reg_detail_ids: List[String]
+    var reg_detail_bodies: List[String]
+    var reg_stamp_exists: Bool
+    var reg_stamp_mtime_sec: Int64
+    var reg_stamp_mtime_nsec: Int64
 
     def __init__(
         out self,
@@ -101,6 +112,13 @@ struct ServeState(Movable):
             self.hist_stamp_exists = stamp[0]
             self.hist_stamp_mtime_sec = stamp[1]
             self.hist_stamp_mtime_nsec = stamp[2]
+        self.reg_cache_body = String("")
+        self.reg_cache_valid = False
+        self.reg_detail_ids = List[String]()
+        self.reg_detail_bodies = List[String]()
+        self.reg_stamp_exists = False
+        self.reg_stamp_mtime_sec = Int64(0)
+        self.reg_stamp_mtime_nsec = Int64(0)
         self.stats = ServeStats()
         self.ring = DebugRing(config.serve.debug_ring_lines)
         self.seq = 0

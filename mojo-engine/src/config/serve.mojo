@@ -76,6 +76,16 @@ comptime DEFAULT_SERVE_READ_MODE = "reconvert"
 # the timing pair on a 1,000-record history promotes
 # resident.
 comptime DEFAULT_SERVE_HISTORY_CACHE = "reread"
+# Cycle-2 fix G199: the model-registry cache mode. rescan
+# is the standing behavior (every /v1/models request
+# re-scans the models directory and re-parses every GGUF
+# header - the opt-out); cached computes the fact sheets
+# once and recomputes only when the models directory's
+# size/mtime stamp changes, detected at request
+# boundaries. The landed default is rescan until the
+# timing pair with the staged models directory promotes
+# cached.
+comptime DEFAULT_SERVE_REGISTRY_CACHE = "rescan"
 comptime DEFAULT_SERVE_HISTORY_DIR = "serve_history"
 comptime DEFAULT_SERVE_MODELS_DIR = "/mnt/models"
 comptime DEFAULT_SERVE_BACKEND_TARGET = "gfx1100 / MAX 26.7"
@@ -105,6 +115,7 @@ struct ServeKnobs(Copyable, Movable):
     var gpu_peak_bandwidth_gbps: Float64
     var read_mode: String
     var history_cache: String
+    var registry_cache: String
 
     def __init__(
         out self,
@@ -123,6 +134,7 @@ struct ServeKnobs(Copyable, Movable):
         gpu_peak_bandwidth_gbps: Float64 = DEFAULT_GPU_PEAK_BANDWIDTH_GBPS,
         read_mode: String = DEFAULT_SERVE_READ_MODE,
         history_cache: String = DEFAULT_SERVE_HISTORY_CACHE,
+        registry_cache: String = DEFAULT_SERVE_REGISTRY_CACHE,
     ):
         self.host = host
         self.port = port
@@ -139,6 +151,7 @@ struct ServeKnobs(Copyable, Movable):
         self.gpu_peak_bandwidth_gbps = gpu_peak_bandwidth_gbps
         self.read_mode = read_mode
         self.history_cache = history_cache
+        self.registry_cache = registry_cache
 
 
 def parse_serve_read_mode(raw: String) raises -> String:
@@ -162,6 +175,18 @@ def parse_serve_history_cache(raw: String) raises -> String:
         "mojo_engine_config: MOJO_ENGINE_SERVE_HISTORY_CACHE value '"
         + raw
         + "' is not a history cache mode (legal: reread, resident)"
+    )
+
+
+def parse_serve_registry_cache(raw: String) raises -> String:
+    """MOJO_ENGINE_SERVE_REGISTRY_CACHE: rescan | cached
+    (cycle-2 fix G199)."""
+    if raw == "rescan" or raw == "cached":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_SERVE_REGISTRY_CACHE value '"
+        + raw
+        + "' is not a registry cache mode (legal: rescan, cached)"
     )
 
 
@@ -389,6 +414,11 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
     if raw_hist_cache:
         knobs.history_cache = parse_serve_history_cache(
             raw_hist_cache.value()
+        )
+    var raw_reg_cache = view.get("MOJO_ENGINE_SERVE_REGISTRY_CACHE")
+    if raw_reg_cache:
+        knobs.registry_cache = parse_serve_registry_cache(
+            raw_reg_cache.value()
         )
     return knobs^
 

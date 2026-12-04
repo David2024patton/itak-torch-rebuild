@@ -9,9 +9,48 @@ from serve.json import (
 from serve.server import (
     model_display_name,
 )
+from config import settings_stat
 from runner.serve.state import ServeState
 
-def _registry_json(st: ServeState) -> String:
+
+def _reg_stamp_fresh(st: ServeState) -> Bool:
+    """True when the models directory's stat stamp still
+    matches the stamp the registry cache was computed
+    under (cycle-2 fix G199)."""
+    var stamp = settings_stat(st.config.serve.models_dir)
+    return (
+        stamp[0] == st.reg_stamp_exists
+        and stamp[1] == st.reg_stamp_mtime_sec
+        and stamp[2] == st.reg_stamp_mtime_nsec
+    )
+
+
+def _reg_store_stamp(mut st: ServeState):
+    var stamp = settings_stat(st.config.serve.models_dir)
+    st.reg_stamp_exists = stamp[0]
+    st.reg_stamp_mtime_sec = stamp[1]
+    st.reg_stamp_mtime_nsec = stamp[2]
+    st.reg_detail_ids = List[String]()
+    st.reg_detail_bodies = List[String]()
+
+
+def _registry_json(mut st: ServeState) -> String:
+    # Cycle-2 fix G199: in cached mode the computed body is
+    # served until the models directory's stamp moves; a
+    # file added between requests changes the stamp and
+    # appears without a restart.
+    if st.config.serve.registry_cache == "cached" and st.reg_cache_valid:
+        if _reg_stamp_fresh(st):
+            return st.reg_cache_body
+    var body = _registry_json_uncached(st)
+    if st.config.serve.registry_cache == "cached":
+        st.reg_cache_body = body
+        st.reg_cache_valid = True
+        _reg_store_stamp(st)
+    return body
+
+
+def _registry_json_uncached(st: ServeState) -> String:
     """GET /v1/models body: OpenAI-shaped data list PLUS the
     fact-sheet registry (the dashboard reads `models`)."""
     var out = String('{"object":"list","data":[{')
@@ -65,7 +104,33 @@ def _registry_json(st: ServeState) -> String:
     return out
 
 
-def _model_detail_json(st: ServeState, want_id: String) raises -> String:
+def _model_detail_json(
+    mut st: ServeState, want_id: String
+) raises -> String:
+    # Cycle-2 fix G199: in cached mode a computed detail
+    # body is served while the models directory's stamp
+    # holds (the per-file error object shape is computed by
+    # the uncached path and cached as-is).
+    if st.config.serve.registry_cache == "cached" and st.reg_cache_valid:
+        if _reg_stamp_fresh(st):
+            for i in range(len(st.reg_detail_ids)):
+                if st.reg_detail_ids[i] == want_id:
+                    return st.reg_detail_bodies[i]
+        else:
+            _ = _registry_json(st)
+            for i in range(len(st.reg_detail_ids)):
+                if st.reg_detail_ids[i] == want_id:
+                    return st.reg_detail_bodies[i]
+    var body = _model_detail_json_uncached(st, want_id)
+    if st.config.serve.registry_cache == "cached" and st.reg_cache_valid:
+        st.reg_detail_ids.append(want_id)
+        st.reg_detail_bodies.append(body)
+    return body
+
+
+def _model_detail_json_uncached(
+    st: ServeState, want_id: String
+) raises -> String:
     var candidates = List[String]()
     candidates.append(st.config.model.model_path)
     try:

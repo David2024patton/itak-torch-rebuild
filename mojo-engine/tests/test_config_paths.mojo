@@ -424,18 +424,22 @@ def test_paths_unknown_settings_key_refuses() raises:
 def test_paths_reload_classes() raises:
     var running = EngineConfig.load()
     var view = _view_from(
-        "[paths]\nCACHE_DTYPE = bf16\nMATMUL_OPERAND = bf16\n"
+        "[paths]\nCACHE_DTYPE = bf16\nMATMUL_OPERAND = f16\n"
         "PATH_PRESET = reference\n"
     )
     var candidate = EngineConfig.load_from(view)
     var plan = plan_reload(running, candidate)
     # The cache dtype is memory class: refused by name,
     # running value kept. The matmul operand is
-    # behavior class: applied.
+    # behavior class: applied. (Cycle-2 critic fix
+    # G083: the operand value here is f16, a built
+    # route; a bf16 operand merge now refuses whole in
+    # plan_reload as path_route_unbuilt, the test for
+    # which lives with the reload tests.)
     assert_equal(plan.refused, 1)
     assert_equal(plan.applied, 1)
     assert_equal(plan.config.paths.cache_dtype, String("f32"))
-    assert_equal(plan.config.paths.matmul_operand, String("bf16"))
+    assert_equal(plan.config.paths.matmul_operand, String("f16"))
     var saw_refusal = False
     for i in range(len(plan.lines)):
         if plan.lines[i].find("settings_reload_restart_required") != -1:

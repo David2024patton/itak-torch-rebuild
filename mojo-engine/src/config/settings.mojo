@@ -60,6 +60,11 @@ from std.memory import alloc
 from std.os import getenv
 
 from config.core import EngineConfig, EnvView
+from config.paths import (
+    attn_route_name,
+    check_upstream_attn_combination,
+    resolve_paths,
+)
 from diag import log_debug
 
 comptime SETTINGS_FILE_DEFAULT_PATH = "engine-settings.txt"
@@ -967,18 +972,28 @@ def plan_reload(
     (settings_reload_restart_required), so no knob is
     ever silently held and none is half-applied.
 
-    The one cross-class rule, the draft-source
+    The cross-class rules are re-checked on the merged
+    config: the merged paths combination is re-resolved
+    as a whole (resolve_paths plus the upstream-attention
+    combination law, cycle-2 critic fix G083: a behavior
+    knob, prefill attn_upstream_bf16, against a memory
+    knob, the paths cache dtype), and the draft-source
     exclusivity (a behavior knob, lookup, against a
-    memory knob, dflash), is re-checked on the merged
-    config: a merge that would violate it refuses the
-    whole reload with the orchestrator's own error,
-    rather than adopting a config load() would refuse.
+    memory knob, dflash) is re-checked beside it: a merge
+    that would violate either refuses the whole reload
+    with the orchestrator's own error, rather than
+    adopting a config load() would refuse.
     """
     var merged = candidate.copy()
     var specs = knob_specs()
     for i in range(len(specs)):
         if specs[i].memory:
             _copy_memory_knob(merged, running, specs[i].env_name)
+    var resolved = resolve_paths(merged.paths)
+    check_upstream_attn_combination(
+        attn_route_name(merged.prefill.attn_upstream_bf16),
+        resolved.cache_dtype,
+    )
     if merged.lookup.enabled and merged.spec.dflash:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_SPEC_LOOKUP and"

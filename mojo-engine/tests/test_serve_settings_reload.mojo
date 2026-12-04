@@ -19,6 +19,8 @@ from config import (
     KernelsKnobs,
     LookupKnobs,
     ModelKnobs,
+    PathsKnobs,
+    PrefillKnobs,
     SamplerKnobs,
     ServeKnobs,
     SpecKnobs,
@@ -115,6 +117,50 @@ def test_iq_tables_dir_refuses_and_behavior_applies() raises:
     assert_true(
         _line_with(plan.lines, "requested=/elsewhere/tables")
     )
+
+
+def test_merged_upstream_attn_combination_refuses_whole() raises:
+    # Cycle-2 critic fix G083: running has the f32 cache
+    # (memory class, kept) and upstream attention off;
+    # the candidate turns the behavior-class upstream
+    # attention knob on. The merged combination is one
+    # resolution refuses, so the reload refuses whole
+    # with the combination law's own name instead of
+    # reporting the knob applied.
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        prefill=PrefillKnobs(attn_upstream_bf16=True)
+    )
+    var refused = String("")
+    try:
+        _ = plan_reload(running, candidate)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find(
+            "path_combo_upstream_attn_needs_bf16_or_fp8_cache"
+        )
+        != -1
+    )
+
+
+def test_merged_unbuilt_operand_refuses_whole() raises:
+    # Cycle-2 critic fix G083: a candidate whose only
+    # change is the bf16 matmul operand (behavior class)
+    # merges into a combination resolve_paths refuses as
+    # unbuilt, so the reload refuses whole by that name.
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        paths=PathsKnobs(
+            matmul_operand=String("bf16"), matmul_operand_set=True
+        )
+    )
+    var refused = String("")
+    try:
+        _ = plan_reload(running, candidate)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("path_route_unbuilt") != -1)
 
 
 def test_merged_exclusivity_refuses_whole() raises:

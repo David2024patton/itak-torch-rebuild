@@ -6,7 +6,7 @@
 # sections, re-exported here so runner.serve mirrors
 # the old module's surface.
 
-from runner.serve.helpers import _mkdirs, _use_gpu
+from runner.serve.helpers import _mkdirs
 from runner.serve.state import GenOutcome, ServeState
 from runner.serve.generate_timed import _generate_timed, _generate_timed_device, _run_generation
 from runner.serve.chat import _do_chat

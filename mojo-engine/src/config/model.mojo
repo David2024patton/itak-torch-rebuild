@@ -68,6 +68,7 @@ struct ModelKnobs(Copyable, Movable):
     var model_path: String
     var context_len: Int
     var gpu_budget_bytes: Int
+    var use_gpu: Bool
     var rms_eps: Float32
     var rope_base: Float32
     var logit_scale: Float32
@@ -81,6 +82,7 @@ struct ModelKnobs(Copyable, Movable):
         model_path: String = DEFAULT_MODEL_PATH,
         context_len: Int = DEFAULT_CONTEXT_LEN,
         gpu_budget_bytes: Int = DEFAULT_GPU_BUDGET_BYTES,
+        use_gpu: Bool = False,
         rms_eps: Float32 = DEFAULT_RMS_EPS,
         rope_base: Float32 = DEFAULT_ROPE_BASE,
         logit_scale: Float32 = DEFAULT_LOGIT_SCALE,
@@ -92,6 +94,7 @@ struct ModelKnobs(Copyable, Movable):
         self.model_path = model_path
         self.context_len = context_len
         self.gpu_budget_bytes = gpu_budget_bytes
+        self.use_gpu = use_gpu
         self.rms_eps = rms_eps
         self.rope_base = rope_base
         self.logit_scale = logit_scale
@@ -231,13 +234,16 @@ def load_model(view: EnvView) raises -> ModelKnobs:
     var knobs = ModelKnobs()
     var raw_path = view.get("MOJO_ENGINE_MODEL_PATH")
     if raw_path:
-        knobs.model_path = raw_path.value()
+        knobs.model_path = parse_model_path(raw_path.value())
     var raw_ctx = view.get("MOJO_ENGINE_CONTEXT_LEN")
     if raw_ctx:
         knobs.context_len = parse_context_len(raw_ctx.value())
     var raw_budget = view.get("MOJO_ENGINE_GPU_BUDGET_BYTES")
     if raw_budget:
         knobs.gpu_budget_bytes = parse_gpu_budget_bytes(raw_budget.value())
+    var raw_gpu = view.get("MOJO_ENGINE_GPU")
+    if raw_gpu:
+        knobs.use_gpu = debug_value_enabled(raw_gpu.value())
     var raw_eps = view.get("MOJO_ENGINE_RMS_EPS")
     if raw_eps:
         knobs.rms_eps = parse_rms_eps(raw_eps.value())

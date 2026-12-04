@@ -5,7 +5,7 @@
 # arms and their shared pieces, re-exported here so
 # runner.generate mirrors the old module's surface.
 
-from runner.generate.helpers import EOS_ID, MAX_TOKENS, PROMPT_TEXT, _golden, _ids_string, _strict_ok, _use_gpu
+from runner.generate.helpers import EOS_ID, MAX_TOKENS, PROMPT_TEXT, _golden, _ids_string, _strict_ok
 from runner.generate.report import _report_prefill, _report_results
 from runner.generate.gpu_phases import _gpu_generate_phase, _gpu_prefill_phase
 from runner.generate.spec_cpu import _run_spec

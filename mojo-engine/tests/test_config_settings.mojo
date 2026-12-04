@@ -55,6 +55,23 @@ def test_file_values_behind_the_seam() raises:
     assert_equal(cfg.sampler.top_k, 40)
 
 
+
+
+def test_gpu_knob_registered_and_loads() raises:
+    # Cycle-2 critic fix G073: MOJO_ENGINE_GPU is a
+    # registered settings knob on the model struct; the
+    # file layer drives it like any other knob.
+    var view = _view_from("[model]\nGPU = 1\n")
+    var cfg = EngineConfig.load_from(view)
+    assert_true(cfg.model.use_gpu)
+    assert_equal(knob_value(cfg, "MOJO_ENGINE_GPU"), String("True"))
+    var plain = EngineConfig()
+    assert_false(plain.model.use_gpu)
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_GPU"), String("False")
+    )
+
+
 def test_unknown_key_refuses_by_name() raises:
     var refused = String("")
     try:
@@ -159,15 +176,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=86") != -1)
+    assert_true(summary.find("knobs=87") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=84") != -1)
+    assert_true(summary.find("from_default=85") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 86)
+    assert_equal(len(specs), 87)
     var sections = settings_sections()
     assert_equal(len(sections), 14)
     var memory = 0
@@ -205,9 +222,12 @@ def test_registry_completeness() raises:
     # the sampler family the registry had missed; the
     # cycle-1 fix round's L29 added
     # SERVE_REQUEST_TIMEOUT_MS to behavior, the serve
-    # request read deadline).
+    # request read deadline; the cycle-2 critic fix
+    # round registered MOJO_ENGINE_GPU to memory, the
+    # runners' device switch, previously read by raw
+    # getenv outside the registry).
     assert_equal(behavior, 56)
-    assert_equal(memory, 30)
+    assert_equal(memory, 31)
 
 
 def test_sample_min_p_registered() raises:

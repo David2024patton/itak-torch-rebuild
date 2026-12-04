@@ -2,8 +2,6 @@
 # shared small pieces: the golden prompt constants and
 # the id/text helpers every arm uses.
 
-from std.os import getenv
-from diag import debug_value_enabled, log_debug
 from tokenizer.tokenizer import Tokenizer
 
 comptime PROMPT_TEXT = "The capital of France is"
@@ -39,8 +37,3 @@ def _ids_string(ids: List[Int]) -> String:
     out += "]"
     return out
 
-
-def _use_gpu() -> Bool:
-    """True when MOJO_ENGINE_GPU selects the GPU path: any
-    value other than "" and "0", the diag seam's convention."""
-    return debug_value_enabled(getenv("MOJO_ENGINE_GPU"))

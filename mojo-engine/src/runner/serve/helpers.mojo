@@ -1,14 +1,10 @@
 # runner/serve/helpers.mojo - the serve runner's small
-# shared pieces: the GPU switch read and the recursive
-# mkdir for the history directory.
+# shared pieces: the recursive mkdir for the history
+# directory. (The GPU switch lives in the config registry
+# now: MOJO_ENGINE_GPU, read as config.model.use_gpu.)
 
 from std.ffi import external_call
 from std.memory import alloc
-from std.os import getenv
-from diag import debug_value_enabled, log_debug
-
-def _use_gpu() -> Bool:
-    return debug_value_enabled(getenv("MOJO_ENGINE_GPU"))
 
 
 def _mkdirs(path: String):

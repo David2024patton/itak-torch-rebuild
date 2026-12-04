@@ -90,7 +90,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 86 editable knobs, in module
+    """The registry: all 87 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -102,6 +102,7 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_MODEL_PATH", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_CONTEXT_LEN", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_GPU_BUDGET_BYTES", "model", True))
+    specs.append(KnobSpec("MOJO_ENGINE_GPU", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_RMS_EPS", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_ROPE_BASE", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_LOGIT_SCALE", "model", True))
@@ -581,6 +582,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.model.context_len)
     if env_name == "MOJO_ENGINE_GPU_BUDGET_BYTES":
         return String(cfg.model.gpu_budget_bytes)
+    if env_name == "MOJO_ENGINE_GPU":
+        return String(cfg.model.use_gpu)
     if env_name == "MOJO_ENGINE_RMS_EPS":
         return String(cfg.model.rms_eps)
     if env_name == "MOJO_ENGINE_ROPE_BASE":
@@ -892,6 +895,8 @@ def _copy_memory_knob(
         dst.model.context_len = src.model.context_len
     elif env_name == "MOJO_ENGINE_GPU_BUDGET_BYTES":
         dst.model.gpu_budget_bytes = src.model.gpu_budget_bytes
+    elif env_name == "MOJO_ENGINE_GPU":
+        dst.model.use_gpu = src.model.use_gpu
     elif env_name == "MOJO_ENGINE_RMS_EPS":
         dst.model.rms_eps = src.model.rms_eps
     elif env_name == "MOJO_ENGINE_ROPE_BASE":

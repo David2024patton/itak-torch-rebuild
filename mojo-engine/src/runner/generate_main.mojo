@@ -104,7 +104,7 @@ from sampler.sampler import SamplerConfig
 from spec.gpu_session import GpuSpecSession, gpu_spec_route, lookup_spec_route
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
-from runner.generate.helpers import EOS_ID, MAX_TOKENS, PROMPT_TEXT, _ids_string, _use_gpu
+from runner.generate.helpers import EOS_ID, MAX_TOKENS, PROMPT_TEXT, _ids_string
 from runner.generate.report import _report_prefill, _report_results
 from runner.generate.spec_cpu import _run_spec
 from runner.generate.lookup_cpu import _run_lookup
@@ -190,7 +190,7 @@ def run() raises:
     print("PROMPT_TEXT", PROMPT_TEXT)
     print("PROMPT_IDS", _ids_string(prompt))
 
-    var use_gpu = _use_gpu()
+    var use_gpu = config.model.use_gpu
     print("MODEL_PATH_KIND", "gpu" if use_gpu else "cpu")
     # Wave H3: the effective kernel-variant flags. With
     # tuned dispatch off this is the config's own flag set

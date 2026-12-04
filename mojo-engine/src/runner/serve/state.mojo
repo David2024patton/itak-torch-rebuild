@@ -17,7 +17,6 @@ from serve.server import (
 )
 from serve.stats import DebugRing, ServeStats
 from tokenizer.tokenizer import Tokenizer
-from runner.serve.helpers import _use_gpu
 
 struct ServeState(Movable):
     var config: EngineConfig
@@ -42,7 +41,7 @@ struct ServeState(Movable):
     ):
         self.model_name = model_display_name(config.model.model_path)
         self.model_id = self.model_name
-        self.gpu = _use_gpu()
+        self.gpu = config.model.use_gpu
         self.fingerprint = fingerprint
         self.fingerprint_note = fingerprint_note
         # Model file size for the record's effective

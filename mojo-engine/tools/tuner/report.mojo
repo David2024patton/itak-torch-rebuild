@@ -828,6 +828,13 @@ def fresh_current(sections: Dict[String, String]) -> String:
     section the generator never touches."""
     var out = String("# Current standing stats\n\n")
     out += (
+        "Source filings are cited by their path from the"
+        " repository root: bench/… is the root bench"
+        " directory; mojo-engine/bench/… is the engine"
+        " subtree's bench directory. Both exist; do not"
+        " merge them.\n\n"
+    )
+    out += (
         "The engine's current state on one page: the"
         " promoted defaults and their speeds, the standing"
         " fingerprint pair, the gate's named exceptions,"

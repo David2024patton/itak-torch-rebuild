@@ -56,6 +56,15 @@ def _lcg_row(n: Int, seed: UInt32) -> List[Float32]:
 
 
 def _max_abs_diff(a: List[Float32], b: List[Float32]) -> Float32:
+    if len(a) != len(b):
+        print(
+            "SAMPLER_COMPARE_LENGTH_MISMATCH len_a=",
+            len(a),
+            " len_b=",
+            len(b),
+            sep="",
+        )
+        exit(1)
     var m = Float32(0.0)
     for i in range(len(a)):
         var d = a[i] - b[i]

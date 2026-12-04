@@ -44,6 +44,8 @@
 # spec.verify.end, spec.cache.rewind, spec.cache.commit,
 # spec.round.accept - the Rust diag event names.
 
+from std.math import isinf, isnan
+
 from config import EngineConfig
 from diag import log_debug
 from model.model import GlimmerModel
@@ -199,6 +201,31 @@ struct SpecSession[S: DraftSource](Movable):
                     + " outside the target stack of "
                     + String(target.cfg.layers)
                 )
+        # Cycle-2 fix G104: temperature / top_p arrive as
+        # parameters, so the config layer's finite-checked
+        # parsers never see them; validate here, before the
+        # field assignments, by the shared contract name.
+        if (
+            isnan(Float64(temperature))
+            or isinf(Float64(temperature))
+            or temperature < Float32(0.0)
+        ):
+            raise Error(
+                "spec_sampler_contract: session temperature "
+                + String(temperature)
+                + " is not a finite value >= 0"
+            )
+        if (
+            isnan(Float64(top_p))
+            or isinf(Float64(top_p))
+            or top_p <= Float32(0.0)
+            or top_p > Float32(1.0)
+        ):
+            raise Error(
+                "spec_sampler_contract: session top_p "
+                + String(top_p)
+                + " is outside (0, 1]"
+            )
         self.target = target^
         self.source = source^
         self.capture_layers = capture_layers.copy()

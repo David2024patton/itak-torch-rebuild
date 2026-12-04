@@ -71,6 +71,8 @@
 # names, propagated untouched. Diag: the CPU session's
 # event names under spec.gpu_session / spec.round.
 
+from std.math import isinf, isnan
+
 from config import EngineConfig
 from diag import log_debug
 from kernels.verify_gemv import verify_check_t
@@ -249,6 +251,29 @@ struct GpuSpecSession[S: DraftSource](Movable):
             capture_layers,
             target.cpu.cfg.layers,
         )
+        # Cycle-2 fix G104: same temperature / top_p
+        # validation as the CPU session (see session.mojo).
+        if (
+            isnan(Float64(temperature))
+            or isinf(Float64(temperature))
+            or temperature < Float32(0.0)
+        ):
+            raise Error(
+                "spec_sampler_contract: session temperature "
+                + String(temperature)
+                + " is not a finite value >= 0"
+            )
+        if (
+            isnan(Float64(top_p))
+            or isinf(Float64(top_p))
+            or top_p <= Float32(0.0)
+            or top_p > Float32(1.0)
+        ):
+            raise Error(
+                "spec_sampler_contract: session top_p "
+                + String(top_p)
+                + " is outside (0, 1]"
+            )
         self.target = target^
         self.source = source^
         self.capture_layers = capture_layers.copy()

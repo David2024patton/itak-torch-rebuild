@@ -457,6 +457,59 @@ def spec_session(
     )
 
 
+def spec_session_tp(
+    temperature: Float32, top_p: Float32
+) raises -> SpecSession[DflashSpeculator]:
+    var target = GlimmerModel.open(TARGET_PATH)
+    var speculator = DflashSpeculator.open(DRAFT_PATH, target)
+    var layers = speculator.model.cfg.target_layers.copy()
+    return SpecSession[DflashSpeculator](
+        target^,
+        speculator^,
+        layers,
+        4,
+        2,
+        6,
+        2,
+        8,
+        temperature,
+        top_p,
+        UInt64(0),
+    )
+
+
+def test_session_bad_temperature_and_top_p_refuse_by_name() raises:
+    # Cycle-2 fix G104: NaN / +Inf / negative temperature
+    # and NaN / 0.0 / 1.5 top_p refuse spec_sampler_contract
+    # at construction; 0.0 / 1.0 and 0.7 / 0.9 construct.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var bad_temps = List[Float32]()
+    bad_temps.append(nan_val)
+    bad_temps.append(inf)
+    bad_temps.append(Float32(-0.5))
+    for i in range(len(bad_temps)):
+        var refused = False
+        try:
+            _ = spec_session_tp(bad_temps[i], Float32(1.0))
+        except e:
+            refused = String(e).find("spec_sampler_contract") != -1
+        assert_true(refused, "bad temperature must refuse by name")
+    var bad_ps = List[Float32]()
+    bad_ps.append(nan_val)
+    bad_ps.append(Float32(0.0))
+    bad_ps.append(Float32(1.5))
+    for i in range(len(bad_ps)):
+        var refused = False
+        try:
+            _ = spec_session_tp(Float32(0.7), bad_ps[i])
+        except e:
+            refused = String(e).find("spec_sampler_contract") != -1
+        assert_true(refused, "bad top_p must refuse by name")
+    _ = spec_session_tp(Float32(0.0), Float32(1.0))
+    _ = spec_session_tp(Float32(0.7), Float32(0.9))
+
+
 def _same(a: List[Int], b: List[Int]) -> Bool:
     if len(a) != len(b):
         return False

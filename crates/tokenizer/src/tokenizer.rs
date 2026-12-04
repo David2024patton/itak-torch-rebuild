@@ -101,6 +101,11 @@ impl Tokenizer {
         let scores: Vec<f32> = match &data.scores {
             Some(scores) => {
                 if scores.len() != data.tokens.len() {
+                    dbglog!(
+                        "refusing scores length {} != tokens length {}",
+                        scores.len(),
+                        data.tokens.len()
+                    );
                     return Err(Error::ScoresLengthMismatch {
                         scores: scores.len(),
                         tokens: data.tokens.len(),
@@ -113,6 +118,11 @@ impl Tokenizer {
             None => vec![0.0; data.tokens.len()],
         };
         if !data.token_types.is_empty() && data.token_types.len() != data.tokens.len() {
+            dbglog!(
+                "refusing token_types length {} != tokens length {}",
+                data.token_types.len(),
+                data.tokens.len()
+            );
             return Err(Error::TokenTypeLengthMismatch {
                 tokens: data.tokens.len(),
                 types: data.token_types.len(),
@@ -128,6 +138,7 @@ impl Tokenizer {
         let mut vocab: HashMap<String, u32> = HashMap::with_capacity(data.tokens.len());
         for (id, token) in data.tokens.iter().enumerate() {
             if vocab.insert(token.clone(), id as u32).is_some() {
+                dbglog!("refusing duplicate token {token:?}");
                 return Err(Error::DuplicateToken(token.clone()));
             }
         }
@@ -176,6 +187,7 @@ impl Tokenizer {
                     }
                 });
                 let Some((a, b)) = parsed else {
+                    dbglog!("refusing merge entry {index}: {merge:?}");
                     return Err(Error::InvalidMerge {
                         index,
                         value: merge.clone(),
@@ -187,6 +199,7 @@ impl Tokenizer {
                 // or refuse, so refuse it here, naming the merge.
                 let combined_text = format!("{a}{b}");
                 if !vocab.contains_key(&combined_text) {
+                    dbglog!("refusing merge entry {index}: {merge:?} (combined symbol absent from vocabulary)");
                     return Err(Error::InvalidMerge {
                         index,
                         value: merge.clone(),
@@ -204,6 +217,7 @@ impl Tokenizer {
         let check_role = |role: &'static str, id: Option<u32>| -> Result<()> {
             if let Some(id) = id {
                 if id as usize >= vocab_size {
+                    dbglog!("refusing {role} token id {id} outside vocabulary of size {vocab_size}");
                     return Err(Error::SpecialTokenOutOfRange {
                         role,
                         id,

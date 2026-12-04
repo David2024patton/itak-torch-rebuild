@@ -257,6 +257,7 @@ impl Session<'_> {
             return;
         };
         if token as usize >= self.scores.len() {
+            dbglog!("skipping bigram for token {token}: no score entry");
             return;
         }
         self.work_queue.push(Bigram {

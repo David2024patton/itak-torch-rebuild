@@ -27,6 +27,7 @@
 # live checkpoint at a time; nesting refuses by name. Every
 # event emits on the diag seam with its sizes. Named refusals:
 # kv_checkpoint_bad_bound / kv_checkpoint_busy /
+# kv_checkpoint_layer_drift /
 # kv_checkpoint_bound_exceeds_window / kv_checkpoint_not_live /
 # kv_rewind_out_of_range.
 #

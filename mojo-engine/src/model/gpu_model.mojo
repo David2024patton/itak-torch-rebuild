@@ -125,7 +125,7 @@ from model.gpu_layer import (
     gpu_logits,
     gpu_logits_buf,
 )
-from kernels.verify_gemv import verify_check_t
+from kernels.verify_gemv.verify_gemv import verify_check_t
 from model.gpu_layer_batch import (
     gpu_layer_step_batch_cfg,
     gpu_layer_step_batch_buf_cfg,

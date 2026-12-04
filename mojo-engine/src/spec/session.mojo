@@ -58,7 +58,7 @@ from spec.sampler_walk import (
     spec_distribution,
     spec_sample_from,
 )
-from kernels.verify_gemv import verify_check_t
+from kernels.verify_gemv.verify_gemv import verify_check_t
 
 
 def burst_next(

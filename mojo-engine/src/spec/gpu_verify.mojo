@@ -80,7 +80,7 @@ from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
 from gpu.kv_store import DeviceKvStore
 from gpu.weights import DeviceWeights
-from kernels.verify_gemv import (
+from kernels.verify_gemv.verify_gemv import (
     verify_gemv_device_f32,
     verify_gemv_device_u8,
 )

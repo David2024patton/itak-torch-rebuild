@@ -26,7 +26,7 @@
 from max.gpu.host import DeviceContext
 
 from gpu.device_kv import kv_row_copy_kernel
-from kernels.verify_gemv import (
+from kernels.verify_gemv.verify_gemv import (
     verify_gemv_kernel_f16,
     verify_gemv_kernel_f32,
     verify_gemv_kernel_q5k,

@@ -57,7 +57,7 @@ from config import EngineConfig
 from dispatch.table import EffectiveFlags, dispatched_flags
 from gpu.context import download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
-from kernels.verify_gemv import verify_gemv_cpu_typed
+from kernels.verify_gemv.verify_gemv import verify_gemv_cpu_typed
 from model.gpu_layer_batch import (
     _attention_batch_tiled_buf,
     _kv_append_batch_device,

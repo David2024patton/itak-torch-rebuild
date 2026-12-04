@@ -75,7 +75,7 @@ from std.math import isinf, isnan
 
 from config import EngineConfig
 from diag import log_debug
-from kernels.verify_gemv import verify_check_t
+from kernels.verify_gemv.verify_gemv import verify_check_t
 from model.gpu_model import GpuGlimmerModel
 from spec.draft_source import DraftSource
 from spec.sampler_walk import (

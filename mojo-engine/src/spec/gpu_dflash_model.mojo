@@ -74,7 +74,7 @@ from gpu.context import (
 )
 from gpu.device_kv import kv_row_copy_kernel
 from gpu.weights import DeviceSlotF32, DeviceSlotU8
-from kernels.verify_gemv import (
+from kernels.verify_gemv.verify_gemv import (
     VERIFY_T_CAP,
     verify_gemv_device_f32,
     verify_gemv_device_u8,

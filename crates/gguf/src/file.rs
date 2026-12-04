@@ -417,8 +417,35 @@ impl GgufFile {
                 .logged());
             }
         };
-        let start = self.data_start + info.rel_offset as usize;
-        let end = start + len as usize;
+        let start = self
+            .data_start
+            .checked_add(
+                usize::try_from(info.rel_offset).map_err(|_| {
+                    GgufError::LengthOverflow {
+                        context: "tensor data offset",
+                    }
+                    .logged()
+                })?,
+            )
+            .ok_or_else(|| {
+                GgufError::LengthOverflow {
+                    context: "tensor data offset",
+                }
+                .logged()
+            })?;
+        let end = start
+            .checked_add(usize::try_from(len).map_err(|_| {
+                GgufError::LengthOverflow {
+                    context: "tensor data offset",
+                }
+                .logged()
+            })?)
+            .ok_or_else(|| {
+                GgufError::LengthOverflow {
+                    context: "tensor data offset",
+                }
+                .logged()
+            })?;
         // Ranges were checked at parse time against the image length;
         // this slice can only fail if the image was mutated behind the
         // API, which the backing forms do not allow from safe code (for
@@ -627,4 +654,44 @@ fn read_metadata_scalar(reader: &mut Reader<'_>, type_id: u32) -> Result<Metadat
         other => return Err(GgufError::UnknownMetadataType(other).logged()),
     };
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tensor_bytes_for_refuses_an_overflowing_offset_by_name() {
+        // A forged in-memory TensorInfo whose rel_offset cannot be
+        // added to data_start in usize arithmetic: the accessor must
+        // refuse with LengthOverflow, not panic or slice a wrapped
+        // range. (On the parse path such an offset is rejected
+        // earlier, in u64 arithmetic, as TensorOutOfBounds.)
+        let file = GgufFile {
+            backing: ImageBacking::Owned(vec![0u8; 64]),
+            version: 3,
+            metadata: Metadata::default(),
+            tensors: Vec::new(),
+            index: HashMap::new(),
+            alignment: 32,
+            data_start: 0,
+        };
+        let info = TensorInfo {
+            name: "w".to_string(),
+            dims: vec![4],
+            type_id: 0,
+            rel_offset: u64::MAX,
+            elements: 4,
+        };
+        let err = file.tensor_bytes_for(&info).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                GgufError::LengthOverflow {
+                    context: "tensor data offset"
+                }
+            ),
+            "wrong error: {err}"
+        );
+    }
 }

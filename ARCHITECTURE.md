@@ -16,8 +16,7 @@ by patch.
   orchestration. Two processes, one seam: a Unix domain socket carrying
   NDJSON frames for everything, control, tensors, and token streams
   alike; there is no shared-memory data plane (Section 4).
-- Mojo stays the lab. Flutter is the console. Neither is on the serving
-  path.
+- Mojo is the engine and its serving endpoint (David, 2026-11-08, mojo-engine/DESIGN.md step 7): the Mojo-only HTTP API in mojo-engine/src/serve/ is on the serving path for the Mojo engine. Flutter is the console. The Rust engine and Go platform stay on main as the proven reference (mojo-engine/README.md).
 - First-class architecture target number one is muse-glimmer (Glimmer).
   The other families follow through the same arch seam, in the order the
   stages below set. (PLAN S13, TODO Phase 9; this settles the open

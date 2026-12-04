@@ -247,7 +247,7 @@ on the production file, at the declared fp16 identity
 class, with decode untouched and the small-batch
 boundary refusing by name. It is the strongest
 default-on candidate the prefill path has produced;
-no default was flipped by this window. The 64-row
+no default was flipped by this window. Correction of record (2026-12-03, group L10, appended below): the scripted step-3 argmax leg was NOT RUN and is UNVERIFIED; this window proved cross-arm argmax identity under the timing proof's prompt (301 @512 / 302 @1,022), not agreement with the F2 window's recorded 101305 @512 / 108158 @1,022. The PASS above covers the device proof, timings, refusal spot check, and golden gate only. The 64-row
 tile named above is now a live question for a future
 wave, still not built.
 

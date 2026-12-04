@@ -48,7 +48,7 @@ Scale bytes at full Glimmer context (1,783,808 stored
 positions, K and V, F32 scales), against the element
 line of 913,309,696 B: per-row 14,270,464 B (1.56%),
 per-head 28,540,928 B (3.12%), block 64 57,081,856 B
-(6.25%), block 32 114,163,712 B (12.49%). Elements above
+(6.25%), block 32 114,163,712 B (12.50%). Elements above
 1% of their row max never exceeded 25% own-magnitude
 error under any layout (share 0.0000 in every row of the
 probe): the error lives in the small elements, which is

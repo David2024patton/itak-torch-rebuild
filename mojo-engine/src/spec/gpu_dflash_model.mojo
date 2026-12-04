@@ -628,6 +628,7 @@ struct DeviceDflashModel(Movable):
     var cache: DeviceDflashCache
     var wmma: Bool
     var scratch_pool: Bool
+    var inject_batched: Bool
 
     @staticmethod
     def build(
@@ -636,6 +637,7 @@ struct DeviceDflashModel(Movable):
         cache_capacity: Int,
         wmma: Bool = False,
         scratch_pool: Bool = False,
+        inject_batched: Bool = False,
     ) raises -> DeviceDflashModel:
         """wmma is the engine's existing prefill WMMA flag
         (MOJO_ENGINE_PREFILL_WMMA, off by default), threaded
@@ -643,7 +645,9 @@ struct DeviceDflashModel(Movable):
         selects the WMMA GEMM kernels for byte slots,
         exactly the batch layer's own choice. scratch_pool
         is MOJO_ENGINE_DFLASH_SCRATCH_POOL (cycle-2 fix
-        G178), threaded the same way."""
+        G178), threaded the same way. inject_batched is
+        MOJO_ENGINE_DFLASH_INJECT_BATCHED (cycle-2 fix
+        G180), threaded identically."""
         var weights = DeviceDflashWeights.build(rt, cpu)
         var cache = DeviceDflashCache.build(rt, cpu.cfg.copy(), cache_capacity)
         _ = log_debug(
@@ -654,7 +658,7 @@ struct DeviceDflashModel(Movable):
             + String(cache_capacity),
         )
         return DeviceDflashModel(
-            weights^, cpu^, cache^, wmma, scratch_pool
+            weights^, cpu^, cache^, wmma, scratch_pool, inject_batched
         )
 
     def __init__(
@@ -664,12 +668,14 @@ struct DeviceDflashModel(Movable):
         var cache: DeviceDflashCache,
         wmma: Bool = False,
         scratch_pool: Bool = False,
+        inject_batched: Bool = False,
     ):
         self.weights = weights^
         self.cpu = cpu^
         self.cache = cache^
         self.wmma = wmma
         self.scratch_pool = scratch_pool
+        self.inject_batched = inject_batched
 
     def _scratch_f32(
         self, mut rt: GpuRuntime, n: Int
@@ -853,17 +859,25 @@ struct DeviceDflashModel(Movable):
             )
             all_k.append(k_roped^)
             all_v.append(self._proj_block(rt, layer, 3, fused, rows))
-        for r in range(rows):
-            var k_block = self._scratch_f32(rt, cfg.block_count * k_w)
-            var v_block = self._scratch_f32(rt, cfg.block_count * v_w)
-            for layer in range(cfg.block_count):
-                var k_row = _row_slice(rt, all_k[layer], r, k_w)
-                _row_place(rt, k_block, k_row, layer, k_w)
-                var v_row = _row_slice(rt, all_v[layer], r, v_w)
-                _row_place(rt, v_block, v_row, layer, v_w)
-            self.cache.insert_block_device(rt, positions[r], k_block, v_block)
-            self._release_scratch(rt, k_block^, cfg.block_count * k_w)
-            self._release_scratch(rt, v_block^, cfg.block_count * v_w)
+        if self.inject_batched:
+            # Cycle-2 fix G180: no per-row assembly - the
+            # cache scatters each layer's rows directly
+            # from the stacked buffers.
+            self.cache.insert_blocks_device(rt, all_k, all_v, positions, rows)
+        else:
+            for r in range(rows):
+                var k_block = self._scratch_f32(rt, cfg.block_count * k_w)
+                var v_block = self._scratch_f32(rt, cfg.block_count * v_w)
+                for layer in range(cfg.block_count):
+                    var k_row = _row_slice(rt, all_k[layer], r, k_w)
+                    _row_place(rt, k_block, k_row, layer, k_w)
+                    var v_row = _row_slice(rt, all_v[layer], r, v_w)
+                    _row_place(rt, v_block, v_row, layer, v_w)
+                self.cache.insert_block_device(
+                    rt, positions[r], k_block, v_block
+                )
+                self._release_scratch(rt, k_block^, cfg.block_count * k_w)
+                self._release_scratch(rt, v_block^, cfg.block_count * v_w)
         while len(all_k) > 0:
             var dead_k = all_k.pop()
             self._release_scratch(rt, dead_k^, rows * k_w)

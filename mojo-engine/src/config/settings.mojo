@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 91 editable knobs, in module
+    """The registry: all 92 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -198,6 +198,9 @@ def knob_specs() -> List[KnobSpec]:
     )
     specs.append(
         KnobSpec("MOJO_ENGINE_DFLASH_SCRATCH_POOL", "spec", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_DFLASH_INJECT_BATCHED", "spec", False)
     )
     # lookup: the source owns no device bytes; all live.
     specs.append(KnobSpec("MOJO_ENGINE_SPEC_LOOKUP", "lookup", False))
@@ -698,6 +701,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.spec.verify_rope_scalar_pos)
     if env_name == "MOJO_ENGINE_DFLASH_SCRATCH_POOL":
         return String(cfg.spec.dflash_scratch_pool)
+    if env_name == "MOJO_ENGINE_DFLASH_INJECT_BATCHED":
+        return String(cfg.spec.dflash_inject_batched)
     # lookup
     if env_name == "MOJO_ENGINE_SPEC_LOOKUP":
         return String(cfg.lookup.enabled)

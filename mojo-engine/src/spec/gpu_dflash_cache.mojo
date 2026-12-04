@@ -24,9 +24,13 @@
 #
 # Refusals: spec_dflash_bad_shape (non-positive capacity),
 # spec_dflash_sequence_too_long (capacity past the file's
-# context, or an insert past capacity), raised by name.
+# context, or an insert past capacity),
+# spec_dflash_cache_gap (an insert past the stored count),
+# spec_dflash_inject_scatter_shape (the batched insert's
+# structural mismatches, cycle-2 fix G180), raised by name.
 # Diag: spec.gpu_dflash.cache events.
 
+from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
@@ -203,3 +207,143 @@ struct DeviceDflashCache(Movable):
             "spec.gpu_dflash.cache",
             "insert pos=" + String(position) + " len=" + String(self.appended),
         )
+
+    def insert_blocks_device(
+        mut self,
+        mut rt: GpuRuntime,
+        all_k: List[DeviceBuffer[DType.float32]],
+        all_v: List[DeviceBuffer[DType.float32]],
+        positions: List[Int],
+        rows: Int,
+    ) raises:
+        """Scatter a whole inject round's K/V rows into
+        the cache with no per-row block assembly
+        (cycle-2 fix G180): all_k / all_v are the stacked
+        per-layer buffers ([rows][k_width] and
+        [rows][v_width] per layer, the inject layer
+        loop's own products), and ONE scatter kernel
+        launch per layer copies each row's K and V rows
+        directly into the cache slot for positions[row]
+        at that layer's offset - insert_block_device's
+        layout math hoisted into the kernel
+        (dflash_cache_scatter_kernel). The kernel is
+        launched per layer because each layer's source
+        is its own buffer; the standing route pays
+        rows x (4 slice/place + 2 insert) launches, this
+        route pays block_count.
+
+        Every check runs before any launch: structural
+        mismatches refuse spec_dflash_inject_scatter_
+        shape; position legality is insert_block_device's
+        own rules under its own names, simulated over the
+        whole run first so a refusing round launches
+        nothing."""
+        if (
+            rows <= 0
+            or len(all_k) != self.cfg.block_count
+            or len(all_v) != self.cfg.block_count
+            or len(positions) != rows
+        ):
+            raise Error(
+                "spec_dflash_inject_scatter_shape: batched insert"
+                " got rows="
+                + String(rows)
+                + " k_buffers="
+                + String(len(all_k))
+                + " v_buffers="
+                + String(len(all_v))
+                + " positions="
+                + String(len(positions))
+                + " against block_count="
+                + String(self.cfg.block_count)
+            )
+        var appended_sim = self.appended
+        for r in range(rows):
+            var p = positions[r]
+            if p < 0 or p >= self.capacity:
+                raise Error(
+                    "spec_dflash_sequence_too_long: insert at position "
+                    + String(p)
+                    + " with device cache capacity "
+                    + String(self.capacity)
+                )
+            if p > appended_sim:
+                raise Error(
+                    "spec_dflash_cache_gap: insert at position "
+                    + String(p)
+                    + " with device cache length "
+                    + String(appended_sim)
+                    + "; positions arrive contiguously or overwrite"
+                    + " a held position"
+                )
+            if p + 1 > appended_sim:
+                appended_sim = p + 1
+        var pos_dev = rt.ctx.enqueue_create_buffer[DType.int32](rows)
+        var pos_i32 = List[Int32](capacity=rows)
+        for r in range(rows):
+            pos_i32.append(Int32(positions[r]))
+        pos_dev.enqueue_copy_from(pos_i32.unsafe_ptr())
+        var k_w = self.cfg.k_width()
+        var v_w = self.cfg.v_width()
+        for layer in range(self.cfg.block_count):
+            rt.ctx.enqueue_function[dflash_cache_scatter_kernel](
+                self.keys,
+                self.values,
+                all_k[layer],
+                all_v[layer],
+                pos_dev,
+                Int32(k_w),
+                Int32(v_w),
+                Int32(layer * k_w),
+                Int32(layer * v_w),
+                Int32(self.cfg.block_count * k_w),
+                Int32(self.cfg.block_count * v_w),
+                grid_dim=rows,
+                block_dim=_SCATTER_THREADS,
+            )
+        self.appended = appended_sim
+        _ = log_debug(
+            "spec.gpu_dflash.cache",
+            "insert_blocks rows="
+            + String(rows)
+            + " len="
+            + String(self.appended),
+        )
+
+
+def dflash_cache_scatter_kernel(
+    keys: Pointer[Float32, MutAnyOrigin],
+    values: Pointer[Float32, MutAnyOrigin],
+    src_k: Pointer[Float32, MutAnyOrigin],
+    src_v: Pointer[Float32, MutAnyOrigin],
+    positions: Pointer[Int32, MutAnyOrigin],
+    k_width: Int32,
+    v_width: Int32,
+    k_block_off: Int32,
+    v_block_off: Int32,
+    k_pos_stride: Int32,
+    v_pos_stride: Int32,
+):
+    """One inject row's K and V rows for one layer,
+    scattered into the cache (cycle-2 fix G180): block
+    b handles row b - it copies src_k's row b (k_width
+    floats at row x k_width) into the keys slot for
+    positions[b] at this layer's block offset, and
+    src_v's row b likewise into values. Threads stride
+    each row (the kv_batch_scatter_kernel shape, one
+    block per row instead of one launch per row)."""
+    var row = Int(block_idx.x)
+    var pos = Int(positions[unsafe_offset=row])
+    var k_dst = pos * Int(k_pos_stride) + Int(k_block_off)
+    var v_dst = pos * Int(v_pos_stride) + Int(v_block_off)
+    var i = Int(thread_idx.x)
+    var stride = Int(block_dim.x)
+    while i < Int(k_width):
+        var src_at = row * Int(k_width) + i
+        keys[unsafe_offset=k_dst + i] = src_k[unsafe_offset=src_at]
+        i += stride
+    i = Int(thread_idx.x)
+    while i < Int(v_width):
+        var src_at = row * Int(v_width) + i
+        values[unsafe_offset=v_dst + i] = src_v[unsafe_offset=src_at]
+        i += stride

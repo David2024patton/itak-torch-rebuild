@@ -78,6 +78,15 @@ comptime DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS = False
 # standing create_zero route, launch-for-launch.
 comptime DEFAULT_SPEC_DFLASH_SCRATCH_POOL = False
 
+# MOJO_ENGINE_DFLASH_INJECT_BATCHED (cycle-2 fix
+# G180): inject_device scatters each layer's K/V rows
+# straight from the stacked per-layer buffers into the
+# device cache with one scatter kernel launch per layer,
+# instead of the per-(row, layer) slice/place assembly
+# plus per-row inserts. Off by default; off is the
+# standing assembly loop, launch-for-launch.
+comptime DEFAULT_SPEC_DFLASH_INJECT_BATCHED = False
+
 
 struct SpecKnobs(Copyable, Movable):
     """The spec module's values.
@@ -103,6 +112,7 @@ struct SpecKnobs(Copyable, Movable):
     var verify_resident_set: Bool
     var verify_rope_scalar_pos: Bool
     var dflash_scratch_pool: Bool
+    var dflash_inject_batched: Bool
 
     def __init__(
         out self,
@@ -117,6 +127,7 @@ struct SpecKnobs(Copyable, Movable):
         verify_resident_set: Bool = False,
         verify_rope_scalar_pos: Bool = DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS,
         dflash_scratch_pool: Bool = DEFAULT_SPEC_DFLASH_SCRATCH_POOL,
+        dflash_inject_batched: Bool = DEFAULT_SPEC_DFLASH_INJECT_BATCHED,
     ):
         self.dflash = dflash
         self.draft_path = draft_path
@@ -129,6 +140,7 @@ struct SpecKnobs(Copyable, Movable):
         self.verify_resident_set = verify_resident_set
         self.verify_rope_scalar_pos = verify_rope_scalar_pos
         self.dflash_scratch_pool = dflash_scratch_pool
+        self.dflash_inject_batched = dflash_inject_batched
 
 
 def parse_spec_dflash(raw: String) raises -> Bool:
@@ -182,6 +194,13 @@ def parse_spec_dflash_scratch_pool(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_DFLASH_SCRATCH_POOL")
 
 
+def parse_spec_dflash_inject_batched(raw: String) raises -> Bool:
+    """MOJO_ENGINE_DFLASH_INJECT_BATCHED: scatter inject
+    rows into the device cache without per-row assembly
+    (cycle-2 fix G180)."""
+    return parse_flag(raw, "MOJO_ENGINE_DFLASH_INJECT_BATCHED")
+
+
 def parse_verify_rope_scalar_pos(raw: String) raises -> Bool:
     """MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS: compute the
     verify RoPE positions in-kernel from scalars
@@ -230,6 +249,11 @@ def load_spec(view: EnvView) raises -> SpecKnobs:
     if raw_dpool:
         knobs.dflash_scratch_pool = parse_spec_dflash_scratch_pool(
             raw_dpool.value()
+        )
+    var raw_dinj = view.get("MOJO_ENGINE_DFLASH_INJECT_BATCHED")
+    if raw_dinj:
+        knobs.dflash_inject_batched = parse_spec_dflash_inject_batched(
+            raw_dinj.value()
         )
     return knobs^
 

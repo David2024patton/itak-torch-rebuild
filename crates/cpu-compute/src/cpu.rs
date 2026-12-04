@@ -110,7 +110,7 @@ fn dequantize_view(view: &TensorView, step: &'static str) -> Result<Vec<f32>> {
             ),
         ));
     }
-    Ok(dequantize(ty, &view.data, elements))
+    Ok(dequantize(ty, &view.data, elements).map_err(|e| step_failed(step, e.to_string()))?)
 }
 
 /// Dequantize `rows` consecutive rows of `row_elems` elements from a
@@ -141,7 +141,8 @@ fn dequantize_rows(
                 ),
             )
         })?;
-        Ok(dequantize(ty, slice, (rows.end - rows.start) * row_elems))
+        Ok(dequantize(ty, slice, (rows.end - rows.start) * row_elems)
+            .map_err(|e| step_failed(step, e.to_string()))?)
     } else {
         let full = dequantize_view(view, step)?;
         let start = rows.start * row_elems;

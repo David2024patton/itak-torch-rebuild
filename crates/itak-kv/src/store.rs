@@ -329,7 +329,17 @@ impl PrefixStore {
             match self.verify_candidate(&candidate, query, expected_geometry, expected_fingerprint)
             {
                 Ok(Some(hit)) => {
-                    self.touch(&candidate.file_name, now)?;
+                    // The restamp is best-effort bookkeeping on a
+                    // hit that has already been verified: its
+                    // failure is named in the diag log, never a
+                    // reason to discard the hit.
+                    if let Err(e) = self.touch(&candidate.file_name, now) {
+                        crate::diag!(
+                            "prefix store restamp failed file={} err={}",
+                            candidate.file_name,
+                            e
+                        );
+                    }
                     if let Some(meta) = self
                         .entries
                         .iter_mut()
@@ -979,6 +989,36 @@ mod tests {
             .expect("lookup")
             .expect("hit");
         assert_eq!(hit.token_count, 4);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lookup_hit_survives_a_failed_restamp() {
+        // G216: the restamp is best-effort. Make the entry file
+        // read-only so the in-place restamp write fails (on
+        // filesystems/users where the permission bit is honored);
+        // the verified hit must still be returned either way, and
+        // a writable store restamps as before (covered by
+        // put_lookup_round_trip).
+        let root = temp_root("restamp");
+        let mut store = open_store(&root, 1 << 30);
+        let tokens = vec![10_u32, 20, 30];
+        let snapshot = snapshot_for(&tokens, "model-a");
+        store.put(&tokens, &snapshot, 100).expect("put");
+        let file_name = store.entries()[0].file_name.clone();
+        let path = root.join(&file_name);
+        let mut perms = fs::metadata(&path).expect("stat entry").permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).expect("make entry read-only");
+        let hit = store
+            .lookup(&[10, 20, 30, 40], None, None, 200)
+            .expect("lookup must not fail on a restamp refusal")
+            .expect("hit");
+        assert_eq!(hit.token_count, 3);
+        assert_eq!(hit.snapshot, snapshot);
+        let mut perms = fs::metadata(&path).expect("stat entry").permissions();
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(&path, perms);
         let _ = fs::remove_dir_all(&root);
     }
 

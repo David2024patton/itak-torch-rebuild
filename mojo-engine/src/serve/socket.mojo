@@ -17,12 +17,15 @@
 #
 # Named refusals: serve_socket_create / serve_socket_bind /
 # serve_socket_listen / serve_socket_accept (transport
-# failures), serve_body_too_large (Content-Length past the
-# configured cap, or a request that outgrows the header
-# allowance), serve_http_bad_request via http.mojo parsing.
+# failures), serve_socket_set_timeout (the receive
+# deadline's setsockopt failed), serve_body_too_large
+# (Content-Length past the configured cap, or a request
+# that outgrows the header allowance),
+# serve_http_bad_request via http.mojo parsing.
 
 from std.ffi import external_call
 from std.memory import alloc
+from std.time import perf_counter_ns
 
 from serve.http import find_header_end, header_content_length
 from tokenizer.byte_level import string_from_bytes_lossy
@@ -154,9 +157,19 @@ def read_request(
         var tv = alloc[Int64](2)
         tv[0] = Int64(request_timeout_ms // 1000)
         tv[1] = Int64((request_timeout_ms % 1000) * 1000)
-        _ = external_call["setsockopt", Int32](
+        # Cycle-2 fix G421: the deadline this function
+        # depends on is only in force when setsockopt
+        # actually took; a discarded failure left the
+        # server running with no deadline at all while
+        # config claimed one.
+        var rc = external_call["setsockopt", Int32](
             fd, Int32(_SOL_SOCKET), Int32(_SO_RCVTIMEO), tv, Int32(16)
         )
+        if rc != 0:
+            tv.free()
+            raise Error(
+                "serve_socket_set_timeout: setsockopt(SO_RCVTIMEO) failed"
+            )
         tv.free()
     var bytes = List[UInt8]()
     var header_end = -1

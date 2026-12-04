@@ -1,7 +1,10 @@
 # runner/serve/generate_timed.mojo - the timed
 # generation loops (host seam and device-resident
-# seam) and the fresh-model-per-request build
-# that runs them.
+# seam) and the model build that runs them: fresh
+# per request under the standing lifetime, or the
+# startup-built resident model under
+# MOJO_ENGINE_SERVE_MODEL_LIFETIME=resident
+# (cycle-2 fix G006).
 
 from std.time import perf_counter_ns
 from dispatch.table import dispatched_flags
@@ -118,14 +121,13 @@ def _generate_timed_device[
     )
 
 
-def _run_generation(
-    st: ServeState, prompt_ids: List[Int], max_tokens: Int
-) raises -> GenOutcome:
-    """Build the model FRESH for this request (see the header
-    on state), run the timed generation, and let the model
-    die with the call."""
+def _build_gpu_model(st: ServeState) raises -> GpuGlimmerModel:
+    """The GPU model build, shared by the fresh-per-request
+    path and the resident build (cycle-2 fix G006): one
+    build site, so both lifetimes construct the model
+    identically."""
     ref cfg = st.config
-    if st.gpu:
+    if True:
         # The 9-arg constructor with every knob from config,
         # exactly as the proven runner builds it (open_attn
         # would pin the GEMM batch knobs at their defaults and
@@ -191,6 +193,75 @@ def _run_generation(
         eff.prefill_attn_upstream_bf16,
         eff.gemv_q6k_r2,
         )
+        return model^
+    raise Error("serve_internal: gpu build fell through")
+
+
+def _build_cpu_adapter(st: ServeState) raises -> GlimmerForwardAdapter:
+    """The CPU adapter build, shared by both lifetimes."""
+    ref cfg = st.config
+    var cpu = GlimmerModel.open_configured(
+        cfg.model.model_path,
+        cfg.kernels.dequant_iq_grid,
+        cfg.kernels.iq_tables_dir,
+    )
+    return GlimmerForwardAdapter(cpu^)
+
+
+def ensure_resident_model(mut st: ServeState) raises:
+    """Build the served model ONCE into ServeState (cycle-2
+    fix G006, knob MOJO_ENGINE_SERVE_MODEL_LIFETIME=
+    resident). Called from serve_main's run() beside the
+    one-time Telemetry construction. A second build while
+    resident refuses by name."""
+    if st.res_built:
+        raise Error(
+            "serve_model_already_resident: the resident model"
+            " was already built for this serve process"
+        )
+    if st.gpu:
+        st.res_gpu = _build_gpu_model(st)
+    else:
+        st.res_cpu = _build_cpu_adapter(st)
+    st.res_built = True
+    st.note(
+        "serve.model",
+        "model_resident_built backend="
+        + String("gpu" if st.gpu else "cpu"),
+    )
+
+
+def _run_generation(
+    mut st: ServeState, prompt_ids: List[Int], max_tokens: Int
+) raises -> GenOutcome:
+    """Run the timed generation. Under the standing lifetime
+    (fresh_per_request) the model is built FRESH for this
+    request and dies with the call; under resident (G006)
+    the request borrows the model built once at startup."""
+    if st.config.serve.model_lifetime == "resident":
+        if not st.res_built:
+            ensure_resident_model(st)
+        if st.gpu:
+            var reserved = st.res_gpu.value().rt.total_reserved()
+            var kv_mib = st.res_gpu.value().kv_total_bytes() // MIB_BYTES
+            return _generate_timed_device(
+                st.res_gpu.value(),
+                prompt_ids,
+                max_tokens,
+                st.tok.eos_id(),
+                reserved // MIB_BYTES,
+                kv_mib,
+            )
+        return _generate_timed(
+            st.res_cpu.value(),
+            prompt_ids,
+            max_tokens,
+            st.tok.eos_id(),
+            0,
+            0,
+        )
+    if st.gpu:
+        var model = _build_gpu_model(st)
         var reserved = model.rt.total_reserved()
         var kv_mib = model.kv_total_bytes() // MIB_BYTES
         return _generate_timed_device(
@@ -201,10 +272,7 @@ def _run_generation(
             reserved // MIB_BYTES,
             kv_mib,
         )
-    var cpu = GlimmerModel.open_configured(
-        cfg.model.model_path, cfg.kernels.dequant_iq_grid, cfg.kernels.iq_tables_dir
-    )
-    var adapter = GlimmerForwardAdapter(cpu^)
+    var adapter = _build_cpu_adapter(st)
     return _generate_timed(
         adapter, prompt_ids, max_tokens, st.tok.eos_id(), 0, 0
     )

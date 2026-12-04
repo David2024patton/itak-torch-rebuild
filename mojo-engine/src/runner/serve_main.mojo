@@ -5,9 +5,14 @@
 #
 # Shape: load config, load the tokenizer, parse the served
 # model's GGUF for its fact sheet + sha256 fingerprint,
-# build the model ONCE (GPU when MOJO_ENGINE_GPU selects it,
-# CPU otherwise - the same switch as generate_main), then
-# accept one request per connection and dispatch:
+# then accept one request per connection and dispatch. The
+# model's lifetime is the MOJO_ENGINE_SERVE_MODEL_LIFETIME
+# knob (cycle-2 fix G006): fresh_per_request (the standing
+# default) builds the model fresh for every chat request
+# (GPU when MOJO_ENGINE_GPU selects it, CPU otherwise - the
+# same switch as generate_main); resident builds it ONCE
+# here, beside the one-time Telemetry construction, and
+# every request borrows the stored model:
 #
 #   GET  /health              engine/model/backend status
 #   GET  /v1/models           registry: fact sheets for the
@@ -40,12 +45,18 @@
 #
 # STATE BETWEEN REQUESTS: the model is stateful (its KV
 # cache holds the conversation), and there is no reset verb
-# on the ForwardModel seam, so EVERY chat request rebuilds
-# the model fresh (the Wave C runner's construction, about
-# 32 s on the card for the GPU path). That is the honest v1
-# contract for a test bench: runs are independent and
-# comparable, at the price of the rebuild. The rebuild cost
-# is stated here and in the bench note, not hidden.
+# on the ForwardModel seam. Under fresh_per_request every
+# chat request rebuilds the model fresh (the Wave C runner's
+# construction, about 32 s on the card for the GPU path):
+# runs are independent and comparable, at the price of the
+# rebuild. Under resident (G006) the startup-built model is
+# borrowed per request and per-request state stays in the
+# KV/session objects the generation drives; whether greedy
+# outputs stay token-identical across requests on the
+# resident model is the card serve bench's call, which is
+# why fresh_per_request stays the default until that proof
+# lands. The costs are stated here and in the bench note,
+# not hidden.
 #
 # Every run that hits the endpoint is recorded (amendments):
 # dashboard, CLI and MCP sources alike, tag carried in the
@@ -101,6 +112,7 @@ from serve.socket import TcpListener, close_conn, read_request, send_all
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
 from runner.serve.helpers import _mkdirs
+from runner.serve.generate_timed import ensure_resident_model
 from runner.serve.state import ServeState
 from runner.serve.dispatch import _dispatch
 
@@ -182,6 +194,11 @@ def run() raises:
         st.config.build_sha,
         st.config.telemetry.flush_mode == "deferred",
     )
+    # Cycle-2 fix G006: under the resident lifetime the model
+    # is built ONCE here, beside the telemetry construction,
+    # and stored in ServeState for every request to borrow.
+    if st.config.serve.model_lifetime == "resident":
+        ensure_resident_model(st)
     if tel.enabled:
         var from_default = 0
         var from_file = 0

@@ -86,6 +86,19 @@ comptime DEFAULT_SERVE_HISTORY_CACHE = "reread"
 # timing pair with the staged models directory promotes
 # cached.
 comptime DEFAULT_SERVE_REGISTRY_CACHE = "rescan"
+# Cycle-2 fix G006: the served model's lifetime.
+# fresh_per_request is the standing behavior (every chat
+# request builds the model fresh and lets it die with the
+# call - the opt-out); resident builds the model ONCE at
+# serve startup, beside the one-time Telemetry
+# construction, stores it in ServeState, and every request
+# borrows it (per-request state stays in the KV/session
+# objects the generation itself drives). A second build
+# while resident refuses serve_model_already_resident.
+# The landed default is fresh_per_request until the card
+# serve bench (resident vs fresh, token-identical greedy
+# outputs) promotes resident.
+comptime DEFAULT_SERVE_MODEL_LIFETIME = "fresh_per_request"
 comptime DEFAULT_SERVE_HISTORY_DIR = "serve_history"
 comptime DEFAULT_SERVE_MODELS_DIR = "/mnt/models"
 comptime DEFAULT_SERVE_BACKEND_TARGET = "gfx1100 / MAX 26.7"
@@ -116,6 +129,7 @@ struct ServeKnobs(Copyable, Movable):
     var read_mode: String
     var history_cache: String
     var registry_cache: String
+    var model_lifetime: String
 
     def __init__(
         out self,
@@ -135,6 +149,7 @@ struct ServeKnobs(Copyable, Movable):
         read_mode: String = DEFAULT_SERVE_READ_MODE,
         history_cache: String = DEFAULT_SERVE_HISTORY_CACHE,
         registry_cache: String = DEFAULT_SERVE_REGISTRY_CACHE,
+        model_lifetime: String = DEFAULT_SERVE_MODEL_LIFETIME,
     ):
         self.host = host
         self.port = port
@@ -152,6 +167,7 @@ struct ServeKnobs(Copyable, Movable):
         self.read_mode = read_mode
         self.history_cache = history_cache
         self.registry_cache = registry_cache
+        self.model_lifetime = model_lifetime
 
 
 def parse_serve_read_mode(raw: String) raises -> String:
@@ -187,6 +203,19 @@ def parse_serve_registry_cache(raw: String) raises -> String:
         "mojo_engine_config: MOJO_ENGINE_SERVE_REGISTRY_CACHE value '"
         + raw
         + "' is not a registry cache mode (legal: rescan, cached)"
+    )
+
+
+def parse_serve_model_lifetime(raw: String) raises -> String:
+    """MOJO_ENGINE_SERVE_MODEL_LIFETIME: fresh_per_request |
+    resident (cycle-2 fix G006)."""
+    if raw == "fresh_per_request" or raw == "resident":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_SERVE_MODEL_LIFETIME value '"
+        + raw
+        + "' is not a model lifetime (legal: fresh_per_request,"
+        + " resident)"
     )
 
 
@@ -419,6 +448,11 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
     if raw_reg_cache:
         knobs.registry_cache = parse_serve_registry_cache(
             raw_reg_cache.value()
+        )
+    var raw_lifetime = view.get("MOJO_ENGINE_SERVE_MODEL_LIFETIME")
+    if raw_lifetime:
+        knobs.model_lifetime = parse_serve_model_lifetime(
+            raw_lifetime.value()
         )
     return knobs^
 

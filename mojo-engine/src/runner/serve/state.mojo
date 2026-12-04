@@ -15,6 +15,8 @@ from serve.history import (
     RunRecord,
     load_records,
 )
+from model.gpu_model import GpuGlimmerModel
+from model.model import GlimmerForwardAdapter
 from serve.server import (
     model_display_name,
 )
@@ -54,6 +56,16 @@ struct ServeState(Movable):
     var reg_stamp_exists: Bool
     var reg_stamp_mtime_sec: Int64
     var reg_stamp_mtime_nsec: Int64
+    # Cycle-2 fix G006: the resident model slots (knob
+    # MOJO_ENGINE_SERVE_MODEL_LIFETIME=resident): the model
+    # built once at serve startup and borrowed by every
+    # request. res_built enforces build-once: a second
+    # build refuses serve_model_already_resident. Both
+    # model types are Movable, so the slots are plain
+    # Optionals (ServeState stays Movable-only).
+    var res_gpu: Optional[GpuGlimmerModel]
+    var res_cpu: Optional[GlimmerForwardAdapter]
+    var res_built: Bool
 
     def __init__(
         out self,
@@ -119,6 +131,9 @@ struct ServeState(Movable):
         self.reg_stamp_exists = False
         self.reg_stamp_mtime_sec = Int64(0)
         self.reg_stamp_mtime_nsec = Int64(0)
+        self.res_gpu = Optional[GpuGlimmerModel]()
+        self.res_cpu = Optional[GlimmerForwardAdapter]()
+        self.res_built = False
         self.stats = ServeStats()
         self.ring = DebugRing(config.serve.debug_ring_lines)
         self.seq = 0

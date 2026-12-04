@@ -69,19 +69,23 @@ def spec_argmax_row(
 ) raises -> Int:
     """Argmax over one flat row, lowest id on ties."""
     if length <= 0:
-        raise Error(
-            "spec_sampler_contract: argmax row is empty; a"
+        var _diag_msg_1 = (
+"spec_sampler_contract: argmax row is empty; a"
             " distribution needs at least one token"
         )
+        _ = log_debug("spec.walk", _diag_msg_1)
+        raise Error(_diag_msg_1)
     if start < 0 or start + length > len(logits):
-        raise Error(
-            "spec_sampler_contract: argmax row ["
+        var _diag_msg_2 = (
+"spec_sampler_contract: argmax row ["
             + String(start)
             + ", "
             + String(start + length)
             + ") outside the logits list of "
             + String(len(logits))
         )
+        _ = log_debug("spec.walk", _diag_msg_2)
+        raise Error(_diag_msg_2)
     var best = 0
     var best_val = logits[start]
     for i in range(1, length):
@@ -138,15 +142,19 @@ def spec_distribution(
     """One probability row from one flat logit row (see the
     module header for the exact construction)."""
     if length <= 0:
-        raise Error(
-            "spec_sampler_contract: distribution logit row is"
+        var _diag_msg_3 = (
+"spec_sampler_contract: distribution logit row is"
             " empty; a distribution needs at least one token"
         )
+        _ = log_debug("spec.walk", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if start < 0 or start + length > len(logits):
-        raise Error(
-            "spec_sampler_contract: distribution row outside"
+        var _diag_msg_4 = (
+"spec_sampler_contract: distribution row outside"
             " the logits list"
         )
+        _ = log_debug("spec.walk", _diag_msg_4)
+        raise Error(_diag_msg_4)
     var out = List[Float32](capacity=length)
     out.resize(length, Float32(0.0))
     if temperature <= Float32(0.0):
@@ -163,14 +171,16 @@ def spec_distribution(
     # poison every probability and silently mint
     # token 0 downstream; refuse by name.
     if isnan(maxv) or isinf(maxv):
-        raise Error(
-            "spec_sampler_contract: distribution row maximum"
+        var _diag_msg_5 = (
+"spec_sampler_contract: distribution row maximum"
             " at index "
             + String(start + max_idx)
             + " is not finite ("
             + String(maxv)
             + "); refusing to sample from a non-finite row"
         )
+        _ = log_debug("spec.walk", _diag_msg_5)
+        raise Error(_diag_msg_5)
     # Cycle-2 fix G106: the max check alone misses a NaN
     # at any non-max position (NaN never wins the max
     # scan's comparisons), and the exp loop would poison
@@ -342,14 +352,16 @@ def correct_greedy(
     proposal tokens t[1..=n] (both 0-based lists here)."""
     var n = len(proposal)
     if len(p_argmax) < n + 1:
-        raise Error(
-            "spec_sampler_contract: correct_greedy walk over "
+        var _diag_msg_6 = (
+"spec_sampler_contract: correct_greedy walk over "
             + String(n)
             + " proposal tokens needs "
             + String(n + 1)
             + " target rows (one per token plus the bonus row), got "
             + String(len(p_argmax))
         )
+        _ = log_debug("spec.walk", _diag_msg_6)
+        raise Error(_diag_msg_6)
     var accepted = 0
     while accepted < n and proposal[accepted] == p_argmax[accepted]:
         accepted += 1
@@ -375,28 +387,32 @@ def correct_sampled(
     if row_len > 0:
         p_row_count = len(p_rows) // row_len
     if row_len <= 0 or len(p_rows) < (n + 1) * row_len:
-        raise Error(
-            "spec_sampler_contract: correct_sampled walk over "
+        var _diag_msg_7 = (
+"spec_sampler_contract: correct_sampled walk over "
             + String(n)
             + " proposal tokens needs "
             + String(n + 1)
             + " target rows, got "
             + String(p_row_count)
         )
+        _ = log_debug("spec.walk", _diag_msg_7)
+        raise Error(_diag_msg_7)
     if len(q_rows) < n * row_len:
-        raise Error(
-            "spec_sampler_contract: correct_sampled walk over "
+        var _diag_msg_8 = (
+"spec_sampler_contract: correct_sampled walk over "
             + String(n)
             + " proposal tokens needs "
             + String(n)
             + " draft rows, got "
             + String(len(q_rows) // row_len)
         )
+        _ = log_debug("spec.walk", _diag_msg_8)
+        raise Error(_diag_msg_8)
     for k in range(n):
         var token = proposal[k]
         if token < 0 or token >= row_len:
-            raise Error(
-                "spec_sampler_contract: correct_sampled proposal"
+            var _diag_msg_9 = (
+"spec_sampler_contract: correct_sampled proposal"
                 " token "
                 + String(token)
                 + " at position "
@@ -405,6 +421,8 @@ def correct_sampled(
                 + String(row_len)
                 + " entries"
             )
+            _ = log_debug("spec.walk", _diag_msg_9)
+            raise Error(_diag_msg_9)
     for k in range(n):
         var token = proposal[k]
         var p_t = Float64(p_rows[k * row_len + token])

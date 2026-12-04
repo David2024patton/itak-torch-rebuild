@@ -81,8 +81,8 @@ comptime _ZERO_BLOCK = 256
 def gpu_budget_total(weights: Int, kv: Int, scratch: Int) raises -> Int:
     """weights + kv + scratch with overflow refused by name."""
     if weights < 0 or kv < 0 or scratch < 0:
-        raise Error(
-            "gpu_budget_exceeded: budget components must not be negative,"
+        var _diag_msg_1 = (
+"gpu_budget_exceeded: budget components must not be negative,"
             " got weights="
             + String(weights)
             + " kv="
@@ -90,23 +90,29 @@ def gpu_budget_total(weights: Int, kv: Int, scratch: Int) raises -> Int:
             + " scratch="
             + String(scratch)
         )
+        _ = log_debug("gpu", _diag_msg_1)
+        raise Error(_diag_msg_1)
     var total = weights + kv
     if total < weights or total + scratch < total:
-        raise Error("gpu_budget_exceeded: resident total overflows")
+        var _diag_msg_2 = "gpu_budget_exceeded: resident total overflows"
+        _ = log_debug("gpu", _diag_msg_2)
+        raise Error(_diag_msg_2)
     return total + scratch
 
 
 def check_gpu_budget(weights: Int, kv: Int, scratch: Int, cap: Int) raises:
     """Refuse by name when the resident total exceeds the cap."""
     if cap <= 0:
-        raise Error(
-            "gpu_budget_exceeded: budget cap must be positive, got "
+        var _diag_msg_3 = (
+"gpu_budget_exceeded: budget cap must be positive, got "
             + String(cap)
         )
+        _ = log_debug("gpu", _diag_msg_3)
+        raise Error(_diag_msg_3)
     var total = gpu_budget_total(weights, kv, scratch)
     if total > cap:
-        raise Error(
-            "gpu_budget_exceeded: resident total "
+        var _diag_msg_4 = (
+"gpu_budget_exceeded: resident total "
             + String(total)
             + " B (weights "
             + String(weights)
@@ -118,6 +124,8 @@ def check_gpu_budget(weights: Int, kv: Int, scratch: Int, cap: Int) raises:
             + String(cap)
             + " B"
         )
+        _ = log_debug("gpu", _diag_msg_4)
+        raise Error(_diag_msg_4)
 
 
 def budget_release(current: Int, amount: Int, what: String) raises -> Int:
@@ -133,15 +141,17 @@ def budget_release(current: Int, amount: Int, what: String) raises -> Int:
     exist.
     """
     if amount < 0:
-        raise Error(
-            "gpu_budget_exceeded: unreserve amount for "
+        var _diag_msg_5 = (
+"gpu_budget_exceeded: unreserve amount for "
             + what
             + " must not be negative, got "
             + String(amount)
         )
+        _ = log_debug("gpu", _diag_msg_5)
+        raise Error(_diag_msg_5)
     if amount > current:
-        raise Error(
-            "gpu_budget_exceeded: unreserve of "
+        var _diag_msg_6 = (
+"gpu_budget_exceeded: unreserve of "
             + String(amount)
             + " B for "
             + what
@@ -149,6 +159,8 @@ def budget_release(current: Int, amount: Int, what: String) raises -> Int:
             + String(current)
             + " B"
         )
+        _ = log_debug("gpu", _diag_msg_6)
+        raise Error(_diag_msg_6)
     return current - amount
 
 
@@ -322,10 +334,12 @@ struct GpuRuntime(Movable):
         try:
             return DeviceContext()
         except e:
-            raise Error(
-                "gpu_no_device: MAX DeviceContext creation failed: "
+            var _diag_msg_7 = (
+"gpu_no_device: MAX DeviceContext creation failed: "
                 + String(e)
             )
+            _ = log_debug("gpu", _diag_msg_7)
+            raise Error(_diag_msg_7)
 
     @staticmethod
     def create(budget_cap_bytes: Int) raises -> GpuRuntime:
@@ -452,16 +466,20 @@ struct GpuRuntime(Movable):
         it with a different position (none does: a step's
         ropes all share the step's one position)."""
         if vectors <= 0:
-            raise Error(
-                "gpu_copy_shape: rope positions vector count must be"
+            var _diag_msg_8 = (
+"gpu_copy_shape: rope positions vector count must be"
                 " positive, got "
                 + String(vectors)
             )
+            _ = log_debug("gpu", _diag_msg_8)
+            raise Error(_diag_msg_8)
         if position < 0:
-            raise Error(
-                "gpu_copy_shape: rope position must not be negative, got "
+            var _diag_msg_9 = (
+"gpu_copy_shape: rope position must not be negative, got "
                 + String(position)
             )
+            _ = log_debug("gpu", _diag_msg_9)
+            raise Error(_diag_msg_9)
         var grew = rope_pos_needs_grow(self.rope_pos_capacity, vectors)
         if grew:
             var capacity = rope_pos_grown_capacity(
@@ -521,18 +539,22 @@ struct GpuRuntime(Movable):
         the removed shared method's, kept verbatim.
         """
         if vectors <= 0 or vectors_per_batch <= 0:
-            raise Error(
-                "gpu_copy_shape: rope span vectors / vectors-per-batch"
+            var _diag_msg_10 = (
+"gpu_copy_shape: rope span vectors / vectors-per-batch"
                 " must be positive, got "
                 + String(vectors)
                 + " / "
                 + String(vectors_per_batch)
             )
+            _ = log_debug("gpu", _diag_msg_10)
+            raise Error(_diag_msg_10)
         if start_position < 0:
-            raise Error(
-                "gpu_copy_shape: rope span start must not be negative, got "
+            var _diag_msg_11 = (
+"gpu_copy_shape: rope span start must not be negative, got "
                 + String(start_position)
             )
+            _ = log_debug("gpu", _diag_msg_11)
+            raise Error(_diag_msg_11)
         var pos_dev = self.ctx.enqueue_create_buffer[DType.int32](vectors)
         var pos_host = self.ctx.enqueue_create_host_buffer[DType.int32](
             vectors
@@ -582,11 +604,13 @@ struct GpuRuntime(Movable):
         non-positive length is a caller bug, the
         scratch pool's refusal beside it)."""
         if n <= 0:
-            raise Error(
-                "gpu_scratch_bad_size: dequant arena length must be"
+            var _diag_msg_12 = (
+"gpu_scratch_bad_size: dequant arena length must be"
                 " positive, got "
                 + String(n)
             )
+            _ = log_debug("gpu", _diag_msg_12)
+            raise Error(_diag_msg_12)
         if self.dequant_scratch_capacity < n:
             var fresh = self.ctx.enqueue_create_buffer[DType.float16](n)
             self.dequant_scratch.clear()
@@ -691,7 +715,9 @@ def upload_u8(
 ) raises -> DeviceBuffer[DType.uint8]:
     """Host bytes -> a new device uint8 buffer of the same length."""
     if len(data) == 0:
-        raise Error("gpu_copy_shape: upload_u8 of an empty list")
+        var _diag_msg_13 = "gpu_copy_shape: upload_u8 of an empty list"
+        _ = log_debug("gpu", _diag_msg_13)
+        raise Error(_diag_msg_13)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](len(data))
     var host = rt.ctx.enqueue_create_host_buffer[DType.uint8](len(data))
     for i in range(len(data)):
@@ -706,7 +732,9 @@ def upload_f32(
 ) raises -> DeviceBuffer[DType.float32]:
     """Host values -> a new device float32 buffer of the same length."""
     if len(data) == 0:
-        raise Error("gpu_copy_shape: upload_f32 of an empty list")
+        var _diag_msg_14 = "gpu_copy_shape: upload_f32 of an empty list"
+        _ = log_debug("gpu", _diag_msg_14)
+        raise Error(_diag_msg_14)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](len(data))
     var host = rt.ctx.enqueue_create_host_buffer[DType.float32](len(data))
     for i in range(len(data)):
@@ -721,10 +749,12 @@ def download_f32(
 ) raises -> List[Float32]:
     """The first n elements of a device float32 buffer, host-side."""
     if n < 0:
-        raise Error(
-            "gpu_copy_shape: download_f32 length must not be negative, got "
+        var _diag_msg_15 = (
+"gpu_copy_shape: download_f32 length must not be negative, got "
             + String(n)
         )
+        _ = log_debug("gpu", _diag_msg_15)
+        raise Error(_diag_msg_15)
     var out = List[Float32](capacity=n)
     if n == 0:
         return out^
@@ -747,10 +777,12 @@ def download_u8(
     needs the byte route, not a float reinterpretation.
     """
     if n < 0:
-        raise Error(
-            "gpu_copy_shape: download_u8 length must not be negative, got "
+        var _diag_msg_16 = (
+"gpu_copy_shape: download_u8 length must not be negative, got "
             + String(n)
         )
+        _ = log_debug("gpu", _diag_msg_16)
+        raise Error(_diag_msg_16)
     var out = List[UInt8](capacity=n)
     if n == 0:
         return out^
@@ -768,11 +800,13 @@ def create_zero_f32(
 ) raises -> DeviceBuffer[DType.float32]:
     """A zero-filled device float32 buffer of n elements."""
     if n <= 0:
-        raise Error(
-            "gpu_copy_shape: zero float32 buffer length must be positive,"
+        var _diag_msg_17 = (
+"gpu_copy_shape: zero float32 buffer length must be positive,"
             " got "
             + String(n)
         )
+        _ = log_debug("gpu", _diag_msg_17)
+        raise Error(_diag_msg_17)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](n)
     var grid = (n + _ZERO_BLOCK - 1) // _ZERO_BLOCK
     rt.ctx.enqueue_function[zero_f32_kernel](
@@ -787,10 +821,12 @@ def create_zero_u8(
 ) raises -> DeviceBuffer[DType.uint8]:
     """A zero-filled device uint8 buffer of n bytes."""
     if n <= 0:
-        raise Error(
-            "gpu_copy_shape: zero uint8 buffer length must be positive, got "
+        var _diag_msg_18 = (
+"gpu_copy_shape: zero uint8 buffer length must be positive, got "
             + String(n)
         )
+        _ = log_debug("gpu", _diag_msg_18)
+        raise Error(_diag_msg_18)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](n)
     var grid = (n + _ZERO_BLOCK - 1) // _ZERO_BLOCK
     rt.ctx.enqueue_function[zero_u8_kernel](

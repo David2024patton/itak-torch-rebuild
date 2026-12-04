@@ -32,38 +32,48 @@ def rope_neox_cpu(
     half-split pairing. x is flat [vectors * head_dim];
     positions holds one position per vector."""
     if head_dim < 2 or head_dim % 2 != 0:
-        raise Error(
-            "rope_neox_bad_shape: head_dim must be even and >= 2, got "
+        var _diag_msg_1 = (
+"rope_neox_bad_shape: head_dim must be even and >= 2, got "
             + String(head_dim)
         )
+        _ = log_debug("spec.rope_neox.cpu", _diag_msg_1)
+        raise Error(_diag_msg_1)
     if len(x) == 0 or len(x) % head_dim != 0:
-        raise Error(
-            "rope_neox_bad_shape: input has "
+        var _diag_msg_2 = (
+"rope_neox_bad_shape: input has "
             + String(len(x))
             + " elements, not a whole number of head_dim "
             + String(head_dim)
             + " vectors"
         )
+        _ = log_debug("spec.rope_neox.cpu", _diag_msg_2)
+        raise Error(_diag_msg_2)
     var vectors = len(x) // head_dim
     if len(positions) != vectors:
-        raise Error(
-            "rope_neox_bad_shape: positions has "
+        var _diag_msg_3 = (
+"rope_neox_bad_shape: positions has "
             + String(len(positions))
             + " entries for "
             + String(vectors)
             + " vectors"
         )
+        _ = log_debug("spec.rope_neox.cpu", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if isnan(base) or isinf(base) or base <= Float32(1.0):
-        raise Error(
-            "rope_neox_bad_base: base must be finite and > 1, got "
+        var _diag_msg_4 = (
+"rope_neox_bad_base: base must be finite and > 1, got "
             + String(base)
         )
+        _ = log_debug("spec.rope_neox.cpu", _diag_msg_4)
+        raise Error(_diag_msg_4)
     for v in range(vectors):
         if positions[v] < 0:
-            raise Error(
-                "rope_neox_bad_shape: position must be >= 0, got "
+            var _diag_msg_5 = (
+"rope_neox_bad_shape: position must be >= 0, got "
                 + String(positions[v])
             )
+            _ = log_debug("spec.rope_neox.cpu", _diag_msg_5)
+            raise Error(_diag_msg_5)
     var out = List[Float32](capacity=len(x))
     out.resize(len(x), Float32(0.0))
     var half = head_dim // 2

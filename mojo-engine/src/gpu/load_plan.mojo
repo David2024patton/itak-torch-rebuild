@@ -108,17 +108,21 @@ def _checked_add(a: Int, b: Int, what: String) raises -> Int:
     """a + b with overflow refused by name (the budget
     arithmetic pattern from gpu/context.mojo)."""
     if a < 0 or b < 0:
-        raise Error(
-            "load_plan_bad_input: "
+        var _diag_msg_1 = (
+"load_plan_bad_input: "
             + what
             + " must not be negative, got "
             + String(a)
             + " + "
             + String(b)
         )
+        _ = log_debug("load_plan", _diag_msg_1)
+        raise Error(_diag_msg_1)
     var total = a + b
     if total < a:
-        raise Error("load_plan_over_budget: " + what + " overflows")
+        var _diag_msg_2 = "load_plan_over_budget: " + what + " overflows"
+        _ = log_debug("load_plan", _diag_msg_2)
+        raise Error(_diag_msg_2)
     return total
 
 
@@ -240,15 +244,19 @@ def _draft_bytes(
     own accounting, dflash_device_cache_bytes, is linear in
     capacity)."""
     if capacity < 0 or per_position_bytes < 0:
-        raise Error(
-            "load_plan_bad_input: draft cache capacity and per-position"
+        var _diag_msg_3 = (
+"load_plan_bad_input: draft cache capacity and per-position"
             " bytes must not be negative, got capacity "
             + String(capacity)
             + " per-position "
             + String(per_position_bytes)
         )
+        _ = log_debug("load_plan", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if capacity != 0 and per_position_bytes > (1 << 62) // capacity:
-        raise Error("load_plan_over_budget: draft cache bytes overflow")
+        var _diag_msg_4 = "load_plan_over_budget: draft cache bytes overflow"
+        _ = log_debug("load_plan", _diag_msg_4)
+        raise Error(_diag_msg_4)
     return _checked_add(
         fixed_bytes, capacity * per_position_bytes, "draft bytes"
     )
@@ -327,8 +335,8 @@ def plan_load(
     the draft axis's own stage.
     """
     if weights_bytes < 0 or prefix_pool_bytes < 0 or scratch_bytes < 0:
-        raise Error(
-            "load_plan_bad_input: weights, prefix pool and scratch must"
+        var _diag_msg_5 = (
+"load_plan_bad_input: weights, prefix pool and scratch must"
             " not be negative, got weights "
             + String(weights_bytes)
             + " prefix "
@@ -336,56 +344,72 @@ def plan_load(
             + " scratch "
             + String(scratch_bytes)
         )
+        _ = log_debug("load_plan", _diag_msg_5)
+        raise Error(_diag_msg_5)
     if draft_fixed_bytes < 0 or draft_cache_bytes_per_position < 0:
-        raise Error(
-            "load_plan_bad_input: draft figures must not be negative,"
+        var _diag_msg_6 = (
+"load_plan_bad_input: draft figures must not be negative,"
             " got fixed "
             + String(draft_fixed_bytes)
             + " per-position "
             + String(draft_cache_bytes_per_position)
         )
+        _ = log_debug("load_plan", _diag_msg_6)
+        raise Error(_diag_msg_6)
     if requested_context_len <= 0 or min_context_len <= 0:
-        raise Error(
-            "load_plan_bad_input: context lengths must be positive, got"
+        var _diag_msg_7 = (
+"load_plan_bad_input: context lengths must be positive, got"
             " requested "
             + String(requested_context_len)
             + " floor "
             + String(min_context_len)
         )
+        _ = log_debug("load_plan", _diag_msg_7)
+        raise Error(_diag_msg_7)
     if min_context_len > requested_context_len:
-        raise Error(
-            "load_plan_bad_input: context floor "
+        var _diag_msg_8 = (
+"load_plan_bad_input: context floor "
             + String(min_context_len)
             + " exceeds the requested context "
             + String(requested_context_len)
         )
+        _ = log_debug("load_plan", _diag_msg_8)
+        raise Error(_diag_msg_8)
     if requested_draft_cache_capacity < 0 or min_draft_cache_positions < 0:
-        raise Error(
-            "load_plan_bad_input: draft cache capacities must not be"
+        var _diag_msg_9 = (
+"load_plan_bad_input: draft cache capacities must not be"
             " negative, got requested "
             + String(requested_draft_cache_capacity)
             + " floor "
             + String(min_draft_cache_positions)
         )
+        _ = log_debug("load_plan", _diag_msg_9)
+        raise Error(_diag_msg_9)
     if min_draft_cache_positions > requested_draft_cache_capacity:
-        raise Error(
-            "load_plan_bad_input: draft cache floor "
+        var _diag_msg_10 = (
+"load_plan_bad_input: draft cache floor "
             + String(min_draft_cache_positions)
             + " exceeds the requested capacity "
             + String(requested_draft_cache_capacity)
         )
+        _ = log_debug("load_plan", _diag_msg_10)
+        raise Error(_diag_msg_10)
     if requested_draft_cache_capacity > 0 and draft_fixed_bytes == 0:
-        raise Error(
-            "load_plan_bad_input: a draft cache capacity of "
+        var _diag_msg_11 = (
+"load_plan_bad_input: a draft cache capacity of "
             + String(requested_draft_cache_capacity)
             + " with zero draft fixed bytes prices a draft that does"
             " not exist"
         )
+        _ = log_debug("load_plan", _diag_msg_11)
+        raise Error(_diag_msg_11)
     if budget_bytes <= 0:
-        raise Error(
-            "load_plan_bad_input: budget must be positive, got "
+        var _diag_msg_12 = (
+"load_plan_bad_input: budget must be positive, got "
             + String(budget_bytes)
         )
+        _ = log_debug("load_plan", _diag_msg_12)
+        raise Error(_diag_msg_12)
 
     var priced = _kv_price(
         pattern, kv_heads, head_dim, requested_context_len, cache_dtype
@@ -565,8 +589,8 @@ def plan_load(
     if capacity != requested_draft_cache_capacity:
         yields.append(String("draft_cache"))
 
-    raise Error(
-        "load_plan_over_budget: priced total "
+    var _diag_msg_13 = (
+"load_plan_over_budget: priced total "
         + String(total)
         + " B (weights "
         + String(weights_bytes)
@@ -590,6 +614,8 @@ def plan_load(
         + ", draft cache floor "
         + String(min_draft_cache_positions)
     )
+    _ = log_debug("load_plan", _diag_msg_13)
+    raise Error(_diag_msg_13)
 
 
 def _join_yields(yields: List[String]) -> String:
@@ -688,11 +714,13 @@ struct LoadLedger(Copyable, Movable):
         """A ledger over a positive budget (refused by name
         otherwise, like every other budget surface)."""
         if budget_bytes <= 0:
-            raise Error(
-                "load_plan_bad_input: ledger budget must be positive,"
+            var _diag_msg_14 = (
+"load_plan_bad_input: ledger budget must be positive,"
                 " got "
                 + String(budget_bytes)
             )
+            _ = log_debug("load_plan", _diag_msg_14)
+            raise Error(_diag_msg_14)
         return LoadLedger(budget_bytes)
 
     def headroom(self) -> Int:
@@ -707,8 +735,8 @@ struct LoadLedger(Copyable, Movable):
             self.committed_bytes, plan.total_bytes, "ledger committed total"
         )
         if total > self.budget_bytes:
-            raise Error(
-                "load_plan_ledger_over_budget: charging a plan of "
+            var _diag_msg_15 = (
+"load_plan_ledger_over_budget: charging a plan of "
                 + String(plan.total_bytes)
                 + " B over the committed "
                 + String(self.committed_bytes)
@@ -718,6 +746,8 @@ struct LoadLedger(Copyable, Movable):
                 + String(self.budget_bytes)
                 + " B"
             )
+            _ = log_debug("load_plan", _diag_msg_15)
+            raise Error(_diag_msg_15)
         self.committed_bytes = total
         if total > self.peak_bytes:
             self.peak_bytes = total
@@ -755,8 +785,8 @@ struct LoadLedger(Copyable, Movable):
             or plan.total_bytes > self.committed_bytes
             or found < 0
         ):
-            raise Error(
-                "load_plan_ledger_bad_release: releasing a plan of "
+            var _diag_msg_16 = (
+"load_plan_ledger_bad_release: releasing a plan of "
                 + String(plan.total_bytes)
                 + " B against the committed "
                 + String(self.committed_bytes)
@@ -764,6 +794,8 @@ struct LoadLedger(Copyable, Movable):
                 + String(self.live_plans)
                 + " live plans)"
             )
+            _ = log_debug("load_plan", _diag_msg_16)
+            raise Error(_diag_msg_16)
         _ = self.live_totals.pop(found)
         self.committed_bytes -= plan.total_bytes
         self.live_plans -= 1

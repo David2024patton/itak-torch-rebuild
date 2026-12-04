@@ -91,17 +91,21 @@ def kv_capacity_positions(kind: LayerKind, context_len: Int) raises -> Int:
     """Buffer capacity in positions for one layer: the window
     for windowed layers, the configured context for globals."""
     if context_len <= 0:
-        raise Error(
-            "gpu_kv_zero_dimension: context_len must be positive, got "
+        var _diag_msg_1 = (
+"gpu_kv_zero_dimension: context_len must be positive, got "
             + String(context_len)
         )
+        _ = log_debug("gpu", _diag_msg_1)
+        raise Error(_diag_msg_1)
     if kind.is_global:
         return context_len
     if kind.window <= 0:
-        raise Error(
-            "gpu_kv_invalid_window: sliding window must be positive, got "
+        var _diag_msg_2 = (
+"gpu_kv_invalid_window: sliding window must be positive, got "
             + String(kind.window)
         )
+        _ = log_debug("gpu", _diag_msg_2)
+        raise Error(_diag_msg_2)
     return kind.window
 
 
@@ -114,17 +118,19 @@ def kv_slot_of(kind: LayerKind, position: Int) -> Int:
 
 def _checked_mul(a: Int, b: Int, what: String) raises -> Int:
     if a < 0 or b < 0:
-        raise Error(
-            "gpu_kv_zero_dimension: "
+        var _diag_msg_3 = (
+"gpu_kv_zero_dimension: "
             + what
             + " must not be negative, got "
             + String(a)
             + " * "
             + String(b)
         )
+        _ = log_debug("gpu", _diag_msg_3)
+        raise Error(_diag_msg_3)
     if a != 0 and b > INT_MAX // a:
-        raise Error(
-            "gpu_kv_size_overflow: "
+        var _diag_msg_4 = (
+"gpu_kv_size_overflow: "
             + what
             + " ("
             + String(a)
@@ -132,6 +138,8 @@ def _checked_mul(a: Int, b: Int, what: String) raises -> Int:
             + String(b)
             + ") overflows the addressable size"
         )
+        _ = log_debug("gpu", _diag_msg_4)
+        raise Error(_diag_msg_4)
     return a * b
 
 
@@ -143,18 +151,22 @@ def kv_buffer_bytes(
     the paths module's bytes-per-element definition for
     cache_dtype (default f32, the standing route)."""
     if kv_heads <= 0 or head_dim <= 0:
-        raise Error(
-            "gpu_kv_zero_dimension: kv_heads and head_dim must be positive,"
+        var _diag_msg_5 = (
+"gpu_kv_zero_dimension: kv_heads and head_dim must be positive,"
             " got "
             + String(kv_heads)
             + " / "
             + String(head_dim)
         )
+        _ = log_debug("gpu", _diag_msg_5)
+        raise Error(_diag_msg_5)
     if capacity <= 0:
-        raise Error(
-            "gpu_kv_zero_dimension: capacity must be positive, got "
+        var _diag_msg_6 = (
+"gpu_kv_zero_dimension: capacity must be positive, got "
             + String(capacity)
         )
+        _ = log_debug("gpu", _diag_msg_6)
+        raise Error(_diag_msg_6)
     var elems = _checked_mul(
         _checked_mul(capacity, kv_heads, "kv buffer elements"),
         head_dim,
@@ -182,10 +194,12 @@ def kv_total_bytes(
     Delegates to the proven B1 accounting and re-names its
     refusals with the gpu_kv_ prefix."""
     if len(pattern) == 0:
-        raise Error("gpu_kv_zero_dimension: layer pattern must not be empty")
+        var _diag_msg_7 = "gpu_kv_zero_dimension: layer pattern must not be empty"
+        _ = log_debug("gpu", _diag_msg_7)
+        raise Error(_diag_msg_7)
     if kv_heads <= 0 or head_dim <= 0 or context_len <= 0:
-        raise Error(
-            "gpu_kv_zero_dimension: kv_heads, head_dim and context_len must"
+        var _diag_msg_8 = (
+"gpu_kv_zero_dimension: kv_heads, head_dim and context_len must"
             " be positive, got "
             + String(kv_heads)
             + " / "
@@ -193,12 +207,16 @@ def kv_total_bytes(
             + " / "
             + String(context_len)
         )
+        _ = log_debug("gpu", _diag_msg_8)
+        raise Error(_diag_msg_8)
     for i in range(len(pattern)):
         if not pattern[i].is_global and pattern[i].window <= 0:
-            raise Error(
-                "gpu_kv_invalid_window: sliding window must be positive, got "
+            var _diag_msg_9 = (
+"gpu_kv_invalid_window: sliding window must be positive, got "
                 + String(pattern[i].window)
             )
+            _ = log_debug("gpu", _diag_msg_9)
+            raise Error(_diag_msg_9)
     try:
         var acct = kv_size_accounting(
             pattern, kv_heads, head_dim, context_len, cache_dtype
@@ -207,12 +225,16 @@ def kv_total_bytes(
     except e:
         var msg = String(e)
         if msg.find("kv_size_overflow") != -1:
-            raise Error(
-                "gpu_kv_size_overflow: KV size overflows (from B1 accounting: "
+            var _diag_msg_10 = (
+"gpu_kv_size_overflow: KV size overflows (from B1 accounting: "
                 + msg
                 + ")"
             )
-        raise Error("gpu_kv_zero_dimension: " + msg)
+            _ = log_debug("gpu", _diag_msg_10)
+            raise Error(_diag_msg_10)
+        var _diag_msg_11 = "gpu_kv_zero_dimension: " + msg
+        _ = log_debug("gpu", _diag_msg_11)
+        raise Error(_diag_msg_11)
 
 
 def kv_append_refusal(
@@ -262,8 +284,8 @@ def kv_append_batch_plan(
     so a refusal here or in launch construction leaves
     zero phantom stored rows."""
     if k_len != row_len or v_len != row_len:
-        raise Error(
-            "gpu_kv_shape_mismatch: k/v rows have "
+        var _diag_msg_12 = (
+"gpu_kv_shape_mismatch: k/v rows have "
             + String(k_len)
             + "/"
             + String(v_len)
@@ -271,6 +293,8 @@ def kv_append_batch_plan(
             + String(row_len)
             + " (num_kv_heads * head_dim)"
         )
+        _ = log_debug("gpu", _diag_msg_12)
+        raise Error(_diag_msg_12)
     var slots = List[Int](capacity=batch)
     for i in range(batch):
         var position = start_position + i
@@ -278,25 +302,31 @@ def kv_append_batch_plan(
             kind, capacity, appended + i, position, k_len, v_len, row_len
         )
         if refusal == "gpu_kv_out_of_order_position":
-            raise Error(
-                "gpu_kv_out_of_order_position: layer "
+            var _diag_msg_13 = (
+"gpu_kv_out_of_order_position: layer "
                 + String(layer)
                 + " appends must be in order: expected position "
                 + String(appended + i)
                 + ", got "
                 + String(position)
             )
+            _ = log_debug("gpu", _diag_msg_13)
+            raise Error(_diag_msg_13)
         if refusal == "gpu_kv_capacity_exceeded":
-            raise Error(
-                "gpu_kv_capacity_exceeded: layer "
+            var _diag_msg_14 = (
+"gpu_kv_capacity_exceeded: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " is past the configured capacity "
                 + String(capacity)
             )
+            _ = log_debug("gpu", _diag_msg_14)
+            raise Error(_diag_msg_14)
         if refusal != "":
-            raise Error(refusal + ": layer " + String(layer))
+            var _diag_msg_15 = refusal + ": layer " + String(layer)
+            _ = log_debug("gpu", _diag_msg_15)
+            raise Error(_diag_msg_15)
         slots.append(kv_slot_of(kind, position))
     return slots^
 
@@ -406,19 +436,23 @@ def device_kv_checkpoint_plan(
     layer's window
     (gpu_kv_checkpoint_bound_exceeds_window)."""
     if rows <= 0:
-        raise Error(
-            "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+        var _diag_msg_16 = (
+"gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
             " positive, got "
             + String(rows)
         )
+        _ = log_debug("gpu", _diag_msg_16)
+        raise Error(_diag_msg_16)
     if len(kinds) == 0 or len(appended) != len(kinds):
-        raise Error(
-            "gpu_kv_checkpoint_layer_drift: checkpoint over "
+        var _diag_msg_17 = (
+"gpu_kv_checkpoint_layer_drift: checkpoint over "
             + String(len(kinds))
             + " layer kinds and "
             + String(len(appended))
             + " appended counts cannot agree on a base"
         )
+        _ = log_debug("gpu", _diag_msg_17)
+        raise Error(_diag_msg_17)
     var base = appended[0]
     var snap_layer = List[Int]()
     var snap_slot = List[Int]()
@@ -426,8 +460,8 @@ def device_kv_checkpoint_plan(
     var snap_slot_position = List[Int]()
     for layer in range(len(kinds)):
         if appended[layer] != base:
-            raise Error(
-                "gpu_kv_checkpoint_layer_drift: layer "
+            var _diag_msg_18 = (
+"gpu_kv_checkpoint_layer_drift: layer "
                 + String(layer)
                 + " is at position "
                 + String(appended[layer])
@@ -435,12 +469,14 @@ def device_kv_checkpoint_plan(
                 + String(base)
                 + "; one checkpoint cannot span drifted layers"
             )
+            _ = log_debug("gpu", _diag_msg_18)
+            raise Error(_diag_msg_18)
         if kinds[layer].is_global:
             continue
         var window = kinds[layer].window
         if rows > window:
-            raise Error(
-                "gpu_kv_checkpoint_bound_exceeds_window: bound "
+            var _diag_msg_19 = (
+"gpu_kv_checkpoint_bound_exceeds_window: bound "
                 + String(rows)
                 + " exceeds layer "
                 + String(layer)
@@ -449,6 +485,8 @@ def device_kv_checkpoint_plan(
                 + "; the block could overwrite a slot twice and"
                 + " one snapshot per slot could not restore it"
             )
+            _ = log_debug("gpu", _diag_msg_19)
+            raise Error(_diag_msg_19)
         for p in range(base, base + rows):
             var slot = p % window
             snap_layer.append(layer)
@@ -474,8 +512,8 @@ def device_kv_checkpoint_restore_indices(
     gpu_kv_rewind_out_of_range for a target outside the
     checkpoint span [base, base + rows]."""
     if to < plan.base or to > plan.base + plan.rows:
-        raise Error(
-            "gpu_kv_rewind_out_of_range: rewind target "
+        var _diag_msg_20 = (
+"gpu_kv_rewind_out_of_range: rewind target "
             + String(to)
             + " outside the checkpoint span ["
             + String(plan.base)
@@ -483,6 +521,8 @@ def device_kv_checkpoint_restore_indices(
             + String(plan.base + plan.rows)
             + "]"
         )
+        _ = log_debug("gpu", _diag_msg_20)
+        raise Error(_diag_msg_20)
     var out = List[Int]()
     for s in range(plan.entries()):
         if plan.snap_position[s] >= to:
@@ -849,11 +889,13 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         gpu_budget_exceeded by name (see DeviceWeights.
         release_reservation for the shape)."""
         if self.reservation_released:
-            raise Error(
-                "gpu_budget_exceeded: kv reservation of "
+            var _diag_msg_21 = (
+"gpu_budget_exceeded: kv reservation of "
                 + String(self.total_bytes)
                 + " B was already released"
             )
+            _ = log_debug("gpu", _diag_msg_21)
+            raise Error(_diag_msg_21)
         rt.unreserve_kv(self.total_bytes)
         self.reservation_released = True
         _ = log_debug(
@@ -864,13 +906,15 @@ struct DeviceKvCache(Movable, DeviceKvStore):
 
     def _check_layer(self, layer: Int) raises:
         if layer < 0 or layer >= len(self.layers):
-            raise Error(
-                "gpu_kv_invalid_layer: layer "
+            var _diag_msg_22 = (
+"gpu_kv_invalid_layer: layer "
                 + String(layer)
                 + " out of range, cache has "
                 + String(len(self.layers))
                 + " layers"
             )
+            _ = log_debug("gpu", _diag_msg_22)
+            raise Error(_diag_msg_22)
 
     def layer_kind(self, layer: Int) raises -> LayerKind:
         self._check_layer(layer)
@@ -920,8 +964,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         appends wrap the ring, B1-exact (Wave D)."""
         var row = self.row_len()
         if k_len != row or v_len != row:
-            raise Error(
-                "gpu_kv_shape_mismatch: k/v rows have "
+            var _diag_msg_23 = (
+"gpu_kv_shape_mismatch: k/v rows have "
                 + String(k_len)
                 + "/"
                 + String(v_len)
@@ -929,6 +973,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 + String(row)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("gpu", _diag_msg_23)
+            raise Error(_diag_msg_23)
         self._check_layer(layer)
         var refusal = kv_append_refusal(
             self.layers[layer].kind,
@@ -940,25 +986,31 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             row,
         )
         if refusal == "gpu_kv_out_of_order_position":
-            raise Error(
-                "gpu_kv_out_of_order_position: layer "
+            var _diag_msg_24 = (
+"gpu_kv_out_of_order_position: layer "
                 + String(layer)
                 + " appends must be in order: expected position "
                 + String(self.layers[layer].appended)
                 + ", got "
                 + String(position)
             )
+            _ = log_debug("gpu", _diag_msg_24)
+            raise Error(_diag_msg_24)
         if refusal == "gpu_kv_capacity_exceeded":
-            raise Error(
-                "gpu_kv_capacity_exceeded: layer "
+            var _diag_msg_25 = (
+"gpu_kv_capacity_exceeded: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " is past the configured capacity "
                 + String(self.layers[layer].capacity)
             )
+            _ = log_debug("gpu", _diag_msg_25)
+            raise Error(_diag_msg_25)
         if refusal != "":
-            raise Error(refusal + ": layer " + String(layer))
+            var _diag_msg_26 = refusal + ": layer " + String(layer)
+            _ = log_debug("gpu", _diag_msg_26)
+            raise Error(_diag_msg_26)
         return kv_slot_of(self.layers[layer].kind, position)
 
     def _append_commit(mut self, layer: Int, slot: Int, position: Int):
@@ -1258,12 +1310,14 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         same refusal at the seam, so a direct caller
         hears the one name."""
         self._check_layer(layer)
-        raise Error(
-            "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
+        var _diag_msg_27 = (
+"path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
             " route=attn_upstream_bf16 needs the cache route"
             " cache_bf16 or cache_fp8; this store is the"
             " cache_f32 store"
         )
+        _ = log_debug("gpu", _diag_msg_27)
+        raise Error(_diag_msg_27)
 
     # -- read-back (proof / debug path; attention consumes the
     #    raw buffers through key_buffer / value_buffer) --------------
@@ -1272,28 +1326,32 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         self._check_layer(layer)
         var first = self.layers[layer].first_visible_position()
         if position < first:
-            raise Error(
-                "gpu_kv_position_evicted: layer "
+            var _diag_msg_28 = (
+"gpu_kv_position_evicted: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " was evicted; first visible position is "
                 + String(first)
             )
+            _ = log_debug("gpu", _diag_msg_28)
+            raise Error(_diag_msg_28)
         if position >= self.layers[layer].appended:
-            raise Error(
-                "gpu_kv_position_not_written: layer "
+            var _diag_msg_29 = (
+"gpu_kv_position_not_written: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " has not been appended yet; next position is "
                 + String(self.layers[layer].appended)
             )
+            _ = log_debug("gpu", _diag_msg_29)
+            raise Error(_diag_msg_29)
         if not self.layers[layer].kind.is_global:
             var slot = position % self.layers[layer].kind.window
             if self.layers[layer].slot_position[slot] != position:
-                raise Error(
-                    "gpu_kv_position_evicted: layer "
+                var _diag_msg_30 = (
+"gpu_kv_position_evicted: layer "
                     + String(layer)
                     + " position "
                     + String(position)
@@ -1302,6 +1360,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                     + " holds position "
                     + String(self.layers[layer].slot_position[slot])
                 )
+                _ = log_debug("gpu", _diag_msg_30)
+                raise Error(_diag_msg_30)
 
     def read_key_row(
         mut self, mut rt: GpuRuntime, layer: Int, position: Int
@@ -1371,16 +1431,20 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         plan's gpu_kv_checkpoint_layer_drift /
         gpu_kv_checkpoint_bound_exceeds_window."""
         if rows <= 0:
-            raise Error(
-                "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+            var _diag_msg_31 = (
+"gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
                 " positive, got "
                 + String(rows)
             )
+            _ = log_debug("gpu", _diag_msg_31)
+            raise Error(_diag_msg_31)
         if self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_busy: a checkpoint is already live;"
+            var _diag_msg_32 = (
+"gpu_kv_checkpoint_busy: a checkpoint is already live;"
                 " rounds never nest checkpoints"
             )
+            _ = log_debug("gpu", _diag_msg_32)
+            raise Error(_diag_msg_32)
         var kinds = List[LayerKind]()
         var appended = List[Int]()
         var slot_positions = List[List[Int]]()
@@ -1446,10 +1510,12 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         gpu_kv_checkpoint_not_live,
         gpu_kv_rewind_out_of_range."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
+            var _diag_msg_33 = (
+"gpu_kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("gpu", _diag_msg_33)
+            raise Error(_diag_msg_33)
         var restore = device_kv_checkpoint_restore_indices(cp.plan, to)
         var row = self.row_len()
         var from_pos = self.layers[0].appended
@@ -1501,10 +1567,12 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         round committed, or a rewind already restored the
         state). Refusal: gpu_kv_checkpoint_not_live."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_not_live: release against a checkpoint"
+            var _diag_msg_34 = (
+"gpu_kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("gpu", _diag_msg_34)
+            raise Error(_diag_msg_34)
         self.checkpoint_active = False
         _ = log_debug(
             "gpu.kv.checkpoint",

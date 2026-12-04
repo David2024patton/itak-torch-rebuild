@@ -59,19 +59,23 @@ struct DflashCache(Copyable, Movable):
         `length`; any other position must already be held
         (overwrite after a target rewind)."""
         if len(k_rows) != self.layers * self.k_width:
-            raise Error(
-                "spec_dflash_cache_shape: insert k rows have "
+            var _diag_msg_1 = (
+"spec_dflash_cache_shape: insert k rows have "
                 + String(len(k_rows))
                 + " floats, expected layers * k_width = "
                 + String(self.layers * self.k_width)
             )
+            _ = log_debug("spec.dflash.cache", _diag_msg_1)
+            raise Error(_diag_msg_1)
         if len(v_rows) != self.layers * self.v_width:
-            raise Error(
-                "spec_dflash_cache_shape: insert v rows have "
+            var _diag_msg_2 = (
+"spec_dflash_cache_shape: insert v rows have "
                 + String(len(v_rows))
                 + " floats, expected layers * v_width = "
                 + String(self.layers * self.v_width)
             )
+            _ = log_debug("spec.dflash.cache", _diag_msg_2)
+            raise Error(_diag_msg_2)
         if position == self.length:
             for i in range(len(k_rows)):
                 self.keys.append(k_rows[i])
@@ -86,14 +90,16 @@ struct DflashCache(Copyable, Movable):
             for i in range(len(v_rows)):
                 self.values[v_base + i] = v_rows[i]
         else:
-            raise Error(
-                "spec_dflash_cache_gap: insert at position "
+            var _diag_msg_3 = (
+"spec_dflash_cache_gap: insert at position "
                 + String(position)
                 + " with cache length "
                 + String(self.length)
                 + "; positions arrive contiguously or overwrite"
                 + " a held position"
             )
+            _ = log_debug("spec.dflash.cache", _diag_msg_3)
+            raise Error(_diag_msg_3)
         _ = log_debug(
             "spec.dflash.cache",
             "insert position "
@@ -105,8 +111,8 @@ struct DflashCache(Copyable, Movable):
     def key_row(self, layer: Int, position: Int) raises -> List[Float32]:
         """One layer's key row at one held position."""
         if layer < 0 or layer >= self.layers or not self.contains(position):
-            raise Error(
-                "spec_dflash_cache_shape: key read at layer "
+            var _diag_msg_4 = (
+"spec_dflash_cache_shape: key read at layer "
                 + String(layer)
                 + " position "
                 + String(position)
@@ -116,6 +122,8 @@ struct DflashCache(Copyable, Movable):
                 + String(self.length)
                 + ")"
             )
+            _ = log_debug("spec.dflash.cache", _diag_msg_4)
+            raise Error(_diag_msg_4)
         var base = (position * self.layers + layer) * self.k_width
         var out = List[Float32](capacity=self.k_width)
         for i in range(self.k_width):
@@ -125,8 +133,8 @@ struct DflashCache(Copyable, Movable):
     def value_row(self, layer: Int, position: Int) raises -> List[Float32]:
         """One layer's value row at one held position."""
         if layer < 0 or layer >= self.layers or not self.contains(position):
-            raise Error(
-                "spec_dflash_cache_shape: value read at layer "
+            var _diag_msg_5 = (
+"spec_dflash_cache_shape: value read at layer "
                 + String(layer)
                 + " position "
                 + String(position)
@@ -136,6 +144,8 @@ struct DflashCache(Copyable, Movable):
                 + String(self.length)
                 + ")"
             )
+            _ = log_debug("spec.dflash.cache", _diag_msg_5)
+            raise Error(_diag_msg_5)
         var base = (position * self.layers + layer) * self.v_width
         var out = List[Float32](capacity=self.v_width)
         for i in range(self.v_width):

@@ -26,8 +26,10 @@
 //!   example, and benched against llama.cpp's measured 708 GB/s
 //!   through the `k1_bench` example (results in BACKEND.md).
 //! - **K2, the Q6_K dequant GEMV** ([`kernels::k2_q6k_gemv`]):
-//!   17.1 percent of the stream (FFN down, attention V), same
-//!   tuned parallel shape as K1, with a host-side repack into a
+//!   17.1 percent of the stream (FFN down, attention V), tuned
+//!   parallel shape in K1's family, with its own shipped
+//!   geometry (1 row per workgroup, 256 threads; see
+//!   k2_q6k_gemv::shipped_shape), with a host-side repack into a
 //!   word-aligned device layout (the 210-byte block is not a
 //!   whole number of words; the module docs own the reasoning).
 //!   Checked and benched through the `k2_check` and `k2_bench`

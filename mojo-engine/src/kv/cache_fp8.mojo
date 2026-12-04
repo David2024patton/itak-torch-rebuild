@@ -882,6 +882,121 @@ struct KvCacheFp8(Copyable, Movable):
                 + String(self.layers[layer].stored()),
             )
 
+    # -- prefix bulk row transfer (cycle-2 fix G245) ------------
+
+    def _prefix_rows_into(
+        self,
+        layer: Int,
+        position: Int,
+        mut keys: List[UInt8],
+        mut values: List[UInt8],
+        mut key_scales: List[Float32],
+        mut value_scales: List[Float32],
+    ) raises:
+        """Bulk store-side transfer for the fp8 prefix
+        pool: append the position's whole K and V code
+        rows and scale rows to the four block lists in
+        single bulk copies from the backing lists, under
+        key_row_codes' visibility refusals. The seam
+        route stays available as the
+        MOJO_ENGINE_PREFIX_ROW_MOVE=seam opt-out."""
+        self._check_visible(layer, position, 0)
+        var row = self.row_len()
+        var sp = self.scales_per_row()
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * row
+        var sstart = slot * sp
+        keys.extend(Span(self.layers[layer].keys)[start : start + row])
+        values.extend(
+            Span(self.layers[layer].values)[start : start + row]
+        )
+        key_scales.extend(
+            Span(self.layers[layer].key_scales)[sstart : sstart + sp]
+        )
+        value_scales.extend(
+            Span(self.layers[layer].value_scales)[sstart : sstart + sp]
+        )
+
+    def _prefix_put_row(
+        mut self,
+        layer: Int,
+        position: Int,
+        keys: List[UInt8],
+        values: List[UInt8],
+        key_scales: List[Float32],
+        value_scales: List[Float32],
+        offset: Int,
+        scale_offset: Int,
+    ) raises:
+        """Bulk materialize-side transfer for the fp8
+        prefix pool: write the code row at
+        keys[offset:offset+row] and the scale row at
+        key_scales[scale_offset:scale_offset+sp] (and
+        the value twins) into the layer's backing lists
+        at `position`, in single bulk copies, with
+        _place's layer/order checks and bookkeeping and
+        no per-append diag event."""
+        var row = self.row_len()
+        var sp = self.scales_per_row()
+        if (
+            offset < 0
+            or offset + row > len(keys)
+            or offset + row > len(values)
+            or scale_offset < 0
+            or scale_offset + sp > len(key_scales)
+            or scale_offset + sp > len(value_scales)
+        ):
+            raise Error(
+                "kv_shape_mismatch: prefix bulk source is short"
+                " for the row at offset "
+                + String(offset)
+                + " / scale offset "
+                + String(scale_offset)
+            )
+        self._check_layer(layer)
+        if position != self.layers[layer].appended:
+            raise Error(
+                "kv_out_of_order_position: layer "
+                + String(layer)
+                + " appends must be in order: expected position "
+                + String(self.layers[layer].appended)
+                + ", got "
+                + String(position)
+            )
+        if self.layers[layer].kind.is_global:
+            self.layers[layer].keys.extend(
+                Span(keys)[offset : offset + row]
+            )
+            self.layers[layer].values.extend(
+                Span(values)[offset : offset + row]
+            )
+            self.layers[layer].key_scales.extend(
+                Span(key_scales)[scale_offset : scale_offset + sp]
+            )
+            self.layers[layer].value_scales.extend(
+                Span(value_scales)[scale_offset : scale_offset + sp]
+            )
+        else:
+            var slot = position % self.layers[layer].kind.window
+            var start = slot * row
+            var sstart = slot * sp
+            Span(self.layers[layer].keys)[start : start + row].copy_from(
+                Span(keys)[offset : offset + row]
+            )
+            Span(self.layers[layer].values)[
+                start : start + row
+            ].copy_from(Span(values)[offset : offset + row])
+            Span(self.layers[layer].key_scales)[
+                sstart : sstart + sp
+            ].copy_from(Span(key_scales)[scale_offset : scale_offset + sp])
+            Span(self.layers[layer].value_scales)[
+                sstart : sstart + sp
+            ].copy_from(
+                Span(value_scales)[scale_offset : scale_offset + sp]
+            )
+            self.layers[layer].slot_position[slot] = position
+        self.layers[layer].appended += 1
+
     def append(
         mut self,
         layer: Int,

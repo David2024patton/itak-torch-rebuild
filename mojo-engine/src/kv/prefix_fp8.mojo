@@ -100,6 +100,9 @@ struct PrefixPoolFp8(Copyable, Movable):
     var index: Dict[UInt64, Int]
     var clock: Int
     var stats: PrefixStats
+    # Cycle-2 fix G245: the row-move variant,
+    # resolved once in new() (True = bulk transfers).
+    var row_move_bulk: Bool
 
     def __init__(
         out self,
@@ -121,6 +124,7 @@ struct PrefixPoolFp8(Copyable, Movable):
         self.index = index^
         self.clock = 0
         self.stats = PrefixStats()
+        self.row_move_bulk = False
 
     @staticmethod
     def new(
@@ -168,6 +172,7 @@ struct PrefixPoolFp8(Copyable, Movable):
             List[PrefixBlockFp8](),
             Dict[UInt64, Int](),
         )
+        pool.row_move_bulk = resolve_prefix_row_move()
         _ = log_debug(
             "kv.prefix",
             "prefix pool built route=cache_fp8 layers="
@@ -458,18 +463,38 @@ struct PrefixPoolFp8(Copyable, Movable):
                     * self.block_tokens
                     * self.scales_per_row
                 )
-                for layer in range(self.num_layers):
-                    for p in range(self.block_tokens):
-                        var k_row = cache.key_row_codes(layer, start + p)
-                        var v_row = cache.value_row_codes(layer, start + p)
-                        var ks = cache.key_row_scales(layer, start + p)
-                        var vs = cache.value_row_scales(layer, start + p)
-                        for i in range(self.row_len):
-                            keys.append(k_row[i])
-                            values.append(v_row[i])
-                        for h in range(self.scales_per_row):
-                            key_scales.append(ks[h])
-                            value_scales.append(vs[h])
+                if self.row_move_bulk:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            cache._prefix_rows_into(
+                                layer,
+                                start + p,
+                                keys,
+                                values,
+                                key_scales,
+                                value_scales,
+                            )
+                else:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            var k_row = cache.key_row_codes(
+                                layer, start + p
+                            )
+                            var v_row = cache.value_row_codes(
+                                layer, start + p
+                            )
+                            var ks = cache.key_row_scales(
+                                layer, start + p
+                            )
+                            var vs = cache.value_row_scales(
+                                layer, start + p
+                            )
+                            for i in range(self.row_len):
+                                keys.append(k_row[i])
+                                values.append(v_row[i])
+                            for h in range(self.scales_per_row):
+                                key_scales.append(ks[h])
+                                value_scales.append(vs[h])
                 var block = PrefixBlockFp8(
                     hash,
                     content,
@@ -535,17 +560,29 @@ struct PrefixPoolFp8(Copyable, Movable):
                     var soff = (
                         (layer * self.block_tokens + p) * self.scales_per_row
                     )
-                    var k_row = List[UInt8](capacity=self.row_len)
-                    var v_row = List[UInt8](capacity=self.row_len)
-                    var ks = List[Float32](capacity=self.scales_per_row)
-                    var vs = List[Float32](capacity=self.scales_per_row)
-                    for i in range(self.row_len):
-                        k_row.append(self.blocks[idx].keys[off + i])
-                        v_row.append(self.blocks[idx].values[off + i])
-                    for h in range(self.scales_per_row):
-                        ks.append(self.blocks[idx].key_scales[soff + h])
-                        vs.append(self.blocks[idx].value_scales[soff + h])
-                    cache.append_stored(layer, k_row, ks, v_row, vs, pos)
+                    if self.row_move_bulk:
+                        cache._prefix_put_row(
+                            layer,
+                            pos,
+                            self.blocks[idx].keys,
+                            self.blocks[idx].values,
+                            self.blocks[idx].key_scales,
+                            self.blocks[idx].value_scales,
+                            off,
+                            soff,
+                        )
+                    else:
+                        var k_row = List[UInt8](capacity=self.row_len)
+                        var v_row = List[UInt8](capacity=self.row_len)
+                        var ks = List[Float32](capacity=self.scales_per_row)
+                        var vs = List[Float32](capacity=self.scales_per_row)
+                        for i in range(self.row_len):
+                            k_row.append(self.blocks[idx].keys[off + i])
+                            v_row.append(self.blocks[idx].values[off + i])
+                        for h in range(self.scales_per_row):
+                            ks.append(self.blocks[idx].key_scales[soff + h])
+                            vs.append(self.blocks[idx].value_scales[soff + h])
+                        cache.append_stored(layer, k_row, ks, v_row, vs, pos)
                 self.stats.positions_copied += 1
         _ = log_debug(
             "kv.prefix",

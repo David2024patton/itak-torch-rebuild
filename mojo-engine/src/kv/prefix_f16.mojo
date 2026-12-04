@@ -85,6 +85,9 @@ struct PrefixPoolF16(Copyable, Movable):
     var index: Dict[UInt64, Int]
     var clock: Int
     var stats: PrefixStats
+    # Cycle-2 fix G245: the row-move variant,
+    # resolved once in new() (True = bulk transfers).
+    var row_move_bulk: Bool
 
     def __init__(
         out self,
@@ -104,6 +107,7 @@ struct PrefixPoolF16(Copyable, Movable):
         self.index = index^
         self.clock = 0
         self.stats = PrefixStats()
+        self.row_move_bulk = False
 
     @staticmethod
     def new(
@@ -140,6 +144,7 @@ struct PrefixPoolF16(Copyable, Movable):
             List[PrefixBlockF16](),
             Dict[UInt64, Int](),
         )
+        pool.row_move_bulk = resolve_prefix_row_move()
         _ = log_debug(
             "kv.prefix",
             "prefix pool built route=cache_f16 layers="
@@ -413,13 +418,24 @@ struct PrefixPoolF16(Copyable, Movable):
                 var values = List[UInt16](
                     capacity=self.num_layers * self.block_tokens * self.row_len
                 )
-                for layer in range(self.num_layers):
-                    for p in range(self.block_tokens):
-                        var k_row = cache.key_row_bits(layer, start + p)
-                        var v_row = cache.value_row_bits(layer, start + p)
-                        for i in range(self.row_len):
-                            keys.append(k_row[i])
-                            values.append(v_row[i])
+                if self.row_move_bulk:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            cache._prefix_rows_into(
+                                layer, start + p, keys, values
+                            )
+                else:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            var k_row = cache.key_row_bits(
+                                layer, start + p
+                            )
+                            var v_row = cache.value_row_bits(
+                                layer, start + p
+                            )
+                            for i in range(self.row_len):
+                                keys.append(k_row[i])
+                                values.append(v_row[i])
                 var block = PrefixBlockF16(
                     hash,
                     content,
@@ -485,18 +501,27 @@ struct PrefixPoolF16(Copyable, Movable):
                 var pos = base + p
                 for layer in range(self.num_layers):
                     var off = (layer * self.block_tokens + p) * self.row_len
-                    var k_row = List[Float32](capacity=self.row_len)
-                    var v_row = List[Float32](capacity=self.row_len)
-                    for i in range(self.row_len):
-                        k_row.append(
-                            f16_bits_to_f32(self.blocks[idx].keys[off + i])
+                    if self.row_move_bulk:
+                        cache._prefix_put_row(
+                            layer,
+                            pos,
+                            self.blocks[idx].keys,
+                            self.blocks[idx].values,
+                            off,
                         )
-                        v_row.append(
-                            f16_bits_to_f32(
-                                self.blocks[idx].values[off + i]
+                    else:
+                        var k_row = List[Float32](capacity=self.row_len)
+                        var v_row = List[Float32](capacity=self.row_len)
+                        for i in range(self.row_len):
+                            k_row.append(
+                                f16_bits_to_f32(self.blocks[idx].keys[off + i])
                             )
-                        )
-                    cache.append(layer, k_row, v_row, pos)
+                            v_row.append(
+                                f16_bits_to_f32(
+                                    self.blocks[idx].values[off + i]
+                                )
+                            )
+                        cache.append(layer, k_row, v_row, pos)
                 self.stats.positions_copied += 1
         _ = log_debug(
             "kv.prefix",

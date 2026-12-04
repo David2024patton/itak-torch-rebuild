@@ -748,6 +748,96 @@ struct KvCacheF16(Copyable, Movable):
             out.append(self.layers[layer].values[start + i])
         return out^
 
+
+    # -- prefix bulk row transfer (cycle-2 fix G245) ------------
+
+    def _prefix_rows_into(
+        self,
+        layer: Int,
+        position: Int,
+        mut keys: List[UInt16],
+        mut values: List[UInt16],
+    ) raises:
+        """Bulk store-side transfer for the twin prefix
+        pool: append the position's whole K and V rows
+        (stored bit patterns) to `keys` / `values` in
+        single bulk copies from the backing lists, under
+        key_row_bits' visibility refusals. The seam route
+        stays available as the
+        MOJO_ENGINE_PREFIX_ROW_MOVE=seam opt-out."""
+        self._check_visible(layer, position, 0)
+        var row = self.row_len()
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * row
+        keys.extend(Span(self.layers[layer].keys)[start : start + row])
+        values.extend(
+            Span(self.layers[layer].values)[start : start + row]
+        )
+
+    def _prefix_put_row(
+        mut self,
+        layer: Int,
+        position: Int,
+        keys: List[UInt16],
+        values: List[UInt16],
+        offset: Int,
+    ) raises:
+        """Bulk materialize-side transfer for the twin
+        prefix pool: write the stored-bits row at
+        keys[offset:offset+row] (and the values twin)
+        into the layer's backing lists at `position`, in
+        single bulk copies, with append's layer/order
+        checks and bookkeeping and no per-append diag
+        event. Placing stored bits directly is exact:
+        the seam route widens them to f32 and append
+        narrows them back, and the narrowing of an
+        already-stored pattern is the identity."""
+        var row = self.row_len()
+        if (
+            offset < 0
+            or offset + row > len(keys)
+            or offset + row > len(values)
+        ):
+            raise Error(
+                "kv_shape_mismatch: prefix bulk source holds "
+                + String(len(keys))
+                + "/"
+                + String(len(values))
+                + " elements, the row at offset "
+                + String(offset)
+                + " needs "
+                + String(row)
+                + " (num_kv_heads * head_dim)"
+            )
+        self._check_layer(layer)
+        if position != self.layers[layer].appended:
+            raise Error(
+                "kv_out_of_order_position: layer "
+                + String(layer)
+                + " appends must be in order: expected position "
+                + String(self.layers[layer].appended)
+                + ", got "
+                + String(position)
+            )
+        if self.layers[layer].kind.is_global:
+            self.layers[layer].keys.extend(
+                Span(keys)[offset : offset + row]
+            )
+            self.layers[layer].values.extend(
+                Span(values)[offset : offset + row]
+            )
+        else:
+            var slot = position % self.layers[layer].kind.window
+            var start = slot * row
+            Span(self.layers[layer].keys)[start : start + row].copy_from(
+                Span(keys)[offset : offset + row]
+            )
+            Span(self.layers[layer].values)[
+                start : start + row
+            ].copy_from(Span(values)[offset : offset + row])
+            self.layers[layer].slot_position[slot] = position
+        self.layers[layer].appended += 1
+
     # -- checkpoint / rewind / release ---------------------------------
 
     def checkpoint(mut self, rows: Int) raises -> KvCheckpointF16:

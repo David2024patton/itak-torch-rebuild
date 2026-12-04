@@ -288,6 +288,32 @@ struct PrefixStats(Copyable, Movable):
 # ---------------------------------------------------------------------------
 
 
+def resolve_prefix_row_move() raises -> Bool:
+    """MOJO_ENGINE_PREFIX_ROW_MOVE, resolved once per pool
+    at construction (cycle-2 fix G245): True for the bulk
+    variant (store/materialize move whole layer rows in
+    single bulk copies through the caches' transfer
+    functions). "seam" returns False, the standing route
+    and the named opt-out. Any other spelling refuses by
+    name here, at construction, never mid-run. The unset
+    default is bulk, per the prescription's
+    default-after-proof rule: the filed host timing pair
+    (tests/bench_prefix_row_move.mojo, 512-token prefix
+    over 52 layers) measured the pair at 3,741,300 ns
+    bulk against 24,499,554 ns seam on this host."""
+    var raw = getenv("MOJO_ENGINE_PREFIX_ROW_MOVE")
+    if raw == "" or raw == "bulk":
+        return True
+    if raw == "seam":
+        return False
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_PREFIX_ROW_MOVE must"
+        " be seam or bulk, got '"
+        + raw
+        + "'"
+    )
+
+
 struct PrefixPool(Copyable, Movable):
     """A pool of prefix blocks for one KV geometry
     (num_layers x row_len), built over the host KvCache.
@@ -319,6 +345,9 @@ struct PrefixPool(Copyable, Movable):
     var index: Dict[UInt64, Int]
     var clock: Int
     var stats: PrefixStats
+    # Cycle-2 fix G245: the row-move variant, resolved
+    # once in new() (True = bulk transfers).
+    var row_move_bulk: Bool
 
     def __init__(
         out self,
@@ -339,6 +368,7 @@ struct PrefixPool(Copyable, Movable):
         self.index = index^
         self.clock = 0
         self.stats = PrefixStats()
+        self.row_move_bulk = False
 
     @staticmethod
     def new(
@@ -383,6 +413,7 @@ struct PrefixPool(Copyable, Movable):
             List[PrefixBlock](),
             Dict[UInt64, Int](),
         )
+        pool.row_move_bulk = resolve_prefix_row_move()
         _ = log_debug(
             "kv.prefix",
             "prefix pool built layers="
@@ -724,13 +755,21 @@ struct PrefixPool(Copyable, Movable):
                 var values = List[Float32](
                     capacity=self.num_layers * self.block_tokens * self.row_len
                 )
-                for layer in range(self.num_layers):
-                    for p in range(self.block_tokens):
-                        var k_row = cache.key_row(layer, start + p)
-                        var v_row = cache.value_row(layer, start + p)
-                        for i in range(self.row_len):
-                            keys.append(k_row[i])
-                            values.append(v_row[i])
+                if self.row_move_bulk:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            cache._prefix_rows_into(
+                                layer, start + p, keys, values
+                            )
+                else:
+                    for layer in range(self.num_layers):
+                        for p in range(self.block_tokens):
+                            var k_row = cache.key_row(layer, start + p)
+                            var v_row = cache.value_row(layer, start + p)
+                            for i in range(self.row_len):
+                                keys.append(k_row[i])
+                                values.append(v_row[i])
+                sim_clock += 1
                 var block = PrefixBlock(
                     hash,
                     content,
@@ -804,12 +843,21 @@ struct PrefixPool(Copyable, Movable):
                 var pos = base + p
                 for layer in range(self.num_layers):
                     var off = (layer * self.block_tokens + p) * self.row_len
-                    var k_row = List[Float32](capacity=self.row_len)
-                    var v_row = List[Float32](capacity=self.row_len)
-                    for i in range(self.row_len):
-                        k_row.append(self.blocks[idx].keys[off + i])
-                        v_row.append(self.blocks[idx].values[off + i])
-                    cache.append(layer, k_row, v_row, pos)
+                    if self.row_move_bulk:
+                        cache._prefix_put_row(
+                            layer,
+                            pos,
+                            self.blocks[idx].keys,
+                            self.blocks[idx].values,
+                            off,
+                        )
+                    else:
+                        var k_row = List[Float32](capacity=self.row_len)
+                        var v_row = List[Float32](capacity=self.row_len)
+                        for i in range(self.row_len):
+                            k_row.append(self.blocks[idx].keys[off + i])
+                            v_row.append(self.blocks[idx].values[off + i])
+                        cache.append(layer, k_row, v_row, pos)
                 self.stats.positions_copied += 1
         _ = log_debug(
             "kv.prefix",

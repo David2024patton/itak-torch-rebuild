@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 105 editable knobs, in module
+    """The registry: all 106 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -243,6 +243,7 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX", "prefix", False)
     )
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_ROW_MOVE", "prefix", False))
     # kv: the host and device KV caches' own toggles,
     # resolved by the kv modules directly at cache
     # construction (the MOJO_ENGINE_DEBUG precedent);

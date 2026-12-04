@@ -712,6 +712,93 @@ struct KvCache(Copyable, Movable):
                 + String(self.layers[layer].stored()),
             )
 
+    # -- prefix bulk row transfer (cycle-2 fix G245) ------------
+
+    def _prefix_rows_into(
+        self,
+        layer: Int,
+        position: Int,
+        mut keys: List[Float32],
+        mut values: List[Float32],
+    ) raises:
+        """Bulk store-side transfer for kv.prefix: append
+        the position's whole K and V rows to `keys` /
+        `values` in single bulk copies from the backing
+        lists, under key_row's visibility refusals. The
+        seam route (key_row + value_row, then per-element
+        appends into the block lists) stays available as
+        the MOJO_ENGINE_PREFIX_ROW_MOVE=seam opt-out."""
+        self._check_visible(layer, position, 0)
+        var row = self.row_len()
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * row
+        keys.extend(Span(self.layers[layer].keys)[start : start + row])
+        values.extend(
+            Span(self.layers[layer].values)[start : start + row]
+        )
+
+    def _prefix_put_row(
+        mut self,
+        layer: Int,
+        position: Int,
+        keys: List[Float32],
+        values: List[Float32],
+        offset: Int,
+    ) raises:
+        """Bulk materialize-side transfer for kv.prefix:
+        write the row at keys[offset:offset+row] (and the
+        values twin) into the layer's backing lists at
+        `position`, in single bulk copies, with append's
+        layer/order checks and bookkeeping. No per-append
+        diag event is emitted on this route: the append
+        diag knob (cycle-2 fix G072) governs the seam's
+        appends, and this transfer is not one."""
+        var row = self.row_len()
+        if (
+            offset < 0
+            or offset + row > len(keys)
+            or offset + row > len(values)
+        ):
+            raise Error(
+                "kv_shape_mismatch: prefix bulk source holds "
+                + String(len(keys))
+                + "/"
+                + String(len(values))
+                + " elements, the row at offset "
+                + String(offset)
+                + " needs "
+                + String(row)
+                + " (num_kv_heads * head_dim)"
+            )
+        self._check_layer(layer)
+        if position != self.layers[layer].appended:
+            raise Error(
+                "kv_out_of_order_position: layer "
+                + String(layer)
+                + " appends must be in order: expected position "
+                + String(self.layers[layer].appended)
+                + ", got "
+                + String(position)
+            )
+        if self.layers[layer].kind.is_global:
+            self.layers[layer].keys.extend(
+                Span(keys)[offset : offset + row]
+            )
+            self.layers[layer].values.extend(
+                Span(values)[offset : offset + row]
+            )
+        else:
+            var slot = position % self.layers[layer].kind.window
+            var start = slot * row
+            Span(self.layers[layer].keys)[start : start + row].copy_from(
+                Span(keys)[offset : offset + row]
+            )
+            Span(self.layers[layer].values)[
+                start : start + row
+            ].copy_from(Span(values)[offset : offset + row])
+            self.layers[layer].slot_position[slot] = position
+        self.layers[layer].appended += 1
+
     # -- reads (the device seam: B2 consumes only these) ----------------
 
     def _check_visible(self, layer: Int, position: Int, kv_head: Int) raises:

@@ -63,6 +63,8 @@
 #
 # Diag seam: phase `gpu`, through src/diag.mojo as everywhere.
 
+from std.os import getenv
+
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
@@ -198,6 +200,28 @@ def rope_pos_needs_fill(
     return grew or cached_position != position
 
 
+def resolve_rope_span_pool() raises -> String:
+    """MOJO_ENGINE_ROPE_SPAN_POOL (cycle-2 fix G156):
+    per_call is the standing Wave P1 route (a private
+    span buffer pair created fresh for every rope
+    call); ring4 serves spans from the runtime's ring
+    of four private pairs. Unset reads as per_call; any
+    other spelling refuses by name at runtime creation.
+    Resolved here at construction like the KV family's
+    resolvers (the registry carries the knob in [kv])."""
+    var raw = getenv("MOJO_ENGINE_ROPE_SPAN_POOL")
+    if raw == "" or raw == "per_call":
+        return String("per_call")
+    if raw == "ring4":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_ROPE_SPAN_POOL must"
+        " be per_call or ring4, got '"
+        + raw
+        + "'"
+    )
+
+
 def rope_span_position(start: Int, v: Int, per: Int) -> Int:
     """The value of span entry v: the absolute position of
     the row v belongs to, start + v // per. This is the ONE
@@ -293,6 +317,28 @@ struct GpuRuntime(Movable):
     var upstream_q_scratch_capacity: Int
     var upstream_o_scratch: List[DeviceBuffer[DType.bfloat16]]
     var upstream_o_scratch_capacity: Int
+    # The RoPE span ring (cycle-2 fix G156,
+    # MOJO_ENGINE_ROPE_SPAN_POOL=ring4): four private
+    # span buffer pairs held by the runtime, one per
+    # ring slot, grown to the max span seen per slot.
+    # Call i takes slot i mod 4, so a slot's contents are
+    # rewritten only after four later span calls have
+    # been enqueued - the batch step's pattern has at
+    # most 3 intervening rope launches per layer
+    # transition, so the Wave P1 no-refill-while-queued
+    # property holds by construction (the refill copy is
+    # queue-ordered behind the slot's previous kernel).
+    # rope_span_ring_calls counts span calls served
+    # (the allocation evidence: ring slots allocate at
+    # most 4 pairs plus growth, per_call allocates 2
+    # buffers per call). LAST fields and LAST __init__
+    # parameters, the positional law.
+    var rope_span_pool_ring4: Bool
+    var rope_span_ring_dev: List[DeviceBuffer[DType.int32]]
+    var rope_span_ring_host: List[HostBuffer[DType.int32]]
+    var rope_span_ring_caps: List[Int]
+    var rope_span_ring_next: Int
+    var rope_span_ring_calls: Int
 
     def __init__(
         out self,
@@ -312,6 +358,12 @@ struct GpuRuntime(Movable):
         upstream_q_scratch_capacity: Int,
         var upstream_o_scratch: List[DeviceBuffer[DType.bfloat16]],
         upstream_o_scratch_capacity: Int,
+        rope_span_pool_ring4: Bool,
+        var rope_span_ring_dev: List[DeviceBuffer[DType.int32]],
+        var rope_span_ring_host: List[HostBuffer[DType.int32]],
+        var rope_span_ring_caps: List[Int],
+        rope_span_ring_next: Int,
+        rope_span_ring_calls: Int,
     ):
         self.ctx = ctx^
         self.budget_cap_bytes = budget_cap_bytes
@@ -329,6 +381,12 @@ struct GpuRuntime(Movable):
         self.upstream_q_scratch_capacity = upstream_q_scratch_capacity
         self.upstream_o_scratch = upstream_o_scratch^
         self.upstream_o_scratch_capacity = upstream_o_scratch_capacity
+        self.rope_span_pool_ring4 = rope_span_pool_ring4
+        self.rope_span_ring_dev = rope_span_ring_dev^
+        self.rope_span_ring_host = rope_span_ring_host^
+        self.rope_span_ring_caps = rope_span_ring_caps^
+        self.rope_span_ring_next = rope_span_ring_next
+        self.rope_span_ring_calls = rope_span_ring_calls
 
     @staticmethod
     def _make_context() raises -> DeviceContext:
@@ -376,6 +434,12 @@ struct GpuRuntime(Movable):
             List[DeviceBuffer[DType.bfloat16]](),
             0,
             List[DeviceBuffer[DType.bfloat16]](),
+            0,
+            resolve_rope_span_pool() == "ring4",
+            List[DeviceBuffer[DType.int32]](),
+            List[HostBuffer[DType.int32]](),
+            List[Int](),
+            0,
             0,
         )
 
@@ -574,6 +638,64 @@ struct GpuRuntime(Movable):
             )
             _ = log_debug("gpu", _diag_msg_11)
             raise Error(_diag_msg_11)
+        if self.rope_span_pool_ring4:
+            # Cycle-2 fix G156, the ring4 route: serve
+            # the span from ring slot (calls mod 4). The
+            # slot's pair is created on its first use and
+            # grown (never shrunk) to the largest span it
+            # has served; contents are rewritten per call
+            # exactly as the per-call fill writes them
+            # (rope_span_position), and the refill copy is
+            # queue-ordered behind the slot's previous
+            # kernel because four later calls intervened.
+            # The returned handle is a copy of the ring's
+            # handle: the runtime keeps the buffer alive
+            # for its whole lifetime.
+            var slot = self.rope_span_ring_next
+            self.rope_span_ring_next = (slot + 1) % 4
+            self.rope_span_ring_calls += 1
+            if len(self.rope_span_ring_dev) <= slot:
+                self.rope_span_ring_dev.append(
+                    self.ctx.enqueue_create_buffer[DType.int32](vectors)
+                )
+                self.rope_span_ring_host.append(
+                    self.ctx.enqueue_create_host_buffer[DType.int32](
+                        vectors
+                    )
+                )
+                self.rope_span_ring_caps.append(vectors)
+            elif self.rope_span_ring_caps[slot] < vectors:
+                self.rope_span_ring_dev[slot] = (
+                    self.ctx.enqueue_create_buffer[DType.int32](vectors)
+                )
+                self.rope_span_ring_host[slot] = (
+                    self.ctx.enqueue_create_host_buffer[DType.int32](
+                        vectors
+                    )
+                )
+                self.rope_span_ring_caps[slot] = vectors
+            for v in range(vectors):
+                self.rope_span_ring_host[slot][v] = Int32(
+                    rope_span_position(start_position, v, vectors_per_batch)
+                )
+            self.ctx.enqueue_copy(
+                src_buf=self.rope_span_ring_host[slot],
+                dst_buf=self.rope_span_ring_dev[slot],
+            )
+            _ = log_debug(
+                "gpu",
+                "rope span ring4 slot="
+                + String(slot)
+                + " start="
+                + String(start_position)
+                + " vectors="
+                + String(vectors)
+                + " per="
+                + String(vectors_per_batch)
+                + " calls="
+                + String(self.rope_span_ring_calls),
+            )
+            return self.rope_span_ring_dev[slot].copy()
         var pos_dev = self.ctx.enqueue_create_buffer[DType.int32](vectors)
         var pos_host = self.ctx.enqueue_create_host_buffer[DType.int32](
             vectors

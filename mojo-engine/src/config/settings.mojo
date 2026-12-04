@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 113 editable knobs, in module
+    """The registry: all 114 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -273,6 +273,11 @@ def knob_specs() -> List[KnobSpec]:
     # they steer allocation timing and read shape.
     specs.append(KnobSpec("MOJO_ENGINE_KV_GLOBAL_GROWTH", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_READ_SEAM", "kv", False))
+    # The GPU runtime's RoPE span buffer pool
+    # (cycle-2 fix G156): resolved by gpu/context at
+    # runtime creation like the kv resolvers above;
+    # behavior class, it steers allocation timing.
+    specs.append(KnobSpec("MOJO_ENGINE_ROPE_SPAN_POOL", "kv", False))
     # sampler: the whole family steers future sampling.
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TEMPERATURE", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_K", "sampler", False))

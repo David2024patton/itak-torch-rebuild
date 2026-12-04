@@ -122,6 +122,7 @@ bash tests/probes/probe_config_dispatch.sh || fail "config probe sections: dispa
 # env precedence, file refusals, absent-file identity).
 bash tests/probes/probe_config_settings.sh || fail "config probe sections: settings"
 bash tests/probes/probe_config_telemetry.sh || fail "config probe sections: telemetry"
+bash tests/probes/probe_config_speedmon.sh || fail "config probe sections: speedmon"
 bash tests/probes/probe_config_paths.sh || fail "config probe sections: paths"
 
 # Tokenizer conformance (tiny fixture): the parity harness is

@@ -182,7 +182,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 119)
+    assert_equal(len(lines), 122)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -196,17 +196,17 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=118") != -1)
+    assert_true(summary.find("knobs=121") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=116") != -1)
+    assert_true(summary.find("from_default=119") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 118)
+    assert_equal(len(specs), 121)
     var sections = settings_sections()
-    assert_equal(len(sections), 16)
+    assert_equal(len(sections), 17)
     var memory = 0
     var behavior = 0
     for i in range(len(specs)):
@@ -261,7 +261,12 @@ def test_registry_completeness() raises:
     # G072 added KV_APPEND_DIAG and
     # KV_APPEND_DIAG_EVERY to behavior under the new
     # [kv] section, and G059 KV_GATHER_SYNC to behavior; G200 added GGUF_READ to behavior; G245 added PREFIX_ROW_MOVE to behavior; G085 added GEMM_BLOCKDECODE to behavior; G193 added PREFILL_WMMA_HDRCACHE to behavior; G196 added FUSE_QKV_VDR to behavior; the cycle-2 mop-up's G359 added ROPE_ANGLE_SOURCE to behavior; the cycle-2 mop-up's G204 added KV_GLOBAL_GROWTH and KV_READ_SEAM to behavior under [kv], and G309 added ATTN_REDUCE to behavior; G156 added ROPE_SPAN_POOL to behavior under [kv], and G052 added DECODE_FUSE_ADDNORM to behavior; G128 added ATTN_RING_DIRECT to behavior; G084 added PREFILL_DEQUANT_F16_CACHE to behavior; G064 added ATTN_WIDEN to behavior).
-    assert_equal(behavior, 81)
+        # the speedmon lane (Order 2, module 1)
+    # added the speed monitor's three knobs to
+    # behavior under the new [speedmon] section:
+    # the monitor is built fresh per run, so
+    # nothing live is sized by them).
+    assert_equal(behavior, 84)
     assert_equal(memory, 37)
 
 

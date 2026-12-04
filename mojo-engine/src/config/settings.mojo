@@ -19,7 +19,7 @@
 #
 # Sections are the config module names (core, model,
 # attention, kernels, prefill, spec, lookup, load_plan,
-# prefix, sampler, dispatch, serve, telemetry, paths). Keys are the env
+# prefix, sampler, dispatch, serve, telemetry, speedmon, paths). Keys are the env
 # names with the MOJO_ENGINE_ prefix dropped. A file value
 # is parsed by the exact parse_* def that parses the env
 # value, so every named refusal (mojo_engine_config: ...)
@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 118 editable knobs, in module
+    """The registry: all 121 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -349,6 +349,19 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
     specs.append(KnobSpec("MOJO_ENGINE_TELEMETRY", "telemetry", True))
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_FLUSH_MODE", "telemetry", True))
+    # speedmon: the effective speed monitor's switch and
+    # sampling limits. The monitor is constructed fresh
+    # per generation run from the loaded config and holds
+    # no state across runs, so nothing live is sized by
+    # these values: all three are behavior knobs, a live
+    # change taking effect at the next run's construction.
+    specs.append(KnobSpec("MOJO_ENGINE_SPEED_MONITOR", "speedmon", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEEDMON_SLICE_MS", "speedmon", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SPEEDMON_RING_SLICES", "speedmon", False)
+    )
     # paths: the precision path selectors (Pathways
     # Stage 1). The preset, cache dtype, cache layout,
     # and activation dtype size or shape allocations, so
@@ -396,6 +409,7 @@ def settings_sections() -> List[String]:
     sections.append("dispatch")
     sections.append("serve")
     sections.append("telemetry")
+    sections.append("speedmon")
     sections.append("paths")
     sections.append("tokenizer")
     return sections^
@@ -868,6 +882,13 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
     # telemetry
     if env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
         return cfg.telemetry.endpoint
+    # speedmon
+    if env_name == "MOJO_ENGINE_SPEED_MONITOR":
+        return String(cfg.speedmon.enabled)
+    if env_name == "MOJO_ENGINE_SPEEDMON_SLICE_MS":
+        return String(cfg.speedmon.slice_ms)
+    if env_name == "MOJO_ENGINE_SPEEDMON_RING_SLICES":
+        return String(cfg.speedmon.ring_slices)
     # paths
     if env_name == "MOJO_ENGINE_PATH_PRESET":
         return cfg.paths.preset

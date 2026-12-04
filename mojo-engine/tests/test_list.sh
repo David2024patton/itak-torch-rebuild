@@ -64,7 +64,7 @@ set -u
 TESTS_DIR=${1:-$(cd "$(dirname "$0")" && pwd)}
 LISTS_DIR=$TESTS_DIR/lists
 
-MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch telemetry"
+MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch telemetry speedmon"
 
 fail() { echo "test_list: FAIL: $*" >&2; exit 1; }
 

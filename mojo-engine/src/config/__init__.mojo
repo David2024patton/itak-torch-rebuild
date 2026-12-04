@@ -5,11 +5,12 @@
 # scalar parsers, and EngineConfig with its orchestrating
 # load(). Each module file (model, attention, kernels,
 # prefill, spec, lookup, load_plan, prefix, sampler,
-# dispatch, serve, settings, telemetry, paths) owns its
+# dispatch, serve, settings, telemetry, speedmon, paths) owns its
 # knobs' defaults, parsers, per-module struct, and
 # cross-knob validation; settings owns the knob
 # registry and the live-reload watch, telemetry the
-# OTEL endpoint knob, paths the switchable-paths axes.
+# OTEL endpoint knob, speedmon the effective speed
+# monitor's knobs, paths the switchable-paths axes.
 #
 # This __init__ is the thin public seam: every name that
 # was importable from the pre-split config module is
@@ -281,6 +282,16 @@ from config.tokenizer import (
     TokenizerKnobs,
     load_tokenizer,
     parse_tokenizer_merge,
+)
+from config.speedmon import (
+    DEFAULT_SPEED_MONITOR,
+    DEFAULT_SPEEDMON_RING_SLICES,
+    DEFAULT_SPEEDMON_SLICE_MS,
+    SpeedmonKnobs,
+    load_speedmon,
+    parse_speed_monitor,
+    parse_speedmon_ring_slices,
+    parse_speedmon_slice_ms,
 )
 from config.paths import (
     DEFAULT_ACTIVATION_DTYPE,

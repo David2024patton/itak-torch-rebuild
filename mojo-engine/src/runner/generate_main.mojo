@@ -71,6 +71,16 @@
 # with sampling through the session's from_engine_config
 # seam under the same top_k refusal as the DFlash arms.
 #
+# SPEEDMON (2026-12-04): MOJO_ENGINE_SPEED_MONITOR=1
+# routes the plain arms (CPU here, GPU in gpu_run /
+# gpu_phases) through src/speedmon/'s monitored generate
+# twins, which feed the effective speed monitor per
+# decode token; the run's summary rides the diag seam
+# and a speedmon.summary telemetry span. The spec and
+# lookup arms above are not wired (their sessions own
+# their loops); the switch off runs every arm exactly
+# as before.
+#
 # SPLIT (modularity program, 2026-12-02): this file is
 # now the thin entry facade. The feature sections live
 # in the runner.generate package (helpers, report,
@@ -103,6 +113,8 @@ from generate.generate import (
 )
 from model.model import GlimmerForwardAdapter, GlimmerModel
 from sampler.sampler import SamplerConfig
+from speedmon import DeviceSource, SpeedMonitor
+from speedmon.wiring import generate_monitored, generate_sampled_monitored
 from spec.gpu_session import GpuSpecSession, gpu_spec_route, lookup_spec_route
 from tokenizer.gguf_vocab import load_tokenizer_data
 from tokenizer.tokenizer import Tokenizer
@@ -350,6 +362,9 @@ def run() raises:
             eff.cache_dtype,
             eff.prefill_attn_upstream_bf16,
             eff.gemv_q6k_r2,
+            config.speedmon.enabled,
+            config.speedmon.slice_ms,
+            config.speedmon.ring_slices,
         )
         return
 
@@ -372,7 +387,36 @@ def run() raises:
     var adapter = GlimmerForwardAdapter(model^)
     var t_gen0 = perf_counter_ns()
     var out: List[Int]
-    if sampler_cfg.is_greedy():
+    if config.speedmon.enabled:
+        # The speed monitor (src/speedmon/): the monitored
+        # twins feed it per decode token; the summary rides
+        # the diag seam and the telemetry sink after the
+        # run. With the switch off this branch is not taken
+        # and the standing loops below run exactly as
+        # before, no monitor constructed.
+        var monitor = SpeedMonitor[DeviceSource](
+            True,
+            config.speedmon.slice_ms,
+            config.speedmon.ring_slices,
+            DeviceSource(),
+        )
+        if sampler_cfg.is_greedy():
+            out = generate_monitored(
+                adapter, prompt.copy(), MAX_TOKENS, EOS_ID, monitor
+            )
+        else:
+            out = generate_sampled_monitored(
+                adapter,
+                prompt.copy(),
+                MAX_TOKENS,
+                EOS_ID,
+                sampler_cfg,
+                monitor,
+            )
+        _ = monitor.log_summary()
+        monitor.emit_summary(tel)
+        tel.flush()
+    elif sampler_cfg.is_greedy():
         out = generate(adapter, prompt.copy(), MAX_TOKENS, EOS_ID)
     else:
         out = generate_sampled(

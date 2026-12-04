@@ -80,6 +80,10 @@ def main():
         print("dispatch_arch", cfg.dispatch.arch)
         # OTEL lane knob (empty by default: exporter off).
         print("otel_endpoint", cfg.telemetry.endpoint)
+        # Speedmon lane knobs (off / inert by default).
+        print("speed_monitor", cfg.speedmon.enabled)
+        print("speedmon_slice_ms", cfg.speedmon.slice_ms)
+        print("speedmon_ring_slices", cfg.speedmon.ring_slices)
         # Pathways Stage 1 knobs (the reference
         # combination by default).
         print("path_preset", cfg.paths.preset)

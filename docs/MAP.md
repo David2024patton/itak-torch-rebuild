@@ -40,8 +40,15 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 100 nodes and 167 wires at the
-2026-12-03 critic cycle-1 L172 landing (lane/fix1-q6k, rebased onto the
+exists yet. The full map counts 101 nodes and 172 wires at the
+2026-12-04 speedmon lane (lane/diag-speedmon, on the cycle-2
+freeze head): node MJ-SPEEDMON LIVE (the effective speed
+monitor, host-proven in its lane; its card proof is owed and
+named in its inventory row), wires W168 to W172 carry it from
+MJ-CONFIG and MJ-RUNNER and out to MJ-GEN, MJ-TELEM, and
+MJ-DIAG; the counts stand at 101 nodes
+and 172 wires (85 LIVE nodes, 155 live wires). The prior
+landing was the 2026-12-03 critic cycle-1 L172 landing (lane/fix1-q6k, rebased onto the
 cycle-1 fix-round landings A through F): node PL-Q6K-R2 LIVE (the Q6_K
 GEMV r2 variant, card-proven in its landing window), wire
 W167 carries it from MJ-MODEL; the counts stand at 100 nodes
@@ -117,7 +124,7 @@ in memory).
 
 ## Links (summary)
 
-The full wire table (167 wires, each with its backlink) is
+The full wire table (172 wires, each with its backlink) is
 docs/relational-map/WIRES.md. The load bearing wires:
 
 - Client calls both front doors: the Go platform (paused line) and

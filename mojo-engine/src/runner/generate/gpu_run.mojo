@@ -3,6 +3,8 @@
 # end to end (Wave C).
 
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
+from diag import log_debug
+from speedmon import emit_summary_span, summary_line
 from telemetry import (
     Attr,
     Telemetry,
@@ -12,6 +14,7 @@ from sampler.sampler import SamplerConfig
 from tokenizer.tokenizer import Tokenizer
 from runner.generate.gpu_phases import _gpu_generate_phase, _gpu_prefill_phase
 from runner.generate.report import _report_prefill, _report_results
+
 
 def _run_gpu(
     path: String,
@@ -53,6 +56,9 @@ def _run_gpu(
     cache_dtype: String,
     prefill_attn_upstream_bf16: Bool,
     gemv_q6k_r2: Bool,
+    speedmon_enabled: Bool,
+    speedmon_slice_ms: Int,
+    speedmon_ring_slices: Int,
 ) raises:
     """The Wave C GPU path: same run, same prints, driven by
     GpuGlimmerModel. Prefill is measured on a second fresh GPU
@@ -98,6 +104,9 @@ def _run_gpu(
         cache_dtype,
         prefill_attn_upstream_bf16,
         gemv_q6k_r2,
+        speedmon_enabled,
+        speedmon_slice_ms,
+        speedmon_ring_slices,
     )
     var out = phase[0].copy()
     print("LOAD_MS", String(phase[1]))
@@ -116,6 +125,15 @@ def _run_gpu(
         len(prompt),
         "greedy" if sampler_cfg.is_greedy() else "sampled",
     )
+    if speedmon_enabled:
+        # The speed monitor's summary for the generate
+        # phase (the monitor died with the phase; its
+        # figures rode back in the tuple): the diag line
+        # and the speedmon.summary span, the same figures
+        # the CPU arm emits.
+        _ = log_debug("speedmon", summary_line(phase[3].copy()))
+        emit_summary_span(phase[3].copy(), tel)
+        tel.flush()
 
     var prefill_ms = _gpu_prefill_phase(
         path,

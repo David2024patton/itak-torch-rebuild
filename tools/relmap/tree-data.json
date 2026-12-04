@@ -397,6 +397,17 @@
    "family": "telemetry"
   },
   {
+   "id": "MJ-SPEEDMON",
+   "name": "effective speed monitor",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The effective speed monitor, landed 2026-12-04 on lane/diag-speedmon (David's order of the same day, from the SkatterBencher RTX 3050 lesson: measure, do not guess): src/speedmon/ in five files (slice.mojo the slice type and the pure summary math, source.mojo the MetricsSource seam and the synthetic source, sysfs.mojo the device source, monitor.mojo the monitor itself, wiring.mojo / wiring_device.mojo the monitored generation loops). A generation loop reports each committed decode token with its perf_counter_ns reading; reports accumulate into time slices (default 100 ms) that close in order, each sampling the metrics source once at its close: GPU shader clock (MHz), board power (mW), and busy percent from the server's amdgpu sysfs counters, discovered and read the way the bench runners read them (the big-card rule: the /sys/class/drm device whose mem_info_vram_total exceeds 20 GB; power1_average in the amdgpu hwmon; freq1_input or the pp_dpm_sclk active level for clock). A reading the source cannot supply is recorded ABSENT, never as a number, in the struct, the diag line, and the span alike. Closed slices fill a config-bounded ring (default 1,024); run totals are kept beside the ring, so the summary's mean tok/s is exact over the whole run while min / p50 / p95 and the device ranges cover the retained slices, with both counts stated. The summary is the runner's query after the run (SpeedMonitor.summary), rides the diag seam as one speedmon.summary line, and rides the telemetry sink as a speedmon.summary span whose device attributes exist only when the reading did. Knobs (config/speedmon.mojo, settings section [speedmon], all BEHAVIOR class: the monitor is built fresh per run): MOJO_ENGINE_SPEED_MONITOR (the switch, off by default), MOJO_ENGINE_SPEEDMON_SLICE_MS (100), MOJO_ENGINE_SPEEDMON_RING_SLICES (1024); the registry grows 86 to 89 knobs. Wiring: the plain generate arms only (generate_main's CPU arm, gpu_run / gpu_phases' GPU arm) choose the monitored twins when the switch is on; the spec and lookup arms and the serve runner are not wired in this lane, and with the switch off every arm runs the standing loops with no monitor constructed. Host proof: tests/test_speedmon.mojo (13 tests: planted-timestamp slice math, partial tail width, idle-gap zero slices, ring wrap with exact totals, percentile math, absent-vs-present readings in struct, line, and span JSON, once-per-slice sampling, the disabled and pre-begin no-ops, the sysfs parsers on planted text, the device source's failure-soft reads on a cardless host, and the monitored twin's stream identical to the plain loop's over a mock) and tests/test_config_speedmon.mojo (defaults, settings-file layer, parser refusals). Card proof is OWED, named here and in the lane report: a switch-on run on the RX 7900 XTX whose summary line shows real clock and power ranges from the sysfs source against the run's reported decode rate.",
+   "source": "mojo-engine/src/speedmon/, mojo-engine/src/config/speedmon.mojo, mojo-engine/src/runner/generate_main.mojo, mojo-engine/src/runner/generate/gpu_run.mojo, mojo-engine/src/runner/generate/gpu_phases.mojo, mojo-engine/tests/test_speedmon.mojo, mojo-engine/tests/test_config_speedmon.mojo",
+   "family": "support"
+  },
+  {
    "id": "PL-PATHS",
    "name": "precision path switchboard (paths config and resolution)",
    "kind": "module",
@@ -2437,31 +2448,71 @@
    "kind": "extends",
    "backlink": "PL-Q6K-R2 changes the decode layer-projection route (model/gpu_layer/resident.mojo's _gemv_u8_buf, reached from the layer steps through _proj_layer_buf): with the variant's knob on (MOJO_ENGINE_GEMV_Q6K_R2) and the VDR route standing, the Q6_K branch launches q6k_gemv_kernel_vdr_r2 (src/kernels/q6k_gemv/q6k_gemv_r2.mojo: row pairs, shared-memory scale staging) at even row counts and the per-row VDR kernel at odd counts, where the plain VDR kernel ran before at every count; the kernel is bit-identical to the VDR kernel per row, so the odd-row fallback is numerically invisible, and with the knob off (the default) the launch is the standing route exactly",
    "class": "live"
+  },
+  {
+   "id": "W168",
+   "from": "MJ-CONFIG",
+   "to": "MJ-SPEEDMON",
+   "kind": "configures",
+   "backlink": "The speedmon knobs (config/speedmon.mojo, registered in the settings registry under the [speedmon] section, all BEHAVIOR class): MOJO_ENGINE_SPEED_MONITOR (the switch, off by default), MOJO_ENGINE_SPEEDMON_SLICE_MS (100), MOJO_ENGINE_SPEEDMON_RING_SLICES (1024). The monitor is constructed fresh per generation run from the loaded values, so no live state is sized by them and a live change takes effect at the next run's construction",
+   "class": "live"
+  },
+  {
+   "id": "W169",
+   "from": "MJ-RUNNER",
+   "to": "MJ-SPEEDMON",
+   "kind": "drives",
+   "backlink": "The plain generate arms construct the monitor when the switch is on and hand it to the monitored twins: generate_main's CPU arm builds a SpeedMonitor over the sysfs DeviceSource and, after the run, takes the summary out through log_summary and emit_summary; the GPU arm's generate phase (gpu_phases) builds it the same way and returns the summary in its tuple, and gpu_run emits it after the results report. With the switch off no monitor is constructed on any arm and the standing loops run untouched; the spec and lookup arms and the serve runner are not wired in this lane",
+   "class": "live"
+  },
+  {
+   "id": "W170",
+   "from": "MJ-SPEEDMON",
+   "to": "MJ-GEN",
+   "kind": "extends",
+   "backlink": "The monitored twins (speedmon/wiring.mojo on the host seam, speedmon/wiring_device.mojo on the resident seam) are generate's four loops statement for statement - same refusals, same position accounting, EOS excluded - with three added calls: begin after prefill (the slices cover the decode loop only), record_step at each token commit with its perf_counter_ns reading, and finish at the loop's end. The twin's stream is the standing loop's stream, proven over a mock in tests/test_speedmon.mojo",
+   "class": "live"
+  },
+  {
+   "id": "W171",
+   "from": "MJ-SPEEDMON",
+   "to": "MJ-TELEM",
+   "kind": "emits",
+   "backlink": "The run summary rides the telemetry sink as one speedmon.summary span (monitor.emit_summary / emit_summary_span): windows, retained slices, tokens, mean / min / p50 / p95 tok/s from the summary struct, plus the clock, power, and busy attributes ONLY when the source supplied the reading (present count above zero), so an absent reading never reaches the collector as a number. A disabled sink makes the emission a no-op, the sink's standing discipline",
+   "class": "live"
+  },
+  {
+   "id": "W172",
+   "from": "MJ-SPEEDMON",
+   "to": "MJ-DIAG",
+   "kind": "emits",
+   "backlink": "The monitor's own diagnostics ride the diag seam under phase speedmon: the begin line (slice width and ring bound as constructed), the device source's discovery line (which sysfs paths resolved, which read absent), and the one-line summary (summary_line: the same figures the span carries, with absent readings spelled \"absent\")",
+   "class": "live"
   }
  ],
  "counts": {
-  "total": 100,
-  "LIVE": 60,
+  "total": 101,
+  "LIVE": 61,
   "PAUSED": 24,
   "PLANNED": 12,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 167,
-  "live": 150,
+  "total": 172,
+  "live": 155,
   "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 100,
-   "live_incl_paused": 84,
+   "total": 101,
+   "live_incl_paused": 85,
    "planned": 12,
    "absent": 4
   },
   "wires_stated": {
-   "total": 167,
-   "live": 150,
+   "total": 172,
+   "live": 155,
    "planned": 13,
    "absent": 4
   }

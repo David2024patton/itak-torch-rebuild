@@ -9,11 +9,17 @@ from generate.generate import (
     generate_device_sampled,
     generate_sampled,
 )
+from speedmon import DeviceSource, SpeedMonitor, SpeedSummary
+from speedmon.wiring_device import (
+    generate_device_monitored,
+    generate_device_sampled_monitored,
+)
 from gpu.load_plan import emit_plan, plan_for_gpu_model, plan_load
 from model.gpu_model import GpuGlimmerModel
 from model.model import GlimmerForwardAdapter, GlimmerModel
 from sampler.sampler import SamplerConfig
 from runner.generate.helpers import EOS_ID, MAX_TOKENS
+
 
 def _gpu_generate_phase(
     path: String,
@@ -53,7 +59,10 @@ def _gpu_generate_phase(
     cache_dtype: String,
     prefill_attn_upstream_bf16: Bool,
     gemv_q6k_r2: Bool,
-) raises -> Tuple[List[Int], Int, Int]:
+    speedmon_enabled: Bool,
+    speedmon_slice_ms: Int,
+    speedmon_ring_slices: Int,
+) raises -> Tuple[List[Int], Int, Int, SpeedSummary]:
     """Build the GPU model, time its load, generate, and
     DESTROY the model on return. Wave C integration fix: the
     CPU path holds its generate model and its fresh prefill
@@ -122,7 +131,33 @@ def _gpu_generate_phase(
     var load_ms = Int((t_load - t0) // 1_000_000)
     var t_gen0 = perf_counter_ns()
     var out: List[Int]
-    if sampler_cfg.is_greedy():
+    # The speed monitor's summary rides back as the fourth
+    # element (an empty summary when the switch is off):
+    # the monitor itself dies with the phase, like the
+    # model, and the caller holds the figures.
+    var summary = SpeedSummary()
+    if speedmon_enabled:
+        var monitor = SpeedMonitor[DeviceSource](
+            True,
+            speedmon_slice_ms,
+            speedmon_ring_slices,
+            DeviceSource(),
+        )
+        if sampler_cfg.is_greedy():
+            out = generate_device_monitored(
+                model, prompt.copy(), MAX_TOKENS, EOS_ID, monitor
+            )
+        else:
+            out = generate_device_sampled_monitored(
+                model,
+                prompt.copy(),
+                MAX_TOKENS,
+                EOS_ID,
+                sampler_cfg,
+                monitor,
+            )
+        summary = monitor.summary()
+    elif sampler_cfg.is_greedy():
         out = generate_device(model, prompt.copy(), MAX_TOKENS, EOS_ID)
     else:
         out = generate_device_sampled(
@@ -130,7 +165,7 @@ def _gpu_generate_phase(
         )
     var t_gen1 = perf_counter_ns()
     var generate_ms = Int((t_gen1 - t_gen0) // 1_000_000)
-    return (out^, load_ms, generate_ms)
+    return (out^, load_ms, generate_ms, summary^)
 
 
 def _gpu_prefill_phase(

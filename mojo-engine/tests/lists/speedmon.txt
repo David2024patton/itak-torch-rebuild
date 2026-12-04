@@ -1,0 +1,5 @@
+# speedmon tests. One test file per line; assembled by tests/test_list.sh.
+# The config module's tests ride with the module, as the
+# telemetry module's do (tests/lists/telemetry.txt).
+test_config_speedmon.mojo
+test_speedmon.mojo

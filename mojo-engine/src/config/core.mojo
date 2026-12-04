@@ -64,6 +64,7 @@ from config.serve import ServeKnobs, load_serve, validate_serve
 from config.paths import PathsKnobs, load_paths
 from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
+from config.speedmon import SpeedmonKnobs, load_speedmon
 from config.telemetry import TelemetryKnobs, load_telemetry
 from config.tokenizer import TokenizerKnobs, load_tokenizer
 
@@ -283,6 +284,7 @@ struct EngineConfig(Copyable, Movable):
     var dispatch: DispatchKnobs
     var serve: ServeKnobs
     var telemetry: TelemetryKnobs
+    var speedmon: SpeedmonKnobs
     var paths: PathsKnobs
     var tokenizer: TokenizerKnobs
     var build_sha: String
@@ -302,6 +304,7 @@ struct EngineConfig(Copyable, Movable):
         var dispatch: DispatchKnobs = DispatchKnobs(),
         var serve: ServeKnobs = ServeKnobs(),
         var telemetry: TelemetryKnobs = TelemetryKnobs(),
+        var speedmon: SpeedmonKnobs = SpeedmonKnobs(),
         var paths: PathsKnobs = PathsKnobs(),
         var tokenizer: TokenizerKnobs = TokenizerKnobs(),
         build_sha: String = "",
@@ -319,6 +322,7 @@ struct EngineConfig(Copyable, Movable):
         self.dispatch = dispatch^
         self.serve = serve^
         self.telemetry = telemetry^
+        self.speedmon = speedmon^
         self.paths = paths^
         self.tokenizer = tokenizer^
         self.build_sha = build_sha
@@ -380,6 +384,7 @@ struct EngineConfig(Copyable, Movable):
         var dispatch = load_dispatch(view)
         validate_serve(serve)
         var telemetry = load_telemetry(view)
+        var speedmon = load_speedmon(view)
         var paths = load_paths(view)
         var tokenizer = load_tokenizer(view)
 
@@ -403,6 +408,7 @@ struct EngineConfig(Copyable, Movable):
             dispatch=dispatch^,
             serve=serve^,
             telemetry=telemetry^,
+            speedmon=speedmon^,
             paths=paths^,
             tokenizer=tokenizer^,
             build_sha=build_sha,

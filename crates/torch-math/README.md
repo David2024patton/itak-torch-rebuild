@@ -7,6 +7,7 @@ math family:
 | :--- | :--- |
 | `norm` | `rms_norm` with `eps` as a parameter (never a constant) |
 | `rope` | `rope` / `rope_partial`, configurable base (`500000` for Glimmer), llama.cpp pairing and partial-rotary conventions |
+| `rope_interleaved` | `rope_interleaved` / `rope_interleaved_partial`, adjacent (NORM) pairing, configurable base; the pairing muse-glimmer uses, NOT interchangeable with `rope` |
 | `activation` | `silu`, `gelu_tanh`, and the gated forms `swiglu` / `geglu` as separate functions |
 | `logits` | `logit_softcap` and `logit_scale`, both parameterized (Glimmer: cap `20.0`, scale `0.1961`) |
 | `linalg` | `matvec` and `matmul` over flat row-major buffers, shapes always validated |

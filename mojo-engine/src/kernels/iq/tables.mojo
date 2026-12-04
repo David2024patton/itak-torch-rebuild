@@ -195,7 +195,7 @@ def _manifest_sizes(
         var fields = line.split("\t")
         if not saw_version:
             saw_version = True
-            if len(fields) != 2 or fields[0] != "format_version":
+            if len(fields) != 2 or String(fields[0]) != "format_version":
                 raise Error(
                     "iq_tables_manifest_malformed: manifest"
                     " line "

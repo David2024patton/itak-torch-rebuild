@@ -151,4 +151,35 @@ mod tests {
             "the refusal path must emit its diag line while debug is on"
         );
     }
+
+    #[test]
+    fn scores_mismatch_refusal_emits_through_the_seam() {
+        // The production-path pattern extended to the
+        // scores-length refusal (critic cycle 2, G272): the
+        // refusal must reach the diagnostic channel, not only the
+        // error value.
+        let _guard = DIAG_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        std::env::remove_var("TOKENIZER_DEBUG");
+        set_debug(true);
+        let data = crate::TokenizerData {
+            tokens: vec!["a".to_string(), "b".to_string()],
+            scores: Some(vec![0.0]),
+            ..Default::default()
+        };
+        let refused = crate::Tokenizer::new(data);
+        set_debug(false);
+        assert!(matches!(
+            refused,
+            Err(crate::Error::ScoresLengthMismatch {
+                scores: 1,
+                tokens: 2
+            })
+        ));
+        assert!(
+            captured_lines()
+                .iter()
+                .any(|l| l.contains("refusing scores length 1 != tokens length 2")),
+            "the scores-mismatch refusal must emit its diag line while debug is on"
+        );
+    }
 }

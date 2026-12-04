@@ -484,6 +484,13 @@ impl K12QuantPipeline {
                 ),
             });
         }
+        let need_in = (batch as usize * width * 4) as u64;
+        if input.size() < need_in {
+            return Err(WgpuError::InvalidTensor {
+                name: "k12 call".to_string(),
+                detail: format!("input buffer {} below the geometry's need {need_in}", input.size()),
+            });
+        }
         let need_qs = (qs_words(batch as usize, width) * 4) as u64;
         let need_ds = (ds_vec4s(batch as usize, width) * 16) as u64;
         if qs.size() < need_qs || ds.size() < need_ds {

@@ -116,14 +116,30 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    let n_tokens: usize = args.get(3).map_or(64, |a| a.parse().unwrap_or(64));
+    let n_tokens: usize = match args.get(3) {
+        None => 64,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: n_tokens must be a number, got {a:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     if n_tokens == 0 {
         eprintln!("FAIL: n_tokens must be at least 1");
         return ExitCode::from(2);
     }
-    let depth: usize = args
-        .get(4)
-        .map_or(DEFAULT_DEPTH, |a| a.parse().unwrap_or(DEFAULT_DEPTH));
+    let depth: usize = match args.get(4) {
+        None => DEFAULT_DEPTH,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: depth must be a number, got {a:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     let prompt = args
         .get(5)
         .map_or("The capital of France is", String::as_str);
@@ -132,12 +148,16 @@ fn main() -> ExitCode {
         .get(7)
         .map_or("plain_stream.txt", String::as_str)
         .to_string();
-    let bar: f64 = args
-        .iter()
-        .find_map(|a| a.strip_prefix("--bar="))
-        .map_or(DEFAULT_BAR_TOK_S, |v| {
-            v.parse().unwrap_or(DEFAULT_BAR_TOK_S)
-        });
+    let bar: f64 = match args.iter().find_map(|a| a.strip_prefix("--bar=")) {
+        None => DEFAULT_BAR_TOK_S,
+        Some(v) => match v.parse() {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                eprintln!("FAIL: --bar must be a number, got {v:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     // The draft device path: config with a default (gpu on
     // this runner), never a compiled constant. An unknown
     // value refuses by name instead of guessing.
@@ -169,13 +189,19 @@ fn main() -> ExitCode {
     // session config with the DflashSessionConfig default,
     // raised here for runs whose committed length outgrows
     // it (an injection past capacity refuses by name).
-    let kv_capacity: usize = args
+    let kv_capacity: usize = match args
         .iter()
         .find_map(|a| a.strip_prefix("--kv-capacity="))
-        .map_or(DflashSessionConfig::default().kv_capacity, |v| {
-            v.parse()
-                .unwrap_or(DflashSessionConfig::default().kv_capacity)
-        });
+    {
+        None => DflashSessionConfig::default().kv_capacity,
+        Some(v) => match v.parse() {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                eprintln!("FAIL: --kv-capacity must be a number, got {v:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     match run(
         target_path,
         draft_path,

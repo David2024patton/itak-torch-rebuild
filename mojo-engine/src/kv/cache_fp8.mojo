@@ -245,7 +245,15 @@ def fp8_block_scale(max_abs: Float32) -> Float32:
     stores scale 0. If max_abs / 448 underflows F32
     (a block of subnormal-scale tinies), the scale is
     max_abs itself, so the block still round-trips
-    proportionally instead of flushing to zero."""
+    proportionally instead of flushing to zero.
+
+    A third case: if max_abs / 448 is a nonzero F32
+    subnormal, that scale is stored as-is; its precision
+    is as low as 1 significant bit, so the block's widened
+    values carry up to 2^-1 relative scale error on top of
+    the E4M3 grid error. Blocks in this magnitude range
+    (max_abs below 448 * 2^-126) are outside the published
+    round-trip error distribution."""
     if max_abs == 0:
         return Float32(0)
     var scale = max_abs / FP8_E4M3_MAX

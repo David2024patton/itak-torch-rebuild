@@ -98,7 +98,18 @@ def main() raises:
     )
 
     # ---- rung 2: single real layers at position 0 ----
+    # The expected Float64 output sums are frozen from the
+    # wave-b filing (bench/mojo-engine-wave-b-2026-11-07.md,
+    # RUNG 2 EXECUTED), whose independent Python Float64 spot
+    # check agreed with these rows at ~1e-6 relative. The
+    # check below allows 1e-4 relative: two orders above the
+    # recorded float32 noise, far below any route change's
+    # effect on the sum. A mismatch fails the proof.
+    var rung2_ok = True
     for target in [0, 3]:
+        var expected_sum = Float64(65.22733633872122)
+        if target == 3:
+            expected_sum = Float64(157.77914571017027)
         var fresh = GlimmerModel.open(MODEL_PATH)
         var x = fresh.embed_token(13796)
         x = rms_norm_plain_cpu(x, fresh.cfg.rms_eps)
@@ -113,6 +124,29 @@ def main() raises:
             + " "
             + _row_stats(out)
         )
+        var got_sum = Float64(0.0)
+        for i in range(len(out)):
+            got_sum += Float64(out[i])
+        var rel = (got_sum - expected_sum) / expected_sum
+        if rel < Float64(0.0):
+            rel = -rel
+        if rel <= Float64(1.0e-4):
+            print(
+                "RUNG2 SUM CHECK layer="
+                + String(target)
+                + " PASS rel="
+                + String(rel)
+            )
+        else:
+            print(
+                "RUNG2 SUM CHECK layer="
+                + String(target)
+                + " FAIL sum="
+                + String(got_sum)
+                + " expected="
+                + String(expected_sum)
+            )
+            rung2_ok = False
 
     # ---- rung 3: teacher-forced golden ----
     var gen = GlimmerModel.open(MODEL_PATH)
@@ -157,5 +191,5 @@ def main() raises:
         + "/8 total_ms="
         + String((perf_counter_ns() - t3) // 1_000_000)
     )
-    if passed != len(golden):
+    if passed != len(golden) or not rung2_ok:
         exit(1)

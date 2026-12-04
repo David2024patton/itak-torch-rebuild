@@ -181,7 +181,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 95)
+    assert_equal(len(lines), 102)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -197,7 +197,7 @@ def test_effective_lines_values_and_sources() raises:
     var summary = lines[len(lines) - 1]
     assert_true(summary.find("knobs=101") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=92") != -1)
+    assert_true(summary.find("from_default=99") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
@@ -252,9 +252,13 @@ def test_registry_completeness() raises:
     # DFLASH_SCRATCH_POOL to behavior, G180
     # DFLASH_INJECT_BATCHED to behavior, G121
     # UPSTREAM_SCRATCH to behavior, and G118
-    # TOKENIZER_MERGE to behavior).
-    assert_equal(behavior, 63)
-    assert_equal(memory, 32)
+    # TOKENIZER_MERGE to behavior; the same round
+    # added MOJO_ENGINE_TELEMETRY, OTEL_FLUSH_MODE,
+    # SERVE_HISTORY_CACHE, SERVE_REGISTRY_CACHE, and
+    # SERVE_MODEL_LIFETIME to memory (each binds once
+    # at startup), and SERVE_READ_MODE to behavior).
+    assert_equal(behavior, 64)
+    assert_equal(memory, 37)
 
 
 def test_sample_min_p_registered() raises:

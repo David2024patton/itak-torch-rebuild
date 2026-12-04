@@ -102,10 +102,21 @@ bash tests/probes/probe_config_settings.sh || fail "config probe sections: setti
 bash tests/probes/probe_config_telemetry.sh || fail "config probe sections: telemetry"
 bash tests/probes/probe_config_paths.sh || fail "config probe sections: paths"
 
+# Tokenizer conformance (tiny fixture): the parity harness is
+# not a TestSuite file and is claimed in no module list; this
+# explicit leg is its gate run. The real-model Glimmer leg is
+# server-window only (see the file's header).
+echo "== tokenizer parity (tiny fixture) =="
+mojo run -I src tests/test_tokenizer_parity.mojo \
+    tests/fixtures/tiny.gguf tests/fixtures/tiny.tokref \
+    || fail "tokenizer parity (tiny fixture)"
+
 echo "== engine hello =="
 out=$(env -u MOJO_ENGINE_MODEL_PATH -u MOJO_ENGINE_CONTEXT_LEN \
     mojo run -I src src/main.mojo) || fail "engine hello"
 echo "$out"
-echo "$out" | grep -q "mojo-engine 1.07" || fail "hello missing name/version"
+engine_version=$(sed -n 's/^comptime ENGINE_VERSION = "\(.*\)"$/\1/p' src/config/core.mojo)
+[ -n "$engine_version" ] || fail "hello version unreadable from src/config/core.mojo"
+echo "$out" | grep -q "mojo-engine $engine_version" || fail "hello missing name/version"
 
 echo "run_tests: PASS"

@@ -101,7 +101,15 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The shutdown goroutine signals completion and run() waits
+	// for it: ListenAndServe returns ErrServerClosed the moment
+	// Shutdown closes the listener, so without the wait the
+	// process would exit while the 10-second drain is still in
+	// progress, killing the in-flight requests the drain exists
+	// to finish.
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		log.Info("shutdown signal received")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -116,6 +124,9 @@ func run() int {
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server exited", "err", err)
 		return 1
+	}
+	if ctx.Err() != nil {
+		<-shutdownDone
 	}
 	log.Info("torchd stopped")
 	return 0

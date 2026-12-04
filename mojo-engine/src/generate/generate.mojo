@@ -91,7 +91,7 @@
 # caller's (config wiring is integration work). No vocab or
 # context literal appears in this module.
 
-from diag import log_debug
+from diag import log_debug, log_debug_enabled
 
 from max.gpu.host import DeviceBuffer
 
@@ -250,23 +250,25 @@ def generate_device[
             var row = model.logits_device(hidden_dev^)
             next_id = greedy_argmax(row)
         if next_id == eos_id:
-            _ = log_debug(
-                "generate.decode",
-                "eos id "
-                + String(next_id)
-                + " picked at position "
-                + String(n + len(out))
-                + "; stop, eos excluded from output",
-            )
+            if log_debug_enabled("generate.decode"):
+                _ = log_debug(
+                    "generate.decode",
+                    "eos id "
+                    + String(next_id)
+                    + " picked at position "
+                    + String(n + len(out))
+                    + "; stop, eos excluded from output",
+                )
             break
         out.append(next_id)
-        _ = log_debug(
-            "generate.decode",
-            "token id "
-            + String(next_id)
-            + " position "
-            + String(n + len(out) - 1),
-        )
+        if log_debug_enabled("generate.decode"):
+            _ = log_debug(
+                "generate.decode",
+                "token id "
+                + String(next_id)
+                + " position "
+                + String(n + len(out) - 1),
+            )
         if len(out) >= max_tokens:
             break
         hidden_dev = model.step_device(next_id, n + len(out) - 1)
@@ -306,23 +308,25 @@ def generate[
         var row = model.logits(hidden)
         var next_id = greedy_argmax(row)
         if next_id == eos_id:
-            _ = log_debug(
-                "generate.decode",
-                "eos id "
-                + String(next_id)
-                + " picked at position "
-                + String(n + len(out))
-                + "; stop, eos excluded from output",
-            )
+            if log_debug_enabled("generate.decode"):
+                _ = log_debug(
+                    "generate.decode",
+                    "eos id "
+                    + String(next_id)
+                    + " picked at position "
+                    + String(n + len(out))
+                    + "; stop, eos excluded from output",
+                )
             break
         out.append(next_id)
-        _ = log_debug(
-            "generate.decode",
-            "token id "
-            + String(next_id)
-            + " position "
-            + String(n + len(out) - 1),
-        )
+        if log_debug_enabled("generate.decode"):
+            _ = log_debug(
+                "generate.decode",
+                "token id "
+                + String(next_id)
+                + " position "
+                + String(n + len(out) - 1),
+            )
         if len(out) >= max_tokens:
             break
         # Feed the just-generated id back at the next
@@ -367,23 +371,17 @@ def generate_sampled[
         var row = model.logits(hidden)
         var next_id = sampler.pick(row)
         if next_id == eos_id:
-            _ = log_debug(
-                "generate.decode",
-                "eos id "
-                + String(next_id)
-                + " picked at position "
-                + String(n + len(out))
-                + "; stop, eos excluded from output",
-            )
+            if log_debug_enabled("generate.decode"):
+                _ = log_debug(
+                    "generate.decode",
+                    "eos id "
+                    + String(next_id)
+                    + " picked at position "
+                    + String(n + len(out))
+                    + "; stop, eos excluded from output",
+                )
             break
         out.append(next_id)
-        _ = log_debug(
-            "generate.decode",
-            "token id "
-            + String(next_id)
-            + " position "
-            + String(n + len(out) - 1),
-        )
         if len(out) >= max_tokens:
             break
         hidden = model.step(next_id, n + len(out) - 1)
@@ -441,23 +439,17 @@ def generate_device_sampled[
             var row = model.logits_device(hidden_dev^)
             next_id = sampler.pick(row)
         if next_id == eos_id:
-            _ = log_debug(
-                "generate.decode",
-                "eos id "
-                + String(next_id)
-                + " picked at position "
-                + String(n + len(out))
-                + "; stop, eos excluded from output",
-            )
+            if log_debug_enabled("generate.decode"):
+                _ = log_debug(
+                    "generate.decode",
+                    "eos id "
+                    + String(next_id)
+                    + " picked at position "
+                    + String(n + len(out))
+                    + "; stop, eos excluded from output",
+                )
             break
         out.append(next_id)
-        _ = log_debug(
-            "generate.decode",
-            "token id "
-            + String(next_id)
-            + " position "
-            + String(n + len(out) - 1),
-        )
         if len(out) >= max_tokens:
             break
         hidden_dev = model.step_device(next_id, n + len(out) - 1)

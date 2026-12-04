@@ -26,7 +26,7 @@
 
 from std.math import isnan
 
-from diag import log_debug
+from diag import log_debug, log_debug_enabled
 
 
 def greedy_argmax(logits: List[Float32]) raises -> Int:
@@ -53,10 +53,11 @@ def greedy_argmax(logits: List[Float32]) raises -> Int:
         if logits[i] > best_val:
             best_val = logits[i]
             best = i
-    _ = log_debug(
-        "generate.sampler",
-        "greedy_argmax chose id " + String(best) + " logit " + String(best_val),
-    )
+    if log_debug_enabled("generate.sampler"):
+        _ = log_debug(
+            "generate.sampler",
+            "greedy_argmax chose id " + String(best) + " logit " + String(best_val),
+        )
     return best
 
 

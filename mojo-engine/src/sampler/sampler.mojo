@@ -66,7 +66,7 @@
 
 from std.math import exp, isinf, isnan
 
-from diag import log_debug
+from diag import log_debug, log_debug_enabled
 from generate.sampler import greedy_argmax
 from spec.sampler_walk import SpecRng, spec_sample_from
 
@@ -600,22 +600,23 @@ def _sampler_distribution_impl(
         for i in range(n):
             if keep[i]:
                 out[i] = Float32(weights[i] / kept_mass)
-    _ = log_debug(
-        "sampler.sample",
-        "distribution kept "
-        + String(kept_count)
-        + " of "
-        + String(n)
-        + " (temperature "
-        + String(cfg.temperature)
-        + ", top_k "
-        + String(cfg.top_k)
-        + ", top_p "
-        + String(cfg.top_p)
-        + ", min_p "
-        + String(cfg.min_p)
-        + ")",
-    )
+    if log_debug_enabled("sampler.sample"):
+        _ = log_debug(
+            "sampler.sample",
+            "distribution kept "
+            + String(kept_count)
+            + " of "
+            + String(n)
+            + " (temperature "
+            + String(cfg.temperature)
+            + ", top_k "
+            + String(cfg.top_k)
+            + ", top_p "
+            + String(cfg.top_p)
+            + ", min_p "
+            + String(cfg.min_p)
+            + ")",
+        )
     return (out^, kept_count)
 
 
@@ -691,12 +692,13 @@ struct Sampler(Copyable, Movable):
             self.last.kept_final = 1
             self.last.chosen = token
             self.last.chosen_prob = Float32(1.0)
-            _ = log_debug(
-                "sampler.sample",
-                "greedy token "
-                + String(token)
-                + " (temperature 0, no rng draw)",
-            )
+            if log_debug_enabled("sampler.sample"):
+                _ = log_debug(
+                    "sampler.sample",
+                    "greedy token "
+                    + String(token)
+                    + " (temperature 0, no rng draw)",
+                )
             return token
         var built = _sampler_distribution_impl(
             logits, self.cfg, self.cfg.distribution
@@ -712,21 +714,22 @@ struct Sampler(Copyable, Movable):
         self.last.kept_final = kept_final
         self.last.chosen = picked
         self.last.chosen_prob = probs[picked]
-        _ = log_debug(
-            "sampler.sample",
-            "sampled token "
-            + String(picked)
-            + " prob "
-            + String(probs[picked])
-            + " kept_final "
-            + String(kept_final)
-            + " kept_topk_arithmetic "
-            + String(self.last.kept_topk)
-            + " temperature "
-            + String(self.cfg.temperature)
-            + " top_k "
-            + String(self.cfg.top_k)
-            + " top_p "
-            + String(self.cfg.top_p),
-        )
+        if log_debug_enabled("sampler.sample"):
+            _ = log_debug(
+                "sampler.sample",
+                "sampled token "
+                + String(picked)
+                + " prob "
+                + String(probs[picked])
+                + " kept_final "
+                + String(kept_final)
+                + " kept_topk_arithmetic "
+                + String(self.last.kept_topk)
+                + " temperature "
+                + String(self.cfg.temperature)
+                + " top_k "
+                + String(self.cfg.top_k)
+                + " top_p "
+                + String(self.cfg.top_p),
+            )
         return picked

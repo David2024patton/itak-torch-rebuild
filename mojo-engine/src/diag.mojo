@@ -28,6 +28,20 @@ def debug_enabled() -> Bool:
     return debug_value_enabled(getenv("MOJO_ENGINE_DEBUG"))
 
 
+def log_debug_enabled(phase: String) -> Bool:
+    """Cheap guard for hot paths: True when the seam is on.
+
+    Callers on per-token paths test this BEFORE building a
+    message string, so a diag-off run pays one getenv and no
+    string construction at the guarded site. `phase` is
+    accepted for symmetry with log_debug (and future
+    per-phase filtering); the seam's rule is currently the
+    single MOJO_ENGINE_DEBUG switch, consulted on every call
+    exactly as debug_enabled() does.
+    """
+    return debug_enabled()
+
+
 def format_line(phase: String, msg: String) -> String:
     """The named line the seam emits for (phase, msg)."""
     return "[mojo_engine][" + phase + "] " + msg

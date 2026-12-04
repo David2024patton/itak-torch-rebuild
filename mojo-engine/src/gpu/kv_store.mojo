@@ -280,3 +280,38 @@ trait DeviceKvStore:
         returned handle is a copy; the store owns the
         buffer (never release)."""
         ...
+
+    def widen_raw_bf16(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """Cycle-2 fix G064: the layer's raw BF16 ring
+        buffer (K or V) for the fused-widen attention
+        route. Only the BF16 store serves it; every
+        other store refuses attn_widen_unavailable by
+        name. The returned handle is a copy; the store
+        owns the buffer."""
+        ...
+
+    def widen_raw_f16(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float16]:
+        """Cycle-2 fix G064: the layer's raw F16 ring
+        buffer for the fused-widen route; only the F16
+        store serves it."""
+        ...
+
+    def widen_codes_fp8(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.uint8]:
+        """Cycle-2 fix G064: the layer's raw FP8 code
+        ring buffer for the fused-widen route; only the
+        FP8 store serves it."""
+        ...
+
+    def widen_scales_fp8(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """Cycle-2 fix G064: the layer's FP8 per-head
+        scale buffer paired with widen_codes_fp8; only
+        the FP8 store serves it."""
+        ...

@@ -134,6 +134,7 @@ from max.gpu.memory import AddressSpace
 from std.memory import stack_allocation
 
 from diag import log_debug
+from kv.cache_fp8 import fp8_code_to_f32
 from ops.rope import RopeAngleTable, rope_cpu, rope_cpu_tabled
 from ops.softmax import softmax_cpu
 
@@ -1968,3 +1969,1177 @@ def attention_tiled_direct_kernel_ring[
         y[unsafe_offset=head * hd + d] = acc / run_sum
 
 
+
+
+def attention_tiled_kernel_widen_bf16[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[BFloat16, MutAnyOrigin],
+    values: Pointer[BFloat16, MutAnyOrigin],
+    p_out: Pointer[Float32, MutAnyOrigin],
+    p_max: Pointer[Float32, MutAnyOrigin],
+    p_sum: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    splits: Int32,
+    first_slot: Int32,
+    capacity: Int32,
+):
+    """GPU tiled split-KV attention, WIDEN form
+    (cycle-2 fix G064, built on the G128 ring form): partials, one block per
+    (Q head, split).
+
+    Buffers are PRE-ROTATED Q/K in the visible-order flat
+    layout (the Wave B kernel's contract). Block index x is
+    head * splits + split; the block owns attn_split_range's
+    range for its split and writes its unnormalized partial
+    (acc, max, sum) for attention_merge_kernel to combine.
+    Online softmax stays (no materialized score row; scores
+    live in a TILE-sized shared array). Per tile: K is staged
+    into the shared tile buffer cooperatively, scores are
+    computed from shared (one thread per position, ascending
+    dim), the tile max folds into the running max with one
+    rescale, then V replaces K in the same buffer and the
+    per-channel accumulators update from shared. Host
+    validates before launch: block_dim == ATTN_THREADS,
+    head_dim <= ATTN_MAX_HEAD_DIM, TILE a compiled size.
+    """
+    var n_splits = Int(splits)
+    var head = Int(block_idx.x) // n_splits
+    var split = Int(block_idx.x) % n_splits
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var base_chunk = nstored // n_splits
+    var rem = nstored % n_splits
+    var start: Int
+    var length: Int
+    if split < rem:
+        start = split * (base_chunk + 1)
+        length = base_chunk + 1
+    else:
+        start = rem * (base_chunk + 1) + (split - rem) * base_chunk
+        length = base_chunk
+    var end = start + length
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = start
+    while tile_start < end:
+        var tcount = TILE
+        if end - tile_start < tcount:
+            tcount = end - tile_start
+        # Stage the K tile: element e is (t, dd) row-major.
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = keys[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        # Scores from shared: one thread per tile position.
+        if tid < tcount:
+            var s = Float32(0.0)
+            for dd2 in range(hd):
+                s += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = s * scale
+        barrier()
+        if False:
+            # G309 tree reduction: every thread loads one
+            # staged score (NEG_INF past the tile), thread
+            # 0 folds the running max in, then the
+            # ATTN_THREADS-wide tree folds pairs. Max is
+            # order-invariant, so red[0] is the serial
+            # walk's value bit for bit.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        # Stage the V tile into the same shared buffer (the K
+        # tile is dead once every score thread has read it,
+        # which the barrier above guarantees).
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = values[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t3) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd3
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            # G309 tree sum: same fold with addition. The
+            # accumulation order differs from the serial
+            # walk, so the partial sum drifts within the
+            # CPU twin's bar (measured in the G309 proof).
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    var p_base = (split * Int(num_q_heads) + head) * hd
+    if d < hd:
+        p_out[unsafe_offset=p_base + d] = acc
+    if tid == 0:
+        p_max[unsafe_offset=split * Int(num_q_heads) + head] = run_max
+        p_sum[unsafe_offset=split * Int(num_q_heads) + head] = run_sum
+
+def attention_tiled_direct_kernel_widen_bf16[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[BFloat16, MutAnyOrigin],
+    values: Pointer[BFloat16, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    first_slot: Int32,
+    capacity: Int32,
+):
+    """GPU tiled attention, DIRECT-OUTPUT RING-DIRECT form
+    (cycle-2 fix G064, built on the G128 ring form; the Wave E,
+    Lane E2): the splits == 1 case of attention_tiled_kernel
+    with the merge folded into the same launch.
+
+    One block per Q head over the whole visible range; the
+    tile loop, shared-memory staging, and online-softmax
+    rescale points are the tiled kernel's, statement for
+    statement, so the float path is the splits==1 partials
+    path plus the merge's final divide by the head's own
+    sum - no approximation, and no partial buffers or
+    second (merge) launch. Buffers are PRE-ROTATED Q/K in
+    the visible-order flat layout, as everywhere in this
+    module. Host validates before launch: block_dim ==
+    ATTN_THREADS, head_dim <= ATTN_MAX_HEAD_DIM, TILE a
+    compiled size, and the caller launches this form only
+    when its split chooser returned 1."""
+    var head = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = 0
+    while tile_start < nstored:
+        var tcount = TILE
+        if nstored - tile_start < tcount:
+            tcount = nstored - tile_start
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = keys[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if tid < tcount:
+            var sc = Float32(0.0)
+            for dd2 in range(hd):
+                sc += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = sc * scale
+        barrier()
+        if False:
+            # G309 tree reduction: see
+            # attention_tiled_kernel's identical branch.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = values[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t3) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd3
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    if d < hd:
+        y[unsafe_offset=head * hd + d] = acc / run_sum
+
+def attention_tiled_kernel_widen_f16[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[Float16, MutAnyOrigin],
+    values: Pointer[Float16, MutAnyOrigin],
+    p_out: Pointer[Float32, MutAnyOrigin],
+    p_max: Pointer[Float32, MutAnyOrigin],
+    p_sum: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    splits: Int32,
+    first_slot: Int32,
+    capacity: Int32,
+):
+    """GPU tiled split-KV attention, WIDEN form
+    (cycle-2 fix G064, built on the G128 ring form): partials, one block per
+    (Q head, split).
+
+    Buffers are PRE-ROTATED Q/K in the visible-order flat
+    layout (the Wave B kernel's contract). Block index x is
+    head * splits + split; the block owns attn_split_range's
+    range for its split and writes its unnormalized partial
+    (acc, max, sum) for attention_merge_kernel to combine.
+    Online softmax stays (no materialized score row; scores
+    live in a TILE-sized shared array). Per tile: K is staged
+    into the shared tile buffer cooperatively, scores are
+    computed from shared (one thread per position, ascending
+    dim), the tile max folds into the running max with one
+    rescale, then V replaces K in the same buffer and the
+    per-channel accumulators update from shared. Host
+    validates before launch: block_dim == ATTN_THREADS,
+    head_dim <= ATTN_MAX_HEAD_DIM, TILE a compiled size.
+    """
+    var n_splits = Int(splits)
+    var head = Int(block_idx.x) // n_splits
+    var split = Int(block_idx.x) % n_splits
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var base_chunk = nstored // n_splits
+    var rem = nstored % n_splits
+    var start: Int
+    var length: Int
+    if split < rem:
+        start = split * (base_chunk + 1)
+        length = base_chunk + 1
+    else:
+        start = rem * (base_chunk + 1) + (split - rem) * base_chunk
+        length = base_chunk
+    var end = start + length
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = start
+    while tile_start < end:
+        var tcount = TILE
+        if end - tile_start < tcount:
+            tcount = end - tile_start
+        # Stage the K tile: element e is (t, dd) row-major.
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = keys[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        # Scores from shared: one thread per tile position.
+        if tid < tcount:
+            var s = Float32(0.0)
+            for dd2 in range(hd):
+                s += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = s * scale
+        barrier()
+        if False:
+            # G309 tree reduction: every thread loads one
+            # staged score (NEG_INF past the tile), thread
+            # 0 folds the running max in, then the
+            # ATTN_THREADS-wide tree folds pairs. Max is
+            # order-invariant, so red[0] is the serial
+            # walk's value bit for bit.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        # Stage the V tile into the same shared buffer (the K
+        # tile is dead once every score thread has read it,
+        # which the barrier above guarantees).
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = values[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t3) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd3
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            # G309 tree sum: same fold with addition. The
+            # accumulation order differs from the serial
+            # walk, so the partial sum drifts within the
+            # CPU twin's bar (measured in the G309 proof).
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    var p_base = (split * Int(num_q_heads) + head) * hd
+    if d < hd:
+        p_out[unsafe_offset=p_base + d] = acc
+    if tid == 0:
+        p_max[unsafe_offset=split * Int(num_q_heads) + head] = run_max
+        p_sum[unsafe_offset=split * Int(num_q_heads) + head] = run_sum
+
+def attention_tiled_direct_kernel_widen_f16[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[Float16, MutAnyOrigin],
+    values: Pointer[Float16, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    first_slot: Int32,
+    capacity: Int32,
+):
+    """GPU tiled attention, DIRECT-OUTPUT RING-DIRECT form
+    (cycle-2 fix G064, built on the G128 ring form; the Wave E,
+    Lane E2): the splits == 1 case of attention_tiled_kernel
+    with the merge folded into the same launch.
+
+    One block per Q head over the whole visible range; the
+    tile loop, shared-memory staging, and online-softmax
+    rescale points are the tiled kernel's, statement for
+    statement, so the float path is the splits==1 partials
+    path plus the merge's final divide by the head's own
+    sum - no approximation, and no partial buffers or
+    second (merge) launch. Buffers are PRE-ROTATED Q/K in
+    the visible-order flat layout, as everywhere in this
+    module. Host validates before launch: block_dim ==
+    ATTN_THREADS, head_dim <= ATTN_MAX_HEAD_DIM, TILE a
+    compiled size, and the caller launches this form only
+    when its split chooser returned 1."""
+    var head = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = 0
+    while tile_start < nstored:
+        var tcount = TILE
+        if nstored - tile_start < tcount:
+            tcount = nstored - tile_start
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = keys[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if tid < tcount:
+            var sc = Float32(0.0)
+            for dd2 in range(hd):
+                sc += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = sc * scale
+        barrier()
+        if False:
+            # G309 tree reduction: see
+            # attention_tiled_kernel's identical branch.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = values[
+                unsafe_offset=(
+                    (Int(first_slot) + tile_start + t3) % Int(capacity)
+                )
+                * row
+                + kv_head * hd
+                + dd3
+            ].cast[DType.float32]()
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    if d < hd:
+        y[unsafe_offset=head * hd + d] = acc / run_sum
+
+def attention_tiled_kernel_widen_fp8[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[UInt8, MutAnyOrigin],
+    values: Pointer[UInt8, MutAnyOrigin],
+    p_out: Pointer[Float32, MutAnyOrigin],
+    p_max: Pointer[Float32, MutAnyOrigin],
+    p_sum: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    splits: Int32,
+    first_slot: Int32,
+    capacity: Int32,
+    k_scales: Pointer[Float32, MutAnyOrigin],
+    v_scales: Pointer[Float32, MutAnyOrigin],
+    scales_per_row: Int32,
+):
+    """GPU tiled split-KV attention, WIDEN form
+    (cycle-2 fix G064, built on the G128 ring form): partials, one block per
+    (Q head, split).
+
+    Buffers are PRE-ROTATED Q/K in the visible-order flat
+    layout (the Wave B kernel's contract). Block index x is
+    head * splits + split; the block owns attn_split_range's
+    range for its split and writes its unnormalized partial
+    (acc, max, sum) for attention_merge_kernel to combine.
+    Online softmax stays (no materialized score row; scores
+    live in a TILE-sized shared array). Per tile: K is staged
+    into the shared tile buffer cooperatively, scores are
+    computed from shared (one thread per position, ascending
+    dim), the tile max folds into the running max with one
+    rescale, then V replaces K in the same buffer and the
+    per-channel accumulators update from shared. Host
+    validates before launch: block_dim == ATTN_THREADS,
+    head_dim <= ATTN_MAX_HEAD_DIM, TILE a compiled size.
+    """
+    var n_splits = Int(splits)
+    var head = Int(block_idx.x) // n_splits
+    var split = Int(block_idx.x) % n_splits
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var base_chunk = nstored // n_splits
+    var rem = nstored % n_splits
+    var start: Int
+    var length: Int
+    if split < rem:
+        start = split * (base_chunk + 1)
+        length = base_chunk + 1
+    else:
+        start = rem * (base_chunk + 1) + (split - rem) * base_chunk
+        length = base_chunk
+    var end = start + length
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = start
+    while tile_start < end:
+        var tcount = TILE
+        if end - tile_start < tcount:
+            tcount = end - tile_start
+        # Stage the K tile: element e is (t, dd) row-major.
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = fp8_code_to_f32(
+                keys[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t) % Int(capacity)
+                    )
+                    * row
+                    + kv_head * hd
+                    + dd
+                ],
+                k_scales[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t) % Int(capacity)
+                    )
+                    * Int(scales_per_row)
+                    + kv_head
+                ],
+            )
+            e += ATTN_THREADS
+        barrier()
+        # Scores from shared: one thread per tile position.
+        if tid < tcount:
+            var s = Float32(0.0)
+            for dd2 in range(hd):
+                s += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = s * scale
+        barrier()
+        if False:
+            # G309 tree reduction: every thread loads one
+            # staged score (NEG_INF past the tile), thread
+            # 0 folds the running max in, then the
+            # ATTN_THREADS-wide tree folds pairs. Max is
+            # order-invariant, so red[0] is the serial
+            # walk's value bit for bit.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        # Stage the V tile into the same shared buffer (the K
+        # tile is dead once every score thread has read it,
+        # which the barrier above guarantees).
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = fp8_code_to_f32(
+                values[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t3) % Int(capacity)
+                    )
+                    * row
+                    + kv_head * hd
+                    + dd3
+                ],
+                v_scales[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t3) % Int(capacity)
+                    )
+                    * Int(scales_per_row)
+                    + kv_head
+                ],
+            )
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            # G309 tree sum: same fold with addition. The
+            # accumulation order differs from the serial
+            # walk, so the partial sum drifts within the
+            # CPU twin's bar (measured in the G309 proof).
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    var p_base = (split * Int(num_q_heads) + head) * hd
+    if d < hd:
+        p_out[unsafe_offset=p_base + d] = acc
+    if tid == 0:
+        p_max[unsafe_offset=split * Int(num_q_heads) + head] = run_max
+        p_sum[unsafe_offset=split * Int(num_q_heads) + head] = run_sum
+
+def attention_tiled_direct_kernel_widen_fp8[
+    TILE: Int
+](
+    q: Pointer[Float32, MutAnyOrigin],
+    keys: Pointer[UInt8, MutAnyOrigin],
+    values: Pointer[UInt8, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    stored: Int32,
+    num_kv_heads: Int32,
+    num_q_heads: Int32,
+    head_dim: Int32,
+    group: Int32,
+    scale: Float32,
+    first_slot: Int32,
+    capacity: Int32,
+    k_scales: Pointer[Float32, MutAnyOrigin],
+    v_scales: Pointer[Float32, MutAnyOrigin],
+    scales_per_row: Int32,
+):
+    """GPU tiled attention, DIRECT-OUTPUT RING-DIRECT form
+    (cycle-2 fix G064, built on the G128 ring form; the Wave E,
+    Lane E2): the splits == 1 case of attention_tiled_kernel
+    with the merge folded into the same launch.
+
+    One block per Q head over the whole visible range; the
+    tile loop, shared-memory staging, and online-softmax
+    rescale points are the tiled kernel's, statement for
+    statement, so the float path is the splits==1 partials
+    path plus the merge's final divide by the head's own
+    sum - no approximation, and no partial buffers or
+    second (merge) launch. Buffers are PRE-ROTATED Q/K in
+    the visible-order flat layout, as everywhere in this
+    module. Host validates before launch: block_dim ==
+    ATTN_THREADS, head_dim <= ATTN_MAX_HEAD_DIM, TILE a
+    compiled size, and the caller launches this form only
+    when its split chooser returned 1."""
+    var head = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var kv_head = head // Int(group)
+    var row = Int(num_kv_heads) * hd
+    var nstored = Int(stored)
+    var tile_buf = stack_allocation[
+        TILE * ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var scores = stack_allocation[
+        TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var q_sh = stack_allocation[
+        ATTN_MAX_HEAD_DIM, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var red = stack_allocation[
+        ATTN_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    if tid < hd:
+        q_sh[unsafe_offset=tid] = q[unsafe_offset=head * hd + tid]
+    barrier()
+    var d = tid
+    var acc = Float32(0.0)
+    var run_max = ATTN_NEG_INF
+    var run_sum = Float32(0.0)
+    var tile_start = 0
+    while tile_start < nstored:
+        var tcount = TILE
+        if nstored - tile_start < tcount:
+            tcount = nstored - tile_start
+        var e = tid
+        while e < tcount * hd:
+            var t = e // hd
+            var dd = e % hd
+            tile_buf[unsafe_offset=e] = fp8_code_to_f32(
+                keys[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t) % Int(capacity)
+                    )
+                    * row
+                    + kv_head * hd
+                    + dd
+                ],
+                k_scales[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t) % Int(capacity)
+                    )
+                    * Int(scales_per_row)
+                    + kv_head
+                ],
+            )
+            e += ATTN_THREADS
+        barrier()
+        if tid < tcount:
+            var sc = Float32(0.0)
+            for dd2 in range(hd):
+                sc += (
+                    q_sh[unsafe_offset=dd2]
+                    * tile_buf[unsafe_offset=tid * hd + dd2]
+                )
+            scores[unsafe_offset=tid] = sc * scale
+        barrier()
+        if False:
+            # G309 tree reduction: see
+            # attention_tiled_kernel's identical branch.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
+        var new_max = red[unsafe_offset=0]
+        var alpha = Float32(0.0)
+        if run_sum != Float32(0.0):
+            alpha = exp(run_max - new_max)
+        if tid < tcount:
+            scores[unsafe_offset=tid] = exp(scores[unsafe_offset=tid] - new_max)
+        barrier()
+        e = tid
+        while e < tcount * hd:
+            var t3 = e // hd
+            var dd3 = e % hd
+            tile_buf[unsafe_offset=e] = fp8_code_to_f32(
+                values[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t3) % Int(capacity)
+                    )
+                    * row
+                    + kv_head * hd
+                    + dd3
+                ],
+                v_scales[
+                    unsafe_offset=(
+                        (Int(first_slot) + tile_start + t3) % Int(capacity)
+                    )
+                    * Int(scales_per_row)
+                    + kv_head
+                ],
+            )
+            e += ATTN_THREADS
+        barrier()
+        if False:
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
+        if d < hd:
+            var a = acc * alpha
+            for t5 in range(tcount):
+                a += (
+                    scores[unsafe_offset=t5]
+                    * tile_buf[unsafe_offset=t5 * hd + d]
+                )
+            acc = a
+        barrier()
+        run_sum = run_sum * alpha + red[unsafe_offset=1]
+        run_max = new_max
+        tile_start += TILE
+    if d < hd:
+        y[unsafe_offset=head * hd + d] = acc / run_sum

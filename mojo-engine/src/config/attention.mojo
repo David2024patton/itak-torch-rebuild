@@ -56,6 +56,19 @@ comptime DEFAULT_ATTN_REDUCE = "serial0"
 # gathering the visible rows into a scratch copy first.
 # Off is the standing gather route, launch for launch.
 comptime DEFAULT_ATTN_RING_DIRECT = False
+# MOJO_ENGINE_ATTN_WIDEN (cycle-2 fix G064): how the
+# resident attention reads a narrowing store's rows.
+# gather (the standing default) materializes the
+# widened f32 rows first (the stores' gather_visible);
+# fused widens each staged K/V tile element inside the
+# widen attention kernels, so no full-size f32 copy is
+# written or re-read. bf16/f16 widening is exact and
+# the accumulation order is unchanged, so fused is
+# bit-identical to gather; fp8 applies the same
+# per-head scales the gather applies.
+comptime DEFAULT_ATTN_WIDEN = "gather"
+comptime ATTN_WIDEN_GATHER = "gather"
+comptime ATTN_WIDEN_FUSED = "fused"
 
 
 struct AttentionKnobs(Copyable, Movable):
@@ -67,6 +80,7 @@ struct AttentionKnobs(Copyable, Movable):
     var upstream_scratch: String
     var attn_reduce: String
     var attn_ring_direct: Bool
+    var attn_widen: String
 
     def __init__(
         out self,
@@ -76,6 +90,7 @@ struct AttentionKnobs(Copyable, Movable):
         upstream_scratch: String = DEFAULT_UPSTREAM_SCRATCH,
         attn_reduce: String = DEFAULT_ATTN_REDUCE,
         attn_ring_direct: Bool = DEFAULT_ATTN_RING_DIRECT,
+        attn_widen: String = DEFAULT_ATTN_WIDEN,
     ):
         self.tile_positions = tile_positions
         self.max_splits = max_splits
@@ -83,6 +98,7 @@ struct AttentionKnobs(Copyable, Movable):
         self.upstream_scratch = upstream_scratch
         self.attn_reduce = attn_reduce
         self.attn_ring_direct = attn_ring_direct
+        self.attn_widen = attn_widen
 
 
 def parse_attn_tile_positions(raw: String) raises -> Int:
@@ -131,6 +147,16 @@ def parse_attn_reduce(raw: String) raises -> String:
     )
 
 
+def parse_attn_widen(raw: String) raises -> String:
+    """MOJO_ENGINE_ATTN_WIDEN: gather | fused."""
+    if raw == ATTN_WIDEN_GATHER or raw == ATTN_WIDEN_FUSED:
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_ATTN_WIDEN must be"
+        " gather or fused, got '" + raw + "'"
+    )
+
+
 def parse_attn_ring_direct(raw: String) raises -> Bool:
     """MOJO_ENGINE_ATTN_RING_DIRECT: the ring-direct
     resident attention route (cycle-2 fix G128)."""
@@ -160,4 +186,7 @@ def load_attention(view: EnvView) raises -> AttentionKnobs:
     var raw_ring = view.get("MOJO_ENGINE_ATTN_RING_DIRECT")
     if raw_ring:
         knobs.attn_ring_direct = parse_attn_ring_direct(raw_ring.value())
+    var raw_widen = view.get("MOJO_ENGINE_ATTN_WIDEN")
+    if raw_widen:
+        knobs.attn_widen = parse_attn_widen(raw_widen.value())
     return knobs^

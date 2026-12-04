@@ -158,6 +158,7 @@ def _run_gpu_spec(
         fuse_addnorm=config.kernels.decode_fuse_addnorm,
         attn_ring_direct=config.attention.attn_ring_direct,
         prefill_dequant_f16_cache=config.prefill.dequant_f16_cache,
+        attn_widen=config.attention.attn_widen == "fused",
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(

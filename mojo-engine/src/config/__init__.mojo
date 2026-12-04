@@ -32,6 +32,9 @@ from config.core import (
 from config.attention import (
     DEFAULT_ATTN_MAX_SPLITS,
     DEFAULT_ATTN_RING_DIRECT,
+    DEFAULT_ATTN_WIDEN,
+    ATTN_WIDEN_GATHER,
+    ATTN_WIDEN_FUSED,
     DEFAULT_ATTN_REDUCE,
     DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
     DEFAULT_ATTN_TILE_POSITIONS,
@@ -40,6 +43,7 @@ from config.attention import (
     load_attention,
     parse_attn_max_splits,
     parse_attn_ring_direct,
+    parse_attn_widen,
     parse_attn_reduce,
     parse_attn_split_span,
     parse_attn_tile_positions,

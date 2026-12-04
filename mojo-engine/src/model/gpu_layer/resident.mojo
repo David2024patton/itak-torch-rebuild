@@ -13,8 +13,14 @@ from attention.attention import (
     attention_merge_kernel,
     attention_tiled_direct_kernel,
     attention_tiled_direct_kernel_ring,
+    attention_tiled_direct_kernel_widen_bf16,
+    attention_tiled_direct_kernel_widen_f16,
+    attention_tiled_direct_kernel_widen_fp8,
     attention_tiled_kernel,
     attention_tiled_kernel_ring,
+    attention_tiled_kernel_widen_bf16,
+    attention_tiled_kernel_widen_f16,
+    attention_tiled_kernel_widen_fp8,
     attn_split_count,
     attn_validate_tile,
 )
@@ -936,6 +942,536 @@ def attention_device_resident[Store: DeviceKvStore](
     )
 
 
+def _enqueue_tiled_widen_bf16[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.bfloat16],
+    v_buf: DeviceBuffer[DType.bfloat16],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_kernel_widen_bf16[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        p_out,
+        p_max,
+        p_sum,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(splits),
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads * splits,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_widen_bf16(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.bfloat16],
+    v_buf: DeviceBuffer[DType.bfloat16],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_kernel_ring launch at the
+    compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled."""
+    if tile == 8:
+        _enqueue_tiled_widen_bf16[8](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_widen_bf16[16](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_widen_bf16[32](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_widen_bf16[64](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+def _enqueue_tiled_direct_widen_bf16[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.bfloat16],
+    v_buf: DeviceBuffer[DType.bfloat16],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_direct_kernel_widen_bf16[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        y_dev,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_direct_widen_bf16(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.bfloat16],
+    v_buf: DeviceBuffer[DType.bfloat16],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_direct_kernel_ring launch at
+    the compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled_direct."""
+    if tile == 8:
+        _enqueue_tiled_direct_widen_bf16[8](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_direct_widen_bf16[16](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_direct_widen_bf16[32](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_direct_widen_bf16[64](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+def _enqueue_tiled_widen_f16[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float16],
+    v_buf: DeviceBuffer[DType.float16],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_kernel_widen_f16[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        p_out,
+        p_max,
+        p_sum,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(splits),
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads * splits,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_widen_f16(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float16],
+    v_buf: DeviceBuffer[DType.float16],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_kernel_ring launch at the
+    compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled."""
+    if tile == 8:
+        _enqueue_tiled_widen_f16[8](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_widen_f16[16](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_widen_f16[32](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_widen_f16[64](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+def _enqueue_tiled_direct_widen_f16[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float16],
+    v_buf: DeviceBuffer[DType.float16],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_direct_kernel_widen_f16[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        y_dev,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_direct_widen_f16(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float16],
+    v_buf: DeviceBuffer[DType.float16],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_direct_kernel_ring launch at
+    the compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled_direct."""
+    if tile == 8:
+        _enqueue_tiled_direct_widen_f16[8](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_direct_widen_f16[16](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_direct_widen_f16[32](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_direct_widen_f16[64](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+def _enqueue_tiled_widen_fp8[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.uint8],
+    v_buf: DeviceBuffer[DType.uint8],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+    k_scales: DeviceBuffer[DType.float32],
+    v_scales: DeviceBuffer[DType.float32],
+    scales_per_row: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_kernel_widen_fp8[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        p_out,
+        p_max,
+        p_sum,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(splits),
+        Int32(first_slot),
+        Int32(capacity),
+        k_scales,
+        v_scales,
+        Int32(scales_per_row),
+        grid_dim=q_heads * splits,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_widen_fp8(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.uint8],
+    v_buf: DeviceBuffer[DType.uint8],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+    k_scales: DeviceBuffer[DType.float32],
+    v_scales: DeviceBuffer[DType.float32],
+    scales_per_row: Int,
+) raises:
+    """One attention_tiled_kernel_ring launch at the
+    compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled."""
+    if tile == 8:
+        _enqueue_tiled_widen_fp8[8](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity, k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 16:
+        _enqueue_tiled_widen_fp8[16](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity, k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 32:
+        _enqueue_tiled_widen_fp8[32](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity, k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 64:
+        _enqueue_tiled_widen_fp8[64](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity, k_scales, v_scales, scales_per_row,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+def _enqueue_tiled_direct_widen_fp8[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.uint8],
+    v_buf: DeviceBuffer[DType.uint8],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+    k_scales: DeviceBuffer[DType.float32],
+    v_scales: DeviceBuffer[DType.float32],
+    scales_per_row: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_direct_kernel_widen_fp8[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        y_dev,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(first_slot),
+        Int32(capacity),
+        k_scales,
+        v_scales,
+        Int32(scales_per_row),
+        grid_dim=q_heads,
+        block_dim=ATTN_THREADS,
+    )
+
+def _launch_tiled_direct_widen_fp8(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.uint8],
+    v_buf: DeviceBuffer[DType.uint8],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+    k_scales: DeviceBuffer[DType.float32],
+    v_scales: DeviceBuffer[DType.float32],
+    scales_per_row: Int,
+) raises:
+    """One attention_tiled_direct_kernel_ring launch at
+    the compiled instantiation for `tile` (cycle-2 fix
+    G064): the ring-direct twin of _launch_tiled_direct."""
+    if tile == 8:
+        _enqueue_tiled_direct_widen_fp8[8](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+            k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 16:
+        _enqueue_tiled_direct_widen_fp8[16](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+            k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 32:
+        _enqueue_tiled_direct_widen_fp8[32](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+            k_scales, v_scales, scales_per_row,
+        )
+    elif tile == 64:
+        _enqueue_tiled_direct_widen_fp8[64](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+            k_scales, v_scales, scales_per_row,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+
 def attention_device_resident_cfg[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     mut kv: Store,
@@ -949,6 +1485,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     split_span: Int,
     attn_reduce_tree: Bool = False,
     attn_ring_direct: Bool = False,
+    attn_widen: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Tiled split-KV attention over the layer's VISIBLE rows
     in absolute-position order, Q resident (Wave D D2+D4
@@ -992,6 +1529,100 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     attn_validate_tile(tile)
     var splits = attn_split_count(stored, split_span, max_splits)
     var y_dev = _alloc_f32(rt, q_heads * head_dim)
+    if attn_widen and kv.cache_dtype() != "f32":
+        # Cycle-2 fix G064, the fused-widen route: no
+        # widened f32 copy is materialized; the widen
+        # kernels stage each K/V tile element from the
+        # store's raw ring buffer, widening as they
+        # stage (bf16/f16 casts are exact; fp8 applies
+        # the gather's own per-head scales), so the
+        # result is bit-identical to the gather route.
+        # An f32 store falls through to the standing
+        # gather route below (widening f32 is the
+        # identity). The raw buffers are the store's own
+        # (never released); the partials follow the
+        # standing release law.
+        var capacity_w = kv.capacity_positions(layer)
+        var first_slot_w = kv.first_visible_position(layer) % capacity_w
+        var scale_w = Float32(1.0) / sqrt(Float32(head_dim))
+        var dtype_w = kv.cache_dtype()
+        if splits == 1:
+            if dtype_w == "bf16":
+                _launch_tiled_direct_widen_bf16(
+                    rt, tile, q_buf,
+                    kv.widen_raw_bf16(layer, False),
+                    kv.widen_raw_bf16(layer, True),
+                    y_dev, stored, kv_heads, q_heads, head_dim,
+                    scale_w, first_slot_w, capacity_w,
+                )
+            elif dtype_w == "f16":
+                _launch_tiled_direct_widen_f16(
+                    rt, tile, q_buf,
+                    kv.widen_raw_f16(layer, False),
+                    kv.widen_raw_f16(layer, True),
+                    y_dev, stored, kv_heads, q_heads, head_dim,
+                    scale_w, first_slot_w, capacity_w,
+                )
+            else:
+                _launch_tiled_direct_widen_fp8(
+                    rt, tile, q_buf,
+                    kv.widen_codes_fp8(layer, False),
+                    kv.widen_codes_fp8(layer, True),
+                    y_dev, stored, kv_heads, q_heads, head_dim,
+                    scale_w, first_slot_w, capacity_w,
+                    kv.widen_scales_fp8(layer, False),
+                    kv.widen_scales_fp8(layer, True),
+                    kv_heads,
+                )
+        else:
+            var p_out_w = _alloc_f32(rt, splits * q_heads * head_dim)
+            var p_max_w = _alloc_f32(rt, splits * q_heads)
+            var p_sum_w = _alloc_f32(rt, splits * q_heads)
+            if dtype_w == "bf16":
+                _launch_tiled_widen_bf16(
+                    rt, tile, q_buf,
+                    kv.widen_raw_bf16(layer, False),
+                    kv.widen_raw_bf16(layer, True),
+                    p_out_w, p_max_w, p_sum_w, stored, kv_heads,
+                    q_heads, head_dim, scale_w, splits,
+                    first_slot_w, capacity_w,
+                )
+            elif dtype_w == "f16":
+                _launch_tiled_widen_f16(
+                    rt, tile, q_buf,
+                    kv.widen_raw_f16(layer, False),
+                    kv.widen_raw_f16(layer, True),
+                    p_out_w, p_max_w, p_sum_w, stored, kv_heads,
+                    q_heads, head_dim, scale_w, splits,
+                    first_slot_w, capacity_w,
+                )
+            else:
+                _launch_tiled_widen_fp8(
+                    rt, tile, q_buf,
+                    kv.widen_codes_fp8(layer, False),
+                    kv.widen_codes_fp8(layer, True),
+                    p_out_w, p_max_w, p_sum_w, stored, kv_heads,
+                    q_heads, head_dim, scale_w, splits,
+                    first_slot_w, capacity_w,
+                    kv.widen_scales_fp8(layer, False),
+                    kv.widen_scales_fp8(layer, True),
+                    kv_heads,
+                )
+            rt.ctx.enqueue_function[attention_merge_kernel](
+                p_out_w,
+                p_max_w,
+                p_sum_w,
+                y_dev,
+                Int32(q_heads),
+                Int32(head_dim),
+                Int32(splits),
+                grid_dim=q_heads,
+                block_dim=ATTN_THREADS,
+            )
+            rt.release_f32(p_out_w^, splits * q_heads * head_dim)
+            rt.release_f32(p_max_w^, splits * q_heads)
+            rt.release_f32(p_sum_w^, splits * q_heads)
+        return y_dev^
     if attn_ring_direct:
         # Cycle-2 fix G128, the ring-direct route: no
         # gather launches at all; the ring kernels index

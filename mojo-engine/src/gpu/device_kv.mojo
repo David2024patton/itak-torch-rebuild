@@ -329,6 +329,42 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         """The cache route this store belongs to: "f32"."""
         return "f32"
 
+    def widen_raw_bf16(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        raise Error(
+            "attn_widen_unavailable: the fused-widen route"
+            " needs a narrowing store; this store does not"
+            " serve raw BF16 rows"
+        )
+
+    def widen_raw_f16(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float16]:
+        raise Error(
+            "attn_widen_unavailable: the fused-widen route"
+            " needs a narrowing store; this store does not"
+            " serve raw F16 rows"
+        )
+
+    def widen_codes_fp8(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.uint8]:
+        raise Error(
+            "attn_widen_unavailable: the fused-widen route"
+            " needs a narrowing store; this store does not"
+            " serve raw FP8 codes"
+        )
+
+    def widen_scales_fp8(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        raise Error(
+            "attn_widen_unavailable: the fused-widen route"
+            " needs a narrowing store; this store does not"
+            " serve FP8 scales"
+        )
+
     def ring_raw_buffer(
         self, layer: Int, want_value: Bool
     ) raises -> DeviceBuffer[DType.float32]:

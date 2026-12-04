@@ -208,6 +208,7 @@ def _build_gpu_model(st: ServeState) raises -> GpuGlimmerModel:
         fuse_addnorm=cfg.kernels.decode_fuse_addnorm,
         attn_ring_direct=cfg.attention.attn_ring_direct,
         prefill_dequant_f16_cache=cfg.prefill.dequant_f16_cache,
+        attn_widen=cfg.attention.attn_widen == "fused",
         )
         return model^
     raise Error("serve_internal: gpu build fell through")

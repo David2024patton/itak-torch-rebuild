@@ -53,7 +53,62 @@ struct DeviceKvCheckpointRoute(Movable):
         is_bf16: Bool,
         is_f16: Bool,
         is_fp8: Bool,
-    ):
+    ) raises:
+        # Cycle-2 fix G053: validate BEFORE assignment. The
+        # invariant the header states (exactly one slot is
+        # filled, the is_* flags say which) is enforced here:
+        # either no flag is True and only the f32 slot is set
+        # (the f32 route), or exactly one flag is True and
+        # exactly its matching slot is set with the other
+        # three empty. Anything else refuses by name instead
+        # of dispatching a restore down the wrong route.
+        var flags_true = 0
+        if is_bf16:
+            flags_true += 1
+        if is_f16:
+            flags_true += 1
+        if is_fp8:
+            flags_true += 1
+        var ok = False
+        if flags_true == 0:
+            ok = (
+                f32_cp.__bool__()
+                and not bf16_cp.__bool__()
+                and not f16_cp.__bool__()
+                and not fp8_cp.__bool__()
+            )
+        elif flags_true == 1:
+            if is_bf16:
+                ok = (
+                    bf16_cp.__bool__()
+                    and not f32_cp.__bool__()
+                    and not f16_cp.__bool__()
+                    and not fp8_cp.__bool__()
+                )
+            elif is_f16:
+                ok = (
+                    f16_cp.__bool__()
+                    and not f32_cp.__bool__()
+                    and not bf16_cp.__bool__()
+                    and not fp8_cp.__bool__()
+                )
+            else:
+                ok = (
+                    fp8_cp.__bool__()
+                    and not f32_cp.__bool__()
+                    and not bf16_cp.__bool__()
+                    and not f16_cp.__bool__()
+                )
+        if not ok:
+            raise Error(
+                "gpu_kv_checkpoint_route_mismatch: flags bf16="
+                + String(is_bf16)
+                + " f16="
+                + String(is_f16)
+                + " fp8="
+                + String(is_fp8)
+                + " do not match the filled checkpoint slot"
+            )
         self.is_bf16 = is_bf16
         self.is_f16 = is_f16
         self.is_fp8 = is_fp8
@@ -63,7 +118,9 @@ struct DeviceKvCheckpointRoute(Movable):
         self.fp8_cp = fp8_cp^
 
     @staticmethod
-    def from_f32(var cp: DeviceKvCheckpoint) -> DeviceKvCheckpointRoute:
+    def from_f32(
+        var cp: DeviceKvCheckpoint,
+    ) raises -> DeviceKvCheckpointRoute:
         """Wrap an f32-route checkpoint."""
         return DeviceKvCheckpointRoute(
             Optional[DeviceKvCheckpoint](cp^),
@@ -78,7 +135,7 @@ struct DeviceKvCheckpointRoute(Movable):
     @staticmethod
     def from_bf16(
         var cp: DeviceKvCheckpointBf16,
-    ) -> DeviceKvCheckpointRoute:
+    ) raises -> DeviceKvCheckpointRoute:
         """Wrap a BF16-route checkpoint."""
         return DeviceKvCheckpointRoute(
             Optional[DeviceKvCheckpoint](None),
@@ -93,7 +150,7 @@ struct DeviceKvCheckpointRoute(Movable):
     @staticmethod
     def from_f16(
         var cp: DeviceKvCheckpointF16,
-    ) -> DeviceKvCheckpointRoute:
+    ) raises -> DeviceKvCheckpointRoute:
         """Wrap an FP16-route checkpoint."""
         return DeviceKvCheckpointRoute(
             Optional[DeviceKvCheckpoint](None),
@@ -108,7 +165,7 @@ struct DeviceKvCheckpointRoute(Movable):
     @staticmethod
     def from_fp8(
         var cp: DeviceKvCheckpointFp8,
-    ) -> DeviceKvCheckpointRoute:
+    ) raises -> DeviceKvCheckpointRoute:
         """Wrap an FP8-route checkpoint."""
         return DeviceKvCheckpointRoute(
             Optional[DeviceKvCheckpoint](None),

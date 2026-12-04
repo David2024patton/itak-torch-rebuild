@@ -1,7 +1,7 @@
 # AI Stack Rebuild + Glimmer 30B Benchmark Report, 2026-10-26
 
 Server: ubuntu-server, AMD Radeon RX 7900 XTX 24GB (gfx1100), i7-12700K, 14GB RAM.
-Raw logs: `bench-results-2026-10-26/` in this folder. Deep research page: artifact `muse-glimmer-30b-inference-research`; raw research: `~/workspace/research_notes/glimmer-7900xtx-inference-platforms-20261027-0034/report.md`.
+Raw logs: `bench/results-2026-10-26/` at the repo root. Deep research page: artifact `muse-glimmer-30b-inference-research`; raw research: `~/workspace/research_notes/glimmer-7900xtx-inference-platforms-20261027-0034/report.md`.
 
 ## Cleanup (mission steps 1-2)
 - Inventory saved: `inventory-2026-10-26.md`. Hung HIP llama-server from Oct 22 (stuck "Loading model", 99.8% CPU) killed.

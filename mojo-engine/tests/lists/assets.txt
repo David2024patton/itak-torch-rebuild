@@ -1,0 +1,34 @@
+# proof assets. One asset per line, by its path relative to tests/;
+# claimed by tests/test_list.sh so no proof asset in tests/ can be
+# deleted, renamed, or dropped from every runner without the
+# completeness gate naming it. These are not TestSuite files and
+# are never printed in the suite run order.
+# The runners and the assembler itself.
+run_tests.sh
+test_list.sh
+run_loader_lane.sh
+run_server_proofs.sh
+# Probe and gate helpers the runners and gates build or run.
+config_probe.mojo
+gpu_proof_attention.mojo
+gpu_proof_attention_direct.mojo
+gpu_proof_attention_tiled.mojo
+gpu_proof_ops.mojo
+gpu_spec_gate_probe.mojo
+host_timing_decode_cpu9.mojo
+loader_server_proof.mojo
+wmma_gate_probe.mojo
+# The config probe scripts (run by run_tests.sh's probe legs).
+probes/probe_config_dispatch.sh
+probes/probe_config_kernels.sh
+probes/probe_config_load_plan.sh
+probes/probe_config_lookup.sh
+probes/probe_config_model.sh
+probes/probe_config_paths.sh
+probes/probe_config_prefill.sh
+probes/probe_config_prefix.sh
+probes/probe_config_sampler.sh
+probes/probe_config_settings.sh
+probes/probe_config_spec.sh
+probes/probe_config_telemetry.sh
+probes/probe_fp8_golden.mojo

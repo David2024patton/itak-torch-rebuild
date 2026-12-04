@@ -1,0 +1,34 @@
+# server proofs. One proof file per line; claimed by tests/test_list.sh,
+# run by tests/run_server_proofs.sh (each file's header says it is NOT a
+# TestSuite file: it runs explicitly on a GPU host; the runner prints
+# SKIP no_gpu_device on a host whose device construction refuses).
+server_proof_attention_gqa.mojo
+server_proof_attention_splitdot.mojo
+server_proof_attention_splitdot_stage.mojo
+server_proof_attention_upstream.mojo
+server_proof_decode_price9.mojo
+server_proof_decode_profile.mojo
+server_proof_gemm.mojo
+server_proof_gpu_generate.mojo
+server_proof_gpu_kv_wrap.mojo
+server_proof_gpu_layer.mojo
+server_proof_gpu_lookup.mojo
+server_proof_gpu_plumbing.mojo
+server_proof_gpu_residency.mojo
+server_proof_head_price11.mojo
+server_proof_kv_append_batch.mojo
+server_proof_model.mojo
+server_proof_paths_bf16.mojo
+server_proof_prefill.mojo
+server_proof_prefill_arena.mojo
+server_proof_prefill_resident.mojo
+server_proof_q6k_price.mojo
+server_proof_sampler_upstream.mojo
+server_proof_sampler_upstream_generate.mojo
+server_proof_verify_price10.mojo
+server_proof_verify_resident.mojo
+server_proof_wave_e_batch_layer.mojo
+server_proof_wave_e_prefill_route.mojo
+server_proof_wmma.mojo
+server_proof_wmma_f16.mojo
+server_proof_wmma_wide.mojo

@@ -20,12 +20,15 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # build_fixture DIR: a complete, valid tests tree: every module
-# list present (empty except as noted), test_alpha.mojo claimed
+# list present (empty except as noted), the server_proofs and
+# assets manifests present (empty), test_alpha.mojo claimed
 # by core, test_beta.mojo claimed by spec.
 build_fixture() {
     local root=$1 m
     mkdir -p "$root/lists"
     for m in $MODULES; do : > "$root/lists/$m.txt"; done
+    : > "$root/lists/server_proofs.txt"
+    : > "$root/lists/assets.txt"
     printf 'test_alpha.mojo\n' > "$root/lists/core.txt"
     printf 'test_beta.mojo\n' > "$root/lists/spec.txt"
     : > "$root/test_alpha.mojo"
@@ -93,6 +96,41 @@ expect_refusal "$TMP/unwired" test_list_unwired_list bogus
 build_fixture "$TMP/badentry"
 printf 'README.md\n' >> "$TMP/badentry/lists/core.txt"
 expect_refusal "$TMP/badentry" test_list_bad_entry README.md
+
+# Case 10 (negative control): a planted unclaimed shell gate
+# on disk fires the unclaimed alarm and names the file (the
+# completeness gate covers shell harnesses, not only
+# test_*.mojo).
+build_fixture "$TMP/roguegate"
+: > "$TMP/roguegate/rogue_gate.sh"
+expect_refusal "$TMP/roguegate" test_list_unclaimed_file rogue_gate.sh
+
+# Case 11 (negative control): a planted unclaimed server
+# proof on disk fires the unclaimed alarm and names the file.
+build_fixture "$TMP/rogueproof"
+: > "$TMP/rogueproof/server_proof_rogue.mojo"
+expect_refusal "$TMP/rogueproof" test_list_unclaimed_file server_proof_rogue.mojo
+
+# Case 12: a shell gate claimed by a module list assembles,
+# printed after the Mojo list with the shell: prefix, and a
+# server proof claimed by the manifest assembles silently
+# (claimed, not printed).
+build_fixture "$TMP/shellclaim"
+printf 'core_gate.sh\n' >> "$TMP/shellclaim/lists/core.txt"
+: > "$TMP/shellclaim/core_gate.sh"
+printf 'server_proof_one.mojo\n' > "$TMP/shellclaim/lists/server_proofs.txt"
+: > "$TMP/shellclaim/server_proof_one.mojo"
+out=$(bash "$HELPER" "$TMP/shellclaim") || fail "shell-claim fixture refused: $out"
+expected='tests/test_alpha.mojo
+tests/test_beta.mojo
+shell:tests/core_gate.sh'
+[ "$out" = "$expected" ] || fail "shell-claim fixture output wrong: $out"
+
+# Case 13 (negative control): a missing server_proofs
+# manifest refuses by name.
+build_fixture "$TMP/noproofs"
+rm "$TMP/noproofs/lists/server_proofs.txt"
+expect_refusal "$TMP/noproofs" test_list_missing_list server_proofs
 
 # Case 9: discovery completeness on the real tree. The
 # assembler must accept the real lists and claim every

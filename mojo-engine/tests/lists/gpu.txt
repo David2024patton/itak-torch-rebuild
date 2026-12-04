@@ -5,3 +5,5 @@ test_device_kv_bf16_vm.mojo
 test_device_kv_f16_vm.mojo
 test_device_kv_fp8_vm.mojo
 test_device_kv_append_plan.mojo
+wmma_disasm_gate.sh
+gpu_spec_compile_gate.sh

@@ -58,6 +58,10 @@ bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
 echo "== TestSuite files (clean env, seam off) =="
 test_list_out=$(bash tests/test_list.sh) || fail "test list assembly"
 for t in $test_list_out; do
+    # Shell gates and harnesses are claimed in the module
+    # lists and printed with a shell: prefix; they run by
+    # their own named legs, not as TestSuite files.
+    case "$t" in shell:*) continue ;; esac
     env -u MOJO_ENGINE_DEBUG -u MOJO_ENGINE_MODEL_PATH \
         -u MOJO_ENGINE_CONTEXT_LEN \
         mojo run -I src "$t" || fail "TestSuite $t (seam off)"
@@ -66,6 +70,11 @@ done
 echo "== TestSuite diag (MOJO_ENGINE_DEBUG=1, seam on) =="
 env MOJO_ENGINE_DEBUG=1 \
     mojo run -I src tests/test_diag.mojo || fail "TestSuite diag (seam on)"
+
+# Server proofs (claimed in tests/lists/server_proofs.txt):
+# not TestSuite files; each runs explicitly, and on a host
+# with no GPU device the runner prints SKIP no_gpu_device.
+bash tests/run_server_proofs.sh || fail "server proofs"
 
 # Config probe sections (config split, 2026-11-30): one
 # script per config module under tests/probes/, called in

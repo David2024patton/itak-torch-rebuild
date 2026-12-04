@@ -198,6 +198,9 @@ struct ReduceParams {
 fn reduce_main(@builtin(workgroup_id) wid: vec3<u32>,
                @builtin(local_invocation_id) lid: vec3<u32>) {
     let flat_wg = wid.y * params.grid_x + wid.x;
+    if (flat_wg >= params.rows * params.q_heads) {
+        return;
+    }
     let head = flat_wg % params.q_heads;
     let row = flat_wg / params.q_heads;
     let d = lid.x;
@@ -287,6 +290,9 @@ var<workgroup> tile: array<f32, 256>;
 fn flash_main(@builtin(workgroup_id) wid: vec3<u32>,
               @builtin(local_invocation_id) lid: vec3<u32>) {
     let flat_wg = wid.y * params.grid_x + wid.x;
+    if (flat_wg >= params.rows * params.q_heads) {
+        return;
+    }
     let head = flat_wg % params.q_heads;
     let row = flat_wg / params.q_heads;
     let lane = lid.x;
@@ -461,6 +467,9 @@ fn flash_staged_main(@builtin(workgroup_id) wid: vec3<u32>,
     let flat_wg = wid.y * params.grid_x + wid.x;
     let head = flat_wg % params.q_heads;
     let row_block = flat_wg / params.q_heads;
+    if (row_block >= (params.rows + 7u) / 8u) {
+        return;
+    }
     let kv_head = head / (params.q_heads / params.kv_heads);
     let tid = lid.x;
     let row_in_block = tid / 32u;
@@ -667,6 +676,9 @@ var<workgroup> tile: array<f32, 256>;
 fn flash_f16_main(@builtin(workgroup_id) wid: vec3<u32>,
                   @builtin(local_invocation_id) lid: vec3<u32>) {
     let flat_wg = wid.y * params.grid_x + wid.x;
+    if (flat_wg >= params.rows * params.q_heads) {
+        return;
+    }
     let head = flat_wg % params.q_heads;
     let row = flat_wg / params.q_heads;
     let lane = lid.x;
@@ -784,6 +796,9 @@ fn flash_staged_f16_main(@builtin(workgroup_id) wid: vec3<u32>,
     let flat_wg = wid.y * params.grid_x + wid.x;
     let head = flat_wg % params.q_heads;
     let row_block = flat_wg / params.q_heads;
+    if (row_block >= (params.rows + 7u) / 8u) {
+        return;
+    }
     let kv_head = head / (params.q_heads / params.kv_heads);
     let tid = lid.x;
     let row_in_block = tid / 32u;
@@ -1712,6 +1727,32 @@ impl K6Pipeline {
                     geom.q_heads, geom.kv_heads
                 ),
             });
+        }
+        if geom.first_pos > geom.start_pos {
+            return Err(WgpuError::InvalidTensor {
+                name: "k6 attention".to_string(),
+                detail: format!(
+                    "oldest stored position {} is ahead of the first query \
+                     position {}: the first row would attend to no key and \
+                     its softmax sum would be zero",
+                    geom.first_pos, geom.start_pos
+                ),
+            });
+        }
+        if let Some(window) = geom.window {
+            if geom.first_pos + geom.stored + window <= geom.start_pos + geom.rows {
+                return Err(WgpuError::InvalidTensor {
+                    name: "k6 attention".to_string(),
+                    detail: format!(
+                        "window {window} over {} stored positions from {} leaves \
+                         the last query row (position {}) with no visible key: \
+                         its softmax sum would be zero",
+                        geom.stored,
+                        geom.first_pos,
+                        geom.start_pos + geom.rows - 1
+                    ),
+                });
+            }
         }
         if geom.head_dim == 0 || geom.head_dim > REDUCE_LANES as usize {
             return Err(WgpuError::InvalidTensor {

@@ -184,6 +184,14 @@ impl SplitkReducer {
             detail: format!("total {total} exceeds one dispatch's index range"),
         })?;
         let grid = total32.div_ceil(REDUCE_WORKGROUP);
+        if grid > 65_535 {
+            return Err(WgpuError::InvalidTensor {
+                name: "splitk reduce call".to_string(),
+                detail: format!(
+                    "total {total} needs {grid} reduce workgroups, past one dispatch dimension"
+                ),
+            });
+        }
         let params: [u32; 2] = [total32, splits];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
         let params_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {

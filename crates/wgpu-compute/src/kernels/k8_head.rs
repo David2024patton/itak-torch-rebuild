@@ -404,6 +404,7 @@ struct GatherRowsParams {
     width: u32,
     rows: u32,
     grid_x: u32,
+    vocab: u32,
 }
 
 @group(0) @binding(0) var<storage, read> table: array<f32>;
@@ -419,7 +420,18 @@ fn gather_rows_main(@builtin(workgroup_id) wid: vec3<u32>,
         return;
     }
     let row = flat / params.width;
-    out[flat] = table[tokens[row] * params.width + flat % params.width];
+    let token = tokens[row];
+    if (token >= params.vocab) {
+        // Poison marker: an out-of-vocab id (the ids arrive
+        // from a device buffer, so no host check ever saw
+        // them) writes NaN across its row instead of reading
+        // outside the table; every numeric readback gate in
+        // the crate fails on a NaN, so the row cannot pass
+        // a correctness check silently.
+        out[flat] = bitcast<f32>(0x7fc00000u);
+        return;
+    }
+    out[flat] = table[token * params.width + flat % params.width];
 }
 "#;
 
@@ -431,6 +443,7 @@ struct GatherRowsParams {
     rows: u32,
     dtype: u32,
     grid_x: u32,
+    vocab: u32,
 }
 
 @group(0) @binding(0) var<storage, read> table: array<u32>;
@@ -446,7 +459,14 @@ fn gather_rows_main(@builtin(workgroup_id) wid: vec3<u32>,
         return;
     }
     let row = flat / params.width;
-    let g = tokens[row] * params.width + flat % params.width;
+    let token = tokens[row];
+    if (token >= params.vocab) {
+        // Poison marker, as in the f32 gather: NaN across
+        // the row instead of an out-of-table read.
+        out[flat] = bitcast<f32>(0x7fc00000u);
+        return;
+    }
+    let g = token * params.width + flat % params.width;
     let bits = (table[g / 2u] >> (16u * (g % 2u))) & 0xFFFFu;
     if (params.dtype == 0u) {
         out[flat] = unpack2x16float(bits).x;
@@ -466,6 +486,7 @@ struct GatherRowsParams {
     rows: u32,
     dtype: u32,
     grid_x: u32,
+    vocab: u32,
 }
 
 @group(0) @binding(0) var<storage, read> table: array<u32>;
@@ -484,7 +505,14 @@ fn gather_rows_main(@builtin(workgroup_id) wid: vec3<u32>,
         return;
     }
     let row = flat / params.width;
-    let g = tokens[row] * params.width + flat % params.width;
+    let token = tokens[row];
+    if (token >= params.vocab) {
+        // Poison marker, as in the f32 gather: NaN across
+        // the row instead of an out-of-table read.
+        out[flat] = bitcast<f32>(0x7fc00000u);
+        return;
+    }
+    let g = token * params.width + flat % params.width;
     if (params.dtype == 0u) {
         out[flat] = dequant_q4k(g);
     } else if (params.dtype == 1u) {
@@ -955,14 +983,51 @@ impl K8Pipeline {
                 ))
             }
         };
+        // The vocab the shaders guard against: the table's
+        // own row count, from its byte size and the dtype's
+        // row byte size (the host gather in `embed` checks
+        // every id against the config's vocab; the ids here
+        // arrive from a device buffer, so the bound travels
+        // into the shader instead, which poisons an
+        // out-of-vocab row with NaN rather than reading
+        // outside the table).
+        let ty = match dtype {
+            Dtype::F32 => gguf::GgmlType::F32,
+            Dtype::F16 => gguf::GgmlType::F16,
+            Dtype::Bf16 => gguf::GgmlType::Bf16,
+            Dtype::Q4K => gguf::GgmlType::Q4K,
+            Dtype::Q5K => gguf::GgmlType::Q5K,
+            Dtype::Q6K => gguf::GgmlType::Q6K,
+            Dtype::Q8_0 => gguf::GgmlType::Q8_0,
+            other => {
+                return Err(step_failed(
+                    step,
+                    format!(
+                        "embedding dtype {} (ggml type id {}) has no gather family in this backend",
+                        gguf::ggml::type_name(dtype_id(other)),
+                        dtype_id(other)
+                    ),
+                ));
+            }
+        };
+        let row_bytes = ty.byte_len(width as u64).filter(|b| *b > 0).ok_or_else(|| {
+            step_failed(
+                step,
+                format!(
+                    "gather width {width} is not a whole number of {} blocks",
+                    gguf::ggml::type_name(ty.id())
+                ),
+            )
+        })?;
+        let vocab = u32::try_from(table.size() / row_bytes).unwrap_or(u32::MAX);
         let total_wg = ((rows * width) as u64).div_ceil(u64::from(WORKGROUP));
         let grid = grid_dims(total_wg);
         let param_bytes: Vec<u8> = match code {
-            Some(code) => [width as u32, rows as u32, code, grid.0]
+            Some(code) => [width as u32, rows as u32, code, grid.0, vocab]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect(),
-            None => [width as u32, rows as u32, grid.0]
+            None => [width as u32, rows as u32, grid.0, vocab]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect(),

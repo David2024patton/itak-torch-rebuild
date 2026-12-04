@@ -50,8 +50,10 @@ from kernels.gemm.gemm import (
     k1_gemm_kernel,
     k1_gemm_tiled_kernel,
     q5k_gemm_kernel,
+    q5k_gemm_tiled_bd_kernel,
     q5k_gemm_tiled_kernel,
     q6k_gemm_kernel,
+    q6k_gemm_tiled_bd_kernel,
     q6k_gemm_tiled_kernel,
 )
 from kernels.gemm.gemm_f16_wmma import (
@@ -63,8 +65,11 @@ from kernels.gemm.gemm_f16_wmma import (
 )
 from kernels.gemm.gemm_wmma import (
     WMMA_THREADS,
+    q4k_gemm_wmma_hdrcache_kernel,
     q4k_gemm_wmma_kernel,
+    q5k_gemm_wmma_hdrcache_kernel,
     q5k_gemm_wmma_kernel,
+    q6k_gemm_wmma_hdrcache_kernel,
     q6k_gemm_wmma_kernel,
     wmma_grid,
 )
@@ -178,6 +183,8 @@ def _gemm_u8_buf_batch(
     dequant_f16_fast: Bool = False,
     dequant_f16_dbuf: Bool = False,
     dequant_f16_arena: Bool = False,
+    blockdecode: Bool = False,
+    wmma_hdrcache: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One GEMM launch for a byte-stored slot over the whole
     resident batch; tiled structure at or above
@@ -443,38 +450,74 @@ def _gemm_u8_buf_batch(
             view.name, view.type_id, view.rows, view.cols, batch
         )
         if view.type_id == DT_Q4_K:
-            rt.ctx.enqueue_function[q4k_gemm_wmma_kernel](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(batch),
-                Int32(view.rows),
-                grid_dim=wmma_grid(view.rows, batch),
-                block_dim=WMMA_THREADS,
-            )
+            if wmma_hdrcache:
+                rt.ctx.enqueue_function[q4k_gemm_wmma_hdrcache_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q4k_gemm_wmma_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
         elif view.type_id == DT_Q6_K:
-            rt.ctx.enqueue_function[q6k_gemm_wmma_kernel](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(batch),
-                Int32(view.rows),
-                grid_dim=wmma_grid(view.rows, batch),
-                block_dim=WMMA_THREADS,
-            )
+            if wmma_hdrcache:
+                rt.ctx.enqueue_function[q6k_gemm_wmma_hdrcache_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q6k_gemm_wmma_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
         else:
-            rt.ctx.enqueue_function[q5k_gemm_wmma_kernel](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(batch),
-                Int32(view.rows),
-                grid_dim=wmma_grid(view.rows, batch),
-                block_dim=WMMA_THREADS,
-            )
+            if wmma_hdrcache:
+                rt.ctx.enqueue_function[q5k_gemm_wmma_hdrcache_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q5k_gemm_wmma_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=wmma_grid(view.rows, batch),
+                    block_dim=WMMA_THREADS,
+                )
         _ = log_debug(
             "gpu.layer",
             "gemm resident wmma "
@@ -509,16 +552,28 @@ def _gemm_u8_buf_batch(
             )
     elif view.type_id == DT_Q6_K:
         if tiled:
-            rt.ctx.enqueue_function[q6k_gemm_tiled_kernel](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(batch),
-                Int32(view.rows),
-                grid_dim=gemm_tiled_grid(view.rows, batch),
-                block_dim=Q6_THREADS,
-            )
+            if blockdecode:
+                rt.ctx.enqueue_function[q6k_gemm_tiled_bd_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=gemm_tiled_grid(view.rows, batch),
+                    block_dim=Q6_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q6k_gemm_tiled_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=gemm_tiled_grid(view.rows, batch),
+                    block_dim=Q6_THREADS,
+                )
         else:
             rt.ctx.enqueue_function[q6k_gemm_kernel](
                 view.buffer,
@@ -532,16 +587,28 @@ def _gemm_u8_buf_batch(
             )
     elif view.type_id == DT_Q5_K:
         if tiled:
-            rt.ctx.enqueue_function[q5k_gemm_tiled_kernel](
-                view.buffer,
-                x_buf,
-                y_dev,
-                Int32(view.cols),
-                Int32(batch),
-                Int32(view.rows),
-                grid_dim=gemm_tiled_grid(view.rows, batch),
-                block_dim=Q6_THREADS,
-            )
+            if blockdecode:
+                rt.ctx.enqueue_function[q5k_gemm_tiled_bd_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=gemm_tiled_grid(view.rows, batch),
+                    block_dim=Q6_THREADS,
+                )
+            else:
+                rt.ctx.enqueue_function[q5k_gemm_tiled_kernel](
+                    view.buffer,
+                    x_buf,
+                    y_dev,
+                    Int32(view.cols),
+                    Int32(batch),
+                    Int32(view.rows),
+                    grid_dim=gemm_tiled_grid(view.rows, batch),
+                    block_dim=Q6_THREADS,
+                )
         else:
             rt.ctx.enqueue_function[q5k_gemm_kernel](
                 view.buffer,
@@ -697,6 +764,8 @@ def _proj_layer_buf_batch(
     dequant_f16_fast: Bool = False,
     dequant_f16_dbuf: Bool = False,
     dequant_f16_arena: Bool = False,
+    blockdecode: Bool = False,
+    wmma_hdrcache: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One per-layer projection over the whole resident
     batch against the resident weight buffer, cross-checked
@@ -777,6 +846,8 @@ def _proj_layer_buf_batch(
         dequant_f16_fast,
         dequant_f16_dbuf,
         dequant_f16_arena,
+        blockdecode,
+        wmma_hdrcache,
     )
 
 

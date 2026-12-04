@@ -2,6 +2,7 @@
 # source: ggml src/ggml-common.h (txt archive copy),
 # extracted by src/kernels/iq/extract_tables.py.
 # name	file	elem	entries	bytes	sha256
+format_version	1
 kmask_iq2xs	kmask_iq2xs.bin	uint8_t	8	8	5ac9831b2e30eb285ef34f8501620f878432d5c04331ad1ae47f977a83ba41a5
 ksigns_iq2xs	ksigns_iq2xs.bin	uint8_t	128	128	a76742a603f8beca5212ecce0f1f02f11a4887fd2f7c8b15aca0ea3eb3380c31
 iq2xxs_grid	iq2xxs_grid.bin	uint64_t	256	2048	05826b5d3e472a3a78f196be62ac78acf81df0f909626e12ab9fa2a5d490dd54

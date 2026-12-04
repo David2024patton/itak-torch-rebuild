@@ -310,6 +310,33 @@ def test_iq4nl_codebook_single_source() raises:
         )
 
 
+def test_table_loader_manifest_version_row() raises:
+    # Cycle-2 fix G214: the manifest's first data row is
+    # the format version. A manifest with the row removed
+    # refuses as malformed; a manifest naming version 2
+    # refuses with the unsupported-version message.
+    var msg = String("")
+    try:
+        _ = load_iq_tables("tests/fixtures/iq_tables_noversion")
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("iq_tables_manifest_malformed") != -1,
+        "version-row-removed manifest must refuse as"
+        + " iq_tables_manifest_malformed, got: "
+        + msg,
+    )
+    msg = String("")
+    try:
+        _ = load_iq_tables("tests/fixtures/iq_tables_version2")
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("unsupported IQ table format version 2") != -1,
+        "version 2 manifest must refuse as unsupported, got: " + msg,
+    )
+
+
 def test_iq4nl_value_refuses_out_of_range() raises:
     # Cycle-2 fix G392: an index outside the codebook
     # refuses by name instead of falling through to the

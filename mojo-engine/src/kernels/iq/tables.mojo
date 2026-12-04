@@ -157,7 +157,8 @@ def _read_table_file(path: String, name: String) raises -> List[UInt8]:
 
 def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
     """(table name, byte size, sha256 hex) rows from
-    tables/manifest.tsv. A recorded digest that is not
+    tables/manifest.tsv, after the format_version row
+    (cycle-2 fix G214). A recorded digest that is not
     exactly 64 lowercase hex characters refuses the
     manifest as malformed (cycle-1 fix T22)."""
     var path = dir + "/manifest.tsv"
@@ -175,11 +176,46 @@ def _manifest_sizes(dir: String) raises -> List[Tuple[String, Int, String]]:
         )
     var rows = List[Tuple[String, Int, String]]()
     var lines = text.split("\n")
+    # Cycle-2 fix G214: the first data row is the format
+    # version (format_version<TAB>1), written by
+    # extract_tables.py ahead of the table rows. A manifest
+    # without it, or naming any other version, refuses
+    # here instead of being read as a version this loader
+    # may not understand.
+    var saw_version = False
     for li in range(len(lines)):
         var line = lines[li]
         if line == "" or line.startswith("#"):
             continue
         var fields = line.split("\t")
+        if not saw_version:
+            saw_version = True
+            if len(fields) != 2 or fields[0] != "format_version":
+                raise Error(
+                    "iq_tables_manifest_malformed: manifest"
+                    " line "
+                    + String(li + 1)
+                    + " is not the format_version row the"
+                    " format fixes first: "
+                    + line
+                )
+            var version: Int
+            try:
+                version = Int(fields[1])
+            except:
+                raise Error(
+                    "iq_tables_manifest_malformed: manifest"
+                    " format_version is not an integer: "
+                    + fields[1]
+                )
+            if version != 1:
+                raise Error(
+                    "iq_tables_manifest_malformed: unsupported"
+                    " IQ table format version "
+                    + fields[1]
+                    + ", this loader reads version 1"
+                )
+            continue
         if len(fields) != 6:
             raise Error(
                 "iq_tables_manifest_malformed: manifest line "

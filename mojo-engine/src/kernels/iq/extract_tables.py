@@ -107,6 +107,7 @@ def main():
         f.write("# source: ggml src/ggml-common.h (txt archive copy),\n")
         f.write("# extracted by src/kernels/iq/extract_tables.py.\n")
         f.write("# name\tfile\telem\tentries\tbytes\tsha256\n")
+        f.write("format_version\t1\n")
         for name, fname, elem_type, count, nbytes, digest in rows:
             f.write(
                 "%s\t%s\t%s\t%d\t%d\t%s\n"

@@ -8,6 +8,14 @@
 //! ~816 (Q4_K) and ~832 (Q6_K), so a slow window shows itself
 //! before any GEMM verdict is read from it.
 //!
+//! The stream column is tensor bytes per second
+//! (so a GEMV line at R rows reads up to R times the
+//! card's DRAM rate: it is re-reading), and the ms
+//! column is the verdict. GEMM calls stream the weights
+//! once per dispatch however many rows ride it, so their
+//! lines carry no x{batch} stream figure: printing one
+//! would claim a re-stream that never happens.
+//!
 //! Usage:
 //!   k10_bench [--model PATH] [--batch N] [--iters N]
 //!             [--warmup N] [--budget-mib N]
@@ -295,10 +303,22 @@ fn main() -> ExitCode {
             let ms = secs * 1e3;
             let tok_s = f64::from(batch) / secs;
             let stream_once = bench.bytes as f64 / secs / 1e9;
-            let stream_per_row = stream_once * f64::from(batch);
-            println!(
-                "  {label:<12} {ms:9.3} ms/pass  {tok_s:9.1} tok/s  stream {stream_once:8.1} GB/s (x1)  {stream_per_row:9.1} GB/s (x{batch})"
-            );
+            if label == "gemv" {
+                // Per-row re-streaming is the GEMV access
+                // pattern: the x{batch} figure is real here.
+                let stream_per_row = stream_once * f64::from(batch);
+                println!(
+                    "  {label:<12} {ms:9.3} ms/pass  {tok_s:9.1} tok/s  stream {stream_once:8.1} GB/s (x1)  {stream_per_row:9.1} GB/s (x{batch})"
+                );
+            } else {
+                // GEMM streams the weights once per dispatch:
+                // tok/s and the x1 stream are the honest
+                // figures; an x{batch} stream would claim a
+                // re-stream that never happens.
+                println!(
+                    "  {label:<12} {ms:9.3} ms/pass  {tok_s:9.1} tok/s  stream {stream_once:8.1} GB/s (x1)"
+                );
+            }
         }
     }
     ExitCode::SUCCESS

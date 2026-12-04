@@ -180,27 +180,46 @@ fn nucleus_truncate(probs: &mut [f64], top_p: f64) {
 /// Draw one token from a probability row using a uniform draw in `[0, 1)`.
 /// The row need not be perfectly normalized; the draw is scaled by the
 /// row's actual mass.
-pub fn sample_from(probs: &[f32], r: f64) -> u32 {
-    let total: f64 = probs.iter().map(|&p| f64::from(p)).sum();
-    if total <= 0.0 {
-        return argmax(probs);
+///
+/// Both inputs are validated and refused by name: the draw must be
+/// finite and inside `[0, 1)` (a draw at or past 1.0 has no position
+/// in the row's cumulative mass, and a NaN draw would walk off the
+/// end of the row), and the row must be a probability row per
+/// [`validate_prob_row`] (a zero-mass row used to fall back to
+/// argmax, inventing token 0 out of an empty distribution).
+pub fn sample_from(probs: &[f32], r: f64) -> Result<u32> {
+    if !r.is_finite() || !(0.0..1.0).contains(&r) {
+        return Err(SpecError::SamplerContract {
+            entry: "sample_from",
+            detail: format!(
+                "draw {r} is not a finite value in [0, 1); it has no position in the row's cumulative mass"
+            ),
+        });
     }
+    validate_prob_row("sample_from", probs, None)?;
+    let total: f64 = probs.iter().map(|&p| f64::from(p)).sum();
     let target = r * total;
     let mut cumulative = 0.0f64;
     for (i, &p) in probs.iter().enumerate() {
         cumulative += f64::from(p);
         if target < cumulative {
-            return i as u32;
+            return Ok(i as u32);
         }
     }
     // Float edge: the draw landed past the accumulated mass. Fall back to
     // the last token carrying any mass.
     for (i, &p) in probs.iter().enumerate().rev() {
         if p > 0.0 {
-            return i as u32;
+            return Ok(i as u32);
         }
     }
-    argmax(probs)
+    // Unreachable: validate_prob_row proved the row carries mass,
+    // so some entry is positive. Refuse by name anyway rather
+    // than inventing a token.
+    Err(SpecError::SamplerContract {
+        entry: "sample_from",
+        detail: "probability row carried mass but no positive entry".to_string(),
+    })
 }
 
 /// Draw from the normalized residual `norm(max(0, p - q))`, the correction
@@ -209,7 +228,20 @@ pub fn sample_from(probs: &[f32], r: f64) -> u32 {
 /// `p(t) < q(t)` already guarantees mass somewhere else in exact math),
 /// the draw falls back to `p` itself; that guard is numerical, not a
 /// change to the correction rule.
-pub fn sample_residual(p: &[f32], q: &[f32], r: f64) -> u32 {
+///
+/// The draw and both rows are validated exactly as in
+/// [`sample_from`] and refused by name on violation.
+pub fn sample_residual(p: &[f32], q: &[f32], r: f64) -> Result<u32> {
+    if !r.is_finite() || !(0.0..1.0).contains(&r) {
+        return Err(SpecError::SamplerContract {
+            entry: "sample_residual",
+            detail: format!(
+                "draw {r} is not a finite value in [0, 1); it has no position in the residual's cumulative mass"
+            ),
+        });
+    }
+    validate_prob_row("sample_residual", p, None)?;
+    validate_prob_row("sample_residual", q, None)?;
     let residual: Vec<f64> = p
         .iter()
         .zip(q.iter())
@@ -224,7 +256,7 @@ pub fn sample_residual(p: &[f32], q: &[f32], r: f64) -> u32 {
     for (i, &m) in residual.iter().enumerate() {
         cumulative += m;
         if target < cumulative {
-            return i as u32;
+            return Ok(i as u32);
         }
     }
     sample_from(p, r)
@@ -400,14 +432,14 @@ pub fn correct_sampled(
         if r < ratio.min(1.0) {
             continue;
         }
-        let replacement = sample_residual(p_rows[k], q_rows[k], rng());
+        let replacement = sample_residual(p_rows[k], q_rows[k], rng())?;
         return Ok(WalkOutcome {
             accepted: k,
             token: replacement,
             first_rejection: Some(k + 1),
         });
     }
-    let bonus = sample_from(p_rows[n], rng());
+    let bonus = sample_from(p_rows[n], rng())?;
     Ok(WalkOutcome {
         accepted: n,
         token: bonus,
@@ -843,16 +875,50 @@ mod tests {
         // [0, 0.05, 0.25], normalized [0, 1/6, 5/6].
         let p: &[f32] = &[0.2, 0.3, 0.5];
         let q: &[f32] = &[0.5, 0.25, 0.25];
-        assert_eq!(sample_residual(p, q, 0.1), 1);
-        assert_eq!(sample_residual(p, q, 0.5), 2);
-        assert_eq!(sample_residual(p, q, 0.0), 1);
+        assert_eq!(sample_residual(p, q, 0.1).expect("residual draw"), 1);
+        assert_eq!(sample_residual(p, q, 0.5).expect("residual draw"), 2);
+        assert_eq!(sample_residual(p, q, 0.0).expect("residual draw"), 1);
+    }
+
+    #[test]
+    fn sample_from_refuses_draws_outside_the_unit_interval() {
+        let probs: &[f32] = &[0.5, 0.5];
+        for r in [1.0, -0.1, f64::NAN, f64::INFINITY] {
+            let err = sample_from(probs, r).expect_err("an out-of-interval draw must refuse");
+            assert!(
+                matches!(err, SpecError::SamplerContract { entry: "sample_from", .. }),
+                "draw {r}: got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sample_from_refuses_a_zero_mass_row_instead_of_inventing_token_zero() {
+        // The old fallback returned argmax of an all-zero row,
+        // which is token 0: a token invented out of no mass.
+        let err = sample_from(&[0.0, 0.0], 0.5).expect_err("a zero-mass row must refuse");
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "sample_from", .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn sample_residual_refuses_a_bad_draw_by_name() {
+        let p: &[f32] = &[0.2, 0.3, 0.5];
+        let q: &[f32] = &[0.5, 0.25, 0.25];
+        let err = sample_residual(p, q, f64::NAN).expect_err("a NaN draw must refuse");
+        assert!(
+            matches!(err, SpecError::SamplerContract { entry: "sample_residual", .. }),
+            "got {err:?}"
+        );
     }
 
     #[test]
     fn sample_from_uses_cumulative_mass_in_id_order() {
         let probs: &[f32] = &[0.25, 0.25, 0.5];
-        assert_eq!(sample_from(probs, 0.0), 0);
-        assert_eq!(sample_from(probs, 0.3), 1);
-        assert_eq!(sample_from(probs, 0.9), 2);
+        assert_eq!(sample_from(probs, 0.0).expect("draw"), 0);
+        assert_eq!(sample_from(probs, 0.3).expect("draw"), 1);
+        assert_eq!(sample_from(probs, 0.9).expect("draw"), 2);
     }
 }

@@ -551,7 +551,7 @@ impl<D: TargetDriver> SpecSession<D> {
             Ok(sampler::argmax(logits))
         } else {
             let dist = sampler::distribution(logits, self.config.temperature, self.config.top_p)?;
-            Ok(sampler::sample_from(&dist, self.rng.next_f64()))
+            sampler::sample_from(&dist, self.rng.next_f64())
         }
     }
 

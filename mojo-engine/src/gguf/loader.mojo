@@ -30,7 +30,9 @@ from std.memory import bitcast
 from diag import log_debug
 
 # GGUF format constants (spec-level, mirrored from the Rust
-# loader: GGUF_MAGIC, SUPPORTED_VERSION, DEFAULT_ALIGNMENT).
+# loader: the GGUF magic bytes, checked inline in
+# parse_gguf; GGUF_VERSION, the one supported version;
+# DEFAULT_ALIGNMENT).
 # These are format facts, not operational limits; operational
 # configuration lives in the src/config/ package as
 # everywhere else.

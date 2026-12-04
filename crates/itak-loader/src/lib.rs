@@ -87,7 +87,26 @@ pub fn load_config(file: &GgufFile) -> muse_glimmer::Result<GlimmerConfig> {
 /// the arch module's errors (as [`LoaderError::Glimmer`]) when a
 /// present tensor cannot be delivered as stored.
 pub fn load_weights(file: &GgufFile, cfg: &GlimmerConfig) -> Result<Weights> {
-    coverage(file, cfg).require_complete()?;
+    load_weights_prechecked(file, cfg, &coverage(file, cfg))
+}
+
+/// Load the full Glimmer weight set gated on a coverage report the
+/// caller already computed, instead of running the inventory check
+/// a second time. Callers that already hold the report for their
+/// own gate or printout (the engine's load path, the generation
+/// example) pass it in here, so the inventory runs once per load;
+/// [`load_weights`] stays as the wrapper for callers that do not.
+///
+/// # Errors
+/// [`LoaderError::MissingTensors`] when the supplied report is
+/// incomplete; the arch module's errors (as [`LoaderError::Glimmer`])
+/// when a present tensor cannot be delivered as stored.
+pub fn load_weights_prechecked(
+    file: &GgufFile,
+    cfg: &GlimmerConfig,
+    report: &CoverageReport,
+) -> Result<Weights> {
+    report.require_complete()?;
     let weights = Weights::load(&GgufTensorSource::new(file), cfg)?;
     diag::debug(
         "weights_loaded",

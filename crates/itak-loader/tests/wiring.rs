@@ -6,8 +6,8 @@
 
 use gguf::{GgufFile, MetadataValue};
 use itak_loader::{
-    coverage, load_config, load_dflash_config, load_weights, DflashMetadata, GgufTensorSource,
-    LoaderError,
+    coverage, load_config, load_dflash_config, load_weights, load_weights_prechecked,
+    DflashMetadata, GgufTensorSource, LoaderError,
 };
 use muse_glimmer::layer::SWA_PATTERN_KEY;
 use muse_glimmer::{Dtype, GlimmerError, LayerKind, PatternSource, TensorSource};
@@ -416,6 +416,37 @@ fn coverage_names_every_missing_tensor() {
     assert!(err.to_string().contains("blk.1.ffn_down.weight"));
     // load_weights is gated on the same check and fails the same way.
     let err = load_weights(&file, &cfg).unwrap_err();
+    assert!(matches!(err, LoaderError::MissingTensors(_)));
+    assert!(err.to_string().contains("blk.1.ffn_down.weight"));
+}
+
+#[test]
+fn prechecked_load_gates_on_the_callers_report() {
+    // The complete file loads through the prechecked path with the
+    // report the caller already computed: no second inventory run
+    // is needed to get the same weights load_weights returns.
+    let file = tiny_file();
+    let cfg = load_config(&file).unwrap();
+    let report = coverage(&file, &cfg);
+    assert!(report.is_complete());
+    let weights = load_weights_prechecked(&file, &cfg, &report).expect("weights load");
+    assert_eq!(weights.layers.len(), 2);
+
+    // And the gate is the caller's report, not a recomputation:
+    // handing the complete file an incomplete report (computed
+    // from a file missing two tensors) refuses with that report's
+    // misses, which a silent recompute against the complete file
+    // would never produce.
+    let omit = ["output.weight", "blk.1.ffn_down.weight"];
+    let tensors: Vec<TestTensor> = tiny_tensors()
+        .into_iter()
+        .filter(|t| !omit.contains(&t.name.as_str()))
+        .collect();
+    let md = tiny_metadata();
+    let short_file = GgufFile::from_bytes(build(&refs(&md), &tensors)).unwrap();
+    let short_report = coverage(&short_file, &cfg);
+    assert!(!short_report.is_complete());
+    let err = load_weights_prechecked(&file, &cfg, &short_report).unwrap_err();
     assert!(matches!(err, LoaderError::MissingTensors(_)));
     assert!(err.to_string().contains("blk.1.ffn_down.weight"));
 }

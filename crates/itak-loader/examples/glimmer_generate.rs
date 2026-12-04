@@ -311,7 +311,8 @@ fn run(
     );
 
     let t_load = Instant::now();
-    let weights = itak_loader::load_weights(&file, &cfg).map_err(|e| e.to_string())?;
+    let weights =
+        itak_loader::load_weights_prechecked(&file, &cfg, &report).map_err(|e| e.to_string())?;
     println!("phase=load_weights ms={}", t_load.elapsed().as_millis());
 
     let vocab = info.tokens.clone();

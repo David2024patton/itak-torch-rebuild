@@ -238,8 +238,8 @@ pub fn load(config: &EngineConfig) -> Result<(Arc<ModelInfo>, Loaded), String> {
         .map_err(|e| format!("coverage gate: {e}"))?;
     let coverage_expected = report.expected_count();
     let coverage_found = report.found_count();
-    let weights =
-        itak_loader::load_weights(&file, &cfg).map_err(|e| format!("load weights: {e}"))?;
+    let weights = itak_loader::load_weights_prechecked(&file, &cfg, &report)
+        .map_err(|e| format!("load weights: {e}"))?;
 
     let tinfo = file
         .tokenizer()

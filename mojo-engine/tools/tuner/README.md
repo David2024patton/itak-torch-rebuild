@@ -22,7 +22,7 @@ The harness measures and ranks. It never promotes, never changes a default, and 
 | `run_host.sh` | host mode with the clean environment the referee requires |
 | `run_tuner_tests.sh` | the harness's own test suite |
 | `test_tuner.mojo` | the harness's proofs |
-| `golden_records.txt` | frozen golden records per route signature (granted by David, never by the harness) |
+| `golden_records.txt` | currently holds no active route records (the standing reference record lives in battery.mojo `reference_first8()`); a route earns an uncommented line here only when David grants it |
 | `standing_facts.txt` | the cited figures bench/CURRENT.md renders |
 | `run_headlines.txt` | one-line results for bench/RUNS.md, for filings without their own `Result:` line |
 

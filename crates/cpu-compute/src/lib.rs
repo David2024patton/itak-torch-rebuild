@@ -12,7 +12,7 @@
 //! time, so the specialized kernels that come later can be verified
 //! against simple, obviously-correct code.
 //!
-//! Two design points the trait forced, stated plainly:
+//! Three design points the trait forced, stated plainly:
 //!
 //! - **KV storage lives here, not in the caller's cache.**
 //!   [`muse_glimmer::Cache`] is a position contract only (`position`

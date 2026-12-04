@@ -44,7 +44,7 @@ pub mod norm;
 pub mod rope;
 pub mod rope_interleaved;
 
-pub use activation::{geglu, gelu_tanh, silu, swiglu};
+pub use activation::{geglu, gelu_tanh, sigmoid, silu, swiglu};
 pub use linalg::{matmul, matvec};
 pub use logits::{logit_scale, logit_softcap};
 pub use norm::rms_norm;

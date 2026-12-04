@@ -10,6 +10,18 @@ use std::f32::consts::PI;
 
 use crate::{dbg_log, MathError, Result};
 
+/// Logistic sigmoid: 1 / (1 + exp(-x)), computed in the branch
+/// that keeps the exponential finite at both tails.
+#[must_use]
+pub fn sigmoid(x: f32) -> f32 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let e = x.exp();
+        e / (1.0 + e)
+    }
+}
+
 /// SiLU (also called swish): `x * sigmoid(x)`, the gate activation of
 /// SwiGLU. Numerically safe at both tails: for very negative `x` the
 /// exponential overflows to infinity and the quotient tends to 0,

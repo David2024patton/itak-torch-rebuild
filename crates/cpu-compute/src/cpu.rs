@@ -157,17 +157,6 @@ fn dequantize_rows(
     }
 }
 
-/// Logistic sigmoid, computed in the branch that keeps the
-/// exponential finite at both tails.
-fn sigmoid(x: f32) -> f32 {
-    if x >= 0.0 {
-        1.0 / (1.0 + (-x).exp())
-    } else {
-        let e = x.exp();
-        e / (1.0 + e)
-    }
-}
-
 /// The shape a [`KvState`] was built from. A `CpuCompute` is bound
 /// to the first config it serves; a different shape arriving later
 /// is a refusal, not a silent rebuild (a rebuild would drop the
@@ -673,7 +662,7 @@ impl Compute for CpuCompute {
         Ok(attn_out
             .iter()
             .zip(gate.iter())
-            .map(|(a, g)| a * sigmoid(*g))
+            .map(|(a, g)| a * torch_math::sigmoid(*g))
             .collect())
     }
 

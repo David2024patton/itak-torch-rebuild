@@ -93,7 +93,7 @@ def main() raises:
         print("ARENA_PROOF leg_c grow-only capacity=5000")
 
     # Leg D: the refusal: a non-positive acquire names
-    # gpu_scratch_bad_size.
+    # gpu_scratch_bad_size, at zero and below zero alike.
     var refused = False
     try:
         _ = rt.dequant_f16_scratch(0)
@@ -103,6 +103,16 @@ def main() raises:
         print("ARENA_PROOF leg_d refusal gpu_scratch_bad_size")
     else:
         print("ARENA_PROOF leg_d FAIL no named refusal")
+        ok = False
+    var refused_neg = False
+    try:
+        _ = rt.dequant_f16_scratch(-1)
+    except e:
+        refused_neg = String(e).find("gpu_scratch_bad_size") != -1
+    if refused_neg:
+        print("ARENA_PROOF leg_d refusal_negative gpu_scratch_bad_size")
+    else:
+        print("ARENA_PROOF leg_d FAIL no named refusal at -1")
         ok = False
 
     if ok:

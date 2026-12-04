@@ -207,7 +207,7 @@ def dflash_block_attend_kernel(
     var h = rh % Int(q_heads)
     var d = Int(thread_idx.x)
     var stats = stack_allocation[
-        2, Float32, address_space=AddressSpace.SHARED
+        3, Float32, address_space=AddressSpace.SHARED
     ]()
     var srow = (r * Int(q_heads) + h) * Int(total)
     if d == 0:
@@ -221,7 +221,21 @@ def dflash_block_attend_kernel(
             sumv += exp(scores[unsafe_offset=srow + p] - maxv)
         stats[unsafe_offset=0] = maxv
         stats[unsafe_offset=1] = sumv
+        # Cycle-2 fix G208: count the visible positions.
+        # When every position is masked, maxv is the
+        # sentinel itself and exp(sentinel - maxv) == 1
+        # per position, so the row would attend uniformly
+        # over the masked set; the CPU twin's result for
+        # an empty visible set is no contribution (zeros).
+        var nvis = Float32(0.0)
+        for p in range(Int(total)):
+            if scores[unsafe_offset=srow + p] != DFLASH_MASKED:
+                nvis += Float32(1.0)
+        stats[unsafe_offset=2] = nvis
     barrier()
+    if stats[unsafe_offset=2] == Float32(0.0):
+        out_buf[unsafe_offset=rh * Int(value_len) + d] = Float32(0.0)
+        return
     var maxv = stats[unsafe_offset=0]
     var sumv = stats[unsafe_offset=1]
     var kv_head = h // Int(group)

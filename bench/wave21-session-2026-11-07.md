@@ -169,7 +169,7 @@ shipped defaults (everything unset). Arm B: pre-flip control
 - Arm B walls: 6,678 / 6,471 / 6,433 ms, median 6,471 ms.
   Argmax 7235 @ 12.233533 in all reps. K13 line 4,213.549 /
   4,104.827 / 4,089.647 ms @ 2,912.
-- Combined wall improvement: about -48% (3,371 vs 6,471 ms).
+- Combined wall improvement: about -48% (3,371 vs 6,471 ms) (both arms DIAG=timing; per this filing's harness caveat these walls are upper bounds and the timing-off ratio is unmeasured).
   Placed against the wave20 single-feature figures WITHOUT
   summing them: K24 alone was -36% of wall and split-K alone
   -18% at this shape. The combined figure is larger than
@@ -190,7 +190,7 @@ shipped defaults (everything unset). Arm B: pre-flip control
 - Arm B walls: 68,116 / 68,909 ms, median 68,512 ms. Census:
   k13_q4k_mmq 23,296 @ 31,857.392 / 32,235.388 ms;
   k14_q6k_mmq 6,656 @ 10,126.004 / 10,265.550 ms.
-- Combined wall improvement: about -33% (46,047 vs 68,512 ms).
+- Combined wall improvement: about -33% (46,047 vs 68,512 ms) (both arms DIAG=timing; per this filing's harness caveat these walls are upper bounds and the timing-off ratio is unmeasured).
 - The winner at this shape differs by configuration; see the
   divergence section below.
 

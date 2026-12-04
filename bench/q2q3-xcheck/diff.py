@@ -24,6 +24,9 @@ def main():
     label = sys.argv[3] if len(sys.argv) > 3 else ref_path
 
     ref_raw = open(ref_path, "rb").read()
+    if len(ref_raw) == 0 or len(ref_raw) % 4 != 0:
+        print(f"{label}: reference is {len(ref_raw)} bytes, not a non-empty whole number of f32 values")
+        return 1
     n = len(ref_raw) // 4
     ref = struct.unpack("<%df" % n, ref_raw)
     ref_bits = struct.unpack("<%dI" % n, ref_raw)

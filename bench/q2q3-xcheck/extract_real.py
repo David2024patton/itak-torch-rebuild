@@ -57,6 +57,10 @@ def main():
     with open("real_manifest.txt", "w") as f:
         f.write("\n".join(manifest) + "\n")
     print("\n".join(manifest))
+    if found[10] + found[11] == 0:
+        print("extract_real: zero real blocks extracted for q2_k and q3_k; "
+              "the real-vector leg has nothing to cross-check")
+        return 1
     return 0
 
 

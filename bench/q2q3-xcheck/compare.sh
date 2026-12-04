@@ -19,7 +19,7 @@ export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 DIR=${1:?usage: compare.sh <dir>}
 cd "$DIR"
-WT=~/workspace/lanes/overnight-q2q3
+WT="$(cd "$(dirname "$0")/../.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 PASSED=()
@@ -36,6 +36,7 @@ run_set() {
     fi
     local size blocks elements
     size=$(stat -c %s "$bin")
+    if [ $((size % block_bytes)) -ne 0 ]; then echo "$bin: size $size is not a whole number of $block_bytes-byte blocks"; FAILED+=("$bin (partial block)"); return 0; fi
     blocks=$((size / block_bytes))
     elements=$((blocks * 256))
     if ! cargo run --release --quiet --manifest-path "$WT/Cargo.toml" \
@@ -45,7 +46,7 @@ run_set() {
         FAILED+=("$bin (probe run failed)")
         return 0
     fi
-    if python3 "$WT/bench/q2q3-xcheck/diff.py" "$ref" "${bin%.bin}_rust.txt" "${bin%.bin}"; then
+    if python3 "$(dirname "$0")/diff.py" "$ref" "${bin%.bin}_rust.txt" "${bin%.bin}"; then
         PASSED+=("$bin")
     else
         FAILED+=("$bin")

@@ -66,6 +66,22 @@ def main():
           r.returncode == 1 and "nan_mismatch=1" in r.stdout,
           f"rc={r.returncode}")
 
+    # An empty reference is refused by name, not a crash
+    # (cycle-2 critic fix: the percent format divided by n=0).
+    r = run_diff(b"", [])
+    check("diff.py: empty reference exits 1 with the refusal, no traceback",
+          r.returncode == 1 and "not a non-empty whole number of f32 values" in r.stdout
+          and "Traceback" not in r.stderr,
+          f"rc={r.returncode}")
+
+    # A reference whose length is not a multiple of 4 is refused
+    # by name, not a struct.error crash on the dropped tail byte.
+    r = run_diff(b"\x00\x00\x80\x3f\x00", ["1.0"])
+    check("diff.py: 5-byte reference exits 1 with the refusal, no traceback",
+          r.returncode == 1 and "reference is 5 bytes" in r.stdout
+          and "Traceback" not in r.stderr,
+          f"rc={r.returncode}")
+
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall cases passed")
     return 1 if FAILURES else 0
 

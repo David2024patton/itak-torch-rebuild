@@ -11,8 +11,8 @@ set -euo pipefail
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
-cd ~/overnight-q2q3
-exec >> ~/overnight-q2q3/run.log 2>&1
+cd "$(dirname "$0")"
+exec >> "$(dirname "$0")/run.log" 2>&1
 echo "=== run-server.sh start $(date -Is) ==="
 
 # Wait for any cargo/test processes tied to ~/gpu-wave6 to clear.

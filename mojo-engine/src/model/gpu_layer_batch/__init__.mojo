@@ -130,13 +130,15 @@
 # this file was src/model/gpu_layer_batch.mojo; it is now the
 # model/gpu_layer_batch/ package. The header above is the
 # original module doc, kept verbatim. Each submodule
-# owns one slice; this __init__ re-exports every name
-# the single file exposed, so every standing import
-# path (from model.gpu_layer_batch import ...) is unchanged.
+# owns one slice; this __init__ re-exports the
+# package's public surface only (cycle-2 fix G294):
+# private (underscore) helpers are NOT re-exported
+# here; callers import them from their owning
+# submodule. Every standing public import path
+# (from model.gpu_layer_batch import ...) is unchanged.
 
 from model.gpu_layer_batch.attn_gqa import (
     ATTN_GQA_MAX_GROUP,
-    _launch_batch_tiled_gqa,
     attention_batch_gqa_partials_cpu,
     attention_batch_tiled_gqa_kernel,
     attention_gqa_lds_bytes,
@@ -145,7 +147,6 @@ from model.gpu_layer_batch.attn_gqa import (
 )
 from model.gpu_layer_batch.attn_splitdot import (
     ATTN_SPLITDOT_FOLD,
-    _launch_batch_tiled_gqa_splitdot,
     attention_batch_gqa_splitdot_causal_cpu,
     attention_batch_gqa_splitdot_partials_cpu,
     attention_batch_tiled_gqa_splitdot_kernel,
@@ -154,7 +155,6 @@ from model.gpu_layer_batch.attn_splitdot import (
     gpu_layer_check_attention_gqa_splitdot,
 )
 from model.gpu_layer_batch.attn_wave_e import (
-    _launch_batch_tiled,
     attention_batch_merge_kernel,
     attention_batch_tiled_kernel,
 )
@@ -171,23 +171,6 @@ from model.gpu_layer_batch.helpers import (
     gpu_layer_check_prefill_wmma_wide,
     gpu_layer_check_proj_batch,
     kv_scatter_rows_cpu,
-)
-from model.gpu_layer_batch.resident import (
-    _attention_batch_tiled_buf,
-    _attn_gate_buf_batch,
-    _batch_ffn_width,
-    _check_view_batch,
-    _gemm_f32_buf_batch,
-    _gemm_u8_buf_batch,
-    _kv_append_batch_device,
-    _kv_append_one_device,
-    _kv_scatter_row_at_slot,
-    _norm_buffer_batch,
-    _proj_layer_buf_batch,
-    _residual_add_buf_batch,
-    _rms_norm_buf_batch,
-    _rope_buf_batch,
-    _swiglu_buf_batch,
 )
 from model.gpu_layer_batch.step import (
     gpu_layer_step_batch,

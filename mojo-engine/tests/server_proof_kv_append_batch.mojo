@@ -40,7 +40,7 @@ from std.sys import exit
 from gpu.context import GpuRuntime, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
 from kv.cache import LayerKind
-from model.gpu_layer_batch import (
+from model.gpu_layer_batch.resident import (
     _kv_append_batch_device,
     _kv_append_one_device,
 )

@@ -64,10 +64,8 @@ from gpu.context import GpuRuntime, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
 from gpu.device_kv_bf16 import DeviceKvCacheBf16
 from kv.cache import LayerKind
-from model.gpu_layer_batch import (
-    _attention_batch_tiled_buf,
-    attention_batch_causal_cpu,
-)
+from model.gpu_layer_batch import attention_batch_causal_cpu
+from model.gpu_layer_batch.resident import _attention_batch_tiled_buf
 
 comptime Q_HEADS = 32
 comptime KV_HEADS = 2

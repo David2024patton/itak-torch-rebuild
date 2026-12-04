@@ -54,11 +54,11 @@ from gpu.context import (
     upload_f32,
 )
 from model.gpu_layer_batch import (
-    _launch_batch_tiled_gqa,
-    _launch_batch_tiled_gqa_splitdot,
     attention_batch_causal_cpu,
     attention_batch_merge_kernel,
 )
+from model.gpu_layer_batch.attn_gqa import _launch_batch_tiled_gqa
+from model.gpu_layer_batch.attn_splitdot import _launch_batch_tiled_gqa_splitdot
 
 # Measurement ceilings (see header): the partial
 # buffers are unnormalized sums over up to a tile of

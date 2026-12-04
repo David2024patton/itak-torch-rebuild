@@ -84,7 +84,8 @@ from kernels.verify_gemv.verify_gemv import (
     verify_gemv_device_f32,
     verify_gemv_device_u8,
 )
-from model.gpu_layer_batch import (
+from model.gpu_layer_batch import batch_attention_stored
+from model.gpu_layer_batch.resident import (
     _attention_batch_tiled_buf,
     _attn_gate_buf_batch,
     _batch_ffn_width,
@@ -96,7 +97,6 @@ from model.gpu_layer_batch import (
     _rms_norm_buf_batch,
     _rope_buf_batch,
     _swiglu_buf_batch,
-    batch_attention_stored,
 )
 from model.model import (
     DT_F32,

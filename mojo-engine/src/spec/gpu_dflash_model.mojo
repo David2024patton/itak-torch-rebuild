@@ -80,7 +80,10 @@ from kernels.verify_gemv.verify_gemv import (
     verify_gemv_device_u8,
 )
 from model.gpu_layer import GATE_THREADS
-from model.gpu_layer_batch import _gemm_f32_buf_batch, _gemm_u8_buf_batch
+from model.gpu_layer_batch.resident import (
+    _gemm_f32_buf_batch,
+    _gemm_u8_buf_batch,
+)
 from model.model import DT_F32, TensorSlot
 from ops.gpu_embedding import EMB_THREADS, embedding_dequant_kernel
 from ops.residual import residual_add_kernel

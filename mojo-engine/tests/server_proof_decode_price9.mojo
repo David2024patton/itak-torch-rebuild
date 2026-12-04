@@ -58,21 +58,25 @@ from gpu.context import download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache
 from model.gpu_layer import (
     GATE_THREADS,
-    _attn_gate_buf,
-    _ffn_width,
-    _norm_buffer,
-    _proj_gate_up_buf,
-    _proj_layer_buf,
-    _proj_output_buf,
-    _proj_qkv_buf,
-    _residual_add_buf,
-    _rms_norm_buf,
-    _rope_buf,
-    _swiglu_buf,
     attention_device_resident_cfg,
     gpu_layer_step_buf,
     gpu_logits_buf,
 )
+from model.gpu_layer.fusions import (
+    _proj_gate_up_buf,
+    _proj_qkv_buf,
+)
+from model.gpu_layer.hostchain import _norm_buffer
+from model.gpu_layer.resident import (
+    _attn_gate_buf,
+    _proj_layer_buf,
+    _proj_output_buf,
+    _residual_add_buf,
+    _rms_norm_buf,
+    _rope_buf,
+    _swiglu_buf,
+)
+from model.gpu_layer.step import _ffn_width
 from model.gpu_model import GpuGlimmerModel
 from model.model import (
     DT_F16,

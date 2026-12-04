@@ -145,18 +145,14 @@
 # this file was src/model/gpu_layer.mojo; it is now the
 # model/gpu_layer/ package. The header above is the
 # original module doc, kept verbatim. Each submodule
-# owns one slice; this __init__ re-exports every name
-# the single file exposed, so every standing import
-# path (from model.gpu_layer import ...) is unchanged.
+# owns one slice; this __init__ re-exports the
+# package's public surface only (cycle-2 fix G294):
+# private (underscore) helpers are NOT re-exported
+# here; callers import them from their owning
+# submodule. Every standing public import path
+# (from model.gpu_layer import ...) is unchanged.
 
-from model.gpu_layer.fusions import (
-    _GateUpPair,
-    _QkvTriple,
-    _proj_gate_up_buf,
-    _proj_qkv_buf,
-)
 from model.gpu_layer.gate import (
-    _sigmoid,
     attn_gate_cpu,
     attn_gate_kernel,
 )
@@ -168,37 +164,11 @@ from model.gpu_layer.helpers import (
     gpu_layer_check_proj,
     rope_launch_shape,
 )
-from model.gpu_layer.hostchain import (
-    _attention_device,
-    _attn_gate_device,
-    _check_view,
-    _gemv_f32_device,
-    _gemv_u8_device,
-    _norm_buffer,
-    _proj_layer,
-    _proj_output,
-    _rms_norm_device,
-    _rope_device,
-    _swiglu_device,
-)
 from model.gpu_layer.resident import (
-    _alloc_f32,
-    _attn_gate_buf,
-    _gemv_f32_buf,
-    _gemv_u8_buf,
-    _launch_tiled,
-    _launch_tiled_direct,
-    _proj_layer_buf,
-    _proj_output_buf,
-    _residual_add_buf,
-    _rms_norm_buf,
-    _rope_buf,
-    _swiglu_buf,
     attention_device_resident,
     attention_device_resident_cfg,
 )
 from model.gpu_layer.step import (
-    _ffn_width,
     gpu_layer_step,
     gpu_layer_step_buf,
     gpu_layer_step_cfg,

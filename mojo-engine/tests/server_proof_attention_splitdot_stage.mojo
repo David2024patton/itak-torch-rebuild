@@ -39,11 +39,9 @@ from gpu.context import (
     download_f32,
     upload_f32,
 )
-from model.gpu_layer_batch import (
-    _launch_batch_tiled_gqa,
-    _launch_batch_tiled_gqa_splitdot,
-    attention_batch_merge_kernel,
-)
+from model.gpu_layer_batch import attention_batch_merge_kernel
+from model.gpu_layer_batch.attn_gqa import _launch_batch_tiled_gqa
+from model.gpu_layer_batch.attn_splitdot import _launch_batch_tiled_gqa_splitdot
 
 comptime MERGED_CEILING = Float64(1.0e-5)
 

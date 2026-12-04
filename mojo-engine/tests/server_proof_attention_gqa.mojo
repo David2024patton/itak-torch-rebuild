@@ -43,11 +43,11 @@ from gpu.context import (
     upload_f32,
 )
 from model.gpu_layer_batch import (
-    _launch_batch_tiled,
-    _launch_batch_tiled_gqa,
     attention_batch_causal_cpu,
     attention_batch_merge_kernel,
 )
+from model.gpu_layer_batch.attn_gqa import _launch_batch_tiled_gqa
+from model.gpu_layer_batch.attn_wave_e import _launch_batch_tiled
 
 
 def _det(i: Int) -> Float32:

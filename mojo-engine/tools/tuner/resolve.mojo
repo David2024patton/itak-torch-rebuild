@@ -28,7 +28,7 @@
 # first and records the rest as its duplicates.
 
 from config import EngineConfig, EnvView
-from config.settings import parse_settings_text
+from config.settings import knob_value, parse_settings_text
 from dispatch.table import (
     DispatchKey,
     EffectiveFlags,
@@ -39,7 +39,7 @@ from dispatch.table import (
 from tuner.combine import Combination
 from tuner.log import tlog
 from tuner.registry import Inventory
-from tuner.textutil import env_is_set, refusal_name
+from tuner.textutil import env_is_set, join_strings, refusal_name
 
 
 struct ResolveResult(Copyable, Movable):
@@ -70,7 +70,67 @@ def _flag_bit(b: Bool) -> String:
     return "1" if b else "0"
 
 
-def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
+def signature_exempt(env_name: String) -> Bool:
+    """Value knobs that provably cannot affect routes
+    and so stay out of the signature, each with its
+    reason:
+    - MOJO_ENGINE_MODEL_PATH: names the measured
+      artifact; it is fixed for a whole sweep and is
+      recorded in the run's filing, not a route.
+    - MOJO_ENGINE_DISPATCH_TABLE: its route effect is
+      fully reflected in the resolved EffectiveFlags
+      bits the signature already carries.
+    - MOJO_ENGINE_OTEL_ENDPOINT: the telemetry
+      destination only; no route reads it.
+    - The MOJO_ENGINE_SERVE_* knobs: the serve shell
+      (host, port, directories, body/token ceilings,
+      timeouts, debug ring, backend target); none
+      reaches an engine route.
+    Paths-slot knobs are exempt by coverage, not by
+    this list: their resolved values already enter
+    the signature through the EffectiveFlags text
+    fields. Every other value knob's resolved value
+    is appended (see resolved_value_knobs): when in
+    doubt a knob signs, because a false 'distinct' is
+    harmless and a false 'duplicate' misnames a route.
+    """
+    if env_name == "MOJO_ENGINE_MODEL_PATH":
+        return True
+    if env_name == "MOJO_ENGINE_DISPATCH_TABLE":
+        return True
+    if env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
+        return True
+    if env_name.startswith("MOJO_ENGINE_SERVE_"):
+        return True
+    return False
+
+
+def resolved_value_knobs(cfg: EngineConfig, inv: Inventory) -> String:
+    """Every resolved value knob that reaches config
+    state, as `NAME=value` pairs in registry order,
+    rendered by the config module's own knob_value.
+    Boolean knobs sign through the EffectiveFlags
+    bits; paths-slot knobs through the text fields;
+    signature_exempt knobs are named above."""
+    var parts = List[String]()
+    for i in range(len(inv.knobs)):
+        var knob = inv.knobs[i].copy()
+        if knob.boolean:
+            continue
+        if signature_exempt(knob.env_name):
+            continue
+        var is_paths_slot = False
+        for s in range(len(inv.paths_slots)):
+            if inv.paths_slots[s].env_name == knob.env_name:
+                is_paths_slot = True
+                break
+        if is_paths_slot:
+            continue
+        parts.append(knob.env_name + "=" + knob_value(cfg, knob.env_name))
+    return join_strings(parts, ";")
+
+
+def signature_of(eff: EffectiveFlags, tuned: Bool, values: String) -> String:
     """The route signature: tuned-dispatch state, then
     the EffectiveFlags in declaration order (gemv_wave32,
     fuse_gate_up, fuse_qkv, fuse_qkv_mixed_v, gemv_vdr,
@@ -85,7 +145,11 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     cache_dtype, cache_layout, matmul_operand,
     activation_dtype, rope_recipe, weight_format,
     device_path, sample_path, attn_state_layers,
-    attn_route).
+    attn_route), then the resolved value knobs as a
+    `:v=` tail of NAME=value pairs
+    (resolved_value_knobs; the signature-exempt list
+    names the value knobs that stay out, with
+    reasons).
     Landing note (2026-12-02): the split-dot bit and
     the path fields joined the signature when Wave 12
     and Pathways Stage 1 landed; before that the
@@ -133,7 +197,17 @@ def signature_of(eff: EffectiveFlags, tuned: Bool) -> String:
     paths += "/" + eff.sample_path
     paths += "/" + eff.attn_state_layers
     paths += "/" + eff.attn_route
-    return ("td1:" if tuned else "td0:") + bits + paths
+    # Landing note (2026-12-04, cycle-2 fix G304): the
+    # resolved value knobs join the signature as a
+    # `:v=` tail (NAME=value pairs from
+    # resolved_value_knobs). Before this, two
+    # combinations differing only in a value knob
+    # (sampler, spec depth, thresholds) signed
+    # identically and duplicate detection misnamed
+    # the second as the first's duplicate - the
+    # value-knob half of the omission class the two
+    # landing notes above record for boolean bits.
+    return ("td1:" if tuned else "td0:") + bits + paths + ":v=" + values
 
 
 def resolve_combination(combo: Combination, inv: Inventory) -> ResolveResult:
@@ -194,7 +268,9 @@ def resolve_combination(combo: Combination, inv: Inventory) -> ResolveResult:
                             "",
                             cfg.dispatch.tuned_dispatch,
                         )
-        var sig = signature_of(eff, cfg.dispatch.tuned_dispatch)
+        var sig = signature_of(
+            eff, cfg.dispatch.tuned_dispatch, resolved_value_knobs(cfg, inv)
+        )
         _ = tlog("resolve", combo.id + " -> " + sig)
         return ResolveResult(True, "", "", sig, cfg.dispatch.tuned_dispatch)
     except e:

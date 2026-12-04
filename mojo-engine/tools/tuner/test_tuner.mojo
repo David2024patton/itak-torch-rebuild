@@ -239,6 +239,40 @@ def _combo_by_id(
     return Optional[Combination](None)
 
 
+def test_signature_covers_value_knobs() raises:
+    # Two combinations differing only in one value knob
+    # must not share a signature (the knob is not on the
+    # signature-exempt list); two differing only in an
+    # exempt serve knob must share one.
+    var inv = build_inventory(SRC, "")
+    var a = Combination("planted-vt2", 1, "knob", "planted")
+    a.set_knob("MOJO_ENGINE_SPEC_VERIFY_MIN_T", "2")
+    var b = Combination("planted-vt4", 1, "knob", "planted")
+    b.set_knob("MOJO_ENGINE_SPEC_VERIFY_MIN_T", "4")
+    var ra = resolve_combination(a, inv)
+    var rb = resolve_combination(b, inv)
+    assert_true(ra.ok and rb.ok, "both verify_min_t singles must resolve")
+    assert_true(
+        ra.signature != rb.signature,
+        "a value-knob difference must move the signature",
+    )
+    assert_true(
+        find_sub(ra.signature, "MOJO_ENGINE_SPEC_VERIFY_MIN_T=2") >= 0,
+        "the signature must carry the resolved value knob",
+    )
+    var c = Combination("planted-port-a", 1, "knob", "planted")
+    c.set_knob("MOJO_ENGINE_SERVE_PORT", "18001")
+    var d = Combination("planted-port-b", 1, "knob", "planted")
+    d.set_knob("MOJO_ENGINE_SERVE_PORT", "18002")
+    var rc = resolve_combination(c, inv)
+    var rd = resolve_combination(d, inv)
+    assert_true(rc.ok and rd.ok, "both serve-port singles must resolve")
+    assert_true(
+        rc.signature == rd.signature,
+        "an exempt serve knob must not move the signature",
+    )
+
+
 def test_paths_combinations_resolve() raises:
     var inv = build_inventory(SRC, "")
     var combos = enumerate_combinations(inv, 1)

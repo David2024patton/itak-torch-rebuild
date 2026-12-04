@@ -234,6 +234,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_P", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_SEED", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_MIN_P", "sampler", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SAMPLE_DISTRIBUTION", "sampler", False)
+    )
     # dispatch: the rows are data, consulted at
     # construction; the arch keys the table to the card.
     specs.append(KnobSpec("MOJO_ENGINE_TUNED_DISPATCH", "dispatch", False))
@@ -719,6 +722,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.sampler.seed)
     if env_name == "MOJO_ENGINE_SAMPLE_MIN_P":
         return String(cfg.sampler.min_p)
+    if env_name == "MOJO_ENGINE_SAMPLE_DISTRIBUTION":
+        return cfg.sampler.distribution
     # dispatch
     if env_name == "MOJO_ENGINE_TUNED_DISPATCH":
         return String(cfg.dispatch.tuned_dispatch)

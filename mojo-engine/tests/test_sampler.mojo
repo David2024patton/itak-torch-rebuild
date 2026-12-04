@@ -13,6 +13,7 @@ from std.testing import TestSuite, assert_equal, assert_true
 from config import (
     EngineConfig,
     ModelKnobs,
+    parse_sample_distribution,
     parse_sample_min_p,
     parse_sample_seed,
     parse_sample_temperature,
@@ -145,6 +146,132 @@ def test_topk_tie_group_distribution_support() raises:
     assert_equal(_nonzero(probs), 4, "tie group survives whole: support 4")
     var exact = sampler_topk_indices_exactk(logits, 2)
     assert_equal(len(exact), 2, "exactly-k helper answers exactly 2")
+
+
+def test_truncated_distribution_matches_full_sort() raises:
+    # Cycle-2 fix G079 proof: the truncated route produces
+    # the identical distribution as full_sort on the
+    # corpus rows - same picks, same chosen probabilities
+    # (bit-exact Float32), same kept counts, same seed.
+    # Rows cover: a tie group straddling top_k, a top_p
+    # boundary, min_p active, the plain-temperature arm
+    # (no truncation at all), and a combined arm.
+    var rows = List[List[Float32]]()
+    rows.append(
+        _row([Float32(2.0), Float32(1.0), Float32(1.0), Float32(1.0)])
+    )
+    rows.append(
+        _row(
+            [
+                Float32(0.5),
+                Float32(2.0),
+                Float32(2.0),
+                Float32(-1.0),
+                Float32(0.25),
+            ]
+        )
+    )
+    rows.append(
+        _row(
+            [
+                Float32(3.0),
+                Float32(1.0),
+                Float32(0.0),
+                Float32(-2.0),
+                Float32(1.0),
+                Float32(0.5),
+            ]
+        )
+    )
+    var cfgs = List[SamplerConfig]()
+    cfgs.append(
+        SamplerConfig(
+            temperature=Float32(1.0), top_k=2, seed=UInt64(7)
+        )
+    )
+    cfgs.append(
+        SamplerConfig(
+            temperature=Float32(0.7), top_p=Float32(0.9), seed=UInt64(7)
+        )
+    )
+    cfgs.append(
+        SamplerConfig(
+            temperature=Float32(1.0), min_p=Float32(0.2), seed=UInt64(7)
+        )
+    )
+    cfgs.append(
+        SamplerConfig(temperature=Float32(1.3), seed=UInt64(7))
+    )
+    cfgs.append(
+        SamplerConfig(
+            temperature=Float32(0.5),
+            top_k=3,
+            top_p=Float32(0.95),
+            min_p=Float32(0.05),
+            seed=UInt64(7),
+        )
+    )
+    for ci in range(len(cfgs)):
+        var base = cfgs[ci].copy()
+        var full_cfg = SamplerConfig(
+            base.temperature,
+            base.top_k,
+            base.top_p,
+            base.seed,
+            base.min_p,
+            "full_sort",
+        )
+        var trunc_cfg = SamplerConfig(
+            base.temperature,
+            base.top_k,
+            base.top_p,
+            base.seed,
+            base.min_p,
+            "truncated",
+        )
+        for ri in range(len(rows)):
+            var a = Sampler(full_cfg)
+            var b = Sampler(trunc_cfg)
+            for _ in range(6):
+                var ta = a.pick(rows[ri])
+                var tb = b.pick(rows[ri])
+                assert_equal(ta, tb, "truncated pick matches full_sort")
+                assert_equal(
+                    a.last.chosen_prob,
+                    b.last.chosen_prob,
+                    "truncated chosen prob bit-matches full_sort",
+                )
+                assert_equal(
+                    a.last.kept_final,
+                    b.last.kept_final,
+                    "truncated kept count matches full_sort",
+                )
+    # The knob parser: legal values pass, an illegal one
+    # refuses naming the env var (mojo_engine_config).
+    assert_equal(
+        parse_sample_distribution("full_sort"), "full_sort", "parse full_sort"
+    )
+    assert_equal(
+        parse_sample_distribution("truncated"),
+        "truncated",
+        "parse truncated",
+    )
+    var refused = False
+    try:
+        _ = parse_sample_distribution("partial")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_SAMPLE_DISTRIBUTION") != -1
+    assert_true(refused, "illegal variant refuses naming the env var")
+    # A bad variant on a direct construction refuses by
+    # the module's own name too.
+    refused = False
+    try:
+        _ = SamplerConfig(
+            temperature=Float32(1.0), distribution="partial"
+        )
+    except e:
+        refused = String(e).find("sampler_bad_distribution") != -1
+    assert_true(refused, "bad variant refuses sampler_bad_distribution")
 
 
 def test_distribution_nan_element_refuses_by_name() raises:

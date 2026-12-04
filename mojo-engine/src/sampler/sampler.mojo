@@ -41,8 +41,8 @@
 #     utility with the strict semantics its name says
 #     (exactly min(top_k, width) indices, ties by lower
 #     id); it is NOT the distribution's filter.
-#   - SamplerConfig: the five knobs (temperature, top_k,
-#     top_p, seed, min_p) as one validated value. The defaults
+#   - SamplerConfig: the six knobs (temperature, top_k,
+#     top_p, seed, min_p, distribution) as one validated value. The defaults
 #     (0.0, 0, 1.0, 0) are greedy: temperature 0 selects the
 #     greedy path, which calls greedy_argmax and draws
 #     NOTHING from the RNG (the spec session's accounting
@@ -60,8 +60,9 @@
 # [0, 1] or non-finite), sampler_min_p_not_finite (a non-finite
 # min_p threshold), sampler_bad_probs (a negative or
 # non-finite probability fed to the min-p filter),
-# sampler_empty_logits (an empty row has no distribution and
-# no argmax).
+# sampler_bad_distribution (a distribution variant other
+# than full_sort / truncated), sampler_empty_logits (an
+# empty row has no distribution and no argmax).
 
 from std.math import exp, isinf, isnan
 
@@ -75,6 +76,7 @@ def validate_sampler_values(
     top_k: Int,
     top_p: Float32,
     min_p: Float32 = Float32(0.0),
+    distribution: String = "full_sort",
 ) raises:
     """The sampler family's value rules, shared by
     SamplerConfig's constructor so every construction path
@@ -117,11 +119,18 @@ def validate_sampler_values(
             " the filter), got "
             + String(min_p)
         )
+    if distribution != "full_sort" and distribution != "truncated":
+        raise Error(
+            "sampler_bad_distribution: distribution variant must be"
+            " full_sort or truncated, got '"
+            + distribution
+            + "'"
+        )
 
 
 struct SamplerConfig(Copyable, Movable):
-    """The five sampling knobs (temperature, top_k, top_p,
-    seed, min_p) as one validated value.
+    """The six sampling knobs (temperature, top_k, top_p,
+    seed, min_p, distribution) as one validated value.
 
     Defaults are the greedy point: temperature 0.0, top_k 0
     (filter off), top_p 1.0 (no truncation), seed 0. Any run
@@ -141,6 +150,13 @@ struct SamplerConfig(Copyable, Movable):
     upstream MAX sampler's semantics). Appended after
     seed so existing positional constructions are
     unchanged."""
+    var distribution: String
+    """The distribution construction route (cycle-2 fix
+    G079): full_sort (the standing merge-sort build,
+    default) or truncated (the bounded heap selection;
+    same distribution, no full sort). Appended after
+    min_p so existing positional constructions are
+    unchanged."""
 
     def __init__(
         out self,
@@ -149,13 +165,15 @@ struct SamplerConfig(Copyable, Movable):
         top_p: Float32 = Float32(1.0),
         seed: UInt64 = UInt64(0),
         min_p: Float32 = Float32(0.0),
+        distribution: String = "full_sort",
     ) raises:
-        validate_sampler_values(temperature, top_k, top_p, min_p)
+        validate_sampler_values(temperature, top_k, top_p, min_p, distribution)
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
         self.seed = seed
         self.min_p = min_p
+        self.distribution = distribution
 
     def is_greedy(self) -> Bool:
         """Temperature at or below zero is greedy (the Rust
@@ -349,11 +367,55 @@ def sampler_minp_filter(
     return out^
 
 
-def sampler_distribution(
-    logits: List[Float32], cfg: SamplerConfig
-) raises -> List[Float32]:
+def _weight_heap_before(weights: List[Float64], a: Int, b: Int) -> Bool:
+    """The truncated route's heap order (cycle-2 fix
+    G079): heavier weight first, ties by lower id - the
+    merge sort's order, so heap pops walk the row in
+    exactly the standing order."""
+    if weights[a] != weights[b]:
+        return weights[a] > weights[b]
+    return a < b
+
+
+def _weight_heap_sift_down(
+    mut heap: List[Int], weights: List[Float64], start: Int
+):
+    var i = start
+    var n = len(heap)
+    while True:
+        var left = 2 * i + 1
+        var right = left + 1
+        var best = i
+        if left < n and _weight_heap_before(weights, heap[left], heap[best]):
+            best = left
+        if right < n and _weight_heap_before(weights, heap[right], heap[best]):
+            best = right
+        if best == i:
+            break
+        var tmp = heap[i]
+        heap[i] = heap[best]
+        heap[best] = tmp
+        i = best
+
+
+def _sampler_distribution_impl(
+    logits: List[Float32], cfg: SamplerConfig, variant: String
+) raises -> Tuple[List[Float32], Int]:
     """One full-width probability row from one logits row
     under cfg: greedy is the one-hot at greedy_argmax.
+    Returns the row and the measured kept count (the
+    support size), folded out of the construction walk so
+    Sampler.pick does not rescan the row (cycle-2 fix
+    G079 part (c)).
+
+    The variant selects the construction route only
+    (G079): full_sort is the standing merge-sort walk;
+    truncated skips the sort when no truncation is active
+    (a plain softmax build) and otherwise selects tie
+    groups with a binary heap in the same pop order, so
+    the kept set, the kept-mass summation order, and the
+    resulting row are the standing ones. Any other
+    variant refuses sampler_bad_distribution.
 
     The sampled construction follows the upstream MAX
     sampler's reference semantics (adoption lane,
@@ -384,6 +446,13 @@ def sampler_distribution(
     the adoption window's first leg; the spec walk keeps
     its own spec_distribution for the speculative
     contract, untouched."""
+    if variant != "full_sort" and variant != "truncated":
+        raise Error(
+            "sampler_bad_distribution: distribution variant must be"
+            " full_sort or truncated, got '"
+            + variant
+            + "'"
+        )
     if len(logits) == 0:
         raise Error(
             "sampler_empty_logits: a distribution needs at least one logit"
@@ -393,7 +462,7 @@ def sampler_distribution(
         var one_hot = List[Float32](capacity=n)
         one_hot.resize(n, Float32(0.0))
         one_hot[greedy_argmax(logits)] = Float32(1.0)
-        return one_hot^
+        return (one_hot^, 1)
     var t = Float64(cfg.temperature)
     var maxv = Float64(logits[0])
     var max_idx = 0
@@ -439,10 +508,6 @@ def sampler_distribution(
         for i in range(n):
             if weights[i] < mp:
                 weights[i] = Float64(0.0)
-    var order = List[Int](capacity=n)
-    for i in range(n):
-        order.append(i)
-    var sorted_order = _sort_indices_by_weight(weights, order^)
     var k_eff = n
     if cfg.top_k > 0 and cfg.top_k < n:
         k_eff = cfg.top_k
@@ -451,33 +516,84 @@ def sampler_distribution(
     keep.resize(n, False)
     var kept_mass = Float64(0.0)
     var kept_count = 0
-    var pos = 0
-    while pos < len(sorted_order):
-        var group_end = pos + 1
-        while (
-            group_end < len(sorted_order)
-            and weights[sorted_order[group_end]] == weights[sorted_order[pos]]
-        ):
-            group_end += 1
-        # count_above is the group start (every earlier
-        # entry is strictly greater); mass_above is the
-        # kept prefix mass, which equals the
-        # strictly-greater mass because groups are
-        # processed in descending order and a failing
-        # group ends the walk (both predicates are
-        # monotone along the order).
-        var count_above = pos
-        var mass_above = kept_mass
-        var w = weights[sorted_order[pos]]
-        if w <= Float64(0.0):
-            break
-        if count_above >= k_eff or mass_above > p_budget:
-            break
-        for gi in range(pos, group_end):
-            keep[sorted_order[gi]] = True
-            kept_mass += weights[sorted_order[gi]]
-            kept_count += 1
-        pos = group_end
+    var truncation_active = (
+        k_eff < n or cfg.top_p < Float32(1.0) or cfg.min_p > Float32(0.0)
+    )
+    if variant == "truncated" and not truncation_active:
+        # G079 arm (a): no stage can drop anything, so the
+        # distribution is the plain softmax over the whole
+        # row; the standing walk would keep exactly the
+        # positive weights and divide by their sum, which
+        # is total (zero weights add nothing).
+        for i in range(n):
+            if weights[i] > Float64(0.0):
+                keep[i] = True
+                kept_count += 1
+        kept_mass = total
+    elif variant == "truncated":
+        # G079 arm (b): a binary heap over the indices,
+        # heapified in place, popped tie group by tie
+        # group in the merge sort's exact order; the walk
+        # predicates below are the standing ones, so the
+        # kept set and the kept-mass summation order are
+        # bit-identical to the full sort's.
+        var heap = List[Int](capacity=n)
+        for i in range(n):
+            heap.append(i)
+        var hi = n // 2 - 1
+        while hi >= 0:
+            _weight_heap_sift_down(heap, weights, hi)
+            hi -= 1
+        var popped = 0
+        while len(heap) > 0:
+            var w = weights[heap[0]]
+            if w <= Float64(0.0):
+                break
+            if popped >= k_eff or kept_mass > p_budget:
+                break
+            while len(heap) > 0 and weights[heap[0]] == w:
+                var idx = heap[0]
+                var last = heap.pop()
+                if len(heap) > 0:
+                    heap[0] = last
+                    _weight_heap_sift_down(heap, weights, 0)
+                keep[idx] = True
+                kept_mass += weights[idx]
+                kept_count += 1
+                popped += 1
+    else:
+        var order = List[Int](capacity=n)
+        for i in range(n):
+            order.append(i)
+        var sorted_order = _sort_indices_by_weight(weights, order^)
+        var pos = 0
+        while pos < len(sorted_order):
+            var group_end = pos + 1
+            while (
+                group_end < len(sorted_order)
+                and weights[sorted_order[group_end]]
+                == weights[sorted_order[pos]]
+            ):
+                group_end += 1
+            # count_above is the group start (every earlier
+            # entry is strictly greater); mass_above is the
+            # kept prefix mass, which equals the
+            # strictly-greater mass because groups are
+            # processed in descending order and a failing
+            # group ends the walk (both predicates are
+            # monotone along the order).
+            var count_above = pos
+            var mass_above = kept_mass
+            var w = weights[sorted_order[pos]]
+            if w <= Float64(0.0):
+                break
+            if count_above >= k_eff or mass_above > p_budget:
+                break
+            for gi in range(pos, group_end):
+                keep[sorted_order[gi]] = True
+                kept_mass += weights[sorted_order[gi]]
+                kept_count += 1
+            pos = group_end
     var out = List[Float32](capacity=n)
     out.resize(n, Float32(0.0))
     if kept_mass > 0.0:
@@ -500,7 +616,20 @@ def sampler_distribution(
         + String(cfg.min_p)
         + ")",
     )
-    return out^
+    return (out^, kept_count)
+
+
+def sampler_distribution(
+    logits: List[Float32], cfg: SamplerConfig
+) raises -> List[Float32]:
+    """One full-width probability row from one logits row
+    under cfg, built by the standing full_sort route (the
+    named opt-out construction; Sampler.pick routes
+    through the impl with cfg.distribution instead). The
+    semantics are _sampler_distribution_impl's docstring.
+    """
+    var built = _sampler_distribution_impl(logits, cfg, "full_sort")
+    return built[0].copy()
 
 
 struct SampleStats(Copyable, Movable):
@@ -569,12 +698,15 @@ struct Sampler(Copyable, Movable):
                 + " (temperature 0, no rng draw)",
             )
             return token
-        var probs = sampler_distribution(logits, self.cfg)
+        var built = _sampler_distribution_impl(
+            logits, self.cfg, self.cfg.distribution
+        )
+        var probs = built[0].copy()
         var picked = spec_sample_from(probs, self.rng.next_f64())
-        var kept_final = 0
-        for i in range(len(probs)):
-            if probs[i] > Float32(0.0):
-                kept_final += 1
+        # G079 part (c): the kept count comes out of the
+        # construction walk; pick no longer rescans the
+        # row to count the support.
+        var kept_final = built[1]
         self.last.greedy = False
         self.last.kept_topk = sampler_kept_topk(len(logits), self.cfg.top_k)
         self.last.kept_final = kept_final

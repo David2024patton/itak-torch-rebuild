@@ -27,6 +27,12 @@ comptime DEFAULT_SAMPLE_SEED = UInt64(0)
 # min-p filter, so a launch that sets nothing keeps the
 # exact pre-adoption distribution.
 comptime DEFAULT_SAMPLE_MIN_P = Float32(0.0)
+# Cycle-2 fix G079: the distribution construction route.
+# full_sort is the standing merge-sort construction
+# (default, bit-identical); truncated is the opt-in
+# bounded-selection construction that produces the same
+# distribution without sorting the whole row.
+comptime DEFAULT_SAMPLE_DISTRIBUTION = "full_sort"
 
 
 struct SamplerKnobs(Copyable, Movable):
@@ -37,6 +43,7 @@ struct SamplerKnobs(Copyable, Movable):
     var top_p: Float32
     var seed: UInt64
     var min_p: Float32
+    var distribution: String
 
     def __init__(
         out self,
@@ -45,12 +52,14 @@ struct SamplerKnobs(Copyable, Movable):
         top_p: Float32 = DEFAULT_SAMPLE_TOP_P,
         seed: UInt64 = DEFAULT_SAMPLE_SEED,
         min_p: Float32 = DEFAULT_SAMPLE_MIN_P,
+        distribution: String = DEFAULT_SAMPLE_DISTRIBUTION,
     ):
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
         self.seed = seed
         self.min_p = min_p
+        self.distribution = distribution
 
 
 def _parse_nonnegative_sampler(raw: String, env_name: String) raises -> Int:
@@ -134,6 +143,25 @@ def parse_sample_min_p(raw: String) raises -> Float32:
     return v
 
 
+def parse_sample_distribution(raw: String) raises -> String:
+    """MOJO_ENGINE_SAMPLE_DISTRIBUTION: the distribution
+    construction route (cycle-2 fix G079). full_sort is
+    the standing full merge-sort construction; truncated
+    selects candidates with a bounded heap walk and skips
+    the sort entirely when no truncation is active. Both
+    produce the same distribution; full_sort is the named
+    opt-out and reproduces the standing stream bit-for-bit.
+    """
+    if raw == "full_sort" or raw == "truncated":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_SAMPLE_DISTRIBUTION value '"
+        + raw
+        + "' is not a distribution variant (legal: full_sort,"
+        + " truncated)"
+    )
+
+
 def load_sampler(view: EnvView) raises -> SamplerKnobs:
     """The sampler module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -154,4 +182,9 @@ def load_sampler(view: EnvView) raises -> SamplerKnobs:
     var raw_sample_min_p = view.get("MOJO_ENGINE_SAMPLE_MIN_P")
     if raw_sample_min_p:
         knobs.min_p = parse_sample_min_p(raw_sample_min_p.value())
+    var raw_sample_dist = view.get("MOJO_ENGINE_SAMPLE_DISTRIBUTION")
+    if raw_sample_dist:
+        knobs.distribution = parse_sample_distribution(
+            raw_sample_dist.value()
+        )
     return knobs^

@@ -181,7 +181,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 87)
+    assert_equal(len(lines), 88)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -244,8 +244,10 @@ def test_registry_completeness() raises:
     # request read deadline; the cycle-2 critic fix
     # round registered MOJO_ENGINE_GPU to memory, the
     # runners' device switch, previously read by raw
-    # getenv outside the registry).
-    assert_equal(behavior, 56)
+    # getenv outside the registry; the cycle-2 fix
+    # round's G079 added SAMPLE_DISTRIBUTION to
+    # behavior).
+    assert_equal(behavior, 57)
     assert_equal(memory, 31)
 
 

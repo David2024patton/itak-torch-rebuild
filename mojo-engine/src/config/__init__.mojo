@@ -176,6 +176,7 @@ from config.prefix import (
     parse_prefix_tool_cache_max,
 )
 from config.sampler import (
+    DEFAULT_SAMPLE_DISTRIBUTION,
     DEFAULT_SAMPLE_MIN_P,
     DEFAULT_SAMPLE_SEED,
     DEFAULT_SAMPLE_TEMPERATURE,
@@ -183,6 +184,7 @@ from config.sampler import (
     DEFAULT_SAMPLE_TOP_P,
     SamplerKnobs,
     load_sampler,
+    parse_sample_distribution,
     parse_sample_min_p,
     parse_sample_seed,
     parse_sample_temperature,

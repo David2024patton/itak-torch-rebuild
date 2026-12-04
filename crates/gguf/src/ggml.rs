@@ -139,6 +139,10 @@ pub fn type_name(id: u32) -> &'static str {
         34 => "TQ1_0",
         35 => "TQ2_0",
         39 => "MXFP4",
+        40 => "NVFP4",
+        41 => "Q1_0",
+        42 => "Q2_0",
+        43 => "F8_E4M3",
         _ => "unknown",
     }
 }
@@ -168,6 +172,12 @@ mod tests {
         // Types still without readers must stay hard errors, not support.
         assert_eq!(GgmlType::from_id(9), None); // Q8_1
         assert_eq!(type_name(9), "Q8_1");
+        // Mainline ids 40-43 are named even though they have no reader.
+        assert_eq!(type_name(40), "NVFP4");
+        assert_eq!(type_name(41), "Q1_0");
+        assert_eq!(type_name(42), "Q2_0");
+        assert_eq!(type_name(43), "F8_E4M3");
+        assert_eq!(GgmlType::from_id(40), None);
     }
 
     #[test]

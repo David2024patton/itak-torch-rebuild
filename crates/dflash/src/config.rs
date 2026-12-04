@@ -226,7 +226,28 @@ impl DflashConfig {
                     ))
                 }
             },
-            None => meta.get_bool(KEY_CAUSAL).unwrap_or(false),
+            None => match meta.get_bool(KEY_CAUSAL) {
+                Some(flag) => flag,
+                None => {
+                    // Absent means false (the reference default). A
+                    // key that is present in any other type is not
+                    // absent: refuse it by name, as the sibling keys
+                    // refuse values of the wrong kind, instead of
+                    // silently treating it as false.
+                    let present_in_another_type = meta.get_u32(KEY_CAUSAL).is_some()
+                        || meta.get_f32(KEY_CAUSAL).is_some()
+                        || meta.get_u32_array(KEY_CAUSAL).is_some()
+                        || meta.get_bool_array(KEY_CAUSAL).is_some()
+                        || meta.get_array_len(KEY_CAUSAL).is_some();
+                    if present_in_another_type {
+                        return Err(invalid(
+                            KEY_CAUSAL,
+                            "causal flag is present but is neither a string nor a bool",
+                        ));
+                    }
+                    false
+                }
+            },
         };
 
         let rope_freq_base = required_f32(meta, KEY_ROPE_FREQ_BASE)?;
@@ -465,6 +486,19 @@ mod tests {
         meta.insert_u32_array(KEY_TARGET_LAYERS, &[1, 1]);
         let err = DflashConfig::from_metadata(&meta).expect_err("duplicate must fail");
         assert!(matches!(err, DflashError::InvalidMetadata { .. }));
+    }
+
+    #[test]
+    fn causal_flag_in_another_type_is_refused_by_name() {
+        // A present causal key holding a number is not the absent
+        // key: it must refuse by name, never silently read as false.
+        let mut meta = tiny_metadata();
+        meta.insert_u32(KEY_CAUSAL, 1);
+        let err = DflashConfig::from_metadata(&meta).expect_err("numeric causal must fail");
+        match err {
+            DflashError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_CAUSAL),
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 
 use crate::config::DflashConfig;
+use crate::error::{DflashError, Result};
 
 /// One position's stored rows for one layer.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,11 +103,18 @@ impl DflashCache {
 
     /// Store (or overwrite) one position's row on one layer. Called
     /// only by the model's injection pass, which validates widths
-    /// and position order before any store happens.
-    pub(crate) fn insert(&mut self, layer: usize, position: usize, row: KvRow) {
-        if let Some(map) = self.layers.get_mut(layer) {
-            map.insert(position, row);
-        }
+    /// and position order before any store happens. A layer index
+    /// the cache does not hold is refused by name: silently
+    /// discarding the row would leave a forward attending over
+    /// missing K/V with no error anywhere.
+    pub(crate) fn insert(&mut self, layer: usize, position: usize, row: KvRow) -> Result<()> {
+        let layer_count = self.layers.len();
+        let map = self
+            .layers
+            .get_mut(layer)
+            .ok_or(DflashError::LayerOutOfRange { layer, layer_count })?;
+        map.insert(position, row);
+        Ok(())
     }
 }
 
@@ -127,9 +135,9 @@ mod tests {
         let cfg = tiny_config();
         let mut cache = DflashCache::new(&cfg);
         assert!(cache.is_empty());
-        cache.insert(0, 3, row(1.0));
-        cache.insert(0, 1, row(2.0));
-        cache.insert(1, 3, row(3.0));
+        cache.insert(0, 3, row(1.0)).expect("in-range insert");
+        cache.insert(0, 1, row(2.0)).expect("in-range insert");
+        cache.insert(1, 3, row(3.0)).expect("in-range insert");
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.positions(), vec![1, 3]);
         assert!(cache.contains(3));
@@ -137,13 +145,35 @@ mod tests {
         assert_eq!(cache.get(0, 3).expect("row").k, vec![1.0; 4]);
         assert_eq!(cache.get(1, 3).expect("row").v, vec![3.0; 4]);
         // Overwrite replaces, never duplicates.
-        cache.insert(0, 3, row(9.0));
+        cache.insert(0, 3, row(9.0)).expect("in-range insert");
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.get(0, 3).expect("row").k, vec![9.0; 4]);
         // Ascending iteration regardless of insertion order.
         let seen: Vec<usize> = cache.iter_layer(0).map(|(p, _)| p).collect();
         assert_eq!(seen, vec![1, 3]);
         cache.reset();
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn insert_out_of_range_layer_is_refused_by_name() {
+        let cfg = tiny_config();
+        let mut cache = DflashCache::new(&cfg);
+        let layer_count = cfg.block_count as usize;
+        let err = cache
+            .insert(layer_count, 0, row(1.0))
+            .expect_err("out-of-range layer must refuse");
+        match err {
+            DflashError::LayerOutOfRange {
+                layer,
+                layer_count: held,
+            } => {
+                assert_eq!(layer, layer_count);
+                assert_eq!(held, layer_count);
+            }
+            other => panic!("expected LayerOutOfRange, got {other}"),
+        }
+        // The refused store left nothing behind.
         assert!(cache.is_empty());
     }
 }

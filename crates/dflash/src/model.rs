@@ -235,7 +235,7 @@ impl DflashModel {
         }
         for (layer, layer_rows) in staged.into_iter().enumerate() {
             for (position, row) in layer_rows {
-                cache.insert(layer, position, row);
+                cache.insert(layer, position, row)?;
             }
         }
         self.diag

@@ -104,6 +104,17 @@ pub enum DflashError {
         /// Row width the caller supplied.
         actual: usize,
     },
+    /// A cache store named a layer the cache does not hold: the
+    /// layer index is outside the cache's layer count, so the row
+    /// has nowhere lawful to go. Refused by name rather than
+    /// silently discarded, which would leave a forward attending
+    /// over missing K/V with no error anywhere.
+    LayerOutOfRange {
+        /// The offending layer index.
+        layer: usize,
+        /// How many layers the cache holds.
+        layer_count: usize,
+    },
     /// An injection or block position is not usable: positions must
     /// be strictly increasing within one call. (Re-injecting a
     /// position a cache already holds is not an error: it overwrites
@@ -209,6 +220,10 @@ impl fmt::Display for DflashError {
             Self::ConditioningWidth { expected, actual } => write!(
                 f,
                 "conditioning rows are {actual} wide but the fused projection requires {expected} (target layers x target hidden)"
+            ),
+            Self::LayerOutOfRange { layer, layer_count } => write!(
+                f,
+                "cache layer {layer} is out of range: the cache holds {layer_count} layers"
             ),
             Self::PositionConflict { position, detail } => {
                 write!(f, "position {position}: {detail}")

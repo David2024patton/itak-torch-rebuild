@@ -747,6 +747,22 @@ def test_battery_conditional_legs() raises:
         list_contains(legs, "decode_attn"),
         "the GQA single (a prefill-section knob) must still run attn legs",
     )
+    var cache_path = Combination("planted-cache-path", 2, "path", "planted")
+    cache_path.set_knob("MOJO_ENGINE_CACHE_DTYPE", "bf16")
+    legs = legs_for(cache_path, inv)
+    assert_true(
+        list_contains(legs, "draft"),
+        "a cache-dtype path changes KV bytes: draft legs apply",
+    )
+    var cache_preset = Combination("planted-cache-preset", 2, "preset", "planted")
+    cache_preset.set_knob("MOJO_ENGINE_CACHE_LAYOUT", "swizzled")
+    legs = legs_for(cache_preset, inv)
+    assert_true(
+        list_contains(legs, "draft"),
+        "a cache-layout preset changes KV bytes: draft legs apply",
+    )
+
+
 def test_planted_filing_appears_in_runs_index() raises:
     var headlines = load_headlines(
         "mojo-engine-planted-2026-12-02 | Planted headline here\n"

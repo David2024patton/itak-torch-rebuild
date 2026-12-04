@@ -157,6 +157,16 @@ def _touches_attention_or_cache(combo: Combination, inv: Inventory) -> Bool:
 def _touches_spec(combo: Combination, inv: Inventory) -> Bool:
     if combo.kind == "default":
         return True
+    if combo.kind == "path" or combo.kind == "preset":
+        # A cache dtype/layout path or preset rewrites the
+        # KV bytes the draft and verify path reads, so the
+        # draft legs price it like a spec change.
+        for i in range(len(combo.knob_env)):
+            if (
+                combo.knob_env[i] == "MOJO_ENGINE_CACHE_DTYPE"
+                or combo.knob_env[i] == "MOJO_ENGINE_CACHE_LAYOUT"
+            ):
+                return True
     if combo.kind == "site":
         return (
             combo.forced_site == "spec.verify"

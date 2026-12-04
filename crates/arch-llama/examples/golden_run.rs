@@ -143,6 +143,9 @@ fn parse_json_string(s: &str) -> Option<String> {
                             return None;
                         }
                         let lo = hex4(&mut chars)?;
+                        if !(0xdc00..0xe000).contains(&lo) {
+                            return None;
+                        }
                         let c = 0x1_0000 + ((hi - 0xd800) << 10) + (lo - 0xdc00);
                         out.push(char::from_u32(c).unwrap_or('\u{fffd}'));
                     } else {
@@ -397,4 +400,45 @@ fn run() -> Result<(), String> {
     }
     eprintln!("done in {:.1?}", t0.elapsed());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_json_string;
+
+    #[test]
+    fn valid_surrogate_pair_decodes() {
+        // U+10000, the first supplementary-plane code point.
+        assert_eq!(
+            parse_json_string("\"\\ud800\\udc00\""),
+            Some("\u{10000}".to_string())
+        );
+        // U+10FFFF, the last supplementary-plane code point.
+        assert_eq!(
+            parse_json_string("\"\\udbff\\udfff\""),
+            Some("\u{10ffff}".to_string())
+        );
+    }
+
+    #[test]
+    fn mismatched_low_surrogate_is_refused_not_misdecoded() {
+        // A high surrogate followed by a non-surrogate escape: the
+        // old code subtracted 0xdc00 from the value anyway, wrapping
+        // (release) or panicking (debug) instead of refusing.
+        assert_eq!(parse_json_string("\"\\ud800\\u0041\""), None);
+        // High surrogate followed by another high surrogate.
+        assert_eq!(parse_json_string("\"\\ud800\\ud800\""), None);
+        // High surrogate at the end of the string, pair truncated.
+        assert_eq!(parse_json_string("\"\\ud800\""), None);
+        assert_eq!(parse_json_string("\"\\ud800\\udc0\""), None);
+    }
+
+    #[test]
+    fn plain_and_bmp_escapes_still_decode() {
+        assert_eq!(
+            parse_json_string("\"a\\u00e9b\""),
+            Some("a\u{e9}b".to_string())
+        );
+        assert_eq!(parse_json_string("\"plain\""), Some("plain".to_string()));
+    }
 }

@@ -214,8 +214,32 @@ type Params struct {
 	Now time.Time
 }
 
-// Render builds the prompt. It is a pure function of its inputs.
-func Render(template string, messages []Message, p Params) (string, error) {
+// Template is a parsed chat template: the tokenize+parse half of
+// Render, split out so a caller serving many requests can pay it
+// once and cache the parsed form, paying only the render half per
+// request.
+type Template struct {
+	nodes []node
+}
+
+// Parse tokenizes and parses template text into its reusable
+// parsed form. A parse failure is the same named error Render
+// would return for the same text.
+func Parse(template string) (Template, error) {
+	toks, err := tokenize(template)
+	if err != nil {
+		return Template{}, err
+	}
+	nodes, err := parse(toks)
+	if err != nil {
+		return Template{}, err
+	}
+	return Template{nodes: nodes}, nil
+}
+
+// Render builds the prompt from the parsed template. It is a pure
+// function of its inputs.
+func (t Template) Render(messages []Message, p Params) (string, error) {
 	// A tool message's name is part of the prompt the model's
 	// ATEM template builds, so a message the template cannot
 	// name must not render at all: resolve every tool message's
@@ -236,14 +260,6 @@ func Render(template string, messages []Message, p Params) (string, error) {
 			return "", fmt.Errorf("%w: message %d has no name and no matching tool call", ErrUnresolvableTool, i)
 		}
 		resolved[i] = name
-	}
-	toks, err := tokenize(template)
-	if err != nil {
-		return "", err
-	}
-	nodes, err := parse(toks)
-	if err != nil {
-		return "", err
 	}
 	global := &scope{vars: map[string]value{}}
 	global.vars["bos_token"] = strValue(p.BOSToken)
@@ -275,10 +291,21 @@ func Render(template string, messages []Message, p Params) (string, error) {
 	}
 	env := &env{global: global, cur: global, macros: map[string]*macroNode{}, now: now, budget: &renderBudget{}}
 	var sb strings.Builder
-	if err := renderNodes(nodes, env, &sb); err != nil {
+	if err := renderNodes(t.nodes, env, &sb); err != nil {
 		return "", err
 	}
 	return sb.String(), nil
+}
+
+// Render builds the prompt from template text: Parse plus
+// Template.Render in one call, kept for callers (and tests) that
+// render a text once. It is a pure function of its inputs.
+func Render(template string, messages []Message, p Params) (string, error) {
+	t, err := Parse(template)
+	if err != nil {
+		return "", err
+	}
+	return t.Render(messages, p)
 }
 
 // toolNameForCallID finds the function name of the tool call with

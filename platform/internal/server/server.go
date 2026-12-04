@@ -141,6 +141,14 @@ type Server struct {
 	tpl       *engine.ChatTemplate
 	tplSource string // "", "config", "engine", "none"
 	tplDone   bool
+
+	// Parsed chat templates, keyed by the template text's hash:
+	// the parse half of a render is paid once per distinct
+	// template text, not once per request. parseFn is the parse
+	// seam, a field so tests can count parses through it.
+	parsedMu sync.Mutex
+	parsed   map[string]chattemplate.Template
+	parseFn  func(string) (chattemplate.Template, error)
 }
 
 // New builds the route table and modules.
@@ -180,12 +188,14 @@ func New(cfg Config) *Server {
 		eng = engine.Unavailable{}
 	}
 	s := &Server{
-		cfg:   cfg,
-		log:   cfg.Logger,
-		eng:   eng,
-		diag:  diag.New(),
-		cache: cache.NewWithLimit[[]byte](cfg.CacheTTL, cfg.CacheMaxEntries),
-		sched: scheduler.New(cfg.MaxConcurrent, cfg.MaxWaitersPerLane),
+		cfg:     cfg,
+		log:     cfg.Logger,
+		eng:     eng,
+		diag:    diag.New(),
+		cache:   cache.NewWithLimit[[]byte](cfg.CacheTTL, cfg.CacheMaxEntries),
+		sched:   scheduler.New(cfg.MaxConcurrent, cfg.MaxWaitersPerLane),
+		parsed:  make(map[string]chattemplate.Template),
+		parseFn: chattemplate.Parse,
 	}
 	if cfg.CacheTTL > 0 {
 		s.cacheStop = make(chan struct{})
@@ -480,6 +490,39 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.GenerationTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
+
+	// The response cache is consulted before any prompt work: a
+	// cache hit is the cheapest request the platform serves and
+	// must not pay a template render (or even a template fetch)
+	// to be served.
+	cacheable := chatCacheable(&req)
+	var cacheKey string
+	if cacheable && !req.Stream {
+		cacheKey = chatCacheKey(&req)
+		if body, hit := s.cache.Get(cacheKey); hit {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Torch-Cache", "hit")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
+			return
+		}
+	}
+
+	if req.Stream {
+		s.streamChat(w, r, &req)
+		return
+	}
+
+	// The prompt build runs inside the scheduler gate, so render
+	// CPU is bounded by the same concurrency cap that protects
+	// the engine (the streaming path acquires first inside
+	// streamChat, the same ordering).
+	release, ok := s.acquire(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+
 	prompt, err := s.buildPrompt(r.Context(), &req)
 	if err != nil {
 		// The model's own template could not be rendered. That is
@@ -501,30 +544,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		PresencePenalty:  req.PresencePenalty,
 		FrequencyPenalty: req.FrequencyPenalty,
 	}
-
-	if req.Stream {
-		s.streamChat(w, r, greq)
-		return
-	}
-
-	cacheable := chatCacheable(&req)
-	var cacheKey string
-	if cacheable {
-		cacheKey = chatCacheKey(&req)
-		if body, hit := s.cache.Get(cacheKey); hit {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Torch-Cache", "hit")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body)
-			return
-		}
-	}
-
-	release, ok := s.acquire(w, r)
-	if !ok {
-		return
-	}
-	defer release()
 
 	s.diag.RecordEngineCall()
 	ch, err := s.eng.Generate(r.Context(), greq)
@@ -598,12 +617,35 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, greq engine.GenerateRequest) {
+func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, req *chatRequest) {
 	release, ok := s.acquire(w, r)
 	if !ok {
 		return
 	}
 	defer release()
+
+	// The prompt build happens after the acquire, so render CPU
+	// sits inside the scheduler gate on this path too. Nothing
+	// has been written yet, so a render failure answers with the
+	// same named error the non-streaming path uses.
+	prompt, err := s.buildPrompt(r.Context(), req)
+	if err != nil {
+		s.log.Error("chat template render failed", "err", err)
+		s.writeError(w, http.StatusBadGateway, "chat_template_error", err.Error(), "")
+		return
+	}
+	greq := engine.GenerateRequest{
+		Model:            req.Model,
+		Prompt:           prompt,
+		MaxTokens:        req.MaxTokens,
+		Temperature:      req.Temperature,
+		TopP:             req.TopP,
+		Stop:             req.Stop,
+		Seed:             req.Seed,
+		TopK:             req.TopK,
+		PresencePenalty:  req.PresencePenalty,
+		FrequencyPenalty: req.FrequencyPenalty,
+	}
 
 	s.diag.RecordEngineCall()
 	ch, err := s.eng.Generate(r.Context(), greq)
@@ -843,12 +885,40 @@ func (s *Server) buildPrompt(ctx context.Context, req *chatRequest) (string, err
 			},
 		}
 	}
-	return chattemplate.Render(tpl.Template, converted, chattemplate.Params{
+	parsed, err := s.parsedTemplate(tpl.Template)
+	if err != nil {
+		return "", err
+	}
+	return parsed.Render(converted, chattemplate.Params{
 		BOSToken:            tpl.BOSToken,
 		EOSToken:            tpl.EOSToken,
 		AddGenerationPrompt: true,
 		Tools:               tools,
 	})
+}
+
+// parsedTemplate returns the parsed form of template text, cached
+// by the text's hash: the parse half of a render is paid once per
+// distinct template text, not once per request. Parse failures
+// are not cached, so a fixed template is retried on the next
+// request, matching resolveTemplate's outcome discipline.
+func (s *Server) parsedTemplate(text string) (chattemplate.Template, error) {
+	sum := sha256.Sum256([]byte(text))
+	key := hex.EncodeToString(sum[:])
+	s.parsedMu.Lock()
+	parsed, ok := s.parsed[key]
+	s.parsedMu.Unlock()
+	if ok {
+		return parsed, nil
+	}
+	parsed, err := s.parseFn(text)
+	if err != nil {
+		return chattemplate.Template{}, err
+	}
+	s.parsedMu.Lock()
+	s.parsed[key] = parsed
+	s.parsedMu.Unlock()
+	return parsed, nil
 }
 
 // convertMessage maps one wire message to the template's message

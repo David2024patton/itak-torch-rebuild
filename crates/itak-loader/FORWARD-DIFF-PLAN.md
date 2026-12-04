@@ -1,5 +1,13 @@
 # Forward diff: localizing Run B's first-token divergence
 
+> **SUPERSEDED for hypotheses 0–6 by the Follow-up section of
+> INTEGRATION-RUN-B.md (2026-10-29 evening); retained as the
+> historical plan.** The conventions this plan set out to test were
+> settled from llama.cpp source, the forward was fixed, and the
+> Stage 1 re-run reproduced the reference ids exactly. Read the
+> present-tense statements below as the state of knowledge when
+> the plan was written, not as the current state.
+
 Companion to INTEGRATION-RUN-B.md. Run B proved the pipeline runs
 and that the numerics diverge from llama.cpp at the first generated
 token (our top-1: 290 " the", p 4.4e-5; reference: 13796 " Paris",

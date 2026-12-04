@@ -13,58 +13,14 @@
 //! refusal and pass; the real-file proof runs on the server
 //! through the resident session (the GEMM's only consumer).
 
+mod common;
+use common::{backend_or_skip, check_close, lcg_bytes, lcg_input};
+
 use wgpu_compute::kernels::k10_q4k_gemm::{GemmShape, K10Pipeline};
 use wgpu_compute::kernels::k11_q6k_gemm::K11Pipeline;
 use wgpu_compute::kernels::k1_q4k_gemv::{K1ActGeom, K1Pipeline, ACT_GATED, ACT_NONE, ACT_SWIGLU};
 use wgpu_compute::kernels::k2_q6k_gemv::K2Pipeline;
-use wgpu_compute::{WgpuCompute, WgpuError};
-
-/// A backend, or `None` after printing why this machine cannot
-/// provide one.
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
-/// Deterministic pseudo-random f32s in [-0.5, 0.5) via a 64-bit
-/// LCG, matching the other kernel tests.
-fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
-    let mut state = seed.max(1);
-    (0..count)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((state >> 40) as u32) as f32 / (1u32 << 24) as f32 - 0.5
-        })
-        .collect()
-}
-
-/// Deterministic pseudo-random bytes via a small LCG.
-fn lcg_bytes(seed: u8, count: usize) -> Vec<u8> {
-    let mut state = seed;
-    (0..count)
-        .map(|_| {
-            state = state.wrapping_mul(31).wrapping_add(17);
-            state
-        })
-        .collect()
-}
+use wgpu_compute::WgpuCompute;
 
 /// A synthetic Q4_K tensor's raw bytes: `[out_rows][in_blocks]`
 /// super-blocks with pseudo-random payloads and a rotating set
@@ -156,36 +112,6 @@ fn sigmoid(x: f32) -> f32 {
 /// K7's SiLU quotient form, mirrored on the host.
 fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
-}
-
-/// Assert two result sets agree within reassociation noise.
-/// The fixture's random f16 headers give the weights a wide
-/// dynamic range (outputs reach ~1e3), so a per-element
-/// relative bound fails honest sums on cancellation alone:
-/// the GPU accumulates each dot in tiled vec4 order, the host
-/// reference in element order, and the difference is f32
-/// rounding at the scale of the largest partials. The bound
-/// is therefore relative to the result set's own magnitude
-/// scale (5e-5 of it, plus a small floor): a real indexing
-/// defect produces errors at the scale of the values
-/// themselves, orders above this band.
-fn check_close(label: &str, got: &[f32], want: &[f32]) {
-    assert_eq!(got.len(), want.len(), "{label}: length mismatch");
-    let scale = want.iter().fold(0.0f32, |a, w| a.max(w.abs()));
-    let tol = 2e-3 + 5e-5 * scale;
-    let mut max_diff = 0.0f32;
-    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
-        let diff = (g - w).abs();
-        max_diff = max_diff.max(diff);
-        assert!(
-            diff <= tol,
-            "{label}: element {i}: got {g}, want {w} (diff {diff}, tol {tol} at set scale {scale})"
-        );
-    }
-    eprintln!(
-        "{label}: max abs diff {max_diff:.3e} (set scale {scale:.3e}, rel {:.3e})",
-        max_diff / scale.max(1.0)
-    );
 }
 
 /// The shipped GEMM shape on this device, plus the narrow

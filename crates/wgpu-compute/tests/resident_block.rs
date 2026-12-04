@@ -20,6 +20,9 @@
 //! Needs a discrete Vulkan GPU under the backend's default
 //! policy; skips with a printed reason where none qualifies.
 
+mod common;
+use common::backend_or_skip;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,7 +32,7 @@ use muse_glimmer::{
     PatternSource, PositionCache, Result, TensorSource, TensorView, Weights,
 };
 use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
-use wgpu_compute::{ResidentSession, WgpuCompute, WgpuError};
+use wgpu_compute::{ResidentSession, WgpuCompute};
 
 /// A tiny deterministic byte/float source (the cross-backend
 /// fixture's generator, same seed discipline).
@@ -227,29 +230,6 @@ fn max_abs(a: &[f32], b: &[f32]) -> f32 {
         .fold(0.0f32, f32::max)
 }
 
-/// Build a backend or skip the test: the resident_session.rs
-/// discipline (a missing adapter is an environment fact, not
-/// a failure).
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
 const PROMPT: &[u32] = &[3, 100, 57, 900, 12, 640];
 const CAPTURE_LAYERS: &[usize] = &[1, 4];
 
@@ -257,7 +237,7 @@ const CAPTURE_LAYERS: &[usize] = &[1, 4];
 /// the capturing prefill and on a verify block.
 #[test]
 fn resident_block_logits_and_captures_match_cpu() {
-    let Some(backend) = backend_or_skip("resident block test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let cfg = cross_cfg();
@@ -359,7 +339,7 @@ fn resident_block_logits_and_captures_match_cpu() {
 /// refusal shapes refuse by name.
 #[test]
 fn resident_rewind_restores_the_committed_prefix() {
-    let Some(backend_a) = backend_or_skip("resident rewind test") else {
+    let Some(backend_a) = backend_or_skip() else {
         return;
     };
     let backend_b = WgpuCompute::new().expect("second backend instance builds");

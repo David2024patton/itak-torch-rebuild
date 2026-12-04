@@ -19,6 +19,9 @@
 //! boxes), exactly like the K1 tests. On David's server the
 //! 7900 XTX answers and every test runs for real.
 
+mod common;
+use common::backend_or_skip;
+
 use std::sync::Arc;
 
 use cpu_compute::CpuCompute;
@@ -30,29 +33,6 @@ use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
 use wgpu_compute::kernels::k4_rmsnorm::K4Pipeline;
 use wgpu_compute::kernels::k5_rope_kv::K5Pipeline;
 use wgpu_compute::kernels::k8_head::K8Pipeline;
-use wgpu_compute::{WgpuCompute, WgpuError};
-
-/// A backend, or `None` after printing why this machine cannot
-/// provide one (the K1 tests' pattern).
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
 
 /// Deterministic pseudo-random values in [-0.5, 0.5).
 fn lcg(seed: u64, count: usize) -> Vec<f32> {

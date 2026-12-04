@@ -40,13 +40,16 @@
 //! on the server through the verdict protocol in
 //! bench/k21-finish-2026-11-06.md.
 
+mod common;
+use common::{backend_or_skip, lcg_bytes, lcg_input};
+
 use gguf::GgmlType;
 use wgpu_compute::kernels::k21_q5k_mmv::{K21Pipeline, K21Shape};
 use wgpu_compute::kernels::k21_q5k_mmv_finish::K21FinishPipeline;
 use wgpu_compute::kernels::k3_q5k_gemv::{
     K3Pipeline, K3Weights, FINISH_NONE, FINISH_SCALE, FINISH_SOFTCAP,
 };
-use wgpu_compute::{GpuContext, WgpuCompute, WgpuError};
+use wgpu_compute::GpuContext;
 
 /// Glimmer's logit scale, the file value
 /// (0.1961161345243454 in f64; the head consumes the
@@ -54,55 +57,6 @@ use wgpu_compute::{GpuContext, WgpuCompute, WgpuError};
 const GLIMMER_LOGIT_SCALE: f32 = 0.19611613;
 /// Glimmer's logit softcap, the file value.
 const GLIMMER_LOGIT_SOFTCAP: f32 = 20.0;
-
-/// A backend, or `None` after printing why this
-/// machine cannot provide one.
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
-/// Deterministic pseudo-random f32s in [-0.5, 0.5)
-/// via a 64-bit LCG, matching the other kernel
-/// tests.
-fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
-    let mut state = seed.max(1);
-    (0..count)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((state >> 40) as u32) as f32 / (1u32 << 24) as f32 - 0.5
-        })
-        .collect()
-}
-
-/// Deterministic pseudo-random bytes via a small
-/// LCG.
-fn lcg_bytes(seed: u8, count: usize) -> Vec<u8> {
-    let mut state = seed;
-    (0..count)
-        .map(|_| {
-            state = state.wrapping_mul(31).wrapping_add(17);
-            state
-        })
-        .collect()
-}
 
 /// A synthetic Q5_K tensor's raw bytes (the sibling
 /// files' fixture: 176-byte blocks, rotating (d,

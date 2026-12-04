@@ -59,6 +59,9 @@
 //! the open arms. All arms need a discrete Vulkan GPU and
 //! skip where none qualifies.
 
+mod common;
+use common::backend_or_skip;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -69,7 +72,7 @@ use muse_glimmer::{
 };
 use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
 use wgpu_compute::timestamps::DiagMode;
-use wgpu_compute::{ResidentSession, WgpuCompute, WgpuError};
+use wgpu_compute::{ResidentSession, WgpuCompute};
 
 /// The shared MMV gate's env name (see
 /// `wgpu_compute::compute::MMV_MAX_ROWS_ENV`; not
@@ -295,29 +298,6 @@ fn max_abs(a: &[f32], b: &[f32]) -> f32 {
         .fold(0.0f32, f32::max)
 }
 
-/// Build a backend or skip the test: the resident tests'
-/// discipline (a missing adapter is an environment fact,
-/// not a failure).
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
 /// The resolved MMV gate this process was launched with:
 /// the block batch (16) is admitted exactly when the
 /// parsed threshold reaches it. Unset and unparsable
@@ -490,7 +470,7 @@ fn block_head_stays_k3_when_the_head_switch_is_off() {
         }
         return;
     }
-    let Some(backend) = backend_or_skip(test) else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if !diag_ready(test, &backend) {
@@ -535,7 +515,7 @@ fn block_head_routes_to_k21f_at_default_construction() {
         );
         return;
     }
-    let Some(backend) = backend_or_skip(test) else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if !diag_ready(test, &backend) {
@@ -566,7 +546,7 @@ fn block_head_stays_k3_fused_with_the_gate_closed() {
         );
         return;
     }
-    let Some(backend) = backend_or_skip(test) else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if !diag_ready(test, &backend) {
@@ -608,7 +588,7 @@ fn block_head_routes_to_k21f_with_the_gate_open() {
         );
         return;
     }
-    let Some(backend) = backend_or_skip(test) else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if !diag_ready(test, &backend) {

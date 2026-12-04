@@ -13,6 +13,9 @@
 //! Needs a discrete Vulkan GPU under the backend's default
 //! policy; skips with a printed reason where none qualifies.
 
+mod common;
+use common::backend_or_skip;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +26,7 @@ use muse_glimmer::{
     TensorSource, TensorView, Weights,
 };
 use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
-use wgpu_compute::{ResidentSession, WgpuCompute, WgpuError};
+use wgpu_compute::{ResidentSession, WgpuCompute};
 
 const FINGERPRINT: &str = "fixture-gguf-sha256-0000";
 
@@ -191,26 +194,6 @@ fn fixture_weights(cfg: &GlimmerConfig) -> Weights {
     Weights::load(&MapSource { tensors }, cfg).expect("fixture weights load")
 }
 
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
 fn temp_root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "itak-prefix-session-test-{}-{tag}",
@@ -283,7 +266,7 @@ fn resident_session_prefix_seam_refuses_f16_storage() {
     let root = temp_root("f16");
     std::env::set_var(itak_kv::DIR_ENV, &root);
 
-    let Some(_backend32) = backend_or_skip("prefix f16 guard") else {
+    let Some(_backend32) = backend_or_skip() else {
         std::env::remove_var(itak_kv::ENABLE_ENV);
         std::env::remove_var(itak_kv::DIR_ENV);
         return;

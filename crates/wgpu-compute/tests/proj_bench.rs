@@ -6,30 +6,13 @@
 //! synthetic shapes; the harness itself sweeps the
 //! real ones.
 
+mod common;
+use common::backend_or_skip;
+
 use muse_glimmer::Dtype;
 use wgpu_compute::kernels::k12_q8_quant::{ds_vec4s, qs_words};
 use wgpu_compute::kernels::k1_q4k_gemv::K1Pipeline;
-use wgpu_compute::{ProjBench, WgpuCompute, WgpuError};
-
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
+use wgpu_compute::{ProjBench, WgpuCompute};
 
 fn lcg_bytes(seed: u8, count: usize) -> Vec<u8> {
     let mut state = seed.max(1);

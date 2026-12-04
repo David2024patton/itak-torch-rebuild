@@ -28,6 +28,9 @@
 //! the raw-load refusal tests are pure CPU and run
 //! everywhere.
 
+mod common;
+use common::backend_or_skip;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -38,7 +41,7 @@ use dflash::{
 use gguf::ggml::GgmlType;
 use muse_glimmer::{Dtype, GlimmerError, Result as GlimmerResult, TensorSource, TensorView};
 use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
-use wgpu_compute::{DflashRawWeights, DflashSession, DflashSessionConfig, WgpuCompute, WgpuError};
+use wgpu_compute::{DflashRawWeights, DflashSession, DflashSessionConfig, WgpuCompute};
 
 /// A tiny deterministic byte/float source (the
 /// cross-backend fixture's generator, same seed
@@ -355,29 +358,6 @@ fn max_abs(a: &[f32], b: &[f32]) -> f32 {
         .fold(0.0f32, f32::max)
 }
 
-/// Build a backend or skip the test: the resident tests'
-/// discipline (a missing adapter is an environment fact,
-/// not a failure).
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
 /// The raw load's refusal shapes, CPU-only: they must
 /// name the same errors the CPU load names for the same
 /// broken files.
@@ -462,7 +442,7 @@ fn raw_load_refusals_match_the_cpu_load() {
 /// asserted at the end.
 #[test]
 fn dflash_session_matches_the_cpu_model() {
-    let Some(backend) = backend_or_skip("dflash session parity test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let cfg = fixture_cfg();
@@ -624,7 +604,7 @@ fn dflash_session_matches_the_cpu_model() {
 /// backend handle, so they ride the same skip).
 #[test]
 fn dflash_session_construction_refusals() {
-    let Some(backend) = backend_or_skip("dflash session construction test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let cfg = fixture_cfg();
@@ -667,7 +647,7 @@ fn dflash_session_construction_refusals() {
 /// in place.
 #[test]
 fn k17_rotate_matches_torch_math() {
-    let Some(backend) = backend_or_skip("k15 rotate test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let ctx = backend.context();
@@ -717,7 +697,7 @@ fn k17_rotate_matches_torch_math() {
 /// work.
 #[test]
 fn dflash_session_capped_forward_returns_the_full_prefix() {
-    let Some(backend) = backend_or_skip("dflash capped forward test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let cfg = fixture_cfg();
@@ -817,7 +797,7 @@ fn dflash_session_diag_timing_records_no_capture() {
         eprintln!("skipping dflash diag timing: WGPU_COMPUTE_DIAG is not `timing`");
         return;
     }
-    let Some(backend) = backend_or_skip("dflash diag timing test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if backend.context().diag_recorder().is_none() {
@@ -882,7 +862,7 @@ fn dflash_session_diag_capture_records_the_block() {
         eprintln!("skipping dflash diag capture: WGPU_COMPUTE_DIAG is not `capture`");
         return;
     }
-    let Some(backend) = backend_or_skip("dflash diag capture test") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     if backend.context().diag_recorder().is_none() {

@@ -30,6 +30,9 @@
 //! (`prefix_storage_refusal_gates_the_f16_composition`),
 //! which run everywhere.
 
+mod common;
+use common::backend_or_skip;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,7 +43,7 @@ use muse_glimmer::{
     TensorSource, TensorView, Weights,
 };
 use wgpu_compute::kernels::k1_q4k_gemv::f32_to_f16_bits;
-use wgpu_compute::{ResidentSession, WgpuCompute, WgpuError};
+use wgpu_compute::{ResidentSession, WgpuCompute};
 
 const FINGERPRINT: &str = "fixture-gguf-sha256-0000";
 /// Greedy continuation steps compared past the restore point
@@ -233,26 +236,6 @@ fn max_abs(a: &[f32], b: &[f32]) -> f32 {
         .fold(0.0f32, f32::max)
 }
 
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
 fn temp_root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "itak-prefix-session-test-{}-{tag}",
@@ -301,7 +284,7 @@ fn resident_session_prefix_store_round_trip() {
     let root = temp_root("main");
     std::env::set_var(itak_kv::DIR_ENV, &root);
 
-    let Some(backend_a) = backend_or_skip("prefix session round trip") else {
+    let Some(backend_a) = backend_or_skip() else {
         return;
     };
     let cfg = fixture_cfg();

@@ -14,33 +14,13 @@
 //! `k3_check` examples. A skip here is a reported event, never a
 //! silent one.
 
+mod common;
+use common::{backend_or_skip, lcg_input};
+
 use std::sync::Arc;
 
 use gguf::GgmlType;
 use muse_glimmer::{Compute, Dtype, TensorView};
-use wgpu_compute::{WgpuCompute, WgpuError};
-
-/// A backend, or `None` after printing why this machine cannot
-/// provide one.
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
 
 fn fill_payload(bytes: &mut [u8], seed: u8) {
     let mut state = seed;
@@ -101,18 +81,6 @@ fn synthetic_q5k_tensor() -> TensorView {
         shape: vec![256, 3],
         data: Arc::from(data.into_boxed_slice()),
     }
-}
-
-fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
-    let mut state = seed.max(1);
-    (0..count)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((state >> 40) as u32) as f32 / (1u32 << 24) as f32 - 0.5
-        })
-        .collect()
 }
 
 /// Compare a GPU result against the CPU reference at the

@@ -25,57 +25,13 @@
 //! the head-to-head speed proof runs on the server
 //! (bench/chunked-gemv-2026-11-05.md).
 
+mod common;
+use common::{backend_or_skip, lcg_bytes, lcg_input};
+
 use wgpu_compute::kernels::k1_q4k_gemv::{K1Pipeline, K1Weights};
 use wgpu_compute::kernels::k2_q6k_gemv::{K2Pipeline, K2Weights};
 use wgpu_compute::kernels::k3_q5k_gemv::{K3Pipeline, K3Weights};
-use wgpu_compute::{GpuContext, WgpuCompute, WgpuError};
-
-/// A backend, or `None` after printing why this machine
-/// cannot provide one.
-fn backend_or_skip() -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping GPU test: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
-
-/// Deterministic pseudo-random f32s in [-0.5, 0.5) via
-/// a 64-bit LCG, matching the other kernel tests.
-fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
-    let mut state = seed.max(1);
-    (0..count)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((state >> 40) as u32) as f32 / (1u32 << 24) as f32 - 0.5
-        })
-        .collect()
-}
-
-/// Deterministic pseudo-random bytes via a small LCG.
-fn lcg_bytes(seed: u8, count: usize) -> Vec<u8> {
-    let mut state = seed;
-    (0..count)
-        .map(|_| {
-            state = state.wrapping_mul(31).wrapping_add(17);
-            state
-        })
-        .collect()
-}
+use wgpu_compute::GpuContext;
 
 /// A synthetic Q4_K tensor's raw bytes (the sibling
 /// files' fixture: rotating (d, dmin) headers over LCG

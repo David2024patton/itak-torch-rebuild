@@ -9,27 +9,10 @@
 //! and reads back the eight result bytes. Devices without a
 //! suitable adapter skip, per the crate's test convention.
 
-use wgpu_compute::{K8Pipeline, WgpuCompute, WgpuError};
+mod common;
+use common::backend_or_skip;
 
-fn backend_or_skip(test: &str) -> Option<WgpuCompute> {
-    match WgpuCompute::new() {
-        Ok(b) => Some(b),
-        Err(WgpuError::NoSuitableAdapter { seen, .. }) => {
-            eprintln!(
-                "skipping {test}: no suitable adapter (enumerated: [{}])",
-                seen.join("; ")
-            );
-            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
-                panic!(
-                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
-                    seen.join("; ")
-                );
-            }
-            None
-        }
-        Err(e) => panic!("backend construction failed unexpectedly: {e}"),
-    }
-}
+use wgpu_compute::K8Pipeline;
 
 /// The host greedy pick: a strictly-greater scan, so the
 /// lowest index wins an exact tie.
@@ -58,7 +41,7 @@ fn lcg_logits(n: usize, seed: u32) -> Vec<f32> {
 
 #[test]
 fn k8_argmax_matches_host_greedy() {
-    let Some(backend) = backend_or_skip("k8 argmax") else {
+    let Some(backend) = backend_or_skip() else {
         return;
     };
     let ctx = backend.context();

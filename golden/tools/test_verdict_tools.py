@@ -142,6 +142,31 @@ def main():
               r.returncode == 1 and "not in golden" in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()[:80]}")
 
+        # Malformed records refuse by name, never a traceback.
+        noid = td / "cand_noid.jsonl"
+        noid.write_text(json.dumps({"prompt": "hi"}) + "\n")
+        r = run_compare(golden, noid)
+        check("compare.py: record without id exits 1 naming the line",
+              r.returncode == 1 and "refusing to certify:" in r.stderr
+              and "has no 'id'" in r.stderr and "Traceback" not in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:100]}")
+        nofield = dict(rec)
+        del nofield["completion_token_ids"]
+        badfield = td / "cand_badfield.jsonl"
+        badfield.write_text(json.dumps(nofield) + "\n")
+        r = run_compare(golden, badfield)
+        check("compare.py: record missing a field exits 1 naming it",
+              r.returncode == 1 and "completion_token_ids" in r.stderr
+              and "Traceback" not in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:100]}")
+        badjson = td / "cand_badjson.jsonl"
+        badjson.write_text("{not json\n")
+        r = run_compare(golden, badjson)
+        check("compare.py: invalid JSON exits 1 without a traceback",
+              r.returncode == 1 and "not valid JSON" in r.stderr
+              and "Traceback" not in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:100]}")
+
     spec = importlib.util.spec_from_file_location("compare_layers", HERE / "compare_layers.py")
     cl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cl)

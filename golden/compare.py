@@ -46,20 +46,40 @@ import json
 import sys
 
 
+REQUIRED_RECORD_FIELDS = (
+    "prompt",
+    "prompt_token_ids",
+    "completion_token_ids",
+    "completion_text",
+    "ended_with_eos",
+)
+
+
 def load_records(path):
     meta = None
     records = {}
     order = []
     with open(path, encoding="utf-8") as f:
-        for line in f:
+        for n, line in enumerate(f, start=1):
             line = line.strip()
             if not line:
                 continue
-            obj = json.loads(line)
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"{path}: record on line {n} is not valid JSON: {e}") from e
             if "meta" in obj and "id" not in obj:
                 meta = obj["meta"]
                 continue
+            if "id" not in obj:
+                raise ValueError(f"{path}: record on line {n} has no 'id'")
             pid = obj["id"]
+            for field in REQUIRED_RECORD_FIELDS:
+                if field not in obj:
+                    raise ValueError(
+                        f"{path}: record {pid!r} on line {n} is missing "
+                        f"required field {field!r}"
+                    )
             if pid in records:
                 raise ValueError(
                     f"{path}: duplicate prompt id {pid!r}; refusing to "

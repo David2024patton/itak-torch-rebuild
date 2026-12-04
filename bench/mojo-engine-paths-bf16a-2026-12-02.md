@@ -676,6 +676,8 @@ refusal at the compiled SPEC_VERIFY_MIN_T default
 2's DFlash legs at the default and is recorded there,
 not fixed here.
 
+Reference note (added by reconciliation): the distances in items 2 of both windows are measured from the then-standing pair 369.1010090652853 / 99.85849310085177. Against the current standing pair 368.83943708986044 / 99.86595419794321, this route's frozen pair stands at +1.3153657969087 (rel 3.57e-3) at 512 and +0.18832198157907 (rel 1.89e-3) at 1,022. The route's own pair and its drift bound are unchanged.
+
 ## Landing note: rebased onto the Wave 12 head (2026-12-03)
 
 The lane (12 commits: Half A, card stage C1-C10, and the

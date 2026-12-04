@@ -286,6 +286,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # law refuses it over any other cache route at
     # construction, below.
     var prefill_attn_upstream_bf16: Bool
+    var upstream_scratch_pooled: Bool
     # Beat-It Wave 6: the device-resident prefill
     # knob (default off; same plumbing and promotion
     # law). Routes prefill_batch through
@@ -366,6 +367,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_attn_gqa_splitdot: Bool = False,
         cache_dtype: String = "f32",
         prefill_attn_upstream_bf16: Bool = False,
+        upstream_scratch_pooled: Bool = False,
         gemv_q6k_r2: Bool = False,
         verify_rope_scalar_pos: Bool = False,
     ) raises:
@@ -555,6 +557,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.gemv_q6k_r2 = gemv_q6k_r2
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
+        self.upstream_scratch_pooled = upstream_scratch_pooled
         self.embed_ones = List[DeviceBuffer[DType.float32]]()
         _ = log_debug(
             "model",
@@ -1149,6 +1152,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
                     self.prefill_attn_upstream_bf16,
+                    self.upstream_scratch_pooled,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_buf_cfg(
@@ -1225,6 +1229,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
                     self.prefill_attn_upstream_bf16,
+                    self.upstream_scratch_pooled,
                 )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -1306,6 +1311,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
                     self.prefill_attn_upstream_bf16,
+                    self.upstream_scratch_pooled,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_cfg(
@@ -1382,6 +1388,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
                     self.prefill_attn_upstream_bf16,
+                    self.upstream_scratch_pooled,
                 )
         _ = log_debug(
             "model",

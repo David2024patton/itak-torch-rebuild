@@ -224,6 +224,7 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
     q_heads: Int,
     kv_heads: Int,
     head_dim: Int,
+    scratch_pooled: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """The upstream route's batch attention: Modular's
     compiled RDNA flash attention over the BF16
@@ -273,7 +274,16 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
     attention_upstream_check_window(kind)
     var row_q = q_heads * head_dim
     var q_elems = batch * row_q
-    var q_bf16 = rt.ctx.enqueue_create_buffer[DType.bfloat16](q_elems)
+    # Cycle-2 fix G121: scratch_pooled draws Q and O
+    # from the runtime's grow-only BF16 arenas and
+    # creates the widened output uninitialized (the
+    # widen kernel writes every element); per_call
+    # (the default) is the standing route exactly.
+    var q_bf16 = (
+        rt.upstream_q_bf16_scratch(q_elems)
+        if scratch_pooled
+        else rt.ctx.enqueue_create_buffer[DType.bfloat16](q_elems)
+    )
     rt.ctx.enqueue_function[attn_upstream_narrow_kernel](
         q_buf,
         q_bf16,
@@ -283,7 +293,11 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
     )
     var k_bf16 = kv.gather_visible_bf16(rt, layer, False)
     var v_bf16 = kv.gather_visible_bf16(rt, layer, True)
-    var o_bf16 = rt.ctx.enqueue_create_buffer[DType.bfloat16](q_elems)
+    var o_bf16 = (
+        rt.upstream_o_bf16_scratch(q_elems)
+        if scratch_pooled
+        else rt.ctx.enqueue_create_buffer[DType.bfloat16](q_elems)
+    )
     var scale = Float32(1.0) / sqrt(Float32(head_dim))
     if kind.is_global:
         flash_attention(
@@ -321,7 +335,11 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
             scale,
             rt.ctx,
         )
-    var y_dev = create_zero_f32(rt, q_elems)
+    var y_dev = (
+        rt.ctx.enqueue_create_buffer[DType.float32](q_elems)
+        if scratch_pooled
+        else create_zero_f32(rt, q_elems)
+    )
     rt.ctx.enqueue_function[attn_upstream_widen_kernel](
         o_bf16,
         y_dev,
@@ -339,7 +357,8 @@ def attention_upstream_bf16_buf[Store: DeviceKvStore](
         + String(span)
         + " mask="
         + ("causal" if kind.is_global else "sliding_window_2048")
-        + " store=cache_bf16",
+        + " store=cache_bf16 scratch="
+        + ("pooled" if scratch_pooled else "per_call"),
     )
     return y_dev^
 

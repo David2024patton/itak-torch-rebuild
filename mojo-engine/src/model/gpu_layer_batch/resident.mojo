@@ -961,6 +961,7 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
     attn_gqa: Bool = False,
     attn_splitdot: Bool = False,
     attn_upstream: Bool = False,
+    upstream_scratch_pooled: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Batched tiled split-KV attention over the layer's
     visible rows, Q resident: one tiled launch and one
@@ -1017,7 +1018,7 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
     if attn_upstream:
         return attention_upstream_bf16_buf(
             rt, kv, layer, q_buf, batch, start_position, q_heads,
-            kv_heads, head_dim,
+            kv_heads, head_dim, upstream_scratch_pooled,
         )
     attn_validate_tile(tile)
     if attn_gqa or attn_splitdot:

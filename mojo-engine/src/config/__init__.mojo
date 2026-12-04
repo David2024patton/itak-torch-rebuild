@@ -33,11 +33,13 @@ from config.attention import (
     DEFAULT_ATTN_MAX_SPLITS,
     DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
     DEFAULT_ATTN_TILE_POSITIONS,
+    DEFAULT_UPSTREAM_SCRATCH,
     AttentionKnobs,
     load_attention,
     parse_attn_max_splits,
     parse_attn_split_span,
     parse_attn_tile_positions,
+    parse_upstream_scratch,
 )
 from config.dispatch import (
     DEFAULT_DISPATCH_ARCH,

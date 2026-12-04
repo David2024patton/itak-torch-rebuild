@@ -266,6 +266,20 @@ struct GpuRuntime(Movable):
     # __init__ parameters, the positional law.
     var dequant_scratch: List[DeviceBuffer[DType.float16]]
     var dequant_scratch_capacity: Int
+    # The upstream BF16 attention route's Q and O
+    # scratch arenas (cycle-2 fix G121): the same
+    # one-element-list grow-only pattern, two buffers
+    # because Q is still being read when O is written.
+    # Each is dead once its consumer's launch is
+    # enqueued (narrow -> flash reads Q; flash -> widen
+    # reads O), and the context's queue is in-order, so
+    # one buffer per role serves every call in sequence.
+    # Capacities are element counts, 0 before the first
+    # acquire. LAST fields and LAST __init__ parameters.
+    var upstream_q_scratch: List[DeviceBuffer[DType.bfloat16]]
+    var upstream_q_scratch_capacity: Int
+    var upstream_o_scratch: List[DeviceBuffer[DType.bfloat16]]
+    var upstream_o_scratch_capacity: Int
 
     def __init__(
         out self,
@@ -281,6 +295,10 @@ struct GpuRuntime(Movable):
         var scratch: ScratchPool,
         var dequant_scratch: List[DeviceBuffer[DType.float16]],
         dequant_scratch_capacity: Int,
+        var upstream_q_scratch: List[DeviceBuffer[DType.bfloat16]],
+        upstream_q_scratch_capacity: Int,
+        var upstream_o_scratch: List[DeviceBuffer[DType.bfloat16]],
+        upstream_o_scratch_capacity: Int,
     ):
         self.ctx = ctx^
         self.budget_cap_bytes = budget_cap_bytes
@@ -294,6 +312,10 @@ struct GpuRuntime(Movable):
         self.scratch = scratch^
         self.dequant_scratch = dequant_scratch^
         self.dequant_scratch_capacity = dequant_scratch_capacity
+        self.upstream_q_scratch = upstream_q_scratch^
+        self.upstream_q_scratch_capacity = upstream_q_scratch_capacity
+        self.upstream_o_scratch = upstream_o_scratch^
+        self.upstream_o_scratch_capacity = upstream_o_scratch_capacity
 
     @staticmethod
     def _make_context() raises -> DeviceContext:
@@ -335,6 +357,10 @@ struct GpuRuntime(Movable):
             -1,
             ScratchPool(),
             List[DeviceBuffer[DType.float16]](),
+            0,
+            List[DeviceBuffer[DType.bfloat16]](),
+            0,
+            List[DeviceBuffer[DType.bfloat16]](),
             0,
         )
 
@@ -571,6 +597,65 @@ struct GpuRuntime(Movable):
                 "dequant arena grow capacity=" + String(n),
             )
         return self.dequant_scratch[0].copy()
+
+    def upstream_q_bf16_scratch(
+        mut self, n: Int
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The upstream BF16 attention route's shared Q
+        scratch (cycle-2 fix G121): the dequant arena's
+        grow-only contract for the route's narrowed Q
+        buffer. Contents are UNDEFINED; the narrow
+        kernel writes every element the flash launch
+        then reads, in queue order. One buffer is safe
+        for the same reason as the dequant arena's: the
+        buffer is dead once the flash launch reading it
+        is enqueued, and the queue is in-order.
+
+        Named refusal: gpu_scratch_bad_size (the arena
+        family's refusal, a non-positive length is a
+        caller bug)."""
+        if n <= 0:
+            raise Error(
+                "gpu_scratch_bad_size: upstream Q arena length must be"
+                " positive, got "
+                + String(n)
+            )
+        if self.upstream_q_scratch_capacity < n:
+            var fresh = self.ctx.enqueue_create_buffer[DType.bfloat16](n)
+            self.upstream_q_scratch.clear()
+            self.upstream_q_scratch.append(fresh^)
+            self.upstream_q_scratch_capacity = n
+            _ = log_debug(
+                "gpu",
+                "upstream q arena grow capacity=" + String(n),
+            )
+        return self.upstream_q_scratch[0].copy()
+
+    def upstream_o_bf16_scratch(
+        mut self, n: Int
+    ) raises -> DeviceBuffer[DType.bfloat16]:
+        """The upstream BF16 attention route's shared O
+        scratch (cycle-2 fix G121): the Q arena's twin
+        for the flash launch's output, read by the widen
+        kernel. Separate from the Q arena because Q is
+        still being read when O is written. Same
+        grow-only contract and refusal."""
+        if n <= 0:
+            raise Error(
+                "gpu_scratch_bad_size: upstream O arena length must be"
+                " positive, got "
+                + String(n)
+            )
+        if self.upstream_o_scratch_capacity < n:
+            var fresh = self.ctx.enqueue_create_buffer[DType.bfloat16](n)
+            self.upstream_o_scratch.clear()
+            self.upstream_o_scratch.append(fresh^)
+            self.upstream_o_scratch_capacity = n
+            _ = log_debug(
+                "gpu",
+                "upstream o arena grow capacity=" + String(n),
+            )
+        return self.upstream_o_scratch[0].copy()
 
     def acquire_f32(
         mut self, n: Int

@@ -29,6 +29,14 @@ comptime DEFAULT_ATTN_MAX_SPLITS = 8
 # the chooser reaches 8 splits at 4,096 stored; at or below
 # 512 stored the launch stays single-split.
 comptime DEFAULT_ATTN_SPLIT_SPAN_POSITIONS = 512
+# MOJO_ENGINE_UPSTREAM_SCRATCH (cycle-2 fix G121): the
+# upstream BF16 attention route's scratch ownership.
+# per_call is the standing route (fresh device buffers
+# and a zero-filled output per call); pooled draws the
+# Q/O BF16 buffers from two grow-only runtime arenas
+# and creates the widened output uninitialized (the
+# widen kernel writes every element).
+comptime DEFAULT_UPSTREAM_SCRATCH = "per_call"
 
 
 struct AttentionKnobs(Copyable, Movable):
@@ -37,16 +45,19 @@ struct AttentionKnobs(Copyable, Movable):
     var tile_positions: Int
     var max_splits: Int
     var split_span_positions: Int
+    var upstream_scratch: String
 
     def __init__(
         out self,
         tile_positions: Int = DEFAULT_ATTN_TILE_POSITIONS,
         max_splits: Int = DEFAULT_ATTN_MAX_SPLITS,
         split_span_positions: Int = DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
+        upstream_scratch: String = DEFAULT_UPSTREAM_SCRATCH,
     ):
         self.tile_positions = tile_positions
         self.max_splits = max_splits
         self.split_span_positions = split_span_positions
+        self.upstream_scratch = upstream_scratch
 
 
 def parse_attn_tile_positions(raw: String) raises -> Int:
@@ -66,6 +77,21 @@ def parse_attn_split_span(raw: String) raises -> Int:
     return _parse_positive(raw, "MOJO_ENGINE_ATTN_SPLIT_SPAN_POSITIONS")
 
 
+def parse_upstream_scratch(raw: String) raises -> String:
+    """MOJO_ENGINE_UPSTREAM_SCRATCH: the upstream BF16
+    attention route's scratch ownership (cycle-2 fix
+    G121). per_call is the standing allocation route;
+    pooled draws Q/O from the runtime's grow-only BF16
+    arenas."""
+    if raw == "per_call" or raw == "pooled":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_UPSTREAM_SCRATCH value '"
+        + raw
+        + "' is not a scratch variant (legal: per_call, pooled)"
+    )
+
+
 def load_attention(view: EnvView) raises -> AttentionKnobs:
     """The attention module's values: the recorded
     defaults, each overridden by its env value when the
@@ -80,4 +106,7 @@ def load_attention(view: EnvView) raises -> AttentionKnobs:
     var raw_span = view.get("MOJO_ENGINE_ATTN_SPLIT_SPAN_POSITIONS")
     if raw_span:
         knobs.split_span_positions = parse_attn_split_span(raw_span.value())
+    var raw_scratch = view.get("MOJO_ENGINE_UPSTREAM_SCRATCH")
+    if raw_scratch:
+        knobs.upstream_scratch = parse_upstream_scratch(raw_scratch.value())
     return knobs^

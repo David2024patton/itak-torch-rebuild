@@ -133,6 +133,15 @@ def main():
         check("compare.py: full-meta matching candidate exits 0",
               r.returncode == 0, f"rc={r.returncode}")
 
+        # Records the golden set never asked for refuse certification.
+        extra_rec = dict(rec, id="p_extra")
+        extra = td / "cand_extra.jsonl"
+        extra.write_text(json.dumps(rec) + "\n" + json.dumps(extra_rec) + "\n")
+        r = run_compare(golden, extra)
+        check("compare.py: candidate with an extra record exits 1",
+              r.returncode == 1 and "not in golden" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
     spec = importlib.util.spec_from_file_location("compare_layers", HERE / "compare_layers.py")
     cl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cl)

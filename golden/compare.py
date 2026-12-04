@@ -243,7 +243,8 @@ def main(argv):
 
     extra = [pid for pid in cand if pid not in golden]
     if extra:
-        print(f"warning: candidate has {len(extra)} record(s) not in golden: {', '.join(extra)}")
+        print(f"refusing to certify: candidate has {len(extra)} record(s) not in golden: {', '.join(extra)}", file=sys.stderr)
+        return 1
 
     total = len(order)
     print(

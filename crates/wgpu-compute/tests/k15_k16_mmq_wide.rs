@@ -249,17 +249,22 @@ fn reference_gemm_f32(
 /// result and the exact f32 result: the activation
 /// quantization band.
 fn check_quant_band(label: &str, got: &[f32], exact: &[f32]) {
-    let scale = exact.iter().fold(0.0f32, |a, w| a.max(w.abs()));
-    let mut max_diff = 0.0f32;
-    for (g, w) in got.iter().zip(exact.iter()) {
-        max_diff = max_diff.max((g - w).abs());
+    assert_eq!(got.len(), exact.len(), "{label}: length mismatch");
+    for (i, (g, w)) in got.iter().zip(exact.iter()).enumerate() {
+        let diff = (g - w).abs();
+        let tol = 2e-3 + 0.05 * w.abs();
+        assert!(diff <= tol, "{label}: element {i}: got {g}, exact {w} (diff {diff}, tol {tol} per-element band)");
     }
-    let rel = max_diff / scale.max(1.0);
-    eprintln!("{label}: quantization band max rel diff {rel:.4} (set scale {scale:.3e})");
-    assert!(
-        rel <= 0.05,
-        "{label}: quantization band {rel} exceeds 5% of the result scale"
-    );
+}
+
+/// The per-element band's host proof: a 40-unit error
+/// on a zero element beside a large correct element
+/// must FAIL. Under the old set-scale band (max rel
+/// 0.04 at set scale 1000) this pair passed.
+#[test]
+#[should_panic]
+fn check_quant_band_rejects_a_large_error_on_a_zero_element() {
+    check_quant_band("per-element band proof", &[1000.0, 40.0], &[1000.0, 0.0]);
 }
 
 /// Quantize every row of `x` on the host: the reference the

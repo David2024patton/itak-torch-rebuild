@@ -3,8 +3,8 @@
 //! One canonical copy of the helpers nearly every test file
 //! used to carry privately: `backend_or_skip` (the
 //! `k1_synthetic.rs` version, with the REQUIRE_GPU escalation),
-//! `check_close` (the `k22_mmq.rs` version, bound
-//! 2e-3 + 5e-5 * scale), and the LCG byte/float generators.
+//! `check_close` (per-element bound: 2e-3 + 5e-5 * |want|
+//! per element), and the LCG byte/float generators.
 //! Test files pull what they need with `mod common;` plus a
 //! `use common::{...}` line; per-file copies are gone so the
 //! skip and tolerance behavior cannot drift between files.
@@ -37,26 +37,21 @@ pub fn backend_or_skip() -> Option<WgpuCompute> {
     }
 }
 
-/// Assert two result sets agree within reassociation
-/// noise (the GEMM test's bound: relative to the result
-/// set's own magnitude scale, plus a small floor).
+/// Assert two result sets agree element by element:
+/// each element's tolerance is relative to that
+/// element's own magnitude, plus a small floor, so one
+/// large correct element cannot license absolute error
+/// on a small one.
 pub fn check_close(label: &str, got: &[f32], want: &[f32]) {
     assert_eq!(got.len(), want.len(), "{label}: length mismatch");
-    let scale = want.iter().fold(0.0f32, |a, w| a.max(w.abs()));
-    let tol = 2e-3 + 5e-5 * scale;
-    let mut max_diff = 0.0f32;
+    let mut max_rel = 0.0f32;
     for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
         let diff = (g - w).abs();
-        max_diff = max_diff.max(diff);
-        assert!(
-            diff <= tol,
-            "{label}: element {i}: got {g}, want {w} (diff {diff}, tol {tol} at set scale {scale})"
-        );
+        let tol = 2e-3 + 5e-5 * w.abs();
+        max_rel = max_rel.max(diff / w.abs().max(1.0));
+        assert!(diff <= tol, "{label}: element {i}: got {g}, want {w} (diff {diff}, tol {tol} per-element)");
     }
-    eprintln!(
-        "{label}: max abs diff {max_diff:.3e} (set scale {scale:.3e}, rel {:.3e})",
-        max_diff / scale.max(1.0)
-    );
+    eprintln!("{label}: max scaled diff {max_rel:.3e}");
 }
 
 pub fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
@@ -202,4 +197,27 @@ pub fn k13_parity(backend: &WgpuCompute) -> K13Pipeline {
         return K13Pipeline::with_shape(&ctx.device, shape).expect("k13 parity pipeline builds");
     }
     K13Pipeline::with_shape(&ctx.device, MmqShape::new(64)).expect("k13 parity pipeline builds")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_close;
+
+    /// The per-element bound's host proof: an element
+    /// wrong by 0.05 beside a large correct element must
+    /// FAIL. Under the old set-scale bound (tol 0.052 at
+    /// set scale 1000) this pair passed.
+    #[test]
+    #[should_panic]
+    fn check_close_rejects_a_wrong_small_element_beside_a_large_one() {
+        check_close("per-element proof", &[1000.0, 0.05], &[1000.0, 0.0]);
+    }
+
+    /// Positive control: elements inside their own
+    /// per-element bounds pass, so the panic above is
+    /// the bound firing, not an always-failing helper.
+    #[test]
+    fn check_close_accepts_elements_inside_their_per_element_bounds() {
+        check_close("per-element control", &[1000.0, 0.001], &[1000.0, 0.0]);
+    }
 }

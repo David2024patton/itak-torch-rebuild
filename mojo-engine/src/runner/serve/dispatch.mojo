@@ -9,7 +9,6 @@ from serve.history import (
     bundle_json,
     history_json,
     leaderboard_json,
-    load_records,
     parse_bundle,
     parse_run_record,
     record_chain_valid,
@@ -53,6 +52,7 @@ from serve.server import (
 from runner.serve.chat import _do_chat
 from runner.serve.mcp import _jsonrpc, _mcp_call
 from runner.serve.registry import _model_detail_json, _registry_json
+from runner.serve.history_cache import history_records, history_refresh
 from runner.serve.state import ServeState
 
 def _dispatch(mut st: ServeState, raw: String) -> String:
@@ -88,17 +88,17 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
         elif route == ROUTE_DEBUG_LOG:
             body = st.ring.to_json()
         elif route == ROUTE_HISTORY:
-            var records = load_records(st.config.serve.history_dir)
+            var records = history_records(st)
             body = history_json(
                 records,
                 query_param(req.query, "source"),
                 query_param(req.query, "model"),
             )
         elif route == ROUTE_HISTORY_EXPORT:
-            var records2 = load_records(st.config.serve.history_dir)
+            var records2 = history_records(st)
             body = bundle_json(records2, st.config.serve.backend_target)
         elif route == ROUTE_LEADERBOARD:
-            var records3 = load_records(st.config.serve.history_dir)
+            var records3 = history_records(st)
             body = leaderboard_json(records3)
         elif route == ROUTE_RUNS_INGEST:
             body = _do_ingest(st, req.body)
@@ -267,6 +267,8 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
         except e:
             rejected += 1
             names.append(String(e))
+    if accepted > 0:
+        history_refresh(st)
     st.note(
         "serve.ingest",
         "accepted=" + String(accepted) + " rejected=" + String(rejected),

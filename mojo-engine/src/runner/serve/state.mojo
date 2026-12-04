@@ -5,11 +5,14 @@
 
 from config import (
     EngineConfig,
+    settings_stat,
 )
 from diag import log_debug
 from serve.factsheet import fact_sheet
 from serve.history import (
+    RUNS_FILE_NAME,
     ZERO_RECORD_HASH,
+    RunRecord,
     load_records,
 )
 from serve.server import (
@@ -31,6 +34,15 @@ struct ServeState(Movable):
     var stats: ServeStats
     var ring: DebugRing
     var seq: Int
+    # Cycle-2 fix G058: the resident history cache (knob
+    # MOJO_ENGINE_SERVE_HISTORY_CACHE=resident): the parsed
+    # records and the runs file's stat stamp they were read
+    # under. Invalid in reread mode (never consulted there).
+    var hist_cache: List[RunRecord]
+    var hist_cache_valid: Bool
+    var hist_stamp_exists: Bool
+    var hist_stamp_mtime_sec: Int64
+    var hist_stamp_mtime_nsec: Int64
 
     def __init__(
         out self,
@@ -70,6 +82,25 @@ struct ServeState(Movable):
         for i in range(len(existing)):
             if existing[i].record_sha256 != "":
                 self.last_record_sha = existing[i].record_sha256
+        # G058: in resident mode the startup load above IS
+        # the cache seed (it already ran to seed
+        # last_record_sha); the stamp is taken by the cache
+        # module on first use.
+        self.hist_cache = List[RunRecord]()
+        self.hist_cache_valid = False
+        self.hist_stamp_exists = False
+        self.hist_stamp_mtime_sec = Int64(0)
+        self.hist_stamp_mtime_nsec = Int64(0)
+        if config.serve.history_cache == "resident":
+            for i in range(len(existing)):
+                self.hist_cache.append(existing[i].copy())
+            self.hist_cache_valid = True
+            var stamp = settings_stat(
+                config.serve.history_dir + "/" + RUNS_FILE_NAME
+            )
+            self.hist_stamp_exists = stamp[0]
+            self.hist_stamp_mtime_sec = stamp[1]
+            self.hist_stamp_mtime_nsec = stamp[2]
         self.stats = ServeStats()
         self.ring = DebugRing(config.serve.debug_ring_lines)
         self.seq = 0

@@ -17,6 +17,7 @@ from serve.server import (
     parse_chat_request,
 )
 from runner.serve.generate_timed import _run_generation
+from runner.serve.history_cache import history_note_append
 from runner.serve.state import ServeState
 
 def _do_chat(
@@ -175,6 +176,7 @@ def _do_chat(
     try:
         append_record(st.config.serve.history_dir, rec)
         st.last_record_sha = rec_sha
+        history_note_append(st, rec)
     except e:
         st.note("serve.history", "run record append failed: " + String(e))
     st.note(

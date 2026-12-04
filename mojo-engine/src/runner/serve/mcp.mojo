@@ -8,7 +8,6 @@ from config import (
 from serve.history import (
     history_json,
     leaderboard_json,
-    load_records,
 )
 from serve.json import (
     json_escape,
@@ -20,6 +19,7 @@ from serve.server import (
     mcp_tools_json,
 )
 from runner.serve.chat import _do_chat
+from runner.serve.history_cache import history_records
 from runner.serve.state import ServeState
 
 def _mcp_result_json(tool: String, result_body: String) -> String:
@@ -44,12 +44,12 @@ def _mcp_dispatch(
     if tool == "debug_log":
         return _mcp_result_json(tool, st.ring.to_json())
     if tool == "history":
-        var records = load_records(st.config.serve.history_dir)
+        var records = history_records(st)
         return _mcp_result_json(
             tool, history_json(records, String(""), String(""))
         )
     if tool == "leaderboard":
-        var records2 = load_records(st.config.serve.history_dir)
+        var records2 = history_records(st)
         return _mcp_result_json(tool, leaderboard_json(records2))
     if tool == "chat":
         return _mcp_result_json(tool, _do_chat(st, body, String("mcp")))

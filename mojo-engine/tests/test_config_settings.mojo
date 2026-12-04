@@ -195,7 +195,7 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=98") != -1)
+    assert_true(summary.find("knobs=99") != -1)
     assert_true(summary.find("from_file=2") != -1)
     assert_true(summary.find("from_default=92") != -1)
     assert_true(summary.find("from_env=0") != -1)
@@ -203,7 +203,7 @@ def test_effective_lines_values_and_sources() raises:
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 98)
+    assert_equal(len(specs), 99)
     var sections = settings_sections()
     assert_equal(len(sections), 15)
     var memory = 0

@@ -64,6 +64,18 @@ comptime DEFAULT_SERVE_MAX_CONTEXT_BYTES = 32768
 # landed default is reconvert until the timing pair
 # (1 MB body, both variants) promotes incremental.
 comptime DEFAULT_SERVE_READ_MODE = "reconvert"
+# Cycle-2 fix G058: the history cache mode. reread is the
+# standing behavior (every history-shaped request re-reads,
+# re-parses, and re-hashes the whole runs file - the
+# opt-out); resident keeps the parsed records in ServeState
+# (seeded by the startup load that already seeds
+# last_record_sha), extends the cache on appends, and
+# detects an on-disk change by size/mtime at request time,
+# falling back to a full reread for that request with a
+# diag line naming it. The landed default is reread until
+# the timing pair on a 1,000-record history promotes
+# resident.
+comptime DEFAULT_SERVE_HISTORY_CACHE = "reread"
 comptime DEFAULT_SERVE_HISTORY_DIR = "serve_history"
 comptime DEFAULT_SERVE_MODELS_DIR = "/mnt/models"
 comptime DEFAULT_SERVE_BACKEND_TARGET = "gfx1100 / MAX 26.7"
@@ -92,6 +104,7 @@ struct ServeKnobs(Copyable, Movable):
     var attach_warn_tokens: Int
     var gpu_peak_bandwidth_gbps: Float64
     var read_mode: String
+    var history_cache: String
 
     def __init__(
         out self,
@@ -109,6 +122,7 @@ struct ServeKnobs(Copyable, Movable):
         attach_warn_tokens: Int = DEFAULT_SERVE_ATTACH_WARN_TOKENS,
         gpu_peak_bandwidth_gbps: Float64 = DEFAULT_GPU_PEAK_BANDWIDTH_GBPS,
         read_mode: String = DEFAULT_SERVE_READ_MODE,
+        history_cache: String = DEFAULT_SERVE_HISTORY_CACHE,
     ):
         self.host = host
         self.port = port
@@ -124,6 +138,7 @@ struct ServeKnobs(Copyable, Movable):
         self.attach_warn_tokens = attach_warn_tokens
         self.gpu_peak_bandwidth_gbps = gpu_peak_bandwidth_gbps
         self.read_mode = read_mode
+        self.history_cache = history_cache
 
 
 def parse_serve_read_mode(raw: String) raises -> String:
@@ -135,6 +150,18 @@ def parse_serve_read_mode(raw: String) raises -> String:
         "mojo_engine_config: MOJO_ENGINE_SERVE_READ_MODE value '"
         + raw
         + "' is not a read mode (legal: reconvert, incremental)"
+    )
+
+
+def parse_serve_history_cache(raw: String) raises -> String:
+    """MOJO_ENGINE_SERVE_HISTORY_CACHE: reread | resident
+    (cycle-2 fix G058)."""
+    if raw == "reread" or raw == "resident":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_SERVE_HISTORY_CACHE value '"
+        + raw
+        + "' is not a history cache mode (legal: reread, resident)"
     )
 
 
@@ -358,6 +385,11 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
     var raw_read_mode = view.get("MOJO_ENGINE_SERVE_READ_MODE")
     if raw_read_mode:
         knobs.read_mode = parse_serve_read_mode(raw_read_mode.value())
+    var raw_hist_cache = view.get("MOJO_ENGINE_SERVE_HISTORY_CACHE")
+    if raw_hist_cache:
+        knobs.history_cache = parse_serve_history_cache(
+            raw_hist_cache.value()
+        )
     return knobs^
 
 

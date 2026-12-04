@@ -289,6 +289,9 @@ def knob_specs() -> List[KnobSpec]:
         KnobSpec("MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS", "serve", False)
     )
     specs.append(KnobSpec("MOJO_ENGINE_SERVE_READ_MODE", "serve", False))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_SERVE_HISTORY_CACHE", "serve", True)
+    )
     # telemetry: the exporter sink is constructed once at
     # process start from the endpoint and holds its state
     # for the process's life; no live rebind exists, so

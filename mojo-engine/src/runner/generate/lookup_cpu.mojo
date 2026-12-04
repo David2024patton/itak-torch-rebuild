@@ -114,4 +114,4 @@ def _run_lookup(
     _ = fresh.forward_rows(prompt.copy())
     var t_pf1 = perf_counter_ns()
     var prefill_ms = (t_pf1 - t_pf0) // 1_000_000
-    _report_prefill(prefill_ms, generate_ms)
+    _report_prefill(prefill_ms, generate_ms, len(out) - 1)

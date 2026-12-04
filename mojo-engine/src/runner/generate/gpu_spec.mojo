@@ -219,4 +219,4 @@ def _run_gpu_spec(
         Float64(session.stats.acceptance_rate()),
     )
     tel.flush()
-    _report_prefill(begin_ms, generate_ms)
+    _report_prefill(begin_ms, generate_ms, len(out) - 1)

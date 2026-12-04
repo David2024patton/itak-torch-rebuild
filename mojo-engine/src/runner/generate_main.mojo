@@ -15,10 +15,12 @@
 #                 timed pass cannot pollute the run's cache.
 #   GENERATE_MS   the whole generate() call (6 prefill steps
 #                 + 15 decode steps + 16 logits evaluations).
-#   DECODE_TOK_S  approximate: 15 decode steps over
-#                 (GENERATE_MS - PREFILL_MS); the spread of
-#                 logits evaluations across that window makes
-#                 this a first-light figure, not a benchmark.
+#   DECODE_TOK_S  approximate: the run's actual decode
+#                 steps (tokens out minus the prefill
+#                 token) over (GENERATE_MS - PREFILL_MS);
+#                 the spread of logits evaluations across
+#                 that window makes this a first-light
+#                 figure, not a benchmark.
 #
 # Usage (from the mojo-engine/ directory):
 #   mojo run -I src src/runner/generate_main.mojo
@@ -395,7 +397,7 @@ def run() raises:
     _ = fresh.forward_rows(prompt.copy())
     var t_pf1 = perf_counter_ns()
     var prefill_ms = (t_pf1 - t_pf0) // 1_000_000
-    _report_prefill(prefill_ms, generate_ms)
+    _report_prefill(prefill_ms, generate_ms, len(out) - 1)
 
 
 def main():

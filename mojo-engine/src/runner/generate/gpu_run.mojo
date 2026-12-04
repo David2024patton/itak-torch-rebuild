@@ -159,4 +159,4 @@ def _run_gpu(
         prefill_attn_upstream_bf16,
         gemv_q6k_r2,
     )
-    _report_prefill(prefill_ms, phase[2])
+    _report_prefill(prefill_ms, phase[2], len(out) - 1)

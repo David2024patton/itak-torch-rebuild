@@ -103,4 +103,18 @@ grep -q '^TEACHER_FORCED_VERDICT_LINE=TEACHER_FORCED pass=8/8$' "$TMP/out4.txt" 
     || fail "case PASS_EQ: verdict line wrong: $(grep TEACHER_FORCED_VERDICT_LINE "$TMP/out4.txt" || echo none)"
 echo "extract_test: case PASS_EQ ok"
 
-echo "extract_test: PASS (4/4 cases)"
+# ---- case 5: TOKENS_COUNT that disagrees with DECODE_STEPS ----
+# Cycle-2 fix G013: a generate log whose TOKENS_COUNT is not
+# DECODE_STEPS + 1 (16) must fail TOKENS_COUNT_MISMATCH
+# instead of printing a decode rate divided by the stale
+# constant.
+sed 's|^TOKENS_COUNT 16|TOKENS_COUNT 24|' "$TMP/gpu1.log" > "$TMP/gpu_bad_count.log"
+cp "$TMP/gpu_bad_count.log" "$TMP/gpu1.log"
+if run_extract "$TMP/teacher_good.log" "$TMP/out5.txt"; then
+    fail "case COUNT: harness exited 0 on a TOKENS_COUNT=24 log"
+fi
+grep -q 'TOKENS_COUNT_MISMATCH' "$TMP/out5.txt" \
+    || fail "case COUNT: failure is not named TOKENS_COUNT_MISMATCH: $(cat "$TMP/out5.txt")"
+echo "extract_test: case COUNT ok (mismatched TOKENS_COUNT refused by name)"
+
+echo "extract_test: PASS (5/5 cases)"

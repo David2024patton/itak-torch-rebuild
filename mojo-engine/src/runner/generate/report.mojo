@@ -68,12 +68,20 @@ def _report_results(
     tel.flush()
 
 
-def _report_prefill(prefill_ms: Int, generate_ms: Int):
-    """The prefill timing prints, Wave B order and formats."""
+def _report_prefill(prefill_ms: Int, generate_ms: Int, decode_tokens: Int):
+    """The prefill timing prints, Wave B order and formats.
+
+    Cycle-2 fix G013: the decode rate divides by the run's
+    REAL decode token count (callers pass len(out) - 1: the
+    first token is produced by prefill, each further token
+    is one decode step), never a hardcoded 15 - a run that
+    stops early at EOS ran fewer steps, and the old divisor
+    overstated its rate by the step ratio. Nothing prints
+    when decode_tokens <= 0."""
     print("PREFILL_MS", String(prefill_ms))
     var decode_ms = generate_ms - prefill_ms
-    if decode_ms > 0:
-        var step_ms = Float64(decode_ms) / 15.0
+    if decode_ms > 0 and decode_tokens > 0:
+        var step_ms = Float64(decode_ms) / Float64(decode_tokens)
         print("DECODE_STEP_MS_APPROX", String(step_ms))
         print("DECODE_TOK_S_APPROX", String(1000.0 / step_ms))
     print("RUNNER_DONE")

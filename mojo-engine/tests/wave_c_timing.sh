@@ -134,6 +134,8 @@
 #   GOLDEN_FIRST8_MATCH_MISSING  no such line in a generate log
 #   GOLDEN_FIRST8_MATCH_NOT_1    line present, value not 1
 #   TOKENS_MISSING               no TOKENS line in a generate log
+#   TOKENS_COUNT_MISSING         no TOKENS_COUNT line in a log
+#   TOKENS_COUNT_MISMATCH        TOKENS_COUNT != DECODE_STEPS + 1
 #   (plus named *_MISSING / *_NOT_GPU / exit-code failures for
 #   the other required lines and for the proof / runner runs)
 #
@@ -325,7 +327,13 @@ extract_generate() {
     tokens=$(field_value "$file" TOKENS) || fail "TOKENS_MISSING: no TOKENS line in $file"
     [ -n "$tokens" ] || fail "TOKENS_MISSING: empty TOKENS line in $file"
     tokens_count=$(field_value "$file" TOKENS_COUNT) || fail "TOKENS_COUNT_MISSING: no TOKENS_COUNT line in $file"
-    [ "$tokens_count" = "16" ] || fail "TOKENS_COUNT_NOT_16: TOKENS_COUNT=$tokens_count in $file (decode_steps=15 assumes a 16-token run)"
+    # Cycle-2 fix G013: the decode divisor DECODE_STEPS is
+    # only honest when the run actually produced
+    # DECODE_STEPS + 1 tokens (the first token is prefill's);
+    # a changed generate length or an EOS-shortened run must
+    # fail by name here instead of printing a rate divided
+    # by a stale constant.
+    [ "$tokens_count" = "$((DECODE_STEPS + 1))" ] || fail "TOKENS_COUNT_MISMATCH: TOKENS_COUNT=$tokens_count but DECODE_STEPS=$DECODE_STEPS expects $((DECODE_STEPS + 1)) in $file"
     golden=$(field_value "$file" GOLDEN_FIRST8_MATCH) || fail "GOLDEN_FIRST8_MATCH_MISSING: no GOLDEN_FIRST8_MATCH line in $file"
     if [ "$golden" != "1" ]; then
         fail "GOLDEN_FIRST8_MATCH_NOT_1: GOLDEN_FIRST8_MATCH=$golden in $file"

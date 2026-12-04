@@ -533,13 +533,28 @@ fn q2_k_and_q3_k_tensors_load() {
     assert_eq!(out[0], 3.0);
     assert!(out[1..].iter().all(|&v| v == 0.0));
 
-    // Q3_K (11): one 256-element block, 110 zero bytes. d = 0 forces
-    // every output to 0.0 regardless of quants and scales.
-    let file =
-        GgufFile::from_bytes(build(&[], &[tensor("w", &[256], 11, vec![0u8; 110])], 32)).unwrap();
+    // Q3_K (11): one 256-element block, 110 bytes, using the same
+    // discriminating block as the dequant.rs unit tests (an all-zero
+    // block cannot catch a wrong decode: d = 0 annihilates every
+    // term). hmask all 0xFF, scales zero, d = 0x2800 so dl = -1,
+    // qs[0] = qs[32] = 0xE4 (block offsets 32 and 64).
+    let mut q3 = vec![0u8; 110];
+    q3[0..32].fill(0xFF);
+    q3[32] = 0xE4;
+    q3[64] = 0xE4;
+    q3[108] = 0x00;
+    q3[109] = 0x28;
+    let file = GgufFile::from_bytes(build(&[], &[tensor("w", &[256], 11, q3)], 32)).unwrap();
     let out = file.load_f32("w").unwrap();
     assert_eq!(out.len(), 256);
-    assert!(out.iter().all(|&v| v == 0.0));
+    for base in [0usize, 128] {
+        assert_eq!(out[base], 0.0);
+        assert_eq!(out[base + 32], -1.0);
+        assert_eq!(out[base + 64], -2.0);
+        assert_eq!(out[base + 96], -3.0);
+    }
+    assert_eq!(out[1], 0.0);
+    assert_eq!(out[255], 0.0);
 }
 
 #[test]

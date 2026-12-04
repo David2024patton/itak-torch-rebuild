@@ -252,11 +252,11 @@ def _rel_err(got: List[Float32], want: List[Float32]) -> Float64:
     return worst / scale
 
 
-def _kl_rows(
+def _kl_rows_max(
     got: List[Float32], want: List[Float32], batch: Int, rows: Int
 ) -> Float64:
-    """Mean per-row KL(softmax(want) || softmax(got))."""
-    var total = Float64(0.0)
+    """Worst per-row KL(softmax(want) || softmax(got))."""
+    var worst = Float64(0.0)
     for b in range(batch):
         var base = b * rows
         var max_w = Float64(want[base])
@@ -277,8 +277,9 @@ def _kl_rows(
             var q = exp(Float64(got[base + i]) - max_g) / sum_g
             if p > 0.0 and q > 0.0:
                 kl += p * log(p / q)
-        total += kl
-    return total / Float64(batch)
+        if kl > worst:
+            worst = kl
+    return worst
 
 
 def _pair_wmma(tensor_type: String) raises:
@@ -305,7 +306,7 @@ def _pair_wmma(tensor_type: String) raises:
         rel <= 5.0e-3,
         "wmma pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "wmma pairing KL too large for " + tensor_type
     )
@@ -342,7 +343,7 @@ def _pair_wmma_wide(tensor_type: String) raises:
         rel <= 5.0e-3,
         "wmma wide pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "wmma wide pairing KL too large for " + tensor_type
     )
@@ -393,7 +394,7 @@ def _pair_dequant_f16(tensor_type: String) raises:
         rel <= 5.0e-3,
         "dequant pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "dequant pairing KL too large for " + tensor_type
     )
@@ -444,7 +445,7 @@ def _pair_dequant_f16_big(tensor_type: String) raises:
         rel <= 5.0e-3,
         "big pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "big pairing KL too large for " + tensor_type
     )
@@ -501,7 +502,7 @@ def _pair_dequant_f16_fast(tensor_type: String) raises:
         rel <= 5.0e-3,
         "fast pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "fast pairing KL too large for " + tensor_type
     )
@@ -557,7 +558,7 @@ def _pair_dequant_f16_dbuf(tensor_type: String) raises:
         rel <= 5.0e-3,
         "dbuf pairing outside the fp16 bar for " + tensor_type,
     )
-    var kl = _kl_rows(got, want, BATCH, ROWS)
+    var kl = _kl_rows_max(got, want, BATCH, ROWS)
     assert_true(
         kl <= 1.0e-2, "dbuf pairing KL too large for " + tensor_type
     )

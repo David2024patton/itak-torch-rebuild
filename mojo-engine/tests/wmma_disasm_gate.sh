@@ -18,6 +18,10 @@
 # sidecar files the compiler emits. The gate FAILS when:
 #   - the compile fails,
 #   - any of the nine WMMA kernels has no sidecar, or
+#   - a sidecar's content does not name the kernel it
+#     is counted for (attribution by the embedded .name,
+#     never by filename alone; see the attribution note
+#     at the counting loops), or
 #   - the total v_wmma_* count is zero, or any single
 #     kernel's sidecar contains zero.
 # On success it prints one WMMA_GATE line per kernel plus
@@ -48,39 +52,71 @@ mojo build --target-accelerator gfx1100 --emit asm \
 
 total=0
 # Sidecars are attributed by CONTENT, never by
-# filename: the F16 trio's mangled names share a
-# truncated prefix, and a glob's first match is
-# whichever file ls sorts first, so filename
-# selection can count the wrong kernel (or count a
-# duplicate while the real kernel's sidecar sits
-# uncounted). For each expected kernel symbol,
-# exactly one sidecar may contain it.
-attribute() {
-    sym=$1
-    matches=$(grep -l "$sym" "$OUT_DIR"/*.amdgcn 2>/dev/null)
-    nmatch=$(printf '%s\n' "$matches" | grep -c amdgcn)
-    [ "$nmatch" -eq 1 ] || fail "sidecar attribution for $sym: expected exactly 1 matching sidecar, found $nmatch: $matches"
-    sidecar=$matches
-    count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
-    echo "WMMA_GATE kernel ${sym} v_wmma count ${count} artifact $(basename "$sidecar")"
-    [ "$count" -ge 1 ] || fail "${sym} emitted zero v_wmma instructions"
+# filename alone. The compiler emits no source-level
+# kernel names in the sidecars: each .amdgcn carries
+# exactly one kernel whose HSA metadata names it
+# (.name: <mangled stem>), and the filename is
+# probe_<that stem>.amdgcn. Attribution therefore
+# binds content to claim: a sidecar counts only when
+# its embedded .name matches the expected mangled
+# stem pattern for the kernel AND its filename stem
+# ends with that same .name (a copied or renamed
+# sidecar, whose content names another kernel,
+# fails). The F16 trio's three kernels share one
+# mangled stem modulo the trailing content hash, so
+# no name distinguishes them in the artifacts; the
+# trio is attributed as a set: exactly three
+# sidecars, three DISTINCT .name values, each
+# counted on its own instructions.
+kernel_name() {
+    grep -m1 '^[[:space:]]*\.name:' "$1" | sed 's/.*\.name:[[:space:]]*//;s/[[:space:]]*$//'
+}
+count_sidecar() {
+    # $1 = sidecar file, $2 = display name
+    name=$(kernel_name "$1")
+    stem=$(basename "$1" .amdgcn)
+    case "$stem" in
+        *"$name") ;;
+        *) fail "sidecar $1 content names kernel '$name', which its filename stem '$stem' does not carry" ;;
+    esac
+    count=$(grep -c '^[[:space:]]*v_wmma_' "$1")
+    echo "WMMA_GATE kernel $2 v_wmma count ${count} artifact $(basename "$1")"
+    [ "$count" -ge 1 ] || fail "$2 emitted zero v_wmma instructions"
     total=$((total + count))
 }
+attribute() {
+    # $1 = display name, $2 = mangled-stem fragment
+    # the kernel's .name must contain
+    disp=$1
+    frag=$2
+    found=""
+    foundn=0
+    for f in "$OUT_DIR"/*.amdgcn; do
+        n=$(kernel_name "$f")
+        case "$n" in
+            *"$frag"*) found=$f; foundn=$((foundn + 1)) ;;
+        esac
+    done
+    [ "$foundn" -eq 1 ] || fail "sidecar attribution for $disp: expected exactly 1 sidecar whose .name carries '$frag', found $foundn"
+    count_sidecar "$found" "$disp"
+}
 for shape in q4k q6k q5k; do
-    attribute "${shape}_gemm_wmma_kernel"
+    attribute "${shape}_gemm_wmma_kernel" "gemm_wmma_${shape}_gemm_wmm"
 done
 for shape in q4k q6k q5k; do
-    attribute "${shape}_gemm_wmma_wide_kernel"
+    attribute "${shape}_gemm_wmma_wide_kernel" "gemm_wmma_wide_${shape}_gem"
 done
-# Secondary guard for the F16 trio: exactly three
-# sidecars carry the module prefix (the attribution
-# above then binds each of the three symbols to
-# exactly one of them).
 f16_sidecars=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null)
 f16_count=$(printf '%s\n' "$f16_sidecars" | grep -c amdgcn)
 [ "$f16_count" -eq 3 ] || fail "expected 3 f16 WMMA kernel sidecars, found $f16_count"
-for sym in f16_gemm_wmma_wide_kernel f16_gemm_wmma_big_kernel f16_gemm_wmma_big_dbuf_kernel; do
-    attribute "$sym"
+f16_names=""
+for sidecar in $f16_sidecars; do
+    n=$(kernel_name "$sidecar")
+    case " $f16_names " in
+        *" $n "*) fail "f16 WMMA sidecars carry a duplicate kernel name '$n': the trio is not three distinct kernels" ;;
+    esac
+    f16_names="$f16_names $n"
+    count_sidecar "$sidecar" "f16_gemm_wmma (wide/big/dbuf trio member $n)"
 done
 [ "$total" -ge 1 ] || fail "zero v_wmma instructions in the compiled artifact"
 echo "WMMA_GATE PASS total v_wmma count ${total} target gfx1100 artifact probe.s + 9 kernel sidecars"

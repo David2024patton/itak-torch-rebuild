@@ -12,6 +12,7 @@ set -u
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+set -o pipefail
 cd ~/overnight-baseline || exit 1
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_BUILD_JOBS=4
@@ -30,6 +31,8 @@ for i in $(seq 1 120); do
     break
   fi
 done
+if pgrep -af "gpu-wave6" | grep -E "cargo|glimmer_generate|itak" | grep -v grep > /dev/null; then echo "ABORT: gpu-wave6 still active after 120 checks" >&2; exit 1; fi
+[ -f MANIFEST.txt ] || { echo "ABORT: MANIFEST.txt missing in ~/overnight-baseline" >&2; exit 1; }
 
 echo "== environment =="
 {
@@ -48,4 +51,4 @@ python3 bench/overnight_baseline.py \
   --repo ~/overnight-baseline \
   --model "$MODEL" \
   --out-dir "$OUT" 2>&1 | tee "$OUT/driver.log"
-echo "driver exit: ${PIPESTATUS[0]}"
+DRV=${PIPESTATUS[0]}; echo "driver exit: $DRV"; exit "$DRV"

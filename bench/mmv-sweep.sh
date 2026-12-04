@@ -54,12 +54,16 @@ echo "results: $OUTDIR"
 # arm logs record it).
 export WGPU_COMPUTE_DIAG=timing
 
+FAILED=0
+
 run_arm() {
     label=$1; shift
     echo "arm: $label"
+    local rc=0
     env "$@" "$BIN" --label "$label" --out "$OUTDIR/$label.csv" "${EXTRA[@]}" \
-        > "$OUTDIR/$label.log" 2>&1
+        > "$OUTDIR/$label.log" 2>&1 || rc=$?
     tail -2 "$OUTDIR/$label.log"
+    if [ "$rc" -ne 0 ]; then echo "arm $label FAILED rc=$rc (see $OUTDIR/$label.log)" >&2; FAILED=1; fi
 }
 
 # Since the 2026-11-06 default flip the UNSET MMV
@@ -85,5 +89,6 @@ run_arm chunked \
     "$CHUNK_ENV=16" \
     WGPU_COMPUTE_MMV_MAX_ROWS=1
 
+if [ "$FAILED" -ne 0 ]; then echo "sweep INCOMPLETE: one or more arms failed" >&2; exit 1; fi
 echo "done: $OUTDIR"
 ls -la "$OUTDIR"

@@ -273,6 +273,11 @@ def main():
     (args.out_dir / "compare.json").write_text(
         json.dumps(compare, ensure_ascii=False, indent=1))
     print("wrote compare.json", flush=True)
+    failed = sorted(pid for pid, o in ours.items() if o.get("rc") != 0)
+    if failed:
+        print(f"FAILED: engine exited nonzero for prompts: {failed}",
+              flush=True)
+        return 1
     return 0
 
 

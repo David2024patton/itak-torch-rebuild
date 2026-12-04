@@ -24,7 +24,9 @@ declare -A BACKENDS=(
   [rocm]=/home/server/llama.cpp/build-rocm/bin/llama-bench
 )
 vram_used() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
+FAILED=0
 for b in vulkan rocm; do
+  [ -x "${BACKENDS[$b]}" ] || { echo "FAIL $b missing binary ${BACKENDS[$b]}" >> "$OUT/summary.txt"; FAILED=1; continue; }
   for q in Q3_K_XL Q4_K_M Q5_K_M Q6_K_XL; do
     m="${MODELS[$q]}"; bin="${BACKENDS[$b]}"
     [ -f "$m" ] || { echo "SKIP $b $q missing model" >> "$OUT/summary.txt"; continue; }
@@ -35,9 +37,11 @@ for b in vulkan rocm; do
     SAMPLER=$!
     "$bin" -m "$m" -ngl 999 -p 512 -n 128 -r 3 > "$log" 2>&1
     echo "BENCH_EXIT:$?" >> "$log"
+    grep -q "^BENCH_EXIT:0$" "$log" || { echo "FAIL $b $q bench exit nonzero, see $log" >> "$OUT/summary.txt"; FAILED=1; }
     kill $SAMPLER 2>/dev/null; wait $SAMPLER 2>/dev/null
     grep -E "llama-bench|error|failed" "$log" | tail -4 >> "$OUT/summary.txt" || true
     echo "peak_vram_bytes: $(cat "$peak" 2>/dev/null)" >> "$OUT/summary.txt"
   done
 done
+if [ "$FAILED" -ne 0 ]; then echo "PHASE_A_FAILED" >> "$OUT/summary.txt"; exit 1; fi
 echo "PHASE_A_DONE" >> "$OUT/summary.txt"

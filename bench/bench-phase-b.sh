@@ -2,7 +2,7 @@
 # Phase B: llama-server accuracy + reasoning_strength + 2-user concurrency + KV log capture
 # Usage: bench-phase-b.sh <backend: vulkan|rocm> <model gguf path> <tag>
 # Server on port 18090, -c 131072 -np 4 (shared profile from research). Logs to /tmp/bench-results/
-set -u
+set -eu
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor
 # telemetry is OFF, always. Modular tools never phone home to
@@ -18,9 +18,10 @@ BIN=/home/server/llama.cpp/build-${BACKEND}/bin/llama-server
 SLOG="$OUT/server_${BACKEND}_${TAG}.log"
 "$BIN" -m "$MODEL" -ngl 99 -c 131072 -np 4 --jinja --host 127.0.0.1 --port 18090 > "$SLOG" 2>&1 &
 SRV=$!
-for _ in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:18090/health && break; sleep 5; done
+HEALTHY=0; for _ in $(seq 1 60); do if curl -sf -o /dev/null http://127.0.0.1:18090/health; then HEALTHY=1; break; fi; sleep 5; done; if [ "$HEALTHY" != 1 ]; then echo "PHASE_B_${BACKEND}_${TAG}_FAILED: server never became healthy, see $SLOG" >&2; kill $SRV 2>/dev/null || true; exit 1; fi
 grep -iE "kv|buffer" "$SLOG" | head -20 > "$OUT/kvlog_${BACKEND}_${TAG}.txt" || true
-python3 - "$OUT" "$TAG" "$BACKEND" <<'PYEOF'
+PYRC=0
+python3 - "$OUT" "$TAG" "$BACKEND" <<'PYEOF' || PYRC=$?
 import json, sys, time, urllib.request, concurrent.futures
 out, tag, backend = sys.argv[1], sys.argv[2], sys.argv[3]
 URL = "http://127.0.0.1:18090/v1/chat/completions"
@@ -66,5 +67,4 @@ with open(f"{out}/phaseb_{backend}_{tag}.json", "w") as f:
     json.dump(res, f, indent=1)
 print("PHASE_B_DONE", backend, tag)
 PYEOF
-kill $SRV 2>/dev/null; wait $SRV 2>/dev/null
-echo "PHASE_B_${BACKEND}_${TAG}_DONE"
+kill $SRV 2>/dev/null; wait $SRV 2>/dev/null; if [ "$PYRC" -ne 0 ]; then echo "PHASE_B_${BACKEND}_${TAG}_FAILED rc=$PYRC" >&2; exit "$PYRC"; fi; echo "PHASE_B_${BACKEND}_${TAG}_DONE"

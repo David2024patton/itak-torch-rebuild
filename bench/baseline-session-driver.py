@@ -249,6 +249,14 @@ def cmd_compare(a):
     (out_dir / "compare-matrix.json").write_text(
         json.dumps(matrix, ensure_ascii=False, indent=1))
     print("wrote compare-matrix.json", flush=True)
+    failed = [name for name, pair in matrix["pairs"].items()
+              if pair["any_token_divergence"]
+              or not all(p["prompt_ids_match"] and p["generated_x"] and p["generated_y"]
+                         for p in pair["prompts"].values())]
+    if failed:
+        print(f"COMPARE FAIL: {failed}", flush=True)
+        return 1
+    print("COMPARE PASS", flush=True)
     return 0
 
 

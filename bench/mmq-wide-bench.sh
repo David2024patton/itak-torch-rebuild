@@ -38,6 +38,7 @@ set -u
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+set -o pipefail
 OUT=/tmp/bench-results
 mkdir -p "$OUT"
 MODEL="${1:-/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf}"
@@ -54,6 +55,7 @@ cargo build --release -p wgpu-compute --example mmq_bench 2>&1 | tail -2
 GEN="$ROOT/target/release/examples/glimmer_generate"
 MMQB="$ROOT/target/release/examples/mmq_bench"
 [ -x "$GEN" ] || { echo "FAIL: glimmer_generate did not build" | tee -a "$OUT/summary.txt"; exit 1; }
+[ -x "$MMQB" ] || { echo "FAIL: mmq_bench did not build" | tee -a "$OUT/summary.txt"; exit 1; }
 
 # Repeated-sentence prompts (the gpu-resident note's
 # method). "The quick brown fox jumps over the lazy dog."
@@ -79,7 +81,7 @@ run_prefill() {
       "$GEN" "$MODEL" "$prompt" 4 --gpu >> "$log" 2>&1
     read -r ms tok <<< "$(grep -E '^phase=prefill ' "$log" | tail -1 \
       | sed -E 's/.*ms=([0-9]+) prompt_tokens=([0-9]+).*/\1 \2/')"
-    [ -n "${ms:-}" ] || { echo "FAIL $cfg rep $rep: no prefill line in $log" | tee -a "$OUT/summary.txt"; return 1; }
+    [ -n "${ms:-}" ] || { echo "FAIL $cfg rep $rep: no prefill line in $log" | tee -a "$OUT/summary.txt" >&2; return 1; }
     results="${results}${ms} ${tok}
 "
   done
@@ -112,6 +114,6 @@ for cfg in old wide; do
 done
 
 echo "--- per-tensor table (mmq_bench, batch 64) ---" | tee -a "$OUT/summary.txt"
-"$MMQB" --model "$MODEL" --batch 64 > "$OUT/mmq_wide_pertensor.log" 2>&1
-grep -E "^adapter|mmq |gemm |gemv " "$OUT/mmq_wide_pertensor.log" | tee -a "$OUT/summary.txt" || true
+"$MMQB" --model "$MODEL" --batch 64 > "$OUT/mmq_wide_pertensor.log" 2>&1 || { echo "FAIL: mmq_bench exited nonzero, see $OUT/mmq_wide_pertensor.log" | tee -a "$OUT/summary.txt"; exit 1; }
+grep -E "^adapter|mmq |gemm |gemv " "$OUT/mmq_wide_pertensor.log" | tee -a "$OUT/summary.txt"
 echo "MMQ_WIDE_DONE" | tee -a "$OUT/summary.txt"

@@ -116,6 +116,8 @@ Ranked headlines (full tables in the report):
   resident verify route is worth ~5% at history 20 and
   ~0.4% at 2,100, as wave 10 filed.
 
+Gate note: for non-default combinations, timing15's golden was its own warm phase under the combination's full config; the independent cross-check against the in-tree executor ran once, on the default combination only (8/8). Non-default combination timings are therefore gated self-referentially and carry that qualification until the in-tree re-run (see the 2026-12-03 correction) re-gates them against the in-tree executors.
+
 ## Fingerprint movers (flagged for David's gate call)
 
 Twenty combinations reproduce the standing pair exactly

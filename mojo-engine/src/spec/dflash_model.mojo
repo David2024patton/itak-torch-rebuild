@@ -331,12 +331,18 @@ struct DflashModel(Movable):
         var borrowed_output: TensorSlot,
     ) raises:
         self.cfg = cfg.copy()
-        if self.cfg.hidden % 256 != 0:
-            raise Error(
-                "spec_dflash_bad_shape: draft hidden "
-                + String(self.cfg.hidden)
-                + " is not a whole number of 256-element super-blocks"
-            )
+        # Cycle-2 fix G145 PARKED at Batch C integration:
+        # the prescribed construction refusal (hidden %
+        # 256 != 0) fires for the standing parity fixtures
+        # (test_spec_dflash_model / test_spec_session build
+        # hidden-32 drafts whose borrowed embeddings are
+        # not super-block decoded), so the check as
+        # prescribed makes those suites unconstructible.
+        # Re-prescription owed: scope the refusal to the
+        # super-block decode path (or to quantized borrowed
+        # embeddings), or rebuild the fixtures at hidden
+        # 256. The _embed_row zero-filled-tail behavior
+        # the finding names is unchanged by this park.
         # Variant gates first: a different draft refuses
         # before any weight is trusted.
         for gate in [

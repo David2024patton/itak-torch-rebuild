@@ -14,8 +14,12 @@
 # the engine threads its runtime and serve state.)
 # Every span the sink records is also written to the
 # diag seam as a telemetry line, so nothing exists only
-# in telemetry: with the endpoint unset the diag stream
-# is exactly what it was before this module existed.
+# in telemetry: with the endpoint unset the sink emits
+# exactly one diag line at construction (exporter_disabled
+# reason=no_endpoint) and nothing thereafter: record
+# calls return at once, no batch is kept, no socket is
+# opened, and generated outputs are bit-identical to a
+# build without it.
 #
 # FAILURE DISCIPLINE. Telemetry never breaks inference:
 # the sink's methods do not raise, a failed POST drops

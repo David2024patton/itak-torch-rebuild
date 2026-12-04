@@ -32,14 +32,50 @@ use tokenizer::{TokenType, Tokenizer, TokenizerData, TokenizerFamily};
 /// decimal byte length line, the raw bytes, and one newline.
 struct Frame {
     inner: BufReader<File>,
+    /// Total file length, so declared lengths from the untrusted
+    /// file can be bounded against what remains before allocating.
+    file_len: u64,
 }
 
 impl Frame {
     fn open(path: &Path) -> Result<Frame, String> {
         let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .len();
         Ok(Frame {
             inner: BufReader::new(file),
+            file_len,
         })
+    }
+
+    /// Bytes not yet consumed, per the reader's logical position.
+    fn remaining(&mut self) -> Result<u64, String> {
+        use std::io::Seek;
+        let pos = self
+            .inner
+            .stream_position()
+            .map_err(|e| e.to_string())?;
+        Ok(self.file_len.saturating_sub(pos))
+    }
+
+    /// Reads a `<key> <count>` header and bounds the count against
+    /// the remaining file bytes: every entry occupies at least one
+    /// byte, so a larger count is malformed by construction and is
+    /// refused by name before any allocation is sized by it.
+    fn count(&mut self, key: &str) -> Result<usize, String> {
+        let n: usize = self
+            .field(key)?
+            .parse()
+            .map_err(|_| format!("bad {key} count"))?;
+        let remaining = self.remaining()?;
+        if n as u64 > remaining {
+            return Err(format!(
+                "{key} count {n} exceeds remaining file bytes {remaining}"
+            ));
+        }
+        Ok(n)
     }
 
     fn line(&mut self) -> Result<String, String> {
@@ -71,6 +107,12 @@ impl Frame {
             .line()?
             .parse()
             .map_err(|_| "bad frame length".to_string())?;
+        let remaining = self.remaining()?;
+        if len as u64 > remaining {
+            return Err(format!(
+                "frame length {len} exceeds remaining file bytes {remaining}"
+            ));
+        }
         let mut buf = vec![0u8; len];
         self.inner.read_exact(&mut buf).map_err(|e| e.to_string())?;
         let mut nl = [0u8; 1];
@@ -82,11 +124,14 @@ impl Frame {
     }
 }
 
-fn parse_id(value: &str) -> Option<u32> {
+fn parse_id(value: &str) -> Result<Option<u32>, String> {
     if value == "-" {
-        None
+        Ok(None)
     } else {
-        value.parse().ok()
+        value
+            .parse()
+            .map(Some)
+            .map_err(|_| format!("bad special token id {value:?}"))
     }
 }
 
@@ -132,22 +177,16 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
         };
         let model = frame.field("model")?;
         let pre = frame.field("pre")?;
-        let bos = parse_id(&frame.field("bos")?);
-        let eos = parse_id(&frame.field("eos")?);
-        let unk = parse_id(&frame.field("unk")?);
-        let pad = parse_id(&frame.field("pad")?);
-        let n_tokens: usize = frame
-            .field("tokens")?
-            .parse()
-            .map_err(|_| "bad token count".to_string())?;
+        let bos = parse_id(&frame.field("bos")?)?;
+        let eos = parse_id(&frame.field("eos")?)?;
+        let unk = parse_id(&frame.field("unk")?)?;
+        let pad = parse_id(&frame.field("pad")?)?;
+        let n_tokens: usize = frame.count("tokens")?;
         let mut tokens = Vec::with_capacity(n_tokens);
         for _ in 0..n_tokens {
             tokens.push(frame.framed_string()?);
         }
-        let n_types: usize = frame
-            .field("token_types")?
-            .parse()
-            .map_err(|_| "bad token_types count".to_string())?;
+        let n_types: usize = frame.count("token_types")?;
         let mut token_types = Vec::with_capacity(n_types);
         for _ in 0..n_types {
             let raw: i32 = frame
@@ -156,19 +195,13 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
                 .map_err(|_| "bad token type".to_string())?;
             token_types.push(TokenType::from_gguf(raw));
         }
-        let n_merges: usize = frame
-            .field("merges")?
-            .parse()
-            .map_err(|_| "bad merge count".to_string())?;
+        let n_merges: usize = frame.count("merges")?;
         let mut merges = Vec::with_capacity(n_merges);
         for _ in 0..n_merges {
             merges.push(frame.framed_string()?);
         }
         let scores = if has_scores {
-            let n_scores: usize = frame
-                .field("scores")?
-                .parse()
-                .map_err(|_| "bad scores count".to_string())?;
+            let n_scores: usize = frame.count("scores")?;
             let mut scores = Vec::with_capacity(n_scores);
             for _ in 0..n_scores {
                 let raw: f32 = frame

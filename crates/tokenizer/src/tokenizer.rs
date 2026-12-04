@@ -181,9 +181,19 @@ impl Tokenizer {
                         value: merge.clone(),
                     });
                 };
+                // A merge whose combined symbol is absent from the
+                // vocabulary contradicts the vocabulary: at encode
+                // time the merged symbol could only collapse to unk
+                // or refuse, so refuse it here, naming the merge.
+                let combined_text = format!("{a}{b}");
+                if !vocab.contains_key(&combined_text) {
+                    return Err(Error::InvalidMerge {
+                        index,
+                        value: merge.clone(),
+                    });
+                }
                 let left = intern(&a, &mut symbol_texts, &mut symbol_ids);
                 let right = intern(&b, &mut symbol_texts, &mut symbol_ids);
-                let combined_text = format!("{a}{b}");
                 let combined = intern(&combined_text, &mut symbol_texts, &mut symbol_ids);
                 merge_ranks.insert((left, right), index as u32);
                 merge_combined.insert((left, right), combined);

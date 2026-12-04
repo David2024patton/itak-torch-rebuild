@@ -199,6 +199,19 @@ fn malformed_inputs_are_named_errors_not_panics() {
         Err(Error::InvalidMerge { index: 0, .. })
     ));
 
+    // A merge whose combined symbol is absent from the vocabulary
+    // contradicts it and is refused at construction, naming the
+    // merge (critic cycle 2, G263).
+    let contradicting_merge = TokenizerData {
+        tokens: vec!["a".into(), "b".into()],
+        merges: vec!["a b".into()],
+        ..TokenizerData::default()
+    };
+    assert!(matches!(
+        Tokenizer::new(contradicting_merge),
+        Err(Error::InvalidMerge { index: 0, .. })
+    ));
+
     let bad_role = TokenizerData {
         tokens: vec!["a".into()],
         eos_token_id: Some(7),

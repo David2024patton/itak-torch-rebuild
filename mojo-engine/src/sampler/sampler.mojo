@@ -38,8 +38,8 @@
 #     probability is zero either way, so the nucleus stage
 #     sees the same kept mass), and it needs no magic mask
 #     constant in the logits.
-#   - SamplerConfig: the four knobs (temperature, top_k,
-#     top_p, seed) as one validated value. The defaults
+#   - SamplerConfig: the five knobs (temperature, top_k,
+#     top_p, seed, min_p) as one validated value. The defaults
 #     (0.0, 0, 1.0, 0) are greedy: temperature 0 selects the
 #     greedy path, which calls greedy_argmax and draws
 #     NOTHING from the RNG (the spec session's accounting
@@ -53,8 +53,12 @@
 # Named refusals (every bad value refuses by name, never a
 # silent clamp): sampler_bad_temperature (negative or
 # non-finite), sampler_bad_top_k (negative), sampler_bad_top_p
-# (outside (0, 1] or non-finite), sampler_empty_logits (an
-# empty row has no distribution and no argmax).
+# (outside (0, 1] or non-finite), sampler_bad_min_p (outside
+# [0, 1] or non-finite), sampler_min_p_not_finite (a non-finite
+# min_p threshold), sampler_bad_probs (a negative or
+# non-finite probability fed to the min-p filter),
+# sampler_empty_logits (an empty row has no distribution and
+# no argmax).
 
 from std.math import exp, isinf, isnan
 
@@ -113,7 +117,8 @@ def validate_sampler_values(
 
 
 struct SamplerConfig(Copyable, Movable):
-    """The four sampling knobs as one validated value.
+    """The five sampling knobs (temperature, top_k, top_p,
+    seed, min_p) as one validated value.
 
     Defaults are the greedy point: temperature 0.0, top_k 0
     (filter off), top_p 1.0 (no truncation), seed 0. Any run

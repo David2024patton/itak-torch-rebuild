@@ -50,8 +50,17 @@ struct ServeState(Movable):
         self.model_file_bytes = 0
         try:
             self.model_file_bytes = fact_sheet(config.model.model_path).file_bytes
-        except:
+        except e:
+            # Cycle-2 fix G432: the zeroing stays, but it is
+            # no longer silent - the diag seam names why
+            # every record from this process will carry a
+            # null effective bandwidth.
             self.model_file_bytes = 0
+            _ = log_debug(
+                "serve.state",
+                "model_file_bytes unavailable reason=" + String(e)
+                + "; effective bandwidth will be null for this process",
+            )
         # Hash chain head (zero-trust gate 3): the last
         # chained record already on disk, so a restart
         # continues the chain instead of forking it. The

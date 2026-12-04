@@ -523,8 +523,8 @@ Section 5.1: a flag read only by a log line is a build failure).
 
 | Knob | Default | Meaning |
 | --- | --- | --- |
-| `spec.mode` | `off` | `off`, `dflash`, `ngram`; `medusa` becomes valid when Section 8's path lands |
-| `spec.dflash.n_max` | 6 | Verify depth for DFlash. 6 is the operating point the llama.cpp sweep measured on 2026-10-30 (bench/gpu-proof-2026-10-30.md: depth 6 at 107.39 tok/s against 41.64 plain, depths 8 and up harmful); the sweep on this stack (Section 9, TODO T-9.7) may re-default it with its table filed |
+| `spec.mode` | `dflash` (the `SpecConfig::default()` in crates/itak-spec/src/config.rs; `off` remains a valid value) | `off`, `dflash`, `ngram`; `medusa` becomes valid when Section 8's path lands |
+| `spec.dflash.n_max` | 1 | Verify depth for DFlash. 1 is the winner of this stack's own T-9.7 sweep (bench/spec-sweep-gpu-fixed-2026-11-04.md, depth 1 at 16.86 tok/s, acceptance 0.615, picked by Section 9.4's smallest-depth-within-2% rule). It supersedes the llama.cpp operating point this default carried before the sweep ran (depth 6 at 107.39 tok/s against 41.64 plain, bench/gpu-proof-2026-10-30.md). |
 | `spec.dflash.draft_path` | none | The draft GGUF; required when mode is `dflash` |
 | `spec.dflash.draft_temperature` | follow target | Draft sampler temperature |
 | `spec.ngram.max_depth` | 8 | Longest n-gram proposal |

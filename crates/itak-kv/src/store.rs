@@ -619,6 +619,11 @@ fn parse_preamble(bytes: &[u8]) -> Result<Preamble, KvError> {
             version,
         });
     }
+    if bytes[12..16] != [0, 0, 0, 0] || bytes[64..72] != [0; 8] {
+        return Err(KvError::InconsistentSnapshot {
+            detail: "entry preamble reserved bytes are not zero".to_string(),
+        });
+    }
     let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"));
     let token_count = usize::try_from(field(40)).map_err(|_| KvError::InconsistentSnapshot {
         detail: "entry token count does not fit in usize".to_string(),
@@ -813,6 +818,32 @@ mod tests {
         bytes[48..56].copy_from_slice(&token_count.saturating_mul(4).to_le_bytes());
         bytes[56..64].copy_from_slice(&payload_bytes.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn entries_with_nonzero_reserved_preamble_bytes_stay_unindexed() {
+        // G415: parse_preamble checks both reserved fields (the
+        // u32 at bytes 12..16 and the u64 at bytes 64..72), like
+        // the snapshot parser in this crate already does. An
+        // otherwise-valid entry with either field nonzero is
+        // refused by name and stays unindexed at open.
+        let root = temp_root("reserved");
+        fs::create_dir_all(&root).expect("root");
+        let mut first = valid_preamble(1, 0);
+        first[12] = 1; // reserved u32
+        first.extend_from_slice(&[7, 0, 0, 0]); // the 1 token
+        fs::write(root.join("reserved-a.kv"), &first).expect("plant a");
+        let mut second = valid_preamble(1, 0);
+        second[64] = 1; // reserved u64
+        second.extend_from_slice(&[7, 0, 0, 0]); // the 1 token
+        fs::write(root.join("reserved-b.kv"), &second).expect("plant b");
+        let store = open_store(&root, 1 << 30);
+        assert!(
+            store.entries().is_empty(),
+            "both reserved-byte entries stay unindexed: {:?}",
+            store.entries()
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

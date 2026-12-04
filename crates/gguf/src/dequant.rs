@@ -4,9 +4,10 @@
 //!
 //! Every function in this module assumes the caller has already validated
 //! that `data.len()` is the exact on-disk length for `elements` elements of
-//! the type (see `GgmlType::byte_len`); `dequantize` debug-asserts it.
+//! the type (see `GgmlType::byte_len`); `dequantize` refuses by name when the length is not exact.
 
-use crate::ggml::GgmlType;
+use crate::error::{GgufError, Result};
+use crate::ggml::{type_name, GgmlType};
 
 /// Convert an IEEE 754 half-precision bit pattern to f32.
 pub fn f16_to_f32(bits: u16) -> f32 {
@@ -264,16 +265,21 @@ fn dequant_q6_k(data: &[u8], out: &mut [f32]) {
 
 /// Dequantize `elements` elements of type `ty` from their exact on-disk
 /// bytes into a fresh f32 vector.
-pub fn dequantize(ty: GgmlType, data: &[u8], elements: usize) -> Vec<f32> {
-    // Hard assert, not debug_assert: the exact-length contract is
+pub fn dequantize(ty: GgmlType, data: &[u8], elements: usize) -> Result<Vec<f32>> {
+    // Refuse by name, never panic: the exact-length contract is
     // what keeps a wrong-length buffer from dequantizing into
     // silently truncated or padded values, and release builds are
     // the builds that read real files.
-    assert_eq!(
-        ty.byte_len(elements as u64),
-        Some(data.len() as u64),
-        "caller must pass the exact byte length for the element count"
-    );
+    let expected = ty.byte_len(elements as u64);
+    if expected != Some(data.len() as u64) {
+        return Err(GgufError::DequantLengthMismatch {
+            tensor_type: type_name(ty.id()),
+            elements: elements as u64,
+            expected,
+            actual: data.len() as u64,
+        }
+        .logged());
+    }
     let mut out = vec![0.0f32; elements];
     match ty {
         GgmlType::F32 => {
@@ -298,12 +304,29 @@ pub fn dequantize(ty: GgmlType, data: &[u8], elements: usize) -> Vec<f32> {
         GgmlType::Q5K => dequant_q5_k(data, &mut out),
         GgmlType::Q6K => dequant_q6_k(data, &mut out),
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dequantize_refuses_a_wrong_length_by_name() {
+        let err = dequantize(GgmlType::F32, &[0u8; 3], 1).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                GgufError::DequantLengthMismatch {
+                    tensor_type: "F32",
+                    elements: 1,
+                    expected: Some(4),
+                    actual: 3,
+                }
+            ),
+            "wrong error: {err}"
+        );
+    }
 
     #[test]
     fn f16_known_values() {
@@ -363,7 +386,7 @@ mod tests {
         // d = 2.0 (0x4000), dmin = 0.25 (0x3400), all quants zero, so
         // every output is -(dmin * min) = -0.25 * s in sub-block s.
         let block = q2_k_block(&scales, &[0u8; 64], 0x4000, 0x3400);
-        let out = dequantize(GgmlType::Q2K, &block, 256);
+        let out = dequantize(GgmlType::Q2K, &block, 256).unwrap();
         for s in 0..16 {
             let base = (s / 8) * 128 + ((s % 8) / 2) * 32 + (s % 2) * 16;
             assert_eq!(out[base], -0.25 * s as f32, "sub-block {s} first");
@@ -380,7 +403,7 @@ mod tests {
         qs[16] = 0xE4; // chunk 0, sub-block 1, l = 0
         qs[32] = 0xE4; // chunk 1, sub-block 0, l = 0
         let block = q2_k_block(&[0x01u8; 16], &qs, 0x3C00, 0x0000);
-        let out = dequantize(GgmlType::Q2K, &block, 256);
+        let out = dequantize(GgmlType::Q2K, &block, 256).unwrap();
         for base in [0usize, 16, 128] {
             assert_eq!(out[base], 0.0);
             assert_eq!(out[base + 32], 1.0);
@@ -396,7 +419,7 @@ mod tests {
     fn q2_k_max_scale_min_and_quant() {
         // scale 15, min 15, quant 3 everywhere: 0.5*15*3 - 0.5*15 = 15.
         let block = q2_k_block(&[0xFFu8; 16], &[0xFFu8; 64], 0x3800, 0x3800);
-        let out = dequantize(GgmlType::Q2K, &block, 256);
+        let out = dequantize(GgmlType::Q2K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == 15.0));
     }
 
@@ -404,7 +427,7 @@ mod tests {
     fn q2_k_zero_scales_give_zero() {
         // d and dmin both zero: no scale or min can produce a value.
         let block = q2_k_block(&[0xFFu8; 16], &[0xFFu8; 64], 0x0000, 0x0000);
-        let out = dequantize(GgmlType::Q2K, &block, 256);
+        let out = dequantize(GgmlType::Q2K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == 0.0));
     }
 
@@ -427,11 +450,11 @@ mod tests {
         let scales = [0u8; 12];
         // Mask clear everywhere: value is (0 - 4), output 4.0 everywhere.
         let block = q3_k_block(&[0u8; 32], &[0u8; 64], &scales, 0x2800);
-        let out = dequantize(GgmlType::Q3K, &block, 256);
+        let out = dequantize(GgmlType::Q3K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == 4.0));
         // Mask set everywhere: value is 0, output 0.0 everywhere.
         let block = q3_k_block(&[0xFFu8; 32], &[0u8; 64], &scales, 0x2800);
-        let out = dequantize(GgmlType::Q3K, &block, 256);
+        let out = dequantize(GgmlType::Q3K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == 0.0));
     }
 
@@ -444,7 +467,7 @@ mod tests {
         qs[0] = 0xE4;
         qs[32] = 0xE4;
         let block = q3_k_block(&[0xFFu8; 32], &qs, &[0u8; 12], 0x2800);
-        let out = dequantize(GgmlType::Q3K, &block, 256);
+        let out = dequantize(GgmlType::Q3K, &block, 256).unwrap();
         for base in [0usize, 128] {
             assert_eq!(out[base], 0.0);
             assert_eq!(out[base + 32], -1.0);
@@ -460,11 +483,11 @@ mod tests {
         // All nibbles and 2-bit fields maxed: every scale unpacks to 63,
         // factor (63 - 32) = 31, d = 1.0.
         let block = q3_k_block(&[0xFFu8; 32], &[0xFFu8; 64], &[0xFFu8; 12], 0x3C00);
-        let out = dequantize(GgmlType::Q3K, &block, 256);
+        let out = dequantize(GgmlType::Q3K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == 93.0));
         // Same quants with the mask clear: value (3 - 4) = -1, output -31.
         let block = q3_k_block(&[0u8; 32], &[0xFFu8; 64], &[0xFFu8; 12], 0x3C00);
-        let out = dequantize(GgmlType::Q3K, &block, 256);
+        let out = dequantize(GgmlType::Q3K, &block, 256).unwrap();
         assert!(out.iter().all(|&v| v == -31.0));
     }
 

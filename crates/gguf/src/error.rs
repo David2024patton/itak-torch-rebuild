@@ -32,6 +32,19 @@ pub enum GgufError {
         /// Total file size in bytes.
         file_len: u64,
     },
+    /// A dequantize call whose buffer length is not the exact on-disk
+    /// length for the element count and type.
+    DequantLengthMismatch {
+        /// Human-readable name of the tensor's type.
+        tensor_type: &'static str,
+        /// Element count the caller asked to dequantize.
+        elements: u64,
+        /// Byte length those elements need, or `None` when the count is
+        /// not a whole number of blocks for the type.
+        expected: Option<u64>,
+        /// Byte length of the buffer actually passed.
+        actual: u64,
+    },
     /// A metadata key or tensor name was not valid UTF-8.
     InvalidUtf8 {
         /// What the string was (metadata key, tensor name, string value).
@@ -115,6 +128,15 @@ impl fmt::Display for GgufError {
             } => write!(
                 f,
                 "file truncated reading {context}: need {needed} bytes at offset {offset}, file is {file_len} bytes"
+            ),
+            Self::DequantLengthMismatch {
+                tensor_type,
+                elements,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "dequantize {tensor_type}: {elements} elements need {expected:?} bytes, got {actual}"
             ),
             Self::InvalidUtf8 { context } => write!(f, "invalid UTF-8 in {context}"),
             Self::UnknownMetadataType(id) => write!(f, "unknown metadata value type id {id}"),
@@ -206,6 +228,15 @@ impl GgufError {
             } => (
                 "truncated",
                 format!("context={context} offset={offset} needed={needed} file_len={file_len}"),
+            ),
+            Self::DequantLengthMismatch {
+                tensor_type,
+                elements,
+                expected,
+                actual,
+            } => (
+                "dequant_length_mismatch",
+                format!("type={tensor_type} elements={elements} expected={expected:?} actual={actual}"),
             ),
             Self::InvalidUtf8 { context } => ("invalid_utf8", format!("context={context}")),
             Self::UnknownMetadataType(id) => ("unknown_metadata_type", format!("type_id={id}")),

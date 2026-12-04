@@ -471,7 +471,7 @@ impl GgufFile {
                 raw.len()
             ),
         );
-        Ok(dequant::dequantize(ty, raw, elements))
+        dequant::dequantize(ty, raw, elements)
     }
 }
 

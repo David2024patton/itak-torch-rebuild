@@ -65,7 +65,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    let out = gguf::dequant::dequantize(ty, &data, elements);
+    let out = match gguf::dequant::dequantize(ty, &data, elements) {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("length mismatch: {e}");
+            return ExitCode::from(2);
+        }
+    };
     for v in out.iter().take(count) {
         println!("{v:?}");
     }

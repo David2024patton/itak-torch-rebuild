@@ -9,7 +9,7 @@ rate until `bench/mmq-wide-bench.sh` has run there.
 
 From `bench/gpu-resident-2026-10-30.md`'s session record on the
 RX 7900 XTX: the MMQ build prefills at a marginal 161 tok/s (gross
-135.8 tok/s at 1,024 tokens) against llama.cpp Vulkan's 998 tok/s on
+135.8 tok/s at 1,024 tokens) against llama.cpp Vulkan's recorded bench-class 998.43 tok/s (1,024-token class prompts) on
 the same card. That note names the causes, in order: (1) occupancy:
 the m64 MMQ tiles stage 41-45 KB of workgroup memory, so one
 workgroup is resident per CU, one super-block deep, with a barrier
@@ -201,7 +201,7 @@ projection kernel cannot lift the session marginal past roughly
 330 tok/s while the non-projection chunk chain keeps its
 measured share (cause 3 above). A wide-MMQ win that lands the
 marginal in the 200-330 band is the design working as intended;
-closing the rest of the gap to llama.cpp's 998 is the chain
+closing the rest of the gap to llama.cpp's bench-class 998.43 (1,024-token class prompts) is the chain
 profile and whatever it indicts, which is the next lane, not
 this one.
 

@@ -194,6 +194,5 @@ this output.
 - Speed, stated plainly: this request took 2,891 s wall (one 12-row
   prefill plus two single-token forwards on the CPU reference path).
   llama.cpp on CPU answered the same probe prompt in seconds; the
-  production Vulkan build does 998 tok/s prefill and 44.31 tok/s
-  decode on this model. The CPU engine is a correctness oracle. GPU
+  production Vulkan build's recorded bench-class baseline does 998.43 tok/s prefill (1,024-token class prompts) and 44.31 tok/s decode on this model (llama-parity-specs-2026-11-06.md). The CPU engine is a correctness oracle. GPU
   serving is T-9.5/T-9.10 territory and is not claimed here.

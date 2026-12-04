@@ -442,8 +442,7 @@ experiment, like K18/K19/K22 before it.
   and llama.cpp's coopmat usage (ggml-org/llama.cpp
   PR #27952 and the b11160 release notes). Both are
   corroborated by the server's own recorded baseline:
-  llama.cpp Vulkan prefill at 998.43 tok/s on this
-  card is not achievable through the scalar path
+  llama.cpp Vulkan prefill at 998.43 tok/s on this card (bench-class baseline, 1,024-token class prompts; the llama-server harness reads 839.67 tok/s at a 433-token prompt, head-to-head 2026-12-01) is not achievable through the scalar path
   alone, and its coopmat pipelines are the documented
   difference.
 - The one fact this lane could not settle locally is

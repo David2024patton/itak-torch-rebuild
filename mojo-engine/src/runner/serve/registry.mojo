@@ -86,8 +86,16 @@ def _model_detail_json(st: ServeState, want_id: String) raises -> String:
         var files = scan_model_files(st.config.serve.models_dir)
         for i in range(len(files)):
             candidates.append(files[i])
-    except:
-        pass
+    except e:
+        # Cycle-2 fix G147: a scan failure is not "model not
+        # found"; name it so the operator hunts a directory
+        # problem, not a registration problem.
+        raise Error(
+            "serve_registry_scan_failed: cannot scan models dir '"
+            + st.config.serve.models_dir
+            + "': "
+            + String(e)
+        )
     for i in range(len(candidates)):
         if model_display_name(candidates[i]) == want_id:
             var sheet = fact_sheet(candidates[i])

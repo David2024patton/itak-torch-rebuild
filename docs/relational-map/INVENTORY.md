@@ -182,9 +182,9 @@ compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
    registries. The Go tree has no outbound HTTP and no pull code;
    model operations are Phase 6 plan items. This map marks that
    wire PLANNED (see WIRES.md).
-4. docs/RULES.md speaks of itak-types (Rust) as the contracts home
-   in the present tense. No such crate exists; TODO T-1.4 still
-   lists it. This map marks it PLANNED.
+4. docs/RULES.md speaks of itak-types (Rust) and itak-core (Go) as
+   the contracts homes in the present tense. Neither exists; TODO
+   T-1.4 still lists itak-types. This map marks both PLANNED.
 5. The old MAP.md said itak-kv is consumed by the wgpu resident
    session, which is right, but the engine binary itself has no
    itak-kv, itak-spec, wgpu-compute, or arch-llama dependency at

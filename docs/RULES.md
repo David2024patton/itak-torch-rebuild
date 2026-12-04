@@ -110,9 +110,11 @@ Patton and apply to every module, every language, every time.
   crates allocate once and pool. A change that allocates per token is a
   design defect, not a style issue, and the allocation counter test in
   TODO T-2.4 is its gate.
-- **Contracts are published and versioned.** Shared types live in
+- **Contracts are published and versioned.** Shared types will live in
   itak-core (Go) and itak-types (Rust), both versioned artifacts with
-  version fields in the data. Relative-path module references are
+  version fields in the data; neither exists yet (PLANNED nodes
+  PL-CORE and PL-TYPES in docs/relational-map/), so until they land,
+  shared types live with the module that owns them. Relative-path module references are
   forbidden; that is the failure that killed the original engine.
 - **Benchmarks are claimed only from real hardware.** Emulation, other
   people's cards, and vendor numbers are labelled as such wherever they

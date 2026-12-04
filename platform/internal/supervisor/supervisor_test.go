@@ -488,3 +488,23 @@ func TestSupervisorStderrPumpSurvivesLongLines(t *testing.T) {
 		t.Fatal("stderr pump reported an abnormal end on a line under the configured cap")
 	}
 }
+
+// TestSupervisorSecondStartRefused is the G439 proof: a second
+// Start is refused with the state error and launches nothing (the
+// running incarnation keeps its pid), where before it would have
+// started a second monitor whose deferred monitorDon close would
+// panic.
+func TestSupervisorSecondStartRefused(t *testing.T) {
+	sup := startSupervisor(t, 1)
+	before := sup.State()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := sup.Start(ctx)
+	if err == nil || !strings.Contains(err.Error(), "already started") {
+		t.Fatalf("second Start err = %v, want the already-started refusal", err)
+	}
+	after := sup.State()
+	if !after.Running || after.PID != before.PID {
+		t.Fatalf("state after refused Start = %+v, want the same running incarnation as %+v", after, before)
+	}
+}

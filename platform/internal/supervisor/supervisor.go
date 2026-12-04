@@ -112,6 +112,10 @@ type Supervisor struct {
 	// goroutine, so Stop knows whether monitorDon will ever
 	// close (critic cycle 1, L12).
 	monitorStarted bool
+	// starting records a Start call in flight, so a second Start
+	// is refused instead of launching a second monitor whose
+	// deferred close(s.monitorDon) would panic (G439).
+	starting bool
 	// launchCtx bounds every restart launch the monitor makes;
 	// Stop cancels it so a launch in flight during shutdown
 	// aborts its dial and kills its half-started process
@@ -161,6 +165,21 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	if s.cfg.Command == "" || s.cfg.SocketPath == "" {
 		return errors.New("supervisor: Command and SocketPath are required")
 	}
+	// Re-entry guard (G439): a second Start would launch a
+	// second monitor, and the second monitor's deferred
+	// close(s.monitorDon) would panic when the first closed it.
+	s.mu.Lock()
+	if s.starting || s.monitorStarted {
+		s.mu.Unlock()
+		return errors.New("supervisor: already started")
+	}
+	s.starting = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.starting = false
+		s.mu.Unlock()
+	}()
 	if err := s.launch(ctx); err != nil {
 		return err
 	}

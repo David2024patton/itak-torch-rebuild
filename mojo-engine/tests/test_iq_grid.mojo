@@ -332,6 +332,32 @@ def test_table_loader_manifest_row_fields_checked() raises:
     )
 
 
+def test_table_loader_manifest_file_column_checked() raises:
+    # Cycle-2 fix G401: the manifest's file column is
+    # compared against the file the loader actually opens
+    # for the table (the check rides the cycle-2 fix G215
+    # recorded-row validation in _load_one: recorded_file
+    # must equal the expect_file the loader opens). A
+    # manifest with two rows' file columns swapped refuses
+    # as malformed before any table file is read.
+    var msg = String("")
+    try:
+        _ = load_iq_tables("tests/fixtures/iq_tables_swappedfiles")
+    except e:
+        msg = String(e)
+    assert_true(
+        msg.find("iq_tables_manifest_malformed") != -1,
+        "file-swapped manifest must refuse as"
+        + " iq_tables_manifest_malformed, got: "
+        + msg,
+    )
+    assert_true(
+        msg.find("ksigns_iq2xs.bin") != -1
+        and msg.find("kmask_iq2xs.bin") != -1,
+        "the refusal names recorded and fixed files, got: " + msg,
+    )
+
+
 def test_table_loader_manifest_version_row() raises:
     # Cycle-2 fix G214: the manifest's first data row is
     # the format version. A manifest with the row removed

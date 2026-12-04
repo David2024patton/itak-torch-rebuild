@@ -351,7 +351,11 @@ def _preset_names(text: String) -> List[String]:
 def _overlay_kind_for_slot(slot: String) -> String:
     """The scan_lanes overlay kind a paths slot's
     values travel as, by the switchboard's own slot
-    names."""
+    names. Only the preset slot itself travels as
+    kind "preset"; every other slot carries its own
+    kind, so a new value slot can never inherit the
+    preset table's values by fall-through (the
+    sample_path defect, cycle-2 close-out)."""
     if slot == "cache_dtype":
         return "cache_value"
     if slot == "cache_layout":
@@ -360,7 +364,11 @@ def _overlay_kind_for_slot(slot: String) -> String:
         return "matmul_value"
     if slot == "activation_dtype":
         return "act_value"
-    return "preset"
+    if slot == "sample_path":
+        return "sample_value"
+    if slot == "path_preset":
+        return "preset"
+    return "value"
 
 
 def paths_slots_from_source(

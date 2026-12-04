@@ -101,6 +101,9 @@ from kernels.dequant import (
     q5k_element_ptr,
     q6k_element_list,
     q5k_element_list,
+    read_f16_ptr,
+    scale_min_k4_ptr,
+    signed_byte,
 )
 
 comptime WMMA_TILE = 16
@@ -478,6 +481,351 @@ def q5k_gemm_wmma_kernel(
                 var base = (row0 + b_out) * row_bytes
                 var sb_off = base + (col >> 8) * Q5_SB_BYTES
                 wv = q5k_element_ptr(w, sb_off, col & 255)
+            lds_b[unsafe_offset=i] = wv.cast[DType.float16]()
+        barrier()
+        var afrag = load_matrix_a_amd_rdna16x16x16(
+            lds_a.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var bfrag = load_matrix_b_amd_rdna16x16x16(
+            lds_b.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        mma(acc, afrag, bfrag, acc)
+        barrier()
+    var lane = wmma_c_col(tid)
+    if row0 + lane < Int(rows):
+        for ele in range(WMMA_ACC_ELEMS):
+            var brow = b0 + wmma_c_row(ele, tid)
+            if brow < Int(batch):
+                y[unsafe_offset=brow * Int(rows) + row0 + lane] = acc[ele]
+
+
+# ---- device kernels: header-cache variants -------------------
+#
+# Cycle-2 critic fix G193 (S5 S01-F2), behind
+# MOJO_ENGINE_PREFILL_WMMA_HDRCACHE (default off; 0 reads
+# back the standing F2 kernels exactly). The standing
+# kernels' B staging re-decodes the weight header (two
+# loop-based f16 conversions plus a scale unpack through
+# q4k_element_ptr and its siblings) for every staged
+# element, every K-step, every tile. These variants
+# decode the header ONCE per (output row, K-step): before
+# the staging loop, threads 0..15 each decode one output
+# row's header for that row's 16-element K segment (the
+# segment starts at a multiple of 16 and is 16 long, so
+# it never crosses a 32-element half boundary and uses
+# exactly one (scale, min) pair per row), storing d,
+# dmin, sc, m into LDS arrays of 16 entries; one barrier;
+# the B staging then computes each element from the
+# cached header with the quant byte read exactly as the
+# per-element helpers read it, producing bit-identical
+# staged F16 values. Accumulation order and fragment
+# maps are untouched.
+
+def q4k_gemm_wmma_hdrcache_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var batch_tiles = (Int(batch) + WMMA_TILE - 1) // WMMA_TILE
+    var idx = Int(block_idx.x)
+    var row0 = (idx // batch_tiles) * WMMA_TILE
+    var b0 = (idx % batch_tiles) * WMMA_TILE
+    var tid = Int(thread_idx.x)
+    var row_bytes = (Int(cols) // SB_ELEMS) * Q4_SB_BYTES
+    var lds_a = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var hd_d = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_dmin = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_sc = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_m = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var k_steps = Int(cols) // WMMA_TILE
+    for ks in range(k_steps):
+        var k0 = ks * WMMA_TILE
+        if tid < WMMA_TILE:
+            var d = Float32(0.0)
+            var dmin = Float32(0.0)
+            var sc = Float32(0.0)
+            var m = Float32(0.0)
+            if row0 + tid < Int(rows):
+                var sb_off = (row0 + tid) * row_bytes + (k0 >> 8) * Q4_SB_BYTES
+                d = read_f16_ptr(w, sb_off)
+                dmin = read_f16_ptr(w, sb_off + 2)
+                var sm = scale_min_k4_ptr((k0 & 255) >> 5, w, sb_off)
+                sc = sm[0]
+                m = sm[1]
+            hd_d[unsafe_offset=tid] = d
+            hd_dmin[unsafe_offset=tid] = dmin
+            hd_sc[unsafe_offset=tid] = sc
+            hd_m[unsafe_offset=tid] = m
+        barrier()
+        for i in range(tid, WMMA_TILE * WMMA_TILE, WMMA_THREADS):
+            var a_row = i // WMMA_TILE
+            var a_col = i % WMMA_TILE
+            var v = Float32(0.0)
+            if b0 + a_row < Int(batch):
+                v = x[unsafe_offset=(b0 + a_row) * Int(cols) + k0 + a_col]
+            lds_a[unsafe_offset=i] = v.cast[DType.float16]()
+            var b_k = i // WMMA_TILE
+            var b_out = i % WMMA_TILE
+            var wv = Float32(0.0)
+            if row0 + b_out < Int(rows):
+                var col = k0 + b_k
+                var base = (row0 + b_out) * row_bytes
+                var sb_off = base + (col >> 8) * Q4_SB_BYTES
+                var within = col & 255
+                var g = within >> 6
+                var pp = within & 63
+                var q: Float32
+                if pp < 32:
+                    q = Float32(
+                        Int(w[unsafe_offset=sb_off + 16 + g * 32 + pp]) & 0xF
+                    )
+                else:
+                    q = Float32(
+                        Int(w[unsafe_offset=sb_off + 16 + g * 32 + (pp - 32)])
+                        >> 4
+                    )
+                wv = (
+                    hd_d[unsafe_offset=b_out] * hd_sc[unsafe_offset=b_out] * q
+                    - hd_dmin[unsafe_offset=b_out] * hd_m[unsafe_offset=b_out]
+                )
+            lds_b[unsafe_offset=i] = wv.cast[DType.float16]()
+        barrier()
+        var afrag = load_matrix_a_amd_rdna16x16x16(
+            lds_a.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var bfrag = load_matrix_b_amd_rdna16x16x16(
+            lds_b.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        mma(acc, afrag, bfrag, acc)
+        barrier()
+    var lane = wmma_c_col(tid)
+    if row0 + lane < Int(rows):
+        for ele in range(WMMA_ACC_ELEMS):
+            var brow = b0 + wmma_c_row(ele, tid)
+            if brow < Int(batch):
+                y[unsafe_offset=brow * Int(rows) + row0 + lane] = acc[ele]
+
+def q6k_gemm_wmma_hdrcache_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var batch_tiles = (Int(batch) + WMMA_TILE - 1) // WMMA_TILE
+    var idx = Int(block_idx.x)
+    var row0 = (idx // batch_tiles) * WMMA_TILE
+    var b0 = (idx % batch_tiles) * WMMA_TILE
+    var tid = Int(thread_idx.x)
+    var row_bytes = (Int(cols) // SB_ELEMS) * Q6_SB_BYTES
+    var lds_a = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var hd_d = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_sc = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var k_steps = Int(cols) // WMMA_TILE
+    for ks in range(k_steps):
+        var k0 = ks * WMMA_TILE
+        if tid < WMMA_TILE:
+            var d = Float32(0.0)
+            var sc = Float32(0.0)
+            if row0 + tid < Int(rows):
+                var sb_off = (row0 + tid) * row_bytes + (k0 >> 8) * Q6_SB_BYTES
+                var within0 = k0 & 255
+                var half0 = within0 >> 7
+                var r0 = within0 & 127
+                var sc_idx = half0 * 8 + (r0 >> 5) * 2 + ((r0 & 31) >> 4)
+                d = read_f16_ptr(w, sb_off + 208)
+                sc = Float32(signed_byte(w[unsafe_offset=sb_off + 192 + sc_idx]))
+            hd_d[unsafe_offset=tid] = d
+            hd_sc[unsafe_offset=tid] = sc
+        barrier()
+        for i in range(tid, WMMA_TILE * WMMA_TILE, WMMA_THREADS):
+            var a_row = i // WMMA_TILE
+            var a_col = i % WMMA_TILE
+            var v = Float32(0.0)
+            if b0 + a_row < Int(batch):
+                v = x[unsafe_offset=(b0 + a_row) * Int(cols) + k0 + a_col]
+            lds_a[unsafe_offset=i] = v.cast[DType.float16]()
+            var b_k = i // WMMA_TILE
+            var b_out = i % WMMA_TILE
+            var wv = Float32(0.0)
+            if row0 + b_out < Int(rows):
+                var col = k0 + b_k
+                var base = (row0 + b_out) * row_bytes
+                var sb_off = base + (col >> 8) * Q6_SB_BYTES
+                var within = col & 255
+                var half = within >> 7
+                var r = within & 127
+                var stream = r >> 5
+                var l = r & 31
+                var ql_base = sb_off + half * 64
+                var qh_byte = Int(w[unsafe_offset=sb_off + 128 + half * 32 + l])
+                var ql_byte: Int
+                var hq: Int
+                if stream == 0:
+                    ql_byte = Int(w[unsafe_offset=ql_base + l])
+                    hq = qh_byte & 3
+                elif stream == 1:
+                    ql_byte = Int(w[unsafe_offset=ql_base + 32 + l])
+                    hq = (qh_byte >> 2) & 3
+                elif stream == 2:
+                    ql_byte = Int(w[unsafe_offset=ql_base + l])
+                    hq = (qh_byte >> 4) & 3
+                else:
+                    ql_byte = Int(w[unsafe_offset=ql_base + 32 + l])
+                    hq = (qh_byte >> 6) & 3
+                var nib = (ql_byte & 0xF) if stream < 2 else (ql_byte >> 4)
+                var q = nib | (hq << 4)
+                wv = (
+                    hd_d[unsafe_offset=b_out]
+                    * hd_sc[unsafe_offset=b_out]
+                    * Float32(q - 32)
+                )
+            lds_b[unsafe_offset=i] = wv.cast[DType.float16]()
+        barrier()
+        var afrag = load_matrix_a_amd_rdna16x16x16(
+            lds_a.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        var bfrag = load_matrix_b_amd_rdna16x16x16(
+            lds_b.unsafe_address_space_cast[AddressSpace.GENERIC](),
+            0,
+            0,
+            WMMA_TILE,
+        )
+        mma(acc, afrag, bfrag, acc)
+        barrier()
+    var lane = wmma_c_col(tid)
+    if row0 + lane < Int(rows):
+        for ele in range(WMMA_ACC_ELEMS):
+            var brow = b0 + wmma_c_row(ele, tid)
+            if brow < Int(batch):
+                y[unsafe_offset=brow * Int(rows) + row0 + lane] = acc[ele]
+
+def q5k_gemm_wmma_hdrcache_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var batch_tiles = (Int(batch) + WMMA_TILE - 1) // WMMA_TILE
+    var idx = Int(block_idx.x)
+    var row0 = (idx // batch_tiles) * WMMA_TILE
+    var b0 = (idx % batch_tiles) * WMMA_TILE
+    var tid = Int(thread_idx.x)
+    var row_bytes = (Int(cols) // SB_ELEMS) * Q5_SB_BYTES
+    var lds_a = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var lds_b = stack_allocation[
+        WMMA_TILE * WMMA_TILE, Float16, address_space=AddressSpace.SHARED
+    ]()
+    var hd_d = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_dmin = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_sc = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var hd_m = stack_allocation[
+        WMMA_TILE, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = SIMD[DType.float32, WMMA_ACC_ELEMS](0.0)
+    var k_steps = Int(cols) // WMMA_TILE
+    for ks in range(k_steps):
+        var k0 = ks * WMMA_TILE
+        if tid < WMMA_TILE:
+            var d = Float32(0.0)
+            var dmin = Float32(0.0)
+            var sc = Float32(0.0)
+            var m = Float32(0.0)
+            if row0 + tid < Int(rows):
+                var sb_off = (row0 + tid) * row_bytes + (k0 >> 8) * Q5_SB_BYTES
+                d = read_f16_ptr(w, sb_off)
+                dmin = read_f16_ptr(w, sb_off + 2)
+                var sm = scale_min_k4_ptr((k0 & 255) >> 5, w, sb_off)
+                sc = sm[0]
+                m = sm[1]
+            hd_d[unsafe_offset=tid] = d
+            hd_dmin[unsafe_offset=tid] = dmin
+            hd_sc[unsafe_offset=tid] = sc
+            hd_m[unsafe_offset=tid] = m
+        barrier()
+        for i in range(tid, WMMA_TILE * WMMA_TILE, WMMA_THREADS):
+            var a_row = i // WMMA_TILE
+            var a_col = i % WMMA_TILE
+            var v = Float32(0.0)
+            if b0 + a_row < Int(batch):
+                v = x[unsafe_offset=(b0 + a_row) * Int(cols) + k0 + a_col]
+            lds_a[unsafe_offset=i] = v.cast[DType.float16]()
+            var b_k = i // WMMA_TILE
+            var b_out = i % WMMA_TILE
+            var wv = Float32(0.0)
+            if row0 + b_out < Int(rows):
+                var col = k0 + b_k
+                var base = (row0 + b_out) * row_bytes
+                var sb_off = base + (col >> 8) * Q5_SB_BYTES
+                var within = col & 255
+                var g = within >> 6
+                var pp = within & 63
+                var l = pp & 31
+                var byte = Int(w[unsafe_offset=sb_off + 48 + g * 32 + l])
+                var qh = Int(w[unsafe_offset=sb_off + 16 + l])
+                var pair = within >> 5
+                var q: Int
+                if pp < 32:
+                    q = (byte & 0xF) + (16 if qh & (1 << pair) != 0 else 0)
+                else:
+                    q = (byte >> 4) + (16 if qh & (1 << pair) != 0 else 0)
+                wv = (
+                    hd_d[unsafe_offset=b_out] * hd_sc[unsafe_offset=b_out] * Float32(q)
+                    - hd_dmin[unsafe_offset=b_out] * hd_m[unsafe_offset=b_out]
+                )
             lds_b[unsafe_offset=i] = wv.cast[DType.float16]()
         barrier()
         var afrag = load_matrix_a_amd_rdna16x16x16(

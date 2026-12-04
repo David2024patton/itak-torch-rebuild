@@ -78,6 +78,17 @@ comptime DEFAULT_PREFILL_WMMA = False
 # the pre-W1 tree.
 comptime DEFAULT_PREFILL_WMMA_WIDE = False
 
+# Cycle-2 critic fix G193 flag (S5 S01-F2), under the
+# same law: PREFILL_WMMA_HDRCACHE routes the F2 WMMA
+# prefill GEMMs through the header-cache variants in
+# kernels/gemm_wmma.mojo (each output row's super-block
+# header decoded once per K-step into LDS instead of
+# per staged element; bit-identical staged values).
+# A variant of the WMMA route: it engages only when
+# MOJO_ENGINE_PREFILL_WMMA is on. Off by default; 0
+# reads back the standing F2 kernels exactly.
+comptime DEFAULT_PREFILL_WMMA_HDRCACHE = False
+
 # Beat-It Wave 1 experiment flag (2026-12-01): run the
 # batched prefill projections through the dequantize-once
 # F16 WMMA path (src/kernels/dequant_f16.mojo +
@@ -397,6 +408,7 @@ struct PrefillKnobs(Copyable, Movable):
     var gemm_blockdecode: Bool
     var batch_min_tokens: Int
     var wmma: Bool
+    var wmma_hdrcache: Bool
     var wmma_wide: Bool
     var wmma_wide_set: Bool
     var dequant_f16: Bool
@@ -427,6 +439,7 @@ struct PrefillKnobs(Copyable, Movable):
         gemm_blockdecode: Bool = DEFAULT_GEMM_BLOCKDECODE,
         batch_min_tokens: Int = DEFAULT_PREFILL_BATCH_MIN_TOKENS,
         wmma: Bool = DEFAULT_PREFILL_WMMA,
+        wmma_hdrcache: Bool = DEFAULT_PREFILL_WMMA_HDRCACHE,
         wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
         wmma_wide_set: Bool = False,
         dequant_f16: Bool = DEFAULT_PREFILL_DEQUANT_F16,
@@ -455,6 +468,7 @@ struct PrefillKnobs(Copyable, Movable):
         self.gemm_blockdecode = gemm_blockdecode
         self.batch_min_tokens = batch_min_tokens
         self.wmma = wmma
+        self.wmma_hdrcache = wmma_hdrcache
         self.wmma_wide = wmma_wide
         self.wmma_wide_set = wmma_wide_set
         self.dequant_f16 = dequant_f16
@@ -532,6 +546,15 @@ def parse_prefill_wmma(raw: String) raises -> Bool:
     """MOJO_ENGINE_PREFILL_WMMA: run the batched prefill
     projections through the WMMA GEMM kernels (Wave F2)."""
     return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA")
+
+
+def parse_prefill_wmma_hdrcache(raw: String) raises -> Bool:
+    """MOJO_ENGINE_PREFILL_WMMA_HDRCACHE: run the F2 WMMA
+    prefill GEMMs through the header-cache variants
+    (cycle-2 critic fix G193). An explicit 0 is the
+    named opt-out that reads the standing F2 kernels
+    back exactly."""
+    return parse_flag(raw, "MOJO_ENGINE_PREFILL_WMMA_HDRCACHE")
 
 
 def parse_prefill_wmma_wide(raw: String) raises -> Bool:
@@ -669,6 +692,13 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
     var raw_prefill_wmma = view.get("MOJO_ENGINE_PREFILL_WMMA")
     if raw_prefill_wmma:
         knobs.wmma = parse_prefill_wmma(raw_prefill_wmma.value())
+    var raw_prefill_wmma_hdrcache = view.get(
+        "MOJO_ENGINE_PREFILL_WMMA_HDRCACHE"
+    )
+    if raw_prefill_wmma_hdrcache:
+        knobs.wmma_hdrcache = parse_prefill_wmma_hdrcache(
+            raw_prefill_wmma_hdrcache.value()
+        )
     var raw_prefill_wmma_wide = view.get("MOJO_ENGINE_PREFILL_WMMA_WIDE")
     if raw_prefill_wmma_wide:
         knobs.wmma_wide_set = True

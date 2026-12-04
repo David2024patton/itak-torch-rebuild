@@ -10,7 +10,7 @@ description = "CPU reference Compute backend for the Muse Glimmer architecture m
 workspace = true
 
 [dependencies]
-attention = { path = "../attention" }
-gguf = { path = "../gguf" }
-muse-glimmer = { path = "../muse-glimmer" }
-torch-math = { path = "../torch-math" }
+attention.workspace = true
+gguf.workspace = true
+muse-glimmer.workspace = true
+torch-math.workspace = true

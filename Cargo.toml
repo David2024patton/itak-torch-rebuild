@@ -27,6 +27,12 @@ members = [
     "crates/wgpu-compute",
 ]
 
+[workspace.dependencies]
+attention = { path = "crates/attention" }
+gguf = { path = "crates/gguf" }
+muse-glimmer = { path = "crates/muse-glimmer" }
+torch-math = { path = "crates/torch-math" }
+
 [workspace.package]
 edition = "2021"
 license = "MIT"

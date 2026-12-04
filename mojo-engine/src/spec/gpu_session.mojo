@@ -501,6 +501,30 @@ struct GpuSpecSession[S: DraftSource](Movable):
             accepted = walk.accepted
             first_rejection = walk.first_rejection
             walk_token = walk.token
+        # Cycle-2 fix G165 (site 1 twin): the grown-depth
+        # verify check runs BEFORE the rewind and commit
+        # below, not after them (the cycle-1 fix L23
+        # placement ran it at the tail, after the session
+        # had advanced): a refusal here - reachable when
+        # burst_max == verify_max_t - restores the cache
+        # to the round's base, releases the checkpoint,
+        # and propagates, leaving the draft, the stats,
+        # and the depth exactly as the round found them.
+        var next_depth = burst_next(
+            self.depth,
+            first_rejection < 0,
+            first_rejection,
+            self.burst_min,
+            self.burst_max,
+        )
+        try:
+            _ = verify_check_t(
+                next_depth + 1, self.verify_min_t, self.verify_max_t
+            )
+        except e:
+            self.target.kv_rewind_session(cp, base)
+            self.target.kv_release_session_checkpoint(cp)
+            raise e
         var keep = base + 1 + accepted
         self.target.kv_rewind_session(cp, keep)
         self.target.kv_release_session_checkpoint(cp)
@@ -555,16 +579,16 @@ struct GpuSpecSession[S: DraftSource](Movable):
         if accepted < len(proposal):
             self.stats.rollbacks += 1
         self.stats.tokens_emitted += len(emitted)
-        # Cycle-1 fix L23: the verify band check runs on
-        # the grown depth too (see spec.session).
-        var next_depth = burst_next(
-            self.depth,
-            first_rejection < 0,
-            first_rejection,
-            self.burst_min,
-            self.burst_max,
-        )
-        _ = verify_check_t(next_depth + 1, self.verify_min_t, self.verify_max_t)
+        # Cycle-1 fix L23: creation checks the verify
+        # band for the initial depth; the grown depth was
+        # never re-checked, so a burst could push the
+        # verify width past the priced band mid-session.
+        # The same check (verify_check_t, refusing
+        # spec_verify_t_out_of_range) runs on the
+        # candidate depth before it is committed - since
+        # cycle-2 fix G165 (site 1 twin) it runs before
+        # the rewind, above; only the assignment remains
+        # here.
         self.depth = next_depth
         _ = log_debug(
             "spec.round.accept",

@@ -18,9 +18,9 @@
 //! depth reloads both models, builds a fresh [`SpecSession`], and
 //! drops it before the next depth loads, so peak memory is one depth's
 //! footprint, not the sweep's. Loads and prefill sit outside the
-//! measured wall (the sweep times `generate` only). When the GPU
-//! loop lands, its lane wires the same `run_sweep` to a GPU factory
-//! and this file's table code does not change.
+//! measured wall (the sweep times `generate` only). The GPU lane
+//! (`examples/spec_sweep_gpu.rs`) wires the same `run_sweep` to a GPU
+//! factory; this file's table code does not change.
 //!
 //! On the CPU reference backend the speculative route is not expected
 //! to win (a block-forward row costs roughly 5.5x a single-token step

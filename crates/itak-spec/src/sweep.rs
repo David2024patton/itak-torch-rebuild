@@ -14,10 +14,10 @@
 //! a ready [`SpecSession`] for a given configuration, and the runner
 //! drives `begin` / `generate` / `finish` and does the accounting. The
 //! CPU example (`examples/spec_sweep.rs`) wires the factory to the CPU
-//! reference backend today; when the GPU-resident loop lands (TODO
-//! T-9.6's speed half), its lane wires the same runner to a factory
-//! that builds the session over the GPU compute path, and the sweep,
-//! the table, and the winner rule do not change.
+//! reference backend; the GPU example (`examples/spec_sweep_gpu.rs`)
+//! wires the same runner to a factory that builds the session over the
+//! GPU-resident path, and the sweep, the table, and the winner rule do
+//! not change.
 //!
 //! The measured wall is the `generate` call only: model loads and the
 //! prompt prefill are excluded, so effective tok/s compares depths, not

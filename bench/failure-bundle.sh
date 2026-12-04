@@ -126,7 +126,7 @@ host_name=$(hostname)
 uname_line=$(uname -a)
 git_sha=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 git_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
-git_status=$(git status --porcelain=v1 2>/dev/null || echo "unavailable")
+git_status=$(git status --porcelain=v1 2>/dev/null || echo "unknown")
 if [ -z "$git_status" ]; then
     git_dirty="clean"
 else

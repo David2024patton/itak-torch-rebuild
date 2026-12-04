@@ -314,6 +314,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # resident: the block lives on device end to end
     # and only the captures and the finish cross.
     var verify_resident: Bool
+    var verify_rope_scalar_pos: Bool
     # Beat-It Wave 11: the hoisted-header Q5_K head GEMV
     # knob (default off; same plumbing and promotion
     # law). Routes the output projection's Q5_K GEMV
@@ -366,6 +367,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         cache_dtype: String = "f32",
         prefill_attn_upstream_bf16: Bool = False,
         gemv_q6k_r2: Bool = False,
+        verify_rope_scalar_pos: Bool = False,
     ) raises:
         # Pathways Stage 1 (card stage, item 11): the
         # cache route is validated BEFORE anything is
@@ -548,6 +550,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_kv_append_batch = prefill_kv_append_batch
         self.prefill_dequant_f16_arena = prefill_dequant_f16_arena
         self.verify_resident = verify_resident
+        self.verify_rope_scalar_pos = verify_rope_scalar_pos
         self.gemv_q5k_hoist = gemv_q5k_hoist
         self.gemv_q6k_r2 = gemv_q6k_r2
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
@@ -1657,6 +1660,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     verify_min_t,
                     verify_max_t,
                     True,
+                    self.verify_rope_scalar_pos,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_verify_buf(
@@ -1674,6 +1678,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     verify_min_t,
                     verify_max_t,
                     True,
+                    self.verify_rope_scalar_pos,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_verify_buf(
@@ -1691,6 +1696,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     verify_min_t,
                     verify_max_t,
                     True,
+                    self.verify_rope_scalar_pos,
                 )
             else:
                 x = gpu_layer_step_verify_buf(
@@ -1708,6 +1714,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     verify_min_t,
                     verify_max_t,
                     True,
+                    self.verify_rope_scalar_pos,
                 )
         if cap_len > 0:
             captures_out = download_f32(self.rt, cap_buf, cap_len)

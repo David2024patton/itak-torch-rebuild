@@ -60,6 +60,14 @@ comptime DEFAULT_SPEC_VERIFY_MAX_T = 8
 # earned only with card proof filed in this repo.
 comptime DEFAULT_SPEC_VERIFY_RESIDENT = False
 
+# MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS (cycle-2 fix
+# G324): the verify RoPE computes positions in-kernel
+# from scalars (ops.rope.rope_kernel_scalar_pos)
+# instead of building and uploading a private positions
+# buffer per call. Off by default; the standing
+# private-buffer route is the named opt-out.
+comptime DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS = False
+
 
 struct SpecKnobs(Copyable, Movable):
     """The spec module's values.
@@ -83,6 +91,7 @@ struct SpecKnobs(Copyable, Movable):
     var verify_max_t: Int
     var verify_resident: Bool
     var verify_resident_set: Bool
+    var verify_rope_scalar_pos: Bool
 
     def __init__(
         out self,
@@ -95,6 +104,7 @@ struct SpecKnobs(Copyable, Movable):
         verify_max_t: Int = DEFAULT_SPEC_VERIFY_MAX_T,
         verify_resident: Bool = DEFAULT_SPEC_VERIFY_RESIDENT,
         verify_resident_set: Bool = False,
+        verify_rope_scalar_pos: Bool = DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS,
     ):
         self.dflash = dflash
         self.draft_path = draft_path
@@ -105,6 +115,7 @@ struct SpecKnobs(Copyable, Movable):
         self.verify_max_t = verify_max_t
         self.verify_resident = verify_resident
         self.verify_resident_set = verify_resident_set
+        self.verify_rope_scalar_pos = verify_rope_scalar_pos
 
 
 def parse_spec_dflash(raw: String) raises -> Bool:
@@ -151,6 +162,13 @@ def parse_spec_verify_resident(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_SPEC_VERIFY_RESIDENT")
 
 
+def parse_verify_rope_scalar_pos(raw: String) raises -> Bool:
+    """MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS: compute the
+    verify RoPE positions in-kernel from scalars
+    (cycle-2 fix G324)."""
+    return parse_flag(raw, "MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS")
+
+
 def load_spec(view: EnvView) raises -> SpecKnobs:
     """The spec module's values: the recorded defaults,
     each overridden by its env value when the view has one.
@@ -183,6 +201,11 @@ def load_spec(view: EnvView) raises -> SpecKnobs:
             raw_vres.value()
         )
         knobs.verify_resident_set = True
+    var raw_vrope = view.get("MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS")
+    if raw_vrope:
+        knobs.verify_rope_scalar_pos = parse_verify_rope_scalar_pos(
+            raw_vrope.value()
+        )
     return knobs^
 
 

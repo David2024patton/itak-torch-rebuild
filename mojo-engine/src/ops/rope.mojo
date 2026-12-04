@@ -143,3 +143,40 @@ def rope_kernel(
     var b = x[unsafe_offset=off + 1]
     y[unsafe_offset=off] = a * c - b * s
     y[unsafe_offset=off + 1] = a * s + b * c
+
+
+def rope_kernel_scalar_pos(
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    head_dim: Int32,
+    base: Float32,
+    total_pairs: Int32,
+    start_position: Int32,
+    vectors_per_batch: Int32,
+):
+    """GPU RoPE with the position computed in-kernel
+    (cycle-2 fix G324): identical rotation math to
+    rope_kernel, but vector v's position is
+    start_position + v / vectors_per_batch from two
+    scalar parameters instead of a positions buffer.
+    The verify path's positions are exactly that
+    arithmetic progression, so no buffer is built,
+    uploaded, or shared - the private-buffer refill
+    race the standing route dodges cannot occur here
+    because there is nothing to refill."""
+    var pair = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if pair >= Int(total_pairs):
+        return
+    var half = Int(head_dim) // 2
+    var vec = pair // half
+    var i = pair % half
+    var exponent = -(Float32(2 * i) / Float32(head_dim))
+    var pos = start_position + Int32(vec) // vectors_per_batch
+    var angle = Float32(pos) * pow(base, exponent)
+    var c = cos(angle)
+    var s = sin(angle)
+    var off = vec * Int(head_dim) + 2 * i
+    var a = x[unsafe_offset=off]
+    var b = x[unsafe_offset=off + 1]
+    y[unsafe_offset=off] = a * c - b * s
+    y[unsafe_offset=off + 1] = a * s + b * c

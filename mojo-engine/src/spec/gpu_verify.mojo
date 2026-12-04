@@ -106,7 +106,7 @@ from model.model import (
 )
 from model.gpu_layer import attention_device_resident_cfg, rope_launch_shape
 from ops.final_logit import final_logit_kernel
-from ops.rope import rope_kernel
+from ops.rope import rope_kernel, rope_kernel_scalar_pos
 from spec.gpu_argmax import row_argmax_device
 
 comptime _LOGIT_THREADS = 256
@@ -275,6 +275,7 @@ def _rope_verify(
     head_dim: Int,
     start_position: Int,
     base: Float32,
+    scalar_pos: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """_rope_buf_batch with a PRIVATE positions buffer per
     call instead of the runtime's shared span.
@@ -293,7 +294,17 @@ def _rope_verify(
     cadence can. A private buffer per call is written
     once and never refilled, so no ordering assumption
     remains. The launch geometry and math are
-    _rope_buf_batch's exactly."""
+    _rope_buf_batch's exactly.
+
+    scalar_pos (cycle-2 fix G324, MOJO_ENGINE_VERIFY_
+    ROPE_SCALAR_POS): launch rope_kernel_scalar_pos
+    instead - the position is computed in-kernel from
+    start_position and vectors_per_batch, so no
+    positions buffer is created, filled, or uploaded at
+    all, and the refill race above cannot occur (there
+    is nothing shared and nothing refilled). False is
+    the standing private-buffer route, launch-for-launch.
+    """
     var vectors = batch * vectors_per_batch
     if n != vectors * head_dim:
         raise Error(
@@ -304,6 +315,19 @@ def _rope_verify(
         )
     var shape = rope_launch_shape(vectors * (head_dim // 2))
     var y_dev = create_zero_f32(rt, n)
+    if scalar_pos:
+        rt.ctx.enqueue_function[rope_kernel_scalar_pos](
+            x_buf,
+            y_dev,
+            Int32(head_dim),
+            base,
+            Int32(vectors * (head_dim // 2)),
+            Int32(start_position),
+            Int32(vectors_per_batch),
+            grid_dim=shape[0],
+            block_dim=shape[1],
+        )
+        return y_dev^
     var pos_dev = rt.ctx.enqueue_create_buffer[DType.int32](vectors)
     var pos_host = rt.ctx.enqueue_create_host_buffer[DType.int32](vectors)
     for v in range(vectors):
@@ -337,6 +361,7 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
     verify_min_t: Int,
     verify_max_t: Int,
     append_batched: Bool = False,
+    rope_scalar_pos: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """A verify block of `batch` rows through one layer,
     RESIDENT at both boundaries (Beat-It Wave 10): the
@@ -379,7 +404,12 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
     route has launched nothing where the per-row route
     has scattered the valid prefix; both abort, and
     the batch step's construction makes the case
-    unreachable in the verify forward)."""
+    unreachable in the verify forward).
+
+    rope_scalar_pos (cycle-2 fix G324): forwarded to
+    _rope_verify's scalar route; False keeps the
+    private positions buffer per call, launch-for-launch.
+    """
     var cfg = cpu_model.cfg.copy()
     if layer < 0 or layer >= cfg.layers:
         raise Error(
@@ -471,6 +501,7 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
             cfg.head_dim,
             start_position,
             cfg.rope_base_swa,
+            rope_scalar_pos,
         )
         q_for_attn = _rope_verify(
             rt,
@@ -481,6 +512,7 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
             cfg.head_dim,
             start_position,
             cfg.rope_base_swa,
+            rope_scalar_pos,
         )
     var attn: DeviceBuffer[DType.float32]
     if wraps:

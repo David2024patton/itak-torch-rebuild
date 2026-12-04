@@ -19,6 +19,10 @@ RULES:
 
 ## 2026-12-03: Mojo engine tree frozen for the five-critic loop at dcb07789 (STATUS.md head block: host suite 737 green, registry 83 knobs, map 99 nodes / 166 wires)
 
+## 2026-12-03: Q6_K r2 variant and the cycle-1 critic fix round
+- Q6_K two-row (r2) variant landed behind its switch (proof: bench/mojo-engine-q6k-r2-2026-12-03.md).
+- The cycle-1 critic fix round landed across the tree: the findings from the first cycle-2-era panel were fixed group by group, each behind its own commit (record: the cycle-1 fix filings in bench/ and the fix-round commits).
+
 ## 2026-12-02: Beat-It Wave 12 landed behind its switch and promoted (DECISIONS.md 2026-12-02; WAVE12-STATUS.md; standing fingerprint pair 368.83943708986044 at 512 and 99.86595419794321 at 1,022)
 
 ## 2026-12-02: Pathways stages 1-3 landed behind their switches, defaults unchanged (PATHS-BF16A-STATUS.md; PATHS-F16-STATUS.md; PATHS-FP8-STATUS.md; HALFB-STATUS.md)
@@ -26,6 +30,20 @@ RULES:
 ## 2026-12-02: Grid IQ decoders and the IQ4_XS follow-on landed (IQ-STATUS.md; IQ4XS-STATUS.md)
 
 ## 2026-12-02: Autotune sweep harness landed (TUNER-STATUS.md)
+
+## 2026-12-02: Pathways Stages 1-3 and Half B; IQ decoders and IQ4_XS; tuner harness and first card sweep
+- Pathways: the BF16, F16, and FP8 precision paths landed as switchable routes (Stages 1-3), with the Half B completion (proof: bench/mojo-engine-paths-bf16a-2026-12-02.md; bench/mojo-engine-paths-f16-2026-12-02.md; bench/mojo-engine-paths-fp8-2026-12-02.md; bench/mojo-engine-paths-halfb-2026-12-02.md).
+- IQ decoders and the IQ4_XS format landed (proof: bench/mojo-engine-iq-decoders-2026-12-02.md; bench/mojo-engine-iq4xs-2026-12-02.md).
+- The tuner harness landed and ran its first card sweep: 26 canonical combinations measured, the promoted default ranking first at prefill @512 and @1,022 (proof: bench/mojo-engine-tuner-design-2026-12-02.md; bench/mojo-engine-tuner-sweep1-2026-12-02.md).
+
+## 2026-12-01: Beat-It waves 1-12 complete; wave 12 split-dot prefill promoted to default
+- Waves 1-12 landed: sampler, attention, cache, and head routes, closing with wave 12's split-dot prefill route promoted to the default (standing fingerprint pair 368.83943708986044 at 512 and 99.86595419794321 at 1,022; standing prefill 503.94 tok/s at 512; proof: bench/mojo-engine-beat-it-prefill-2026-12-01.md through bench/mojo-engine-beat-it-prefill8-2026-12-01.md; bench/mojo-engine-beat-it-attn12-2026-12-01.md; bench/mojo-engine-beat-it-verify10-2026-12-01.md; bench/mojo-engine-beat-it-decode9-2026-12-01.md; bench/mojo-engine-beat-it-head11-2026-12-01.md).
+
+## 2026-11-30: Modularity splits 1-5 and the settings file layer
+- The modularity splits landed: the config package split, the settings file layer, and the runner splits broke the monolith files into per-module files (proof: bench/mojo-engine-modularity-audit-2026-11-30.md; bench/mojo-engine-wave-config-split-2026-11-30.md; bench/mojo-engine-wave-settings-file-2026-11-30.md).
+
+## 2026-11-29: First Mojo engine wave set lands (loader, ledger, dispatch, sampler, spec, rope, draft speed)
+- The first wave set landed: loader (H1), ledger (H2), dispatch (H3), coverage (H4), prefix (H5), sampler (S1), spec, rope (P1), draft speed (P2), and the F1b/F2 and GPU-spec waves (proof: bench/mojo-engine-wave-h1-loader-2026-11-29.md; bench/mojo-engine-wave-h2-ledger-2026-11-29.md; bench/mojo-engine-wave-h3-dispatch-2026-11-29.md; bench/mojo-engine-wave-s1-sampler-2026-11-29.md; bench/mojo-engine-wave-p1-rope-2026-11-29.md; bench/mojo-engine-wave-gpu-spec-2026-11-29.md).
 
 ## 2026-11-08: Mojo engine Waves A-E closed; token-exact greedy parity on the real Glimmer file (mojo-engine/DESIGN.md; bench/mojo-engine-wave-e-2026-11-08.md)
 

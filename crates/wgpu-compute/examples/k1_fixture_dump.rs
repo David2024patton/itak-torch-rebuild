@@ -181,6 +181,16 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // zip() stops at the shorter side: without this, a
+    // truncated output compares equal on its prefix.
+    if got.len() != expected.len() {
+        eprintln!(
+            "length mismatch: gpu produced {} outputs, cpu expected {}",
+            got.len(),
+            expected.len()
+        );
+        return ExitCode::from(2);
+    }
     if let Err(e) = write_file(&out_dir, "gpu_f32.bin", &f32_bytes(&got)) {
         eprintln!("{e}");
         return ExitCode::from(2);

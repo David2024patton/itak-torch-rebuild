@@ -385,9 +385,18 @@ func (c *UnixClient) streamGenerate(ctx context.Context, out chan<- TokenEvent, 
 	defer close(out)
 	defer func() { _ = c.conn.Close() }()
 	// A caller that goes away mid-generation unblocks the read.
+	// The watcher also retires when the stream ends: without the
+	// done arm, a caller whose context is never cancelled (a
+	// one-shot CLI run) leaks one parked goroutine per generation
+	// for the life of the process.
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-ctx.Done()
-		_ = c.conn.Close()
+		select {
+		case <-ctx.Done():
+			_ = c.conn.Close()
+		case <-done:
+		}
 	}()
 
 	signaled := false

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,40 @@ func TestUnixGenerateAggregateOutputRefusedByName(t *testing.T) {
 		if ev.Err != nil || ev.Done {
 			t.Fatalf("mid-stream event = %+v, want plain tokens before the refusal", ev)
 		}
+	}
+}
+
+// TestUnixGenerateWatchersRetireWithTheStream is the G206 proof:
+// 100 generations on a never-cancelled context leave no parked
+// watcher goroutines behind. Before the fix each generation's
+// context watcher exited only on cancellation, so the count would
+// sit ~100 over baseline forever.
+func TestUnixGenerateWatchersRetireWithTheStream(t *testing.T) {
+	c := dial(t, fakeEngine(t, 1, "hello_ack"))
+	ctx := context.Background() // never cancelled, on purpose
+	gen := func() {
+		ch, err := c.Generate(ctx, engine.GenerateRequest{Model: "fake-1b", Prompt: "hi"})
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		for range ch {
+		}
+	}
+	gen() // warm up: lazy runtime goroutines settle before baseline
+	runtime.GC()
+	baseline := runtime.NumGoroutine()
+	for i := 0; i < 100; i++ {
+		gen()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		runtime.GC()
+		if n := runtime.NumGoroutine(); n <= baseline+5 {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("goroutines = %d after 100 generations, baseline %d: watchers leaked", n, baseline)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

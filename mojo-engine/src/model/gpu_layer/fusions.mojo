@@ -11,7 +11,7 @@
 from diag import log_debug
 from gpu.context import GpuRuntime
 from gpu.weights import DeviceWeights
-from kernels.gate_up_gemv import (
+from kernels.gate_up_gemv.gate_up_gemv import (
     ROWS_PER_WG as GU_ROWS_PER_WG,
     THREADS as GU_THREADS,
     gate_up_gemv_kernel,

@@ -339,6 +339,12 @@ fn resident_session_matches_trait_and_cpu() {
                 "skipping resident session test: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -499,6 +505,12 @@ fn resident_session_argmax_tail_matches_logits() {
                 "skipping resident argmax test: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -590,6 +602,12 @@ fn resident_session_multichunk_forward_defers_readbacks() {
                  (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -687,6 +705,12 @@ fn resident_session_partial_batch_chunk_shares_one_quantize_per_stage() {
                 "skipping partial-batch resident test: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -799,6 +823,12 @@ fn resident_session_diag_smoke_report() {
                 "skipping diag smoke: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -878,6 +908,12 @@ fn resident_session_diag_drains_itself() {
                 "skipping diag self-drain: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),
@@ -952,6 +988,12 @@ fn resident_session_diag_off_by_default() {
                 "skipping diag off check: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),

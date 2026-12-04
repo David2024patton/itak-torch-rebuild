@@ -244,6 +244,12 @@ fn cross_backend_greedy_generation_agrees() {
                 "skipping cross-backend test: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),

@@ -546,6 +546,12 @@ fn kv_f16_session_fixture_matches_f32_top1() {
                 "skipping kv f16 session fixture: no suitable adapter (enumerated: [{}])",
                 seen.join("; ")
             );
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!(
+                    "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but no suitable adapter (enumerated: [{}])",
+                    seen.join("; ")
+                );
+            }
             return;
         }
         Err(e) => panic!("backend construction failed unexpectedly: {e}"),

@@ -35,9 +35,11 @@
 # host sampler), sampler_upstream_minp_unsupported (the
 # masked-probs entry has no min-p parameter),
 # sampler_upstream_greedy_distribution (a greedy config
-# has no upstream masked distribution). rng_offset is
-# UInt64 and is passed to upstream unchecked; there is
-# no bad-offset refusal.
+# has no upstream masked distribution),
+# sampler_upstream_token_out_of_range (the returned id
+# outside the logits width). rng_offset is UInt64 and
+# is passed to upstream unchecked; there is no
+# bad-offset refusal.
 
 from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major
@@ -189,6 +191,17 @@ def upstream_sample_token(
     ctx.enqueue_copy(tokens_host, tokens_dev)
     ctx.synchronize()
     var token = Int(tokens_host[0])
+    # Cycle-2 fix G322: the returned id is checked against
+    # the logits width before it leaves the module; an
+    # out-of-range id would mint a fake token downstream.
+    if token < 0 or token >= d:
+        raise Error(
+            "sampler_upstream_token_out_of_range: upstream returned"
+            " token "
+            + String(token)
+            + " outside the logits width "
+            + String(d)
+        )
     _ = log_debug(
         "sampler.upstream",
         "sample delegated to nn.sampling token "

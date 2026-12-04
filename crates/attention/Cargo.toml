@@ -6,5 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 description = "KV cache (global and sliding-window ring layers) and grouped-query attention for the Torch token loop, shaped by Glimmer's 39 windowed / 13 global hybrid layer pattern"
 
+[dependencies]
+engine-diag = { path = "../engine-diag" }
+
 [lints]
 workspace = true

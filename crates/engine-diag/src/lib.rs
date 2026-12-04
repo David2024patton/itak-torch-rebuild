@@ -1,0 +1,215 @@
+//! The shared diagnostic channel for the engine's modules.
+//!
+//! Project law: every module ships with diagnostics from birth, and
+//! every refusal emits through the diagnostic channel with its
+//! reason. Before this crate existed, that channel was copy-pasted
+//! per crate in two incompatible shapes: a trait sink (dflash,
+//! arch-llama) and a flag-gated macro channel (attention, itak-kv).
+//! Both shapes live here now, once, so the modules are
+//! interchangeable at the seam and a fix to the channel lands
+//! everywhere at once.
+//!
+//! - The trait shape: [`Diag`], with [`NullDiag`] as the silent
+//!   default and [`StderrDiag`] as the local-work sink. A module
+//!   holds an `Arc<dyn Diag>` and emits structured events through
+//!   it; the engine process can substitute its own sink later
+//!   without the module changing.
+//! - The flag shape: [`FlagChannel`], a debug channel behind a
+//!   runtime flag plus an environment-variable twin, for modules
+//!   whose call sites emit formatted lines through a macro. Each
+//!   module owns one static channel configured with its own env
+//!   var name and line prefix, so the per-module surface (flag,
+//!   env var, prefix) is unchanged.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// A sink for structured diagnostic events: an event name plus a
+/// short detail string. Implementations must be cheap to call on
+/// hot paths or document that they are not.
+pub trait Diag: Send + Sync {
+    /// Record one event.
+    fn event(&self, event: &str, detail: &str);
+}
+
+/// The default sink: drops every event. Use it when the engine
+/// process has not wired a real sink yet; errors still propagate
+/// as values, so nothing fails silently even with this sink
+/// installed.
+#[derive(Debug, Default)]
+pub struct NullDiag;
+
+impl Diag for NullDiag {
+    fn event(&self, _event: &str, _detail: &str) {}
+}
+
+/// A sink that writes one line per event to stderr, for local runs
+/// and test debugging. The line is `[{prefix}] {event}: {detail}`;
+/// each module constructs it with its own prefix so lines from
+/// several modules stay distinguishable in one log.
+#[derive(Debug, Default)]
+pub struct StderrDiag {
+    /// The module name written in brackets at the start of every
+    /// line (for example `"dflash"`).
+    pub prefix: &'static str,
+}
+
+impl Diag for StderrDiag {
+    fn event(&self, event: &str, detail: &str) {
+        eprintln!("[{}] {event}: {detail}", self.prefix);
+    }
+}
+
+/// A flag-gated debug channel: the second diag shape, for modules
+/// that emit formatted lines through a macro at many call sites.
+///
+/// One static instance per module, configured with that module's
+/// environment variable name and line prefix. Debug output is off
+/// by default; it turns on through [`set_debug_enabled`] or by the
+/// env var being present with any value other than `0` or empty
+/// (checked on every [`debug_enabled`] call, so a shipped binary
+/// can turn the seam on with no code change).
+///
+/// [`set_debug_enabled`]: FlagChannel::set_debug_enabled
+/// [`debug_enabled`]: FlagChannel::debug_enabled
+pub struct FlagChannel {
+    enabled: AtomicBool,
+    env_var: &'static str,
+    prefix: &'static str,
+    captured: Mutex<Vec<String>>,
+}
+
+impl FlagChannel {
+    /// Create a channel for one module: `env_var` is the
+    /// environment variable that enables it (for example
+    /// `"ATTENTION_DEBUG"`) and `prefix` is written as
+    /// `[{prefix}]` at the start of every line (for example
+    /// `"attention::diag"`).
+    pub const fn new(env_var: &'static str, prefix: &'static str) -> Self {
+        FlagChannel {
+            enabled: AtomicBool::new(false),
+            env_var,
+            prefix,
+            captured: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Turn debug logging on or off at runtime.
+    pub fn set_debug_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Whether debug logging is currently on: the explicit flag,
+    /// or the channel's env var present in the environment (any
+    /// value other than `0` or empty).
+    pub fn debug_enabled(&self) -> bool {
+        if self.enabled.load(Ordering::Relaxed) {
+            return true;
+        }
+        match std::env::var(self.env_var) {
+            Ok(v) => v != "0" && !v.is_empty(),
+            Err(_) => false,
+        }
+    }
+
+    /// Emit one already-formatted diagnostic line to stderr with
+    /// the channel's prefix. The line is also recorded in the
+    /// channel's capture buffer (see [`captured_lines`]) so tests
+    /// can prove the seam fired instead of trusting that a call is
+    /// present in the source. The buffer only grows while lines
+    /// are emitted, which only happens when debug is on.
+    ///
+    /// [`captured_lines`]: FlagChannel::captured_lines
+    pub fn emit_debug(&self, formatted: &str) {
+        let line = format!("[{}] {formatted}", self.prefix);
+        self.captured
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(line.clone());
+        eprintln!("{line}");
+    }
+
+    /// The debug lines captured since the process started, in
+    /// emission order, exactly as written to stderr.
+    pub fn captured_lines(&self) -> Vec<String> {
+        self.captured
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    /// A capturing sink in the shape the consuming crates' seam
+    /// tests use: records every event so the test can prove the
+    /// seam delivers what it is given.
+    #[derive(Default)]
+    struct Capture {
+        events: StdMutex<Vec<(String, String)>>,
+    }
+
+    impl Diag for Capture {
+        fn event(&self, event: &str, detail: &str) {
+            self.events
+                .lock()
+                .expect("capture lock")
+                .push((event.to_string(), detail.to_string()));
+        }
+    }
+
+    #[test]
+    fn seam_delivers_events_to_a_sink() {
+        let capture = Capture::default();
+        capture.event("seam_probe", "detail=fired");
+        let events = capture.events.lock().expect("capture lock");
+        assert!(
+            events
+                .iter()
+                .any(|(e, d)| e == "seam_probe" && d == "detail=fired"),
+            "a sink must receive the events emitted through the seam"
+        );
+        drop(events);
+        // The shipped sinks behave: NullDiag drops silently and
+        // StderrDiag writes without panicking.
+        NullDiag.event("seam_probe", "detail=dropped");
+        StderrDiag { prefix: "engine-diag" }.event("seam_probe", "detail=stderr");
+    }
+
+    /// Serializes the flag-channel test: the env var is
+    /// process-global, so it must not race another test using it.
+    static FLAG_TEST_LOCK: StdMutex<()> = StdMutex::new(());
+
+    #[test]
+    fn flag_channel_env_twin_and_capture() {
+        let _guard = FLAG_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let channel = FlagChannel::new("ENGINE_DIAG_TEST_DEBUG", "engine-diag::test");
+        std::env::remove_var("ENGINE_DIAG_TEST_DEBUG");
+        assert!(!channel.debug_enabled());
+        std::env::set_var("ENGINE_DIAG_TEST_DEBUG", "1");
+        assert!(
+            channel.debug_enabled(),
+            "the env twin must enable the channel"
+        );
+        std::env::set_var("ENGINE_DIAG_TEST_DEBUG", "0");
+        assert!(!channel.debug_enabled(), "a 0 env value must not enable");
+        std::env::remove_var("ENGINE_DIAG_TEST_DEBUG");
+        channel.set_debug_enabled(true);
+        assert!(channel.debug_enabled());
+        channel.emit_debug("firing probe engine_diag_on_probe");
+        channel.set_debug_enabled(false);
+        assert!(
+            channel
+                .captured_lines()
+                .iter()
+                .any(|l| l.contains("[engine-diag::test]") && l.contains("engine_diag_on_probe")),
+            "the seam must emit its prefixed line while debug is on"
+        );
+    }
+}

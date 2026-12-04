@@ -8,6 +8,7 @@ description = "Generic dense architecture module for the iTaK Torch Rust engine:
 
 [dependencies]
 attention = { path = "../attention" }
+engine-diag = { path = "../engine-diag" }
 gguf = { path = "../gguf" }
 torch-math = { path = "../torch-math" }
 

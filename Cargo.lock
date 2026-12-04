@@ -16,6 +16,7 @@ name = "arch-llama"
 version = "0.1.0"
 dependencies = [
  "attention",
+ "engine-diag",
  "gguf",
  "tokenizer",
  "torch-math",
@@ -39,6 +40,9 @@ dependencies = [
 [[package]]
 name = "attention"
 version = "0.1.0"
+dependencies = [
+ "engine-diag",
+]
 
 [[package]]
 name = "autocfg"
@@ -169,6 +173,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 name = "dflash"
 version = "0.1.0"
 dependencies = [
+ "engine-diag",
  "torch-math",
 ]
 
@@ -180,6 +185,10 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
+
+[[package]]
+name = "engine-diag"
+version = "0.1.0"
 
 [[package]]
 name = "equivalent"
@@ -409,6 +418,7 @@ name = "itak-kv"
 version = "0.1.0"
 dependencies = [
  "attention",
+ "engine-diag",
 ]
 
 [[package]]

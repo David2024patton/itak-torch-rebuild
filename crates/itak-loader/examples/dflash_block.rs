@@ -174,7 +174,7 @@ fn run(draft_path: &str, target_path: &str, prompt: &str, block_len: usize) -> R
     );
     // The draft runs with its diagnostic sink attached, so its
     // refusals and passes are observable in this proof's output.
-    let draft = DflashModel::with_diag(dcfg.clone(), dweights, Arc::new(StderrDiag));
+    let draft = DflashModel::with_diag(dcfg.clone(), dweights, Arc::new(StderrDiag { prefix: "dflash" }));
     phase("draft load", t);
 
     // Phase 3: target forward with captured layer inputs.

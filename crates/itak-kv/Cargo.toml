@@ -8,6 +8,7 @@ description = "Versioned KV snapshot format and the persistent tiered prefix-KV 
 
 [dependencies]
 attention = { path = "../attention" }
+engine-diag = { path = "../engine-diag" }
 
 [lints]
 workspace = true

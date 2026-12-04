@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "DFlash draft architecture module for the iTaK Torch Rust engine (SPEC-itak-spec E3): config read from the draft file's own dflash.* GGUF metadata, conditioning fused from named target layer inputs into the draft's own KV cache, and a non-causal block forward producing per-position draft logits, fail-loud on anything absent or unsupported"
 
 [dependencies]
+engine-diag = { path = "../engine-diag" }
 torch-math = { path = "../torch-math" }
 
 [lints]

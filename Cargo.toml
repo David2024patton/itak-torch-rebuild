@@ -22,6 +22,7 @@ members = [
     "crates/itak-spec",
     "crates/muse-glimmer",
     "crates/dflash",
+    "crates/engine-diag",
     "crates/tokenizer",
     "crates/torch-math",
     "crates/wgpu-compute",

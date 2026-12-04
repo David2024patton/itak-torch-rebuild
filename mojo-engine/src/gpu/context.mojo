@@ -385,6 +385,15 @@ struct GpuRuntime(Movable):
 
     def reserve_weights(mut self, additional: Int) raises:
         """Check-then-apply a weights reservation."""
+        # Cycle-2 fix G176: a negative amount is a release
+        # wearing a reserve's clothes; the ledger has no
+        # release path, so it refuses by name instead of
+        # silently shrinking the reservation.
+        if additional < 0:
+            raise Error(
+                "gpu_budget_bad_release: reserve got a negative amount "
+                + String(additional)
+            )
         check_gpu_budget(
             self.weights_bytes + additional,
             self.kv_bytes,
@@ -402,6 +411,15 @@ struct GpuRuntime(Movable):
 
     def reserve_kv(mut self, additional: Int) raises:
         """Check-then-apply a KV reservation."""
+        # Cycle-2 fix G176: a negative amount is a release
+        # wearing a reserve's clothes; the ledger has no
+        # release path, so it refuses by name instead of
+        # silently shrinking the reservation.
+        if additional < 0:
+            raise Error(
+                "gpu_budget_bad_release: reserve got a negative amount "
+                + String(additional)
+            )
         check_gpu_budget(
             self.weights_bytes,
             self.kv_bytes + additional,

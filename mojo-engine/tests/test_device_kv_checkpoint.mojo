@@ -204,5 +204,31 @@ def test_restore_indices_refuse_out_of_range() raises:
     )
 
 
+def test_plan_refuses_short_ring_map() raises:
+    # Cycle-2 fix G176: a windowed layer whose ring map
+    # holds fewer slots than the checkpoint span touches
+    # refuses gpu_kv_checkpoint_layer_drift by name instead
+    # of trapping on the slot index.
+    var kinds = List[LayerKind]()
+    kinds.append(LayerKind.make_windowed(4))
+    var appended = List[Int]()
+    appended.append(4)
+    var slots = List[List[Int]]()
+    var ring = List[Int]()
+    ring.append(0)
+    ring.append(1)
+    slots.append(ring^)
+    var refused = String("")
+    try:
+        _ = device_kv_checkpoint_plan(kinds, appended, slots, 3)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("gpu_kv_checkpoint_layer_drift") != -1,
+        "short ring map refuses as gpu_kv_checkpoint_layer_drift, got: "
+        + refused,
+    )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

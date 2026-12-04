@@ -386,6 +386,19 @@ def device_kv_checkpoint_plan(
             )
         for p in range(base, base + rows):
             var slot = p % window
+            # Cycle-2 fix G176: the ring map must actually
+            # hold this slot; a short map refuses by name
+            # instead of trapping on the index.
+            if len(slot_positions[layer]) <= slot:
+                raise Error(
+                    "gpu_kv_checkpoint_layer_drift: layer "
+                    + String(layer)
+                    + "'s ring map holds "
+                    + String(len(slot_positions[layer]))
+                    + " slots, the checkpoint needs slot "
+                    + String(slot)
+                    + "; the layer state disagrees with itself"
+                )
             snap_layer.append(layer)
             snap_slot.append(slot)
             snap_position.append(p)

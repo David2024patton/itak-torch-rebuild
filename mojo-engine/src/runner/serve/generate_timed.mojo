@@ -161,6 +161,12 @@ def _build_gpu_model(st: ServeState) raises -> GpuGlimmerModel:
             )
             _ = emit_plan(plan)
             context_len = plan.context_len
+        # The constructor's flag tail is bound by keyword
+        # from cache_dtype on: the positional tail broke
+        # once in the cycle-2 fix round (an inserted
+        # parameter shifted gemv_q6k_r2 into the
+        # upstream_scratch_pooled slot), so the tail
+        # values are named, never counted.
         var model = GpuGlimmerModel(
             cpu_model^,
             context_len,
@@ -191,7 +197,12 @@ def _build_gpu_model(st: ServeState) raises -> GpuGlimmerModel:
         eff.prefill_attn_gqa_splitdot,
         eff.cache_dtype,
         eff.prefill_attn_upstream_bf16,
-        eff.gemv_q6k_r2,
+        upstream_scratch_pooled=cfg.attention.upstream_scratch == "pooled",
+        gemv_q6k_r2=eff.gemv_q6k_r2,
+        verify_rope_scalar_pos=cfg.spec.verify_rope_scalar_pos,
+        fuse_qkv_vdr=eff.fuse_qkv_vdr,
+        gemm_blockdecode=eff.gemm_blockdecode,
+        prefill_wmma_hdrcache=eff.prefill_wmma_hdrcache,
         )
         return model^
     raise Error("serve_internal: gpu build fell through")

@@ -233,13 +233,28 @@ struct PrefixMatch(Movable):
     var matched_tokens: Int
     var hashes: List[UInt64]
     var live: Bool
+    # Cycle-2 fix G168: per matched block, whether the
+    # block was already shared (refcount above the pool
+    # hold) at the moment THIS match pinned it, captured
+    # in match() after the pin. materialize() counts
+    # copy-on-write copies from this record, not from a
+    # refcount read at materialize time: another match
+    # landing between the two calls used to move the
+    # count (and a block this match itself made shared
+    # was never counted).
+    var shared: List[Bool]
 
     def __init__(
-        out self, matched_tokens: Int, var hashes: List[UInt64], live: Bool
+        out self,
+        matched_tokens: Int,
+        var hashes: List[UInt64],
+        live: Bool,
+        var shared: List[Bool],
     ):
         self.matched_tokens = matched_tokens
         self.hashes = hashes^
         self.live = live
+        self.shared = shared^
 
 
 struct PrefixStats(Copyable, Movable):
@@ -489,6 +504,7 @@ struct PrefixPool(Copyable, Movable):
         """
         self.stats.lookups += 1
         var hashes = List[UInt64]()
+        var shared = List[Bool]()
         var parent = PREFIX_ROOT_PARENT
         var content_parent = PREFIX_ROOT_PARENT
         var matched = 0
@@ -533,6 +549,7 @@ struct PrefixPool(Copyable, Movable):
                 self.blocks[idx].refcount += 1
                 self.blocks[idx].last_touch = self._tick()
                 hashes.append(hash)
+                shared.append(self.blocks[idx].refcount > 1)
                 parent = hash
                 content_parent = prefix_content_hash(
                     content_parent, tokens, start, self.block_tokens
@@ -565,7 +582,7 @@ struct PrefixPool(Copyable, Movable):
                 "kv.prefix",
                 "prefix miss tokens=0 salt_len=" + String(salt.byte_length()),
             )
-        return PrefixMatch(matched, hashes^, matched > 0)
+        return PrefixMatch(matched, hashes^, matched > 0, shared^)
 
     def release(mut self, mut found: PrefixMatch) raises:
         """Unpin a live match's blocks. Releasing a match
@@ -780,7 +797,7 @@ struct PrefixPool(Copyable, Movable):
             var idx = self._find(found.hashes[b])
             # The match pinned these blocks, so they cannot
             # have been evicted mid-call; idx is live.
-            if self.blocks[idx].refcount > 2:
+            if found.shared[b]:
                 self.stats.cow_copies += 1
             var base = b * self.block_tokens
             for p in range(self.block_tokens):

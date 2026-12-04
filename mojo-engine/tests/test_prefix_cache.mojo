@@ -434,5 +434,21 @@ def test_refusals_by_name() raises:
         assert_true(_refusal_name("prefix_match_not_live", e))
 
 
+def test_materialize_counts_cow_per_matched_block() raises:
+    # Cycle-2 fix G168: with no other live match, a store
+    # followed by a materialize counts one copy-on-write
+    # copy per matched block: the shared-at-match record
+    # is captured in match() (post-pin refcount above the
+    # pool hold), not read back at materialize time.
+    var pool = PrefixPool.new(2, ROW_LEN, 4, 64)
+    var cache = _cache_with(8)
+    var tokens = _tokens(0, 8)
+    _ = pool.store(cache, tokens, String("tenant-a"))
+    var fresh = KvCache.new(_global_pattern(2), KV_HEADS, HEAD_DIM)
+    var filled = pool.materialize(fresh, tokens, String("tenant-a"))
+    assert_equal(filled, 8)
+    assert_equal(pool.get_stats().cow_copies, 2)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

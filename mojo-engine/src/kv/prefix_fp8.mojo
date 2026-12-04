@@ -247,6 +247,7 @@ struct PrefixPoolFp8(Copyable, Movable):
         refusal (counted and emitted, never served)."""
         self.stats.lookups += 1
         var hashes = List[UInt64]()
+        var shared = List[Bool]()
         var parent = PREFIX_ROOT_PARENT
         var content_parent = PREFIX_ROOT_PARENT
         var matched = 0
@@ -292,6 +293,7 @@ struct PrefixPoolFp8(Copyable, Movable):
                 self.blocks[idx].refcount += 1
                 self.blocks[idx].last_touch = self._tick()
                 hashes.append(hash)
+                shared.append(self.blocks[idx].refcount > 1)
                 parent = hash
                 content_parent = prefix_content_hash(
                     content_parent, tokens, start, self.block_tokens
@@ -323,7 +325,7 @@ struct PrefixPoolFp8(Copyable, Movable):
                 "prefix miss route=cache_fp8 tokens=0 salt_len="
                 + String(salt.byte_length()),
             )
-        return PrefixMatch(matched, hashes^, matched > 0)
+        return PrefixMatch(matched, hashes^, matched > 0, shared^)
 
     def release(mut self, mut found: PrefixMatch) raises:
         """Unpin a live match's blocks (PrefixPool's
@@ -523,7 +525,7 @@ struct PrefixPoolFp8(Copyable, Movable):
             return 0
         for b in range(len(found.hashes)):
             var idx = self._find(found.hashes[b])
-            if self.blocks[idx].refcount > 2:
+            if found.shared[b]:
                 self.stats.cow_copies += 1
             var base = b * self.block_tokens
             for p in range(self.block_tokens):

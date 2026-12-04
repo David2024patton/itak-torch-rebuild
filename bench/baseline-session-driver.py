@@ -225,6 +225,9 @@ def cmd_compare(a):
                 first_div = None
                 if prefix < min(len(gx), len(gy)):
                     first_div = prefix + 1
+                length_mismatch = len(gx) != len(gy)
+                if first_div is None and length_mismatch:
+                    first_div = prefix + 1  # first position one side lacks
                 deltas = []
                 for pos in range(prefix):
                     ax = (px.get("top1_probs") or [None] * 16)[pos]
@@ -240,6 +243,7 @@ def cmd_compare(a):
                     "generated_x": gx, "generated_y": gy,
                     "prefix_agreement": prefix,
                     "first_divergence_pos": first_div,
+                    "length_mismatch": length_mismatch,
                     "top1_deltas_shared_prefix": deltas,
                     "max_abs_top1_delta": md,
                 }

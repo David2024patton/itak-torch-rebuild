@@ -39,6 +39,9 @@ def main():
         first_div = None
         if prefix < min(len(our_ids), len(llama_ids)):
             first_div = prefix + 1
+        length_mismatch = len(our_ids) != len(llama_ids)
+        if first_div is None and length_mismatch:
+            first_div = prefix + 1  # first position one side lacks
         pos_rows = []
         for pos in range(1, prefix + 1):
             lprob = step_prob(steps[pos - 1])
@@ -59,6 +62,7 @@ def main():
             "llama_generated_ids": llama_ids,
             "prefix_agreement": prefix,
             "first_divergence_pos": first_div,
+            "length_mismatch": length_mismatch,
             "first_token_top5_llama": step_top(steps[0]) if steps else [],
             "first_token_top5_ours": (o.get("tops", {}).get("1") or []),
             "shared_prefix_top1_probs": pos_rows,

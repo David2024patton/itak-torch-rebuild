@@ -457,6 +457,26 @@ def split_json_array(raw: String) raises -> List[String]:
     var i = _skip_ws(raw, 0)
     if i >= len(bytes) or bytes[i] != 91:
         raise Error("serve_bad_json: expected a JSON array")
+    # Cycle-2 fix G266: a trailing comma before the closing
+    # bracket would otherwise invent an empty final element
+    # ([1,] -> ["1", ""]); refuse by name, matching the
+    # file's discipline. The check is the source's last
+    # non-space byte before the closing ']'.
+    var tail = len(bytes) - 1
+    while tail > 0 and (
+        bytes[tail] == 32 or bytes[tail] == 9 or bytes[tail] == 10
+        or bytes[tail] == 13
+    ):
+        tail -= 1
+    if tail > 0 and bytes[tail] == 93:
+        var before = tail - 1
+        while before > 0 and (
+            bytes[before] == 32 or bytes[before] == 9 or bytes[before] == 10
+            or bytes[before] == 13
+        ):
+            before -= 1
+        if bytes[before] == 44:
+            raise Error("serve_bad_json: trailing comma in array")
     i += 1
     i = _skip_ws(raw, i)
     if i < len(bytes) and bytes[i] == 93:

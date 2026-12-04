@@ -162,12 +162,26 @@ def test_json_top_level_depth() raises:
     assert_equal(json_string_field(samp, "name"), "greedy")
 
 
+def _split_refusal(raw: String) -> String:
+    try:
+        _ = split_json_array(raw)
+    except e:
+        return error_code_of(String(e))
+    return String("NO_REFUSAL")
+
+
 def test_split_json_array() raises:
     var parts = split_json_array('[{"a":1},{"b":[2,3]}, 7, "x]y"]')
     assert_equal(len(parts), 4)
     assert_equal(parts[3], '"x]y"')
     var empty = split_json_array(" [ ] ")
     assert_equal(len(empty), 0)
+    # G266: a trailing comma refuses instead of inventing an
+    # empty element; a comma inside a string element is fine.
+    assert_equal(_split_refusal("[1,]"), "serve_bad_json")
+    assert_equal(_split_refusal('["a", ]'), "serve_bad_json")
+    var comma_str = split_json_array('["a,"]')
+    assert_equal(len(comma_str), 1)
 
 
 # -- http.mojo ---------------------------------------------------------------

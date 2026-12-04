@@ -91,6 +91,10 @@ from kv.cache import (
     checked_mul,
     kv_size_accounting,
     resolve_kv_append_diag,
+    KV_READ_SEAM_BORROW,
+    KV_READ_SEAM_COPY,
+    resolve_kv_global_growth,
+    resolve_kv_read_seam,
 )
 from kv.prefix import (
     PREFIX_ROOT_PARENT,
@@ -400,6 +404,7 @@ struct KvCacheF16(Copyable, Movable):
     var append_diag_mode: Int
     var append_diag_every: Int
     var append_diag_count: Int
+    var read_seam: Int
 
     def __init__(
         out self,
@@ -415,10 +420,15 @@ struct KvCacheF16(Copyable, Movable):
         self.append_diag_mode = 0
         self.append_diag_every = 0
         self.append_diag_count = 0
+        self.read_seam = KV_READ_SEAM_COPY
 
     @staticmethod
     def new(
-        var pattern: List[LayerKind], num_kv_heads: Int, head_dim: Int
+        var pattern: List[LayerKind],
+        num_kv_heads: Int,
+        head_dim: Int,
+        context_len: Int = 0,
+        budget_bytes: Int = 0,
     ) raises -> KvCacheF16:
         """Build a FP16 cache from a layer pattern.
         Refuses by name exactly as KvCache.new:
@@ -445,12 +455,50 @@ struct KvCacheF16(Copyable, Movable):
             _ = log_debug("kv.cache", "refusing: " + _refusal_msg_33)
             raise Error(_refusal_msg_33)
         var row = checked_mul(num_kv_heads, head_dim, "kv row length")
+        var growth = resolve_kv_global_growth()
+        var prealloc = growth == "prealloc_context"
+        var reserve = 0
+        if prealloc:
+            if context_len <= 0:
+                raise Error(
+                    "kv_prealloc_context_unknown:"
+                    " MOJO_ENGINE_KV_GLOBAL_GROWTH=prealloc_context"
+                    " needs the context length at construction, got "
+                    + String(context_len)
+                )
+            reserve = checked_mul(
+                context_len, row, "global layer preallocation"
+            )
+            if budget_bytes > 0:
+                var globals = 0
+                for gi in range(len(pattern)):
+                    if pattern[gi].is_global:
+                        globals += 1
+                var total = checked_mul(
+                    checked_mul(reserve, globals, "preallocation total"),
+                    4,
+                    "preallocation bytes",
+                )
+                if total > budget_bytes:
+                    raise Error(
+                        "kv_prealloc_over_budget: reserving "
+                        + String(total)
+                        + " bytes for "
+                        + String(globals)
+                        + " global layers at context "
+                        + String(context_len)
+                        + " exceeds the configured budget "
+                        + String(budget_bytes)
+                    )
         var layers = List[LayerCacheF16](capacity=len(pattern))
         for i in range(len(pattern)):
             var kind = pattern[i].copy()
             var keys = List[UInt16]()
             var values = List[UInt16]()
             var slot_position = List[Int]()
+            if kind.is_global and prealloc:
+                keys = List[UInt16](capacity=reserve)
+                values = List[UInt16](capacity=reserve)
             if not kind.is_global:
                 if kind.window <= 0:
                     var _refusal_msg_32 = (
@@ -487,6 +535,7 @@ struct KvCacheF16(Copyable, Movable):
         var diag = resolve_kv_append_diag()
         cache.append_diag_mode = diag[0]
         cache.append_diag_every = diag[1]
+        cache.read_seam = resolve_kv_read_seam()
         return cache^
 
     # -- inventory ----------------------------------------------------
@@ -721,6 +770,12 @@ struct KvCacheF16(Copyable, Movable):
         """The full key row for one absolute position,
         widened to f32 (cast-on-read). Same visibility
         refusals as KvCache.key_row."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.key_row_bits_borrowed(layer, position)
+            var bout = List[Float32](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(f16_bits_to_f32(s[i]))
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()
@@ -735,6 +790,12 @@ struct KvCacheF16(Copyable, Movable):
         """The full value row for one absolute position,
         widened to f32 (cast-on-read). Same visibility
         refusals as KvCache.value_row."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.value_row_bits_borrowed(layer, position)
+            var bout = List[Float32](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(f16_bits_to_f32(s[i]))
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()
@@ -745,12 +806,44 @@ struct KvCacheF16(Copyable, Movable):
             )
         return out^
 
+
+    def key_row_bits_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[UInt16, origin_of(self.layers[0].keys)]:
+        """The G204 borrow seam for stored key bits: a
+        read-only span over the backing list's row, no
+        copy. Same visibility refusals as key_row_bits.
+        The span borrows the cache and is invalidated by
+        a later append that grows the backing list."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].keys)
+        return whole[start : start + self.row_len()]
+
+    def value_row_bits_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[UInt16, origin_of(self.layers[0].values)]:
+        """The G204 borrow seam for stored value bits:
+        see key_row_bits_borrowed."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].values)
+        return whole[start : start + self.row_len()]
+
     def key_row_bits(
         self, layer: Int, position: Int
     ) raises -> List[UInt16]:
         """The full key row as stored FP16 bit patterns
         (no widening): the prefix pool's read, so pooled
         rows are the stored bits exactly."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.key_row_bits_borrowed(layer, position)
+            var bout = List[UInt16](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(s[i])
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()
@@ -764,6 +857,12 @@ struct KvCacheF16(Copyable, Movable):
     ) raises -> List[UInt16]:
         """The full value row as stored FP16 bit
         patterns (no widening): the prefix pool's read."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.value_row_bits_borrowed(layer, position)
+            var bout = List[UInt16](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(s[i])
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()

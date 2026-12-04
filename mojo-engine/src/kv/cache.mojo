@@ -105,6 +105,54 @@ def resolve_kv_append_diag() raises -> Tuple[Int, Int]:
     )
 
 
+# Cycle-2 fix G204: the two KV route knobs, resolved
+# here at construction like the append diag above (the
+# registry carries both in the [kv] section). Growth:
+# append is the standing route (global layers start
+# empty and grow per append); prealloc_context reserves
+# the full context at construction. Read seam: copy is
+# the standing route (every row read copies out);
+# borrow hands in-process consumers a read-only span
+# over the backing list.
+comptime KV_READ_SEAM_COPY = 0
+comptime KV_READ_SEAM_BORROW = 1
+
+
+def resolve_kv_global_growth() raises -> String:
+    """MOJO_ENGINE_KV_GLOBAL_GROWTH: append or
+    prealloc_context; unset reads as append, the
+    standing default. Any other spelling refuses by
+    name at construction."""
+    var raw = getenv("MOJO_ENGINE_KV_GLOBAL_GROWTH")
+    if raw == "" or raw == "append":
+        return String("append")
+    if raw == "prealloc_context":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_KV_GLOBAL_GROWTH must"
+        " be append or prealloc_context, got '"
+        + raw
+        + "'"
+    )
+
+
+def resolve_kv_read_seam() raises -> Int:
+    """MOJO_ENGINE_KV_READ_SEAM: copy or borrow; unset
+    reads as copy, the standing default. Any other
+    spelling refuses by name at construction."""
+    var raw = getenv("MOJO_ENGINE_KV_READ_SEAM")
+    if raw == "" or raw == "copy":
+        return KV_READ_SEAM_COPY
+    if raw == "borrow":
+        return KV_READ_SEAM_BORROW
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_KV_READ_SEAM must"
+        " be copy or borrow, got '"
+        + raw
+        + "'"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Checked size arithmetic (Rust checked_mul spirit: a size that
 # does not fit refuses by name, never wraps into a small one)
@@ -483,6 +531,9 @@ struct KvCache(Copyable, Movable):
     var append_diag_mode: Int
     var append_diag_every: Int
     var append_diag_count: Int
+    # Cycle-2 fix G204: the resolved read seam (copy or
+    # borrow), set by new() from MOJO_ENGINE_KV_READ_SEAM.
+    var read_seam: Int
 
     def __init__(
         out self, var layers: List[LayerCache], num_kv_heads: Int, head_dim: Int
@@ -495,16 +546,33 @@ struct KvCache(Copyable, Movable):
         self.append_diag_mode = KV_APPEND_DIAG_OFF
         self.append_diag_every = 0
         self.append_diag_count = 0
+        self.read_seam = KV_READ_SEAM_COPY
 
     @staticmethod
     def new(
-        var pattern: List[LayerKind], num_kv_heads: Int, head_dim: Int
+        var pattern: List[LayerKind],
+        num_kv_heads: Int,
+        head_dim: Int,
+        context_len: Int = 0,
+        budget_bytes: Int = 0,
     ) raises -> KvCache:
         """Build a cache from a layer pattern (one LayerKind
         per layer). Refuses by name: an empty pattern or a zero
         head count / head dim (kv_zero_dimension), a zero
         window anywhere in the pattern (kv_invalid_window),
         and any size whose product overflows (kv_size_overflow).
+
+        Cycle-2 fix G204: under MOJO_ENGINE_KV_GLOBAL_GROWTH
+        = prealloc_context, global layers reserve
+        context_len x row_len floats per buffer at
+        construction (capacity only; rows still land by
+        append exactly as the standing route). The variant
+        needs a context: context_len <= 0 refuses
+        kv_prealloc_context_unknown, and when the caller
+        supplies a memory budget (budget_bytes > 0) a
+        reservation above it refuses kv_prealloc_over_budget
+        before anything is allocated. Under the standing
+        append variant both parameters are ignored.
         """
         if len(pattern) == 0:
             var _refusal_msg_22 = "kv_zero_dimension: layer pattern must not be empty"
@@ -525,12 +593,57 @@ struct KvCache(Copyable, Movable):
             _ = log_debug("kv.cache", "refusing: " + _refusal_msg_20)
             raise Error(_refusal_msg_20)
         var row = checked_mul(num_kv_heads, head_dim, "kv row length")
+        var growth = resolve_kv_global_growth()
+        var prealloc = growth == "prealloc_context"
+        var reserve = 0
+        if prealloc:
+            if context_len <= 0:
+                var _refusal_msg_g204a = (
+                    "kv_prealloc_context_unknown:"
+                    " MOJO_ENGINE_KV_GLOBAL_GROWTH=prealloc_context"
+                    " needs the context length at construction,"
+                    " got "
+                    + String(context_len)
+                )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_g204a)
+                raise Error(_refusal_msg_g204a)
+            reserve = checked_mul(
+                context_len, row, "global layer preallocation"
+            )
+            if budget_bytes > 0:
+                var globals = 0
+                for i in range(len(pattern)):
+                    if pattern[i].is_global:
+                        globals += 1
+                var total = checked_mul(
+                    checked_mul(reserve, globals, "preallocation total"),
+                    8,
+                    "preallocation bytes",
+                )
+                if total > budget_bytes:
+                    var _refusal_msg_g204b = (
+                        "kv_prealloc_over_budget: reserving "
+                        + String(total)
+                        + " bytes for "
+                        + String(globals)
+                        + " global layers at context "
+                        + String(context_len)
+                        + " exceeds the configured budget "
+                        + String(budget_bytes)
+                    )
+                    _ = log_debug(
+                        "kv.cache", "refusing: " + _refusal_msg_g204b
+                    )
+                    raise Error(_refusal_msg_g204b)
         var layers = List[LayerCache](capacity=len(pattern))
         for i in range(len(pattern)):
             var kind = pattern[i].copy()
             var keys = List[Float32]()
             var values = List[Float32]()
             var slot_position = List[Int]()
+            if kind.is_global and prealloc:
+                keys = List[Float32](capacity=reserve)
+                values = List[Float32](capacity=reserve)
             if not kind.is_global:
                 if kind.window <= 0:
                     var _refusal_msg_19 = (
@@ -560,6 +673,7 @@ struct KvCache(Copyable, Movable):
         var diag = resolve_kv_append_diag()
         cache.append_diag_mode = diag[0]
         cache.append_diag_every = diag[1]
+        cache.read_seam = resolve_kv_read_seam()
         return cache^
 
     # -- inventory ----------------------------------------------------
@@ -884,10 +998,45 @@ struct KvCache(Copyable, Movable):
             out.append(self.layers[layer].values[off + j])
         return out^
 
+    def key_row_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[Float32, origin_of(self.layers[0].keys)]:
+        """The G204 borrow seam for keys: a read-only
+        span over the backing list's row, no copy. Same
+        visibility refusals as key(). The span borrows
+        the cache: it must not outlive it, and a later
+        append that grows the backing list invalidates
+        it (the copy seam stays the route for anything
+        cross-boundary)."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].keys)
+        return whole[start : start + self.row_len()]
+
+    def value_row_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[Float32, origin_of(self.layers[0].values)]:
+        """The G204 borrow seam for values: see
+        key_row_borrowed."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].values)
+        return whole[start : start + self.row_len()]
+
     def key_row(self, layer: Int, position: Int) raises -> List[Float32]:
         """The full key row for one absolute position,
         [num_kv_heads][head_dim] flat, copied out. Same
-        visibility refusals as key()."""
+        visibility refusals as key(). Under the G204
+        borrow seam the copy is taken from the borrowed
+        span; the values are identical either way."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.key_row_borrowed(layer, position)
+            var borrowed = List[Float32](capacity=len(s))
+            for i in range(len(s)):
+                borrowed.append(s[i])
+            return borrowed^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()
@@ -899,7 +1048,15 @@ struct KvCache(Copyable, Movable):
     def value_row(self, layer: Int, position: Int) raises -> List[Float32]:
         """The full value row for one absolute position,
         [num_kv_heads][head_dim] flat, copied out. Same
-        visibility refusals as value()."""
+        visibility refusals as value(). Under the G204
+        borrow seam the copy is taken from the borrowed
+        span; the values are identical either way."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.value_row_borrowed(layer, position)
+            var borrowed = List[Float32](capacity=len(s))
+            for i in range(len(s)):
+                borrowed.append(s[i])
+            return borrowed^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()

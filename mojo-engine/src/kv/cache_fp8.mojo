@@ -91,6 +91,10 @@ from kv.cache import (
     KV_APPEND_DIAG_EVERY,
     KV_APPEND_DIAG_SAMPLED,
     resolve_kv_append_diag,
+    KV_READ_SEAM_BORROW,
+    KV_READ_SEAM_COPY,
+    resolve_kv_global_growth,
+    resolve_kv_read_seam,
 )
 from kv.prefix import (
     PREFIX_ROOT_PARENT,
@@ -629,6 +633,7 @@ struct KvCacheFp8(Copyable, Movable):
     var append_diag_mode: Int
     var append_diag_every: Int
     var append_diag_count: Int
+    var read_seam: Int
 
     def __init__(
         out self,
@@ -644,10 +649,15 @@ struct KvCacheFp8(Copyable, Movable):
         self.append_diag_mode = 0
         self.append_diag_every = 0
         self.append_diag_count = 0
+        self.read_seam = KV_READ_SEAM_COPY
 
     @staticmethod
     def new(
-        var pattern: List[LayerKind], num_kv_heads: Int, head_dim: Int
+        var pattern: List[LayerKind],
+        num_kv_heads: Int,
+        head_dim: Int,
+        context_len: Int = 0,
+        budget_bytes: Int = 0,
     ) raises -> KvCacheFp8:
         """Build an FP8 cache from a layer pattern.
         Refuses by name exactly as KvCache.new:
@@ -675,6 +685,53 @@ struct KvCacheFp8(Copyable, Movable):
             raise Error(_refusal_msg_37)
         var row = checked_mul(num_kv_heads, head_dim, "kv row length")
         var sp = fp8_scales_per_row(num_kv_heads)
+        var growth = resolve_kv_global_growth()
+        var prealloc = growth == "prealloc_context"
+        var reserve = 0
+        if prealloc:
+            if context_len <= 0:
+                raise Error(
+                    "kv_prealloc_context_unknown:"
+                    " MOJO_ENGINE_KV_GLOBAL_GROWTH=prealloc_context"
+                    " needs the context length at construction, got "
+                    + String(context_len)
+                )
+            reserve = checked_mul(
+                context_len, row, "global layer preallocation"
+            )
+            if budget_bytes > 0:
+                var globals = 0
+                for gi in range(len(pattern)):
+                    if pattern[gi].is_global:
+                        globals += 1
+                var total = checked_mul(
+                    checked_mul(reserve, globals, "preallocation total"),
+                    2,
+                    "preallocation bytes",
+                )
+                # Plus the per-head scale rows both buffers
+                # reserve: context x scales-per-row f32s x2.
+                total += (
+                    globals
+                    * checked_mul(context_len, sp, "scale reservation")
+                    * 8
+                )
+                if total > budget_bytes:
+                    raise Error(
+                        "kv_prealloc_over_budget: reserving "
+                        + String(total)
+                        + " bytes for "
+                        + String(globals)
+                        + " global layers at context "
+                        + String(context_len)
+                        + " exceeds the configured budget "
+                        + String(budget_bytes)
+                    )
+        var reserve_scales = 0
+        if prealloc:
+            reserve_scales = checked_mul(
+                context_len, sp, "global layer scale preallocation"
+            )
         var layers = List[LayerCacheFp8](capacity=len(pattern))
         for i in range(len(pattern)):
             var kind = pattern[i].copy()
@@ -683,6 +740,11 @@ struct KvCacheFp8(Copyable, Movable):
             var key_scales = List[Float32]()
             var value_scales = List[Float32]()
             var slot_position = List[Int]()
+            if kind.is_global and prealloc:
+                keys = List[UInt8](capacity=reserve)
+                values = List[UInt8](capacity=reserve)
+                key_scales = List[Float32](capacity=reserve_scales)
+                value_scales = List[Float32](capacity=reserve_scales)
             if not kind.is_global:
                 if kind.window <= 0:
                     var _refusal_msg_36 = (
@@ -728,6 +790,7 @@ struct KvCacheFp8(Copyable, Movable):
         var diag = resolve_kv_append_diag()
         cache.append_diag_mode = diag[0]
         cache.append_diag_every = diag[1]
+        cache.read_seam = resolve_kv_read_seam()
         return cache^
 
     # -- inventory ----------------------------------------------------
@@ -1217,12 +1280,44 @@ struct KvCacheFp8(Copyable, Movable):
         var scales = self._slot_scales(layer, position, True)
         return widen_row_fp8(codes, scales, self.head_dim)
 
+
+    def key_row_codes_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[UInt8, origin_of(self.layers[0].keys)]:
+        """The G204 borrow seam for stored key codes: a
+        read-only span over the backing list's row, no
+        copy. Same visibility refusals as key_row_codes.
+        The span borrows the cache and is invalidated by
+        a later append that grows the backing list."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].keys)
+        return whole[start : start + self.row_len()]
+
+    def value_row_codes_borrowed(
+        self, layer: Int, position: Int
+    ) raises -> Span[UInt8, origin_of(self.layers[0].values)]:
+        """The G204 borrow seam for stored value codes:
+        see key_row_codes_borrowed."""
+        self._check_visible(layer, position, 0)
+        var slot = self.layers[layer].slot_of(position)
+        var start = slot * self.row_len()
+        var whole = Span(self.layers[layer].values)
+        return whole[start : start + self.row_len()]
+
     def key_row_codes(
         self, layer: Int, position: Int
     ) raises -> List[UInt8]:
         """The full key row as stored FP8 codes (no
         widening): the prefix pool's read, so pooled
         rows are the stored codes exactly."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.key_row_codes_borrowed(layer, position)
+            var bout = List[UInt8](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(s[i])
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()
@@ -1236,6 +1331,12 @@ struct KvCacheFp8(Copyable, Movable):
     ) raises -> List[UInt8]:
         """The full value row as stored FP8 codes (no
         widening): the prefix pool's read."""
+        if self.read_seam == KV_READ_SEAM_BORROW:
+            var s = self.value_row_codes_borrowed(layer, position)
+            var bout = List[UInt8](capacity=len(s))
+            for i in range(len(s)):
+                bout.append(s[i])
+            return bout^
         self._check_visible(layer, position, 0)
         var slot = self.layers[layer].slot_of(position)
         var start = slot * self.row_len()

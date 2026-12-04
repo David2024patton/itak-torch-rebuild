@@ -855,5 +855,40 @@ def test_prefix_match_collision_rolls_back_pins() raises:
         )
 
 
+
+def test_g204_prealloc_and_borrow_fp8() raises:
+    # Cycle-2 fix G204 twin leg (fp8): prealloc_context
+    # reserves the code and scale buffers at
+    # construction, the over-budget refusal names
+    # itself, and the borrow seam's code spans and
+    # routed reads return the stored codes exactly.
+    from std.os import setenv
+
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "prealloc_context")
+    var pattern = _pattern()
+    var cache = KvCacheFp8.new(pattern.copy(), 2, 4, 16, 0)
+    assert_true(cache.layers[0].keys.capacity() >= 16 * 8)
+    assert_true(cache.layers[0].key_scales.capacity() >= 16 * 2)
+    var saw_budget = False
+    try:
+        _ = KvCacheFp8.new(pattern.copy(), 2, 4, 1024, 1024)
+    except e:
+        saw_budget = String(e).find("kv_prealloc_over_budget") != -1
+    assert_true(saw_budget)
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "")
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "borrow")
+    var borrowed = KvCacheFp8.new(pattern^, 2, 4)
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "")
+    assert_equal(borrowed.read_seam, 1)
+    for pos in range(3):
+        var row = _const_row(Float32(pos + 1))
+        borrowed.append(0, row, row.copy(), pos)
+    var codes = borrowed.key_row_codes(0, 2)
+    var span = borrowed.key_row_codes_borrowed(0, 2)
+    assert_equal(len(span), len(codes))
+    for i in range(len(codes)):
+        assert_equal(span[i], codes[i])
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

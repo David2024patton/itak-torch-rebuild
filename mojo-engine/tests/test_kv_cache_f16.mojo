@@ -525,5 +525,41 @@ def test_prefix_match_collision_rolls_back_pins() raises:
         )
 
 
+
+def test_g204_prealloc_and_borrow_f16() raises:
+    # Cycle-2 fix G204 twin leg (f16): see the bf16
+    # twin test; the same two knobs on the f16 store.
+    from std.os import setenv
+
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "prealloc_context")
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(4))
+    var cache = KvCacheF16.new(pattern.copy(), 2, 4, 16, 0)
+    assert_true(cache.layers[0].keys.capacity() >= 16 * 8)
+    var saw_budget = False
+    try:
+        _ = KvCacheF16.new(pattern.copy(), 2, 4, 1024, 1024)
+    except e:
+        saw_budget = String(e).find("kv_prealloc_over_budget") != -1
+    assert_true(saw_budget)
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "")
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "borrow")
+    var borrowed = KvCacheF16.new(pattern^, 2, 4)
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "")
+    assert_equal(borrowed.read_seam, 1)
+    for pos in range(3):
+        borrowed.append(0, _row_exact(pos), _row_exact(10 + pos), pos)
+    var bits = borrowed.key_row_bits(0, 2)
+    var span = borrowed.key_row_bits_borrowed(0, 2)
+    assert_equal(len(span), len(bits))
+    for i in range(len(bits)):
+        assert_equal(span[i], bits[i])
+    var wide = borrowed.key_row(0, 2)
+    var want = _row_exact(2)
+    for i in range(len(want)):
+        assert_equal(wide[i], want[i])
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

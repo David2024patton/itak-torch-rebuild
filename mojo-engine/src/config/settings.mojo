@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 110 editable knobs, in module
+    """The registry: all 112 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -263,6 +263,12 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG_EVERY", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_GATHER_SYNC", "kv", False))
+    # Global-layer growth and the row read seam
+    # (cycle-2 fix G204): resolved by the kv modules at
+    # construction like the three above; behavior class,
+    # they steer allocation timing and read shape.
+    specs.append(KnobSpec("MOJO_ENGINE_KV_GLOBAL_GROWTH", "kv", False))
+    specs.append(KnobSpec("MOJO_ENGINE_KV_READ_SEAM", "kv", False))
     # sampler: the whole family steers future sampling.
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TEMPERATURE", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_K", "sampler", False))

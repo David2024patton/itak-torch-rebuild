@@ -439,5 +439,44 @@ def test_prefix_match_collision_rolls_back_pins() raises:
         )
 
 
+
+def test_g204_prealloc_and_borrow_bf16() raises:
+    # Cycle-2 fix G204 twin leg (bf16): prealloc_context
+    # reserves the stored-bit buffers at construction,
+    # the over-budget refusal names itself, and the
+    # borrow seam's spans and routed reads return the
+    # stored bits exactly.
+    from std.os import setenv
+
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "prealloc_context")
+    var pattern = _pattern()
+    var cache = KvCacheBf16.new(pattern.copy(), 2, 4, 16, 0)
+    assert_true(cache.layers[0].keys.capacity() >= 16 * 8)
+    var saw_budget = False
+    try:
+        _ = KvCacheBf16.new(pattern.copy(), 2, 4, 1024, 1024)
+    except e:
+        saw_budget = String(e).find("kv_prealloc_over_budget") != -1
+    assert_true(saw_budget)
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "")
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "borrow")
+    var borrowed = KvCacheBf16.new(pattern^, 2, 4)
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "")
+    assert_equal(borrowed.read_seam, 1)
+    for pos in range(3):
+        var k = _row(Float32(pos))
+        var v = _row(Float32(10 + pos))
+        borrowed.append(0, k, v, pos)
+    var bits = borrowed.key_row_bits(0, 2)
+    var span = borrowed.key_row_bits_borrowed(0, 2)
+    assert_equal(len(span), len(bits))
+    for i in range(len(bits)):
+        assert_equal(span[i], bits[i])
+    var wide = borrowed.key_row(0, 2)
+    var want = _row(Float32(2))
+    for i in range(len(want)):
+        assert_equal(wide[i], want[i])
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

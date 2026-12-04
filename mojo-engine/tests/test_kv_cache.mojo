@@ -573,5 +573,142 @@ def test_rewind_refuses_when_a_layer_drifted() raises:
     cache.release_checkpoint(cp)
 
 
+def test_g204_prealloc_context_reserves_and_refuses() raises:
+    # Cycle-2 fix G204, growth half: under
+    # MOJO_ENGINE_KV_GLOBAL_GROWTH=prealloc_context a
+    # global layer's buffers are reserved at
+    # construction (capacity = context x row), appends
+    # behave exactly as the standing route, a missing
+    # context refuses kv_prealloc_context_unknown, and
+    # a reservation over the caller's budget refuses
+    # kv_prealloc_over_budget before allocating.
+    from std.os import setenv
+
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "prealloc_context")
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(4))
+    var cache = KvCache.new(pattern.copy(), 2, 4, 16, 0)
+    assert_true(
+        cache.layers[0].keys.capacity() >= 16 * 8,
+        "global keys reserved at construction",
+    )
+    assert_true(
+        cache.layers[0].values.capacity() >= 16 * 8,
+        "global values reserved at construction",
+    )
+    assert_true(
+        cache.layers[1].keys.capacity() >= 4 * 8,
+        "windowed layers keep their standing sizing",
+    )
+    for pos in range(4):
+        _append_pos(cache, 0, 2, 4, pos)
+    var k_row = cache.key_row(0, 3)
+    for i in range(8):
+        assert_true(k_row[i] == _k_expected(3, i), "prealloc rows exact")
+    var saw_ctx = False
+    try:
+        _ = KvCache.new(pattern.copy(), 2, 4, 0, 0)
+    except e:
+        saw_ctx = String(e).find("kv_prealloc_context_unknown") != -1
+    assert_true(saw_ctx, "missing context refuses by name")
+    var saw_budget = False
+    try:
+        _ = KvCache.new(pattern.copy(), 2, 4, 1024, 1024)
+    except e:
+        saw_budget = String(e).find("kv_prealloc_over_budget") != -1
+    assert_true(saw_budget, "over-budget reservation refuses by name")
+    _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "")
+    # The standing append variant ignores both params.
+    var plain = KvCache.new(pattern^, 2, 4, 0, 1)
+    assert_equal(plain.layers[0].keys.capacity(), 0)
+
+
+def test_g204_borrow_seam_reads_identical() raises:
+    # Cycle-2 fix G204, read-seam half: under
+    # MOJO_ENGINE_KV_READ_SEAM=borrow, key_row /
+    # value_row return rows identical to the copy
+    # seam's, and the borrowed spans read the backing
+    # list directly (same values, row length, no copy
+    # API involved).
+    from std.os import setenv
+
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(4))
+    var copy_cache = KvCache.new(pattern.copy(), 2, 4)
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "borrow")
+    var borrow_cache = KvCache.new(pattern^, 2, 4)
+    _ = setenv("MOJO_ENGINE_KV_READ_SEAM", "")
+    assert_equal(borrow_cache.read_seam, 1)
+    for layer in range(2):
+        for pos in range(6):
+            _append_pos(copy_cache, layer, 2, 4, pos)
+            _append_pos(borrow_cache, layer, 2, 4, pos)
+    for layer in range(2):
+        for pos in range(2, 6):
+            var want_k = copy_cache.key_row(layer, pos)
+            var got_k = borrow_cache.key_row(layer, pos)
+            var span_k = borrow_cache.key_row_borrowed(layer, pos)
+            assert_equal(len(span_k), 8)
+            for i in range(8):
+                assert_true(got_k[i] == want_k[i], "borrow key_row equal")
+                assert_true(span_k[i] == want_k[i], "borrowed span equal")
+            var want_v = copy_cache.value_row(layer, pos)
+            var got_v = borrow_cache.value_row(layer, pos)
+            for i in range(8):
+                assert_true(got_v[i] == want_v[i], "borrow value_row equal")
+
+
+def test_g204_32k_fill_both_growth_variants() raises:
+    # The prescription's host leg: a 32k-position fill
+    # and a full read pass under both growth variants
+    # return identical rows; timings and the append
+    # variant's final capacity are printed as evidence
+    # (the prealloc variant reserves up front, so its
+    # fill performs no backing-store regrowth).
+    from std.os import setenv
+    from std.time import perf_counter_ns
+
+    comptime POSITIONS = 32768
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    var row = List[Float32](capacity=256)
+    for i in range(256):
+        row.append(Float32(i % 251) / Float32(7.0))
+    var totals = List[List[Float32]]()
+    for variant in range(2):
+        if variant == 1:
+            _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "prealloc_context")
+        var cache = KvCache.new(pattern.copy(), 2, 128, POSITIONS, 0)
+        var t0 = perf_counter_ns()
+        for pos in range(POSITIONS):
+            cache.append(0, row, row, pos)
+        var t1 = perf_counter_ns()
+        var checksum = Float64(0.0)
+        for pos in range(POSITIONS):
+            var r = cache.key_row(0, pos)
+            checksum += Float64(r[pos % 256])
+        var t2 = perf_counter_ns()
+        print(
+            "g204 32k fill variant",
+            variant,
+            "fill_ns",
+            t1 - t0,
+            "read_ns",
+            t2 - t1,
+            "capacity",
+            cache.layers[0].keys.capacity(),
+        )
+        var probe = List[Float32]()
+        probe.append(Float32(checksum))
+        totals.append(probe^)
+        _ = setenv("MOJO_ENGINE_KV_GLOBAL_GROWTH", "")
+    assert_true(
+        totals[0][0] == totals[1][0],
+        "both growth variants return identical rows over 32k positions",
+    )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

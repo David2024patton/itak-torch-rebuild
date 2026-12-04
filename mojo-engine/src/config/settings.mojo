@@ -293,6 +293,7 @@ def knob_specs() -> List[KnobSpec]:
     # for the process's life; no live rebind exists, so
     # the knob is restart-only like SERVE_HOST / PORT.
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
+    specs.append(KnobSpec("MOJO_ENGINE_TELEMETRY", "telemetry", True))
     # paths: the precision path selectors (Pathways
     # Stage 1). The preset, cache dtype, cache layout,
     # and activation dtype size or shape allocations, so

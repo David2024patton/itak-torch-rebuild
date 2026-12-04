@@ -44,6 +44,24 @@ def _refuses(name: String, err: String) -> Bool:
 # file), device KV 3,653,238,784 B at context 131,072, scratch
 # envelope 536,870,912 B, planning total 20,946,793,600 B vs
 # the cap 24,696,061,952 B.
+def test_scratch_pool_counters() raises:
+    # G238: the pool counters the OTEL seam exports, asserted
+    # after a scripted acquire/release sequence.
+    var st = ScratchPoolState()
+    assert_false(st.note_acquire(64))  # miss: create
+    assert_equal(st.created, 1)
+    assert_equal(st.live, 1)
+    assert_true(st.note_release(64))  # parks
+    assert_equal(st.live, 0)
+    assert_true(st.note_acquire(64))  # served from the park
+    assert_equal(st.reused, 1)
+    assert_equal(st.live, 1)
+    assert_true(st.note_release(64))
+    assert_false(st.note_acquire(32))  # new class: create
+    assert_equal(st.created, 2)
+    assert_equal(st.dropped, 0)
+
+
 def test_budget_arithmetic_contract_numbers() raises:
     assert_equal(GPU_SCRATCH_ENVELOPE_BYTES, 536870912)
     var total = gpu_budget_total(16756683904, 3653238784, 536870912)

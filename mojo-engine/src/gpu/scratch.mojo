@@ -67,7 +67,7 @@
 
 from max.gpu.host import DeviceBuffer, DeviceContext
 
-from diag import log_debug
+from diag import debug_enabled, log_debug
 
 comptime SCRATCH_POOL_MAX_FREE_PER_CLASS = 64
 # Cycle-1 fix L81: the pool-wide parked-bytes cap
@@ -203,22 +203,24 @@ struct ScratchPool(Movable):
         if self.state.note_acquire(n):
             var idx = self.state.find_class(n)
             var buf = self.free[idx].pop()
+            if debug_enabled():
+                _ = log_debug(
+                    "gpu",
+                    "scratch reuse n="
+                    + String(n)
+                    + " live="
+                    + String(self.state.live),
+                )
+            return buf^
+        var buf = ctx.enqueue_create_buffer[DType.float32](n)
+        if debug_enabled():
             _ = log_debug(
                 "gpu",
-                "scratch reuse n="
+                "scratch create n="
                 + String(n)
                 + " live="
                 + String(self.state.live),
             )
-            return buf^
-        var buf = ctx.enqueue_create_buffer[DType.float32](n)
-        _ = log_debug(
-            "gpu",
-            "scratch create n="
-            + String(n)
-            + " live="
-            + String(self.state.live),
-        )
         return buf^
 
     def release(mut self, var buf: DeviceBuffer[DType.float32], n: Int) raises:
@@ -245,18 +247,20 @@ struct ScratchPool(Movable):
             while len(self.free) < len(self.state.sizes):
                 self.free.append(List[DeviceBuffer[DType.float32]]())
             self.free[idx].append(buf^)
-            _ = log_debug(
-                "gpu",
-                "scratch park n="
-                + String(n)
-                + " live="
-                + String(self.state.live),
-            )
+            if debug_enabled():
+                _ = log_debug(
+                    "gpu",
+                    "scratch park n="
+                    + String(n)
+                    + " live="
+                    + String(self.state.live),
+                )
         else:
-            _ = log_debug(
-                "gpu",
-                "scratch drop at park cap n="
-                + String(n)
-                + " live="
-                + String(self.state.live),
-            )
+            if debug_enabled():
+                _ = log_debug(
+                    "gpu",
+                    "scratch drop at park cap n="
+                    + String(n)
+                    + " live="
+                    + String(self.state.live),
+                )

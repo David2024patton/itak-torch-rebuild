@@ -246,9 +246,11 @@ from config.settings import (
 )
 from config.telemetry import (
     DEFAULT_OTEL_ENDPOINT,
+    DEFAULT_TELEMETRY_MODE,
     TelemetryKnobs,
     load_telemetry,
     parse_otel_endpoint,
+    parse_telemetry_mode,
 )
 from config.tokenizer import (
     DEFAULT_TOKENIZER_MERGE,

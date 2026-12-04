@@ -27,14 +27,41 @@ from config.core import EnvView
 # refuses shapes that cannot be a base URL at all.
 comptime DEFAULT_OTEL_ENDPOINT = ""
 
+# Cycle-2 fix G238(ii): the telemetry MODE knob. Variants:
+# off (no diag seam lines from the hot paths, no export),
+# diag (the standing log_debug behavior only), otel (diag
+# plus OTEL export to the configured collector endpoint).
+# The landed default is diag - today's behavior - until
+# the card proof (metrics arriving at the collector, tok/s
+# within noise) promotes otel; MOJO_ENGINE_TELEMETRY=diag
+# is the named opt-out that reads back today's behavior.
+comptime DEFAULT_TELEMETRY_MODE = "diag"
+
 
 struct TelemetryKnobs(Copyable, Movable):
     """The telemetry module's values."""
 
     var endpoint: String
+    var mode: String
 
-    def __init__(out self, endpoint: String = DEFAULT_OTEL_ENDPOINT):
+    def __init__(
+        out self,
+        endpoint: String = DEFAULT_OTEL_ENDPOINT,
+        mode: String = DEFAULT_TELEMETRY_MODE,
+    ):
         self.endpoint = endpoint
+        self.mode = mode
+
+
+def parse_telemetry_mode(raw: String) raises -> String:
+    """MOJO_ENGINE_TELEMETRY: off | diag | otel."""
+    if raw == "off" or raw == "diag" or raw == "otel":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_TELEMETRY value '"
+        + raw
+        + "' is not a telemetry mode (legal: off, diag, otel)"
+    )
 
 
 def parse_otel_endpoint(raw: String) raises -> String:
@@ -89,4 +116,7 @@ def load_telemetry(view: EnvView) raises -> TelemetryKnobs:
         # spelled out (an env file with the var present
         # and blank), not a malformed URL.
         knobs.endpoint = parse_otel_endpoint(raw_endpoint.value())
+    var raw_mode = view.get("MOJO_ENGINE_TELEMETRY")
+    if raw_mode:
+        knobs.mode = parse_telemetry_mode(raw_mode.value())
     return knobs^

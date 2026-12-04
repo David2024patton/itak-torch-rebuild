@@ -69,7 +69,7 @@
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceBuffer
 
-from diag import log_debug
+from diag import debug_enabled, log_debug
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
@@ -968,15 +968,19 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         if not self.layers[layer].kind.is_global:
             self.layers[layer].slot_position[slot] = position
         self.layers[layer].appended += 1
-        _ = log_debug(
-            "gpu",
-            "kv append layer="
-            + String(layer)
-            + " position="
-            + String(position)
-            + " slot="
-            + String(slot),
-        )
+        # Cycle-2 fix G238(i): this fires per append per
+        # layer on the decode hot path; the message string
+        # is built only when the diag seam is on.
+        if debug_enabled():
+            _ = log_debug(
+                "gpu",
+                "kv append layer="
+                + String(layer)
+                + " position="
+                + String(position)
+                + " slot="
+                + String(slot),
+            )
 
     def append(
         mut self,

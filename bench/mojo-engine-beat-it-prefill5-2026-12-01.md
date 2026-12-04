@@ -139,7 +139,7 @@ Root causes, from the code behind the numbers:
   allocations per prefill).
 - Embed (one-time per prefill, outside the layer
   loop): embed_gather 30.06 ms at 512 and 62.88 ms
-  at 1,022 (61.5 us per token - prefill_batch loops
+  at 1,022 (58.7 us per token at 512, 61.5 us per token at 1,022, prefill_batch loops
   gpu_embed_token per token, each a launch plus a
   download plus a synchronize); embed_norm 6.29 /
   11.55 ms (a host round trip in
@@ -318,8 +318,8 @@ wave's own price table:
    device-resident embed gather: upload plus
    download are 17.3 percent of the layer at 512
    (5.77 ms) and 12.2 percent at 1,022, and the
-   per-token embed loop costs another 61.5 us per
-   token before layer 0. The layer chain already
+   per-token embed loop costs another 58.7 us per token at 512 (61.5 at 1,022)
+   before layer 0. The layer chain already
    runs on device buffers internally; the host
    round trip per layer is the seam.
 2. Batched KV append: one scatter launch per K/V

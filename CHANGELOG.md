@@ -17,6 +17,18 @@ RULES:
 -->
 # CHANGELOG: iTaK Torch Rebuild
 
+## 2026-12-03: Mojo engine tree frozen for the five-critic loop at dcb07789 (STATUS.md head block: host suite 737 green, registry 83 knobs, map 99 nodes / 166 wires)
+
+## 2026-12-02: Beat-It Wave 12 landed behind its switch and promoted (DECISIONS.md 2026-12-02; WAVE12-STATUS.md; standing fingerprint pair 368.83943708986044 at 512 and 99.86595419794321 at 1,022)
+
+## 2026-12-02: Pathways stages 1-3 landed behind their switches, defaults unchanged (PATHS-BF16A-STATUS.md; PATHS-F16-STATUS.md; PATHS-FP8-STATUS.md; HALFB-STATUS.md)
+
+## 2026-12-02: Grid IQ decoders and the IQ4_XS follow-on landed (IQ-STATUS.md; IQ4XS-STATUS.md)
+
+## 2026-12-02: Autotune sweep harness landed (TUNER-STATUS.md)
+
+## 2026-11-08: Mojo engine Waves A-E closed; token-exact greedy parity on the real Glimmer file (mojo-engine/DESIGN.md; bench/mojo-engine-wave-e-2026-11-08.md)
+
 ## 2026-11-07: Second cold critic panel graded the tree DO NOT SHIP; its first fix categories landed the same day
 - The panel: six cold seats over the full file inventory at 333f354, verdict DO NOT SHIP, 83 findings (0 critical, 16 high, 41 medium), the numeric core verified clean from every seat (record: the panel merge report, CRITIC-ENGINE-MERGE.md, 2026-11-07).
 - Category A (snapshots): itak-kv snapshot decode refuses crafted geometry by name instead of aborting or accepting it (7a71727), and the prefix-KV seam refuses F16 KV storage by name (ca73795).

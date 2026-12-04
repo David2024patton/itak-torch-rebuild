@@ -26,7 +26,7 @@ from sampler.sampler import (
     sampler_distribution,
     sampler_kept_topk,
     sampler_minp_filter,
-    sampler_topk_indices,
+    sampler_topk_indices_exactk,
 )
 
 
@@ -111,22 +111,40 @@ def test_topk_indices_exact() raises:
     var logits = _row(
         [Float32(0.1), Float32(2.0), Float32(0.5), Float32(2.0), Float32(-1.0)]
     )
-    var kept2 = sampler_topk_indices(logits, 2)
+    var kept2 = sampler_topk_indices_exactk(logits, 2)
     assert_equal(len(kept2), 2, "top-2 keeps exactly 2")
     assert_equal(kept2[0], 1, "top-2 first")
     assert_equal(kept2[1], 3, "top-2 second (tie, lower id first)")
-    var kept3 = sampler_topk_indices(logits, 3)
+    var kept3 = sampler_topk_indices_exactk(logits, 3)
     assert_equal(len(kept3), 3, "top-3 keeps exactly 3")
     assert_equal(kept3[2], 2, "top-3 third")
-    var off = sampler_topk_indices(logits, 0)
+    var off = sampler_topk_indices_exactk(logits, 0)
     assert_equal(len(off), 5, "top_k 0 disables the filter")
     for i in range(5):
         assert_equal(off[i], i, "disabled filter keeps id order")
-    var wide = sampler_topk_indices(logits, 99)
+    var wide = sampler_topk_indices_exactk(logits, 99)
     assert_equal(len(wide), 5, "top_k past the width keeps the row")
     assert_equal(sampler_kept_topk(5, 2), 2, "kept count, k < width")
     assert_equal(sampler_kept_topk(5, 0), 5, "kept count, filter off")
     assert_equal(sampler_kept_topk(5, 9), 5, "kept count, k > width")
+
+
+def test_topk_tie_group_distribution_support() raises:
+    # Cycle-2 fix G318: the distribution's top-k is the
+    # upstream tie-group semantics - on logits [2,1,1,1]
+    # with top_k=2 the tie group at weight e^1 straddles
+    # the boundary and survives whole, so the support is
+    # the full row of 4, NOT 2. The renamed exactly-k
+    # helper answers 2 by design; the two semantics are
+    # different tools and the names now say so.
+    var logits = _row(
+        [Float32(2.0), Float32(1.0), Float32(1.0), Float32(1.0)]
+    )
+    var cfg = SamplerConfig(temperature=Float32(1.0), top_k=2)
+    var probs = sampler_distribution(logits, cfg)
+    assert_equal(_nonzero(probs), 4, "tie group survives whole: support 4")
+    var exact = sampler_topk_indices_exactk(logits, 2)
+    assert_equal(len(exact), 2, "exactly-k helper answers exactly 2")
 
 
 def test_distribution_nan_element_refuses_by_name() raises:
@@ -325,7 +343,7 @@ def test_config_refusals_by_name() raises:
 
     refused = False
     try:
-        _ = sampler_topk_indices(_row([Float32(1.0)]), -2)
+        _ = sampler_topk_indices_exactk(_row([Float32(1.0)]), -2)
     except e:
         refused = String(e).find("sampler_bad_top_k") != -1
     assert_true(refused, "top-k helper refuses a negative k by name")

@@ -28,16 +28,19 @@
 #     golden rule, it IS the golden rule.
 #
 # What this module adds on top of that shelf:
-#   - Top-k: the spec distribution has no top-k stage. The
-#     filter keeps the k highest-logit indices (ties by
-#     lower id, the house tie rule) and the distribution is
-#     built over the kept set only, then scattered back into
-#     a full-width row. Building over the kept set is exactly
-#     equivalent to masking the dropped logits before the
-#     softmax (softmax is monotone, and the dropped entries'
-#     probability is zero either way, so the nucleus stage
-#     sees the same kept mass), and it needs no magic mask
-#     constant in the logits.
+#   - Top-k: sampler_distribution applies the upstream
+#     cutoff semantics over the full row (see its
+#     docstring): a token survives when fewer than top_k
+#     weights are strictly greater than its own, decided
+#     per tie group, so a tie group straddling top_k
+#     survives whole and the kept count can EXCEED top_k.
+#     Nothing is compacted or rebuilt over a kept set; the
+#     predicates act on the full row and the survivors
+#     renormalize by their kept mass. The exactly-k helper
+#     sampler_topk_indices_exactk is a separate, test-only
+#     utility with the strict semantics its name says
+#     (exactly min(top_k, width) indices, ties by lower
+#     id); it is NOT the distribution's filter.
 #   - SamplerConfig: the five knobs (temperature, top_k,
 #     top_p, seed, min_p) as one validated value. The defaults
 #     (0.0, 0, 1.0, 0) are greedy: temperature 0 selects the
@@ -201,8 +204,13 @@ def _sort_indices_by_logit(
     return out^
 
 
-def sampler_topk_indices(logits: List[Float32], top_k: Int) raises -> List[Int]:
-    """The indices the top-k filter keeps, best first.
+def sampler_topk_indices_exactk(
+    logits: List[Float32], top_k: Int
+) raises -> List[Int]:
+    """Exactly-k index selection, best first. TEST-ONLY:
+    this is not the distribution's top-k filter (that one
+    keeps tie groups whole and can exceed top_k; see
+    sampler_distribution).
 
     top_k 0 (or any top_k at or past the row width) disables
     the filter and keeps the whole row in id order. A
@@ -578,10 +586,10 @@ struct Sampler(Copyable, Movable):
             + String(picked)
             + " prob "
             + String(probs[picked])
-            + " kept_k "
-            + String(self.last.kept_topk)
             + " kept_final "
             + String(kept_final)
+            + " kept_topk_arithmetic "
+            + String(self.last.kept_topk)
             + " temperature "
             + String(self.cfg.temperature)
             + " top_k "

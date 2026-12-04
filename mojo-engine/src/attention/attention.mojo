@@ -268,6 +268,16 @@ def _attention_impl(
     rope_base: Float32,
     rotate_keys: Bool,
 ) raises -> List[Float32]:
+    """Shared single-position implementation. NUMERICS BASIS:
+    scores, the 1/sqrt(head_dim) scale, and the output
+    accumulation are computed in Float64 and rounded to
+    Float32 once, on store. This twin is therefore a
+    high-precision reference, NOT a Float32 mirror: the GPU
+    kernels and attention_split_partials_cpu compute in
+    Float32 throughout, so agreement with this twin is
+    judged under a stated tolerance, never bit-identity,
+    and a difference at Float32 rounding scale is expected,
+    not a defect."""
     var effective = _validate(
         len(q),
         len(keys),
@@ -389,6 +399,8 @@ def attention_cpu(
     time note). rope_base is the interleaved RoPE base for
     sliding layers, or ROPE_NONE (0.0) for global/NoPE layers.
     Returns [num_q_heads][head_dim].
+
+    NUMERICS BASIS: Float64 reference, not a Float32 mirror.
     """
     return _attention_impl(
         q,
@@ -420,7 +432,10 @@ def attention_cpu_rotated_cache(
     """Same as attention_cpu, for Rust-exact storage: keys are
     ALREADY rotated (the cache holds rotated K, as in the Rust
     CPU path), so only the raw Q row is rotated here. Never
-    pass raw keys to this variant: K would stay unrotated."""
+    pass raw keys to this variant: K would stay unrotated.
+
+    NUMERICS BASIS: Float64 reference, not a Float32 mirror.
+    """
     return _attention_impl(
         q,
         keys,

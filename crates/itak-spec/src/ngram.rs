@@ -40,6 +40,8 @@
 //! Every operational limit is configuration with a default
 //! ([`NgramConfig`]), per the build law; nothing is compiled in.
 
+use std::collections::VecDeque;
+
 use crate::error::{Result, SpecError};
 use crate::speculator::{BlockProposal, DraftArm, DraftDist, Proposal, Speculator};
 use crate::SpecMode;
@@ -119,8 +121,10 @@ pub struct NgramProposer {
     vocab_size: usize,
     /// Committed tokens in order: exactly the sequence the session
     /// has committed, which at propose time is everything except
-    /// `pending` (the trait's commit contract).
-    history: Vec<u32>,
+    /// `pending` (the trait's commit contract). A deque, not a
+    /// Vec: cap enforcement pops the front, so a commit at cap
+    /// never memmoves the whole retained history (G237).
+    history: VecDeque<u32>,
     /// Backing store for the trait's borrowed view.
     last_tokens: Vec<u32>,
     /// One-hot rows backing the trait's borrowed view.
@@ -141,7 +145,7 @@ impl NgramProposer {
         Ok(NgramProposer {
             config,
             vocab_size,
-            history: Vec::new(),
+            history: VecDeque::new(),
             last_tokens: Vec::new(),
             last_probs: Vec::new(),
         })
@@ -298,11 +302,11 @@ impl Speculator for NgramProposer {
     }
 
     fn commit(&mut self, tokens: &[u32]) -> Result<()> {
-        self.history.extend_from_slice(tokens);
-        if self.config.max_history_tokens > 0 && self.history.len() > self.config.max_history_tokens
-        {
-            let excess = self.history.len() - self.config.max_history_tokens;
-            self.history.drain(..excess);
+        self.history.extend(tokens.iter().copied());
+        if self.config.max_history_tokens > 0 {
+            while self.history.len() > self.config.max_history_tokens {
+                self.history.pop_front();
+            }
         }
         Ok(())
     }
@@ -469,6 +473,28 @@ mod tests {
         // The retained history is the newest five: [3, 4, 5, 6, 7].
         // A match against the trimmed-away [1, 2] prefix is gone.
         assert!(greedy(&mut prop, 2, 4).is_empty());
+    }
+
+    #[test]
+    fn history_cap_holds_across_many_small_commits() {
+        // G237 proof: fill past a small cap one token per commit
+        // (the at-cap shape that used to memmove the whole history
+        // on every round) and assert the length and the lookup
+        // results stay exactly as the retained suffix dictates.
+        let cfg = NgramConfig {
+            max_history_tokens: 5,
+            ..NgramConfig::default()
+        };
+        let mut prop = proposer(cfg);
+        for token in [7u32, 7, 3, 1, 2, 3, 1] {
+            prop.commit(&[token]).expect("commit");
+            assert!(prop.committed_len() <= 5);
+        }
+        assert_eq!(prop.committed_len(), 5);
+        // Retained history is the newest five: [3, 1, 2, 3, 1];
+        // with pending 2 the sequence ends in the 2-gram [1, 2],
+        // whose most recent prior occurrence is followed by 3.
+        assert_eq!(greedy(&mut prop, 2, 2), vec![3, 1]);
     }
 
     #[test]

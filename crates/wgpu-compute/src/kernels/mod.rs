@@ -159,6 +159,14 @@
 //! unchanged. It is the coopmat rung's shipped
 //! default form; see the module's own docs and
 //! `bench/coopmat-v2-2026-11-07.md`.
+//!
+//! K23 also has a cooperative-matrix sibling module
+//! (`k23_q4k_coopmat`), and K24 is the Q4_K coopmat MMQ
+//! v2 (register-resident), proven against the host
+//! reference, K13, and K23 in its own test file. The
+//! `splitk_reduce` module is the reduction half of the
+//! split-K MMQ forms: it folds the per-slice f32 partial
+//! sums back into the output in ascending slice order.
 
 pub mod k10_q4k_gemm;
 pub mod k11_q6k_gemm;

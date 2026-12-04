@@ -491,5 +491,39 @@ def test_rewind_refuses_when_a_layer_drifted() raises:
     cache.release_checkpoint(cp)
 
 
+def test_prefix_match_collision_rolls_back_pins() raises:
+    # Cycle-2 fix G082: a collision refusal on the second
+    # block of a match walk rolls back the first block's
+    # pin (the f32 pool's L31 rule, ported). The second
+    # block's stored tokens are tampered with after the
+    # store so its hash still finds it but verification
+    # refuses mid-walk.
+    var cache = _filled_f16_cache()
+    var pool = PrefixPoolF16.new(2, 8, 2, 4)
+    var tokens = List[Int]()
+    for t in [10, 11, 12, 13]:
+        tokens.append(t)
+    _ = pool.store(cache, tokens, String("tenant-a"))
+    assert_equal(len(pool.blocks), 2)
+    for i in range(len(pool.blocks)):
+        if pool.blocks[i].tokens[0] == 12:
+            pool.blocks[i].tokens[0] = 999
+    var refused = String("")
+    try:
+        _ = pool.match(tokens, String("tenant-a"))
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("prefix_hash_collision") != -1,
+        "tampered second block refuses as prefix_hash_collision",
+    )
+    for i in range(len(pool.blocks)):
+        assert_equal(
+            pool.blocks[i].refcount,
+            1,
+            "block refcount is back at its pre-lookup value",
+        )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

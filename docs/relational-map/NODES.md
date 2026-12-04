@@ -76,6 +76,7 @@ of it as if present and it is not in the tree.
 | PL-CACHE-F16 | FP16 cache storage route (host and device) | module | LIVE |
 | PL-CACHE-FP8 | FP8 cache storage route (host and device, Tier 2; host-built, card proof owed) | module | LIVE |
 | MJ-TUNER | autotune sweep harness (tools/tuner) | tool | LIVE |
+| MJ-MICROKERNELS | per-module micro test kernels (tools/microkernels) | tool | LIVE |
 | MJ-GGUF | gguf loader (Mojo) | module | LIVE |
 | MJ-TOK | tokenizer (Mojo) | module | LIVE |
 | MJ-KV | kv cache (Mojo) | module | LIVE |
@@ -153,10 +154,11 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-102 nodes: 86 LIVE (62 on the live Mojo, support, and external lines, 24 on
+103 nodes: 87 LIVE (63 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
-rows at the reason ledger landing (cycle-2 landing 9),
-2026-12-05: MJ-REASONS joined LIVE, one node
+rows at the microkernels landing (cycle-2 landing 10),
+2026-12-05: MJ-MICROKERNELS joined LIVE, one node
+added; the reason ledger landing before it (cycle-2 landing 9), 2026-12-05: MJ-REASONS joined LIVE, one node
 added; the speedmon lane before it, 2026-12-04: MJ-SPEEDMON joined LIVE, one node
 added; the critic cycle-1 L172 landing before it had PL-Q6K-R2 join
 LIVE, one node added; the Pathways Stage 3 landing before it had

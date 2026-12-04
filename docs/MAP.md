@@ -40,8 +40,25 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 101 nodes and 172 wires at the
-2026-12-04 speedmon lane (lane/diag-speedmon, on the cycle-2
+exists yet. The full map counts 103 nodes and 181 wires at the
+2026-12-05 microkernels landing (cycle-2 landing 10,
+lane/diag-microkernels, built on the critic cycle-2 freeze
+head): node MJ-MICROKERNELS LIVE (the per-module micro test
+kernel harness in mojo-engine/tools/microkernels: fifteen host
+hammers timing the modules' own CPU twins over planted inputs,
+four device rows registered CARD-OWED against the existing
+server proofs), wires W176 to W181 carry it to MJ-DIAG,
+MJ-KERNELS, MJ-ATTN, MJ-KV, MJ-GEN and MJ-CONFIG (renumbered
+from the lane's W168 to W173, which the speedmon and reason
+ledger landings had already taken); the counts stand at 103
+nodes and 181 wires (87 LIVE nodes, 164 live wires). The prior
+landing was the 2026-12-05 reason ledger landing (cycle-2
+landing 9): node MJ-REASONS LIVE (the reason ledger, wired at
+the runner and dispatch choke points), wires W173 to W175
+carry it from MJ-RUNNER and MJ-CONFIG and out to MJ-DIAG; the
+counts stand at 102 nodes and 175 wires (86 LIVE nodes, 158
+live wires). The prior landing was the 2026-12-04 speedmon
+lane (cycle-2 landing 8, lane/diag-speedmon, on the cycle-2
 freeze head): node MJ-SPEEDMON LIVE (the effective speed
 monitor, host-proven in its lane; its card proof is owed and
 named in its inventory row), wires W168 to W172 carry it from

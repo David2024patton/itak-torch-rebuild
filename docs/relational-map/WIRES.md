@@ -213,15 +213,21 @@ runs today.
 | W173 | MJ-RUNNER | MJ-REASONS | feeds | The runners own the reason ledger beside the telemetry sink (constructed once from the loaded config) and feed it at the choke points: the generate runner records the dispatch resolution's gate decisions after dispatched_flags and prints the ledger dump as the run's tail on every route, the serve loop records beside its tel.refusal calls at the settings-reload and connection sites, and all three mains record refusals escaping run() through the one-shot path (reasons/seam.mojo report_reason_oneshot) |
 | W174 | MJ-REASONS | MJ-DIAG | emits | Every recorded entry mirrors to the diag seam under phase reasons as it lands (ledger_started / ledger_disabled and one reason line per entry, the entry's plain_line shape), so nothing exists only in the ledger; with the seam off the ledger still holds the entries for the run-end dump |
 | W175 | MJ-CONFIG | MJ-REASONS | configures | MOJO_ENGINE_REASON_LEDGER and MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (config/reasons.mojo, registered in the settings registry under the [reasons] section, MEMORY class) decide whether the ledger exists at all and how many entries it holds; off is the default and a pure no-op, and the bound is enforced by oldest-first eviction with the drop count kept on the record |
+| W176 | MJ-MICROKERNELS | MJ-DIAG | emits | Every harness verdict rides the diag seam under phase "microkernels" (microkernels_list, microkernels_result, microkernels_owed, microkernels_compare, microkernels_refusal), the same record the engine's own verdicts travel |
+| W177 | MJ-MICROKERNELS | MJ-KERNELS | calls (CPU twins) | The GEMV, GEMM and dequant hammers time the kernels module's own CPU twins over planted inputs (f32_gemv_cpu, k1_gemv_cpu, q5k_gemv_cpu, q6k_gemv_cpu, f32_gemm_cpu, q4k_gemm_cpu, and the dequant_*_row decoders), one hammer per stored format, so a slowdown is proven to the kernels module instead of guessed at the whole engine |
+| W178 | MJ-MICROKERNELS | MJ-ATTN | calls (CPU twin) | The attention hammer times attention_cpu for one decode step over planted K/V rows at a named stored depth |
+| W179 | MJ-MICROKERNELS | MJ-KV | calls | The KV hammer times KvCache.append into one global layer over planted rows, timing the appends only (each rep's fresh cache is built outside the timed span) |
+| W180 | MJ-MICROKERNELS | MJ-GEN | calls | The sampler hammer times sampler_distribution (src/sampler) over planted logits under a planted sampling configuration; the bench shape's vocab is Glimmer's real 202,048 |
+| W181 | MJ-MICROKERNELS | MJ-CONFIG | reads | The harness's own switch, MOJO_ENGINE_MICRO_KERNELS (default off), is read through the config lookup seam (config.settings' production EnvView: settings file under environment) and parsed by config.core.parse_flag, so its spelling, layering and refusals are the engine's own; the switch lives in the tool's config (tools/microkernels/mkconfig.mojo), NOT in the settings registry, which stays at 86 knobs: no engine code consumes the switch, and a registry entry nothing reads would misstate the registry |
 
 ## Totals
 
-175 wires: 158 live wires between LIVE nodes, 13 planned wires,
-4 absent wires. (Recounted from the rows at the reason ledger
-landing (cycle-2 landing 9), 2026-12-05, under the standing
+181 wires: 164 live wires between LIVE nodes, 13 planned wires,
+4 absent wires. (Recounted from the rows at the microkernels
+landing (cycle-2 landing 10), 2026-12-05, under the standing
 convention that a wire with a PLANNED endpoint or a PLANNED-marked
-relation counts as planned: the landing added wires W173 to W175
-for node MJ-REASONS, all live (renumbered from the lane's W168 to
-W170, which the speedmon landing had already taken for
-MJ-SPEEDMON), to the speedmon landing's count of 172 wires, 155 of
-them live.)
+relation counts as planned: the landing added wires W176 to W181
+for node MJ-MICROKERNELS, all live (renumbered from the lane's
+W168 to W173, which the speedmon and reason ledger landings had
+already taken), to the reason ledger landing's count of 175
+wires, 158 of them live.)

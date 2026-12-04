@@ -286,8 +286,11 @@ func TestSupervisorRestartBudgetExhaustion(t *testing.T) {
 // a short window, an exhausted budget refills on its own once the
 // oldest restart ages out, the monitor relaunches the engine,
 // and State reports it running again, with no operator action.
+// The window is 2 seconds: long enough that the second death is
+// processed well inside it even on a loaded host, short enough
+// to watch the refill happen.
 func TestSupervisorBudgetRefillsAfterWindow(t *testing.T) {
-	sup := startSupervisorWithWindow(t, 1, 300*time.Millisecond)
+	sup := startSupervisorWithWindow(t, 1, 2*time.Second)
 
 	generate(t, sup, "die once")
 	waitFor(t, "first restart", func() bool {

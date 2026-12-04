@@ -667,8 +667,10 @@ def test_layer_global_matches_f64_reference() raises:
 
 
 def test_logits_argmax_sane() raises:
-    # The head runs and produces a full vocab row; argmax must be
-    # a valid id and the finished logits finite.
+    # The head runs and produces a full vocab row; every logit
+    # must be finite (not NaN, not +/-inf) and the argmax must
+    # equal the argmax of the Float64 reference logits for the
+    # same fixture, not merely land inside the vocab range.
     var path = "/tmp/tiny_b3_global.gguf"
     build_tiny_gguf(path, False)
     var model = GlimmerModel.open(path)
@@ -680,8 +682,51 @@ def test_logits_argmax_sane() raises:
     var best = 0
     for i in range(len(logits)):
         assert_true(logits[i] == logits[i], "logit NaN at " + String(i))
+        assert_true(
+            logits[i] < Float32(1.0e30) and logits[i] > Float32(-1.0e30),
+            "logit not finite at " + String(i),
+        )
         if logits[i] > logits[best]:
             best = i
+    # Float64 reference logits: reference hidden row, final
+    # norm and output projection in Float64 (the model's
+    # scale-then-softcap finish is monotonic, so it cannot
+    # change the argmax).
+    var specs = List[_TensorSpec]()
+    var embd_dims = List[Int]()
+    embd_dims.append(H)
+    embd_dims.append(VOCAB)
+    specs.append(
+        _TensorSpec("token_embd.weight", embd_dims^, _fill(VOCAB, H, 5))
+    )
+    var on_dims = List[Int]()
+    on_dims.append(H)
+    specs.append(_TensorSpec("output_norm.weight", on_dims^, _norm_fill(H)))
+    var out_dims = List[Int]()
+    out_dims.append(H)
+    out_dims.append(VOCAB)
+    specs.append(_TensorSpec("output.weight", out_dims^, _fill(VOCAB, H, 9)))
+    var layer_specs = _layer_tensors(0, 100)
+    for i in range(len(layer_specs)):
+        specs.append(layer_specs[i].copy())
+    var ref_hidden = reference_run(specs, False, tokens)
+    var ref_normed = _rms64(
+        ref_hidden, _to64(_spec(specs, "output_norm.weight")), Float64(EPS)
+    )
+    var ref_logits = _gemv64(
+        _to64(_spec(specs, "output.weight")), VOCAB, H, ref_normed
+    )
+    var ref_best = 0
+    for i in range(len(ref_logits)):
+        if ref_logits[i] > ref_logits[ref_best]:
+            ref_best = i
+    assert_true(
+        best == ref_best,
+        "logits argmax "
+        + String(best)
+        + " != Float64 reference argmax "
+        + String(ref_best),
+    )
     print("rung1 logits argmax " + String(best))
 
 

@@ -223,10 +223,29 @@ fn k12_k14_mmq_shaders_compile_on_any_available_adapter() {
         ..Default::default()
     }))
     .expect("full-limits device for k12-k14 test");
-    if let Ok(Some(_)) = K13Pipeline::for_device(&full) {
+    let granted = full.limits().max_compute_workgroup_storage_size;
+    if let Some(shape) = wgpu_compute::kernels::k13_q4k_mmq::shipped_shape(&full.limits()) {
+        assert!(
+            granted >= wgpu_compute::kernels::k13_q4k_mmq::q4k_staging_bytes(&shape),
+            "k13 shipped shape {} outruns the grant {granted} it was picked under",
+            shape.name()
+        );
+        assert!(
+            matches!(K13Pipeline::for_device(&full), Ok(Some(_))),
+            "k13 must build at its shipped shape when the grant ({granted}) covers its staging"
+        );
         eprintln!("k13: shipped shape built on this adapter");
     }
-    if let Ok(Some(_)) = K14Pipeline::for_device(&full) {
+    if let Some(shape) = wgpu_compute::kernels::k14_q6k_mmq::shipped_shape(&full.limits()) {
+        assert!(
+            granted >= wgpu_compute::kernels::k14_q6k_mmq::q6k_staging_bytes(&shape),
+            "k14 shipped shape {} outruns the grant {granted} it was picked under",
+            shape.name()
+        );
+        assert!(
+            matches!(K14Pipeline::for_device(&full), Ok(Some(_))),
+            "k14 must build at its shipped shape when the grant ({granted}) covers its staging"
+        );
         eprintln!("k14: shipped shape built on this adapter");
     }
 }

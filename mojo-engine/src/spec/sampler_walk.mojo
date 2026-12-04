@@ -226,10 +226,18 @@ def spec_distribution(
     return out^
 
 
-def spec_sample_from(probs: List[Float32], r: Float64) -> Int:
+def spec_sample_from(probs: List[Float32], r: Float64) raises -> Int:
     """Draw one token from a probability row using a uniform
     draw in [0, 1); the draw scales by the row's actual mass
     (the Rust sample_from contract)."""
+    # Cycle-2 fix G278: an empty row refuses by name (the
+    # module header's never-a-panic rule); the old body
+    # indexed probs[0] in the zero-mass branch.
+    if len(probs) == 0:
+        raise Error(
+            "spec_sampler_contract: sample_from row is empty;"
+            " a draw needs at least one token"
+        )
     var total = Float64(0.0)
     for i in range(len(probs)):
         total += Float64(probs[i])
@@ -255,11 +263,21 @@ def spec_sample_from(probs: List[Float32], r: Float64) -> Int:
 
 def spec_sample_residual(
     p: List[Float32], q: List[Float32], r: Float64
-) -> Int:
+) raises -> Int:
     """Draw from norm(max(0, p - q)), the correction
     distribution at a rejection; falls back to p itself when
     the residual has no mass (a float-rounding guard, not a
     rule change - the Rust contract)."""
+    # Cycle-2 fix G278: mismatched or empty rows refuse by
+    # name instead of panicking on q[i] indexing.
+    if len(p) == 0 or len(p) != len(q):
+        raise Error(
+            "spec_sampler_contract: residual rows have "
+            + String(len(p))
+            + " and "
+            + String(len(q))
+            + " entries; they must match and be non-empty"
+        )
     var total = Float64(0.0)
     var residual = List[Float64](capacity=len(p))
     residual.resize(len(p), Float64(0.0))

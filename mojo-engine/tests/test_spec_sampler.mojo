@@ -117,6 +117,35 @@ def test_distribution_nonfinite_elements_refuse_by_name() raises:
     )
 
 
+def test_sample_from_and_residual_refuse_bad_rows_by_name() raises:
+    # Cycle-2 fix G278: empty / mismatched rows refuse
+    # spec_sampler_contract instead of panicking.
+    var empty = List[Float32]()
+    var refused = False
+    try:
+        _ = spec_sample_from(empty, Float64(0.5))
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "sample_from([]) must refuse by name")
+    refused = False
+    try:
+        _ = spec_sample_residual(empty, empty, Float64(0.5))
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "residual([], []) must refuse by name")
+    var p = List[Float32]()
+    p.append(Float32(0.5))
+    p.append(Float32(0.5))
+    var q = List[Float32]()
+    q.append(Float32(1.0))
+    refused = False
+    try:
+        _ = spec_sample_residual(p, q, Float64(0.5))
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "mismatched residual rows must refuse by name")
+
+
 def test_greedy_walk_prefix_bonus_and_refusals() raises:
     var p = List[Int]()
     for v in [10, 20, 30, 40]:

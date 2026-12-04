@@ -99,6 +99,23 @@ pub struct GenerateRequest {
     pub frequency_penalty: f64,
 }
 
+/// The `model` field shared by the generate and embed frames:
+/// absent means "no preference" (the empty string), a string is
+/// the caller's preference, and a present-but-non-string value
+/// refuses by name like the numeric fields do. The old
+/// `and_then(as_str).unwrap_or("")` read silently turned a
+/// malformed model field into "no preference", so a caller asking
+/// for one model by a mistyped field was served another with no
+/// sign of it.
+fn model_field(frame: &Value) -> Result<String, String> {
+    match frame.get("model") {
+        None => Ok(String::new()),
+        Some(value) => value.as_str().map(str::to_string).ok_or_else(|| {
+            "loader_generate_field_invalid: model is not a string".to_string()
+        }),
+    }
+}
+
 /// Parse a generate frame. A missing or mistyped prompt is a hard
 /// failure; absent numeric fields fall back to their documented
 /// defaults so an older platform frame still generates, but a
@@ -112,11 +129,7 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "generate frame has no string prompt".to_string())?
         .to_string();
-    let model = frame
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let model = model_field(frame)?;
     let max_tokens = match frame.get("max_tokens") {
         // A present max_tokens must be a real count. Falling back
         // to the default on a malformed one would silently accept
@@ -208,11 +221,7 @@ pub fn parse_generate(frame: &Value) -> Result<GenerateRequest, String> {
 /// A parsed embed request: the model name (empty means no
 /// preference) and the input texts, in order.
 pub fn parse_embed(frame: &Value) -> Result<(String, Vec<String>), String> {
-    let model = frame
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let model = model_field(frame)?;
     let items = frame
         .get("input")
         .and_then(Value::as_arr)
@@ -334,6 +343,8 @@ mod tests {
                 r#"{"op":"generate","prompt":"x","frequency_penalty":[1]}"#,
             ),
             ("top_k", r#"{"op":"generate","prompt":"x","top_k":-1}"#),
+            ("model", r#"{"op":"generate","prompt":"x","model":7}"#),
+            ("model", r#"{"op":"generate","prompt":"x","model":["glimmer"]}"#),
             ("stop", r#"{"op":"generate","prompt":"x","stop":"END"}"#),
             ("stop", r#"{"op":"generate","prompt":"x","stop":[1]}"#),
         ] {
@@ -460,6 +471,16 @@ mod tests {
             let frame = parse(bad).expect("frame");
             assert!(parse_embed(&frame).is_err(), "expected error for {bad}");
         }
+
+        // A present-but-non-string model field refuses by name on
+        // the embed frame too, instead of silently reading as
+        // "no preference".
+        let frame = parse(r#"{"op":"embed","model":7,"input":["a"]}"#).expect("frame");
+        let err = parse_embed(&frame).expect_err("non-string model must refuse");
+        assert!(
+            err.contains("loader_generate_field_invalid") && err.contains("model"),
+            "error names the field: {err}"
+        );
     }
 
     #[test]

@@ -649,7 +649,7 @@ wrap histories, the drift leg's argmax is identical,
 and the route's own record is frozen: fingerprint pair
 370.1548028867692 at 512 / 100.05427617952228 at
 1,022, drift bound worst-logit-diff <= 0.02 at the
-filed shape. Per design Part 3.3 the bf16_cache preset
+filed shape. Bound basis, stated plainly: the 0.02 bound is frozen from a single distinct measurement (worst logit diff 0.016389608 at index 9588, 512-token prefill, window 1); window 2 reproduced that measurement bit-identically, which proves determinism, not variance, the bound carries 1.22x headroom over one point and no prompt-to-prompt spread stands behind it. Per design Part 3.3 the bf16_cache preset
 is therefore EARNED AS DATA and seeded in the preset
 table (C10: cache_dtype bf16, every other slot on its
 standing route; resolution-as-base-layer and the slot

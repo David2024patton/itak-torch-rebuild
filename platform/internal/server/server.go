@@ -131,6 +131,11 @@ type Server struct {
 	cacheDone chan struct{}
 	closeOnce sync.Once
 
+	// tele is the OTLP metric pipeline when one is configured
+	// (diag.SetupTelemetry); nil keeps the counters in /debug
+	// only. Close flushes it.
+	tele *diag.Telemetry
+
 	// Chat template resolution (TODO T-9.16): resolved lazily and
 	// cached once the outcome is definitive (a template, or the
 	// engine's named no-template answer). Transient fetch errors
@@ -203,6 +208,21 @@ func New(cfg Config) *Server {
 		go s.cacheJanitor()
 	}
 
+	// Telemetry (G239): mirror the diag counters to our own OTLP
+	// collector when OTEL_EXPORTER_OTLP_ENDPOINT is set; unset,
+	// SetupTelemetry installs the no-op provider and the counters
+	// stay in /debug only. A setup failure is logged, never
+	// fatal: telemetry must not take serving down with it.
+	if tele, err := diag.SetupTelemetry(context.Background(), cfg.Logger); err != nil {
+		cfg.Logger.Error("telemetry setup failed; metrics stay in /debug only", "err", err)
+	} else if tele != nil {
+		if err := s.diag.AttachMeterProvider(tele.Provider()); err != nil {
+			cfg.Logger.Error("telemetry setup failed; metrics stay in /debug only", "err", err)
+		} else {
+			s.tele = tele
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
@@ -227,6 +247,11 @@ func (s *Server) Close() {
 			<-s.cacheDone
 		}
 		s.sched.Close()
+		if s.tele != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = s.tele.Shutdown(ctx)
+			cancel()
+		}
 	})
 }
 

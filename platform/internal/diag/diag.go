@@ -8,6 +8,7 @@
 package diag
 
 import (
+	"context"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,11 @@ type Registry struct {
 
 	mu     sync.Mutex
 	routes map[string]*atomic.Int64
+
+	// mirror, when non-nil, receives the same increments as the
+	// atomic counters and exports them through OpenTelemetry
+	// (otel.go). Nil is the telemetry-off state.
+	mirror *otelMirror
 }
 
 // New returns an empty registry stamped with the current time.
@@ -49,19 +55,42 @@ func (r *Registry) RecordRequest(route string) {
 	}
 	r.mu.Unlock()
 	c.Add(1)
+	if r.mirror != nil {
+		r.mirror.requests.Add(context.Background(), 1)
+	}
 }
 
 // RecordError counts one error response.
-func (r *Registry) RecordError() { r.errors.Add(1) }
+func (r *Registry) RecordError() {
+	r.errors.Add(1)
+	if r.mirror != nil {
+		r.mirror.errors.Add(context.Background(), 1)
+	}
+}
 
 // RecordAuthFailure counts one rejected API key check.
-func (r *Registry) RecordAuthFailure() { r.authFails.Add(1) }
+func (r *Registry) RecordAuthFailure() {
+	r.authFails.Add(1)
+	if r.mirror != nil {
+		r.mirror.authFailures.Add(context.Background(), 1)
+	}
+}
 
 // RecordEngineCall counts one call into the engine client.
-func (r *Registry) RecordEngineCall() { r.engineCalls.Add(1) }
+func (r *Registry) RecordEngineCall() {
+	r.engineCalls.Add(1)
+	if r.mirror != nil {
+		r.mirror.engineCalls.Add(context.Background(), 1)
+	}
+}
 
 // RecordEngineError counts one failed engine call.
-func (r *Registry) RecordEngineError() { r.engineErrors.Add(1) }
+func (r *Registry) RecordEngineError() {
+	r.engineErrors.Add(1)
+	if r.mirror != nil {
+		r.mirror.engineErrors.Add(context.Background(), 1)
+	}
+}
 
 // Snapshot is a point-in-time copy of the registry for /debug.
 type Snapshot struct {

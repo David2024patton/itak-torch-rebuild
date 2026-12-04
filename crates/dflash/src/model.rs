@@ -475,7 +475,7 @@ impl DflashModel {
         let group = cfg.gqa_group() as usize;
         let key_len = cfg.key_length as usize;
         let value_len = cfg.value_length as usize;
-        let scale = 1.0 / (key_len as f32).sqrt();
+        let scale = 1.0 / (key_len as f64).sqrt();
 
         // The visible key set per query: the injected committed
         // rows plus the block's own rows, filtered by the causal
@@ -512,8 +512,12 @@ impl DflashModel {
             for head in 0..cfg.q_heads as usize {
                 let kv_head = head / group;
                 let q_head = &q_rows[r][head * key_len..(head + 1) * key_len];
+                // Scores, softmax, and the weighted V accumulation
+                // run in f64, as in the R37 gqa_attention reference;
+                // only the stored rows and the attention output
+                // buffer are f32.
                 let mut scores = Vec::with_capacity(visible.len());
-                let mut max = f32::NEG_INFINITY;
+                let mut max = f64::NEG_INFINITY;
                 for (_, k_row, _) in &visible {
                     let k_head = &k_row[kv_head * key_len..(kv_head + 1) * key_len];
                     let s = dot(q_head, k_head) * scale;
@@ -522,18 +526,22 @@ impl DflashModel {
                     }
                     scores.push(s);
                 }
-                let mut sum = 0.0f32;
+                let mut sum = 0.0f64;
                 for s in &mut scores {
                     *s = (*s - max).exp();
                     sum += *s;
                 }
                 let out_base = r * cfg.attn_out_width() as usize + head * value_len;
+                let mut acc = vec![0.0f64; value_len];
                 for (i, (_, _, v_row)) in visible.iter().enumerate() {
                     let weight = scores[i] / sum;
                     let v_head = &v_row[kv_head * value_len..(kv_head + 1) * value_len];
                     for d in 0..value_len {
-                        attn[out_base + d] += weight * v_head[d];
+                        acc[d] += weight * f64::from(v_head[d]);
                     }
+                }
+                for d in 0..value_len {
+                    attn[out_base + d] += acc[d] as f32;
                 }
             }
         }
@@ -663,8 +671,16 @@ fn add_rows(a: &[f32], b: &[f32]) -> Result<Vec<f32>> {
     Ok(a.iter().zip(b.iter()).map(|(x, y)| x + y).collect())
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+/// Dot product accumulated in f64: this module is the correctness
+/// oracle for the draft, so its attention scores are computed at
+/// reference precision (the same accumulation the R37
+/// `gqa_attention` reference uses) even though the stored rows are
+/// f32.
+fn dot(a: &[f32], b: &[f32]) -> f64 {
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| f64::from(*x) * f64::from(*y))
+        .sum()
 }
 
 #[cfg(test)]
@@ -1414,7 +1430,7 @@ mod tests {
                     head: &head,
                 },
             );
-            assert_rows_close(&logits, &expected, 2e-3, "reference logits");
+            assert_rows_close(&logits, &expected, 5e-4, "reference logits");
         }
     }
 

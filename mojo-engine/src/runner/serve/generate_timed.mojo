@@ -32,6 +32,11 @@ def _generate_timed[
     separately, which generate() does not surface."""
     if len(prompt_ids) == 0:
         raise Error("generate_empty_prompt: prompt has no token ids")
+    if max_tokens <= 0:
+        raise Error(
+            "generate_bad_max_tokens: max_tokens must be positive, got "
+            + String(max_tokens)
+        )
     var n = len(prompt_ids)
     var t0 = perf_counter_ns()
     var hidden = model.prefill(prompt_ids)
@@ -78,6 +83,11 @@ def _generate_timed_device[
     host at every layer boundary and again into the head."""
     if len(prompt_ids) == 0:
         raise Error("generate_empty_prompt: prompt has no token ids")
+    if max_tokens <= 0:
+        raise Error(
+            "generate_bad_max_tokens: max_tokens must be positive, got "
+            + String(max_tokens)
+        )
     var n = len(prompt_ids)
     var t0 = perf_counter_ns()
     var hidden = model.prefill(prompt_ids)

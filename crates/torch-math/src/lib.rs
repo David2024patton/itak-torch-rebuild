@@ -95,6 +95,15 @@ pub enum MathError {
         /// Rows of the right operand.
         b_rows: usize,
     },
+    /// An input slice contained a NaN or infinite element at the
+    /// given index: the operation refuses rather than returning
+    /// NaN outputs in an Ok.
+    NonFiniteInput {
+        /// Name of the operation that rejected the input.
+        op: &'static str,
+        /// Index of the first non-finite element in the input.
+        index: usize,
+    },
     /// A configuration parameter was out of range.
     InvalidConfig {
         /// Name of the operation that rejected the configuration.
@@ -129,6 +138,10 @@ impl fmt::Display for MathError {
             Self::DimensionMismatch { op, a_cols, b_rows } => write!(
                 f,
                 "{op}: inner dimensions disagree, a_cols={a_cols} but b_rows={b_rows}"
+            ),
+            Self::NonFiniteInput { op, index } => write!(
+                f,
+                "{op}: input element at index {index} is not finite"
             ),
             Self::InvalidConfig { op, param, reason } => {
                 write!(f, "{op}: invalid {param}: {reason}")

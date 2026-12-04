@@ -18,9 +18,28 @@ use crate::{dbg_log, MathError, Result};
 /// - [`MathError::EmptyInput`] if `input` is empty (the mean is undefined).
 /// - [`MathError::LengthMismatch`] if `weight` is not the same length as `input`.
 /// - [`MathError::InvalidConfig`] if `eps` is not finite and greater than zero.
+/// - [`MathError::NonFiniteInput`] if any element of `input` or
+///   `weight` is NaN or infinite (the index names the offending
+///   element in the slice it was found in).
 pub fn rms_norm(input: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
     if input.is_empty() {
         return Err(MathError::EmptyInput { op: "rms_norm" });
+    }
+    for (index, v) in input.iter().enumerate() {
+        if !v.is_finite() {
+            return Err(MathError::NonFiniteInput {
+                op: "rms_norm",
+                index,
+            });
+        }
+    }
+    for (index, v) in weight.iter().enumerate() {
+        if !v.is_finite() {
+            return Err(MathError::NonFiniteInput {
+                op: "rms_norm",
+                index,
+            });
+        }
     }
     if weight.len() != input.len() {
         return Err(MathError::LengthMismatch {
@@ -103,6 +122,35 @@ mod tests {
                 op: "rms_norm",
                 expected: 2,
                 actual: 1
+            })
+        );
+    }
+
+    #[test]
+    fn non_finite_input_is_an_error() {
+        // A NaN at a known index refuses by name instead of
+        // returning Ok(NaN) outputs.
+        assert_eq!(
+            rms_norm(&[1.0, f32::NAN, 3.0], &[1.0, 1.0, 1.0], 1e-6),
+            Err(MathError::NonFiniteInput {
+                op: "rms_norm",
+                index: 1
+            })
+        );
+        assert_eq!(
+            rms_norm(&[1.0, 2.0, f32::INFINITY], &[1.0, 1.0, 1.0], 1e-6),
+            Err(MathError::NonFiniteInput {
+                op: "rms_norm",
+                index: 2
+            })
+        );
+        // The weight slice is data too: a non-finite weight refuses
+        // with its own index.
+        assert_eq!(
+            rms_norm(&[1.0, 2.0], &[f32::NEG_INFINITY, 1.0], 1e-6),
+            Err(MathError::NonFiniteInput {
+                op: "rms_norm",
+                index: 0
             })
         );
     }

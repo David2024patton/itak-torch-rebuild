@@ -136,7 +136,7 @@ def build_svg(data, interactive=False):
         '<text x="%d" y="52" font-size="12.5" fill="#475569">'
         '%d nodes (%d live, %d live-paused, %d planned, %d absent) - '
         '%d wires (%d live, %d planned, %d absent) - generated from '
-        'docs/relational-map/ at mojo-max-engine head 6440d0a0 - '
+        'docs/relational-map/ - '
         'regenerate with tools/relmap/render.sh</text>'
         % (LEFT, c["total"], c["LIVE"], c["PAUSED"], c["PLANNED"],
            c["ABSENT"], wc["total"], wc["live"], wc["planned"],

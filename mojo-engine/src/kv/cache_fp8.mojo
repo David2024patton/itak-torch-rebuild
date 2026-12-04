@@ -541,11 +541,6 @@ struct KvCheckpointFp8(Copyable, Movable):
     # release refuse a checkpoint whose generation is not
     # the cache's live one.
     var generation: Int
-    # Cycle-2 fix G072: the append diag gate, resolved
-    # once in new() (see kv.cache's resolve_kv_append_diag).
-    var append_diag_mode: Int
-    var append_diag_every: Int
-    var append_diag_count: Int
     var snap_layer: List[Int]
     var snap_slot: List[Int]
     var snap_position: List[Int]
@@ -619,6 +614,11 @@ struct KvCacheFp8(Copyable, Movable):
     var checkpoint_active: Bool
     # Cycle-1 fix L1: bumped on every checkpoint take.
     var generation: Int
+    # Cycle-2 fix G072: the append diag gate, resolved
+    # once in new() (see kv.cache's resolve_kv_append_diag).
+    var append_diag_mode: Int
+    var append_diag_every: Int
+    var append_diag_count: Int
 
     def __init__(
         out self,

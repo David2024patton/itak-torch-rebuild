@@ -229,15 +229,12 @@ verify_stamp() {
     echo "STAGED_COMMIT_FILE=$stamp_path"
     echo "STAGED_COMMIT=$stamp_val"
     if [ -n "$EXPECTED" ]; then
-        # Exact match, or one side an unambiguous (>=7 char) prefix
-        # of the other (short vs full form of the same commit).
-        if [ "$stamp_val" = "$EXPECTED" ]; then
-            :
-        elif [ "${#EXPECTED}" -ge 7 ] && [ "${stamp_val#"$EXPECTED"}" != "$stamp_val" ]; then
-            :
-        elif [ "${#stamp_val}" -ge 7 ] && [ "${EXPECTED#"$stamp_val"}" != "$EXPECTED" ]; then
-            :
-        else
+        # Exact match only. A prefix of a commit is not the
+        # commit: two different commits can share a 7-char
+        # prefix, and a staged stamp is just a file, so a
+        # prefix match could certify the wrong tree as the
+        # measured one. Callers pass the full hash.
+        if [ "$stamp_val" != "$EXPECTED" ]; then
             fail "STAGED_COMMIT_MISMATCH: stamp '$stamp_val' does not match expected '$EXPECTED'"
         fi
         echo "EXPECTED_COMMIT=$EXPECTED"

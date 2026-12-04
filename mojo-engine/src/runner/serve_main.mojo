@@ -86,62 +86,16 @@ from config import (
     plan_reload,
 )
 from telemetry import Telemetry, fnv1a64_hex, report_refusal_oneshot
-from diag import debug_value_enabled, log_debug
+from diag import log_debug
 from serve.history import (
-    DEBUG_LEVEL_TRACE,
-    MIB_BYTES,
-    ZERO_RECORD_HASH,
-    RunRecord,
-    append_record,
-    bundle_json,
-    compute_record_sha256,
-    effective_bandwidth_gbps,
     file_sha256_hex,
-    history_json,
-    ids_csv,
-    leaderboard_json,
-    load_records,
-    parse_bundle,
-    parse_run_record,
-    record_chain_valid,
-    utc_now_seconds,
 )
 from serve.http import (
-    ROUTE_ATTACHMENT,
-    ROUTE_CHAT,
-    ROUTE_DASHBOARD,
-    ROUTE_DEBUG_LOG,
-    ROUTE_HEALTH,
-    ROUTE_HISTORY,
-    ROUTE_HISTORY_EXPORT,
-    ROUTE_LEADERBOARD,
-    ROUTE_MCP,
-    ROUTE_MCP_CALL,
-    ROUTE_MCP_TOOLS,
-    ROUTE_METHOD_NOT_ALLOWED,
-    ROUTE_MODEL_DETAIL,
-    ROUTE_MODELS,
-    ROUTE_NOT_FOUND,
-    ROUTE_OPENAPI,
-    ROUTE_RUNS_INGEST,
-    ROUTE_STATS,
     build_http_response,
-    parse_http_request,
-    query_param,
-    route_request,
 )
 from serve.server import (
-    attachment_result_json,
-    chat_response_json,
-    effective_prompt,
     error_code_of,
     error_json,
-    health_json,
-    ingest_result_json,
-    mcp_tools_json,
-    model_display_name,
-    parse_attachment_request,
-    parse_chat_request,
 )
 from serve.socket import TcpListener, close_conn, read_request, send_all
 from tokenizer.gguf_vocab import load_tokenizer_data

@@ -7,17 +7,10 @@ from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from telemetry import (
     Attr,
     Telemetry,
-    attr_int,
-    attr_string,
-    fnv1a64_hex,
-    report_refusal_oneshot,
 )
 from dispatch.table import dispatched_flags
 from generate.generate import (
     generate,
-    generate_device,
-    generate_device_sampled,
-    generate_sampled,
 )
 from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
 from gpu.load_plan import emit_plan, plan_for_gpu_model, plan_load

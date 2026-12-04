@@ -6,10 +6,6 @@ from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from telemetry import (
     Attr,
     Telemetry,
-    attr_int,
-    attr_string,
-    fnv1a64_hex,
-    report_refusal_oneshot,
 )
 from model.gpu_model import GpuGlimmerModel
 from sampler.sampler import SamplerConfig

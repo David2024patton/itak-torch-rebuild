@@ -3,21 +3,11 @@
 # order and formats (the telemetry generate.complete
 # span rides at the same point).
 
-from diag import debug_value_enabled, log_debug
+from diag import log_debug
 from telemetry import (
-    Attr,
     Telemetry,
-    attr_int,
-    attr_string,
-    fnv1a64_hex,
-    report_refusal_oneshot,
 )
-from generate.generate import (
-    generate,
-    generate_device,
-    generate_device_sampled,
-    generate_sampled,
-)
+
 from generate.sampler import golden_first_match
 from tokenizer.tokenizer import Tokenizer
 from runner.generate.helpers import _golden, _ids_string, _strict_ok

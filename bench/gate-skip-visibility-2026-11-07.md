@@ -139,6 +139,13 @@ with two changes of lens:
 2. It counts adapter skips and other skips by the idioms
    above and prints one summary line with the skip counts
    beside the pass count, in both branches.
+3. On a machine where the adapter probe finds a qualifying discrete
+  Vulkan adapter, it exports WGPU_COMPUTE_TEST_REQUIRE_GPU=1 for the
+  test run: a wgpu-compute test that still finds no suitable adapter
+  then fails inside backend_or_skip instead of skipping, so a run that
+  claims GPU coverage cannot pass vacuously. This branch is not
+  demonstrated in this filing's gates (both demonstrations ran on an
+  adapterless VM); its first demonstration is owed on the server.
 
 Adapter detection mirrors the tests' own skip signal. The
 tests skip when `WgpuCompute::new()` refuses under

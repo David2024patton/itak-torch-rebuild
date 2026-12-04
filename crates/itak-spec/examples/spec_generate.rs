@@ -66,10 +66,30 @@ fn main() -> ExitCode {
         eprintln!("usage: spec_generate <target.gguf> <draft.gguf> [n_tokens] [depth] [prompt]");
         return ExitCode::from(2);
     };
-    let n_tokens: usize = args.get(3).map_or(16, |a| a.parse().unwrap_or(16));
-    let depth: usize = args
-        .get(4)
-        .map_or(DEFAULT_DEPTH, |a| a.parse().unwrap_or(DEFAULT_DEPTH));
+    let n_tokens: usize = match args.get(3) {
+        None => 16,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: n_tokens must be a positive integer, got {a:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    if n_tokens == 0 {
+        eprintln!("FAIL: n_tokens must be at least 1");
+        return ExitCode::from(2);
+    }
+    let depth: usize = match args.get(4) {
+        None => DEFAULT_DEPTH,
+        Some(a) => match a.parse() {
+            Ok(v) => v,
+            Err(_) => {
+                eprintln!("FAIL: depth must be a positive integer, got {a:?}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     let prompt = args
         .get(5)
         .map_or("The capital of France is", String::as_str);

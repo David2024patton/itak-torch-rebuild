@@ -93,7 +93,11 @@ impl LlamaModel {
     /// On any refusal the cache is untouched (all validation happens
     /// before the first append) and the error names what failed.
     pub fn forward(&self, tokens: &[u32], cache: &mut KvCache) -> Result<Vec<f32>> {
-        self.forward_inner(tokens, cache, None)
+        let result = self.forward_inner(tokens, cache, None);
+        if let Err(err) = &result {
+            self.diag.event("refusal", &err.to_string());
+        }
+        result
     }
 
     /// [`forward`](Self::forward) with per-layer intermediates
@@ -107,7 +111,13 @@ impl LlamaModel {
         cache: &mut KvCache,
     ) -> Result<(Vec<f32>, ForwardTrace)> {
         let mut trace = ForwardTrace::default();
-        let logits = self.forward_inner(tokens, cache, Some(&mut trace))?;
+        let logits = match self.forward_inner(tokens, cache, Some(&mut trace)) {
+            Ok(logits) => logits,
+            Err(err) => {
+                self.diag.event("refusal", &err.to_string());
+                return Err(err);
+            }
+        };
         Ok((logits, trace))
     }
 
@@ -763,6 +773,60 @@ mod tests {
         for stats in cache.stats() {
             assert_eq!(stats.appended, 5);
         }
+    }
+
+    /// A capturing sink for the G177 proof, in the diag.rs seam
+    /// test shape.
+    #[derive(Default)]
+    struct Capture {
+        events: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl Diag for Capture {
+        fn event(&self, event: &str, detail: &str) {
+            self.events
+                .lock()
+                .expect("capture lock")
+                .push((event.to_string(), detail.to_string()));
+        }
+    }
+
+    #[test]
+    fn named_refusals_emit_through_the_diag_channel() {
+        // G177 proof: the diag docs claim every refusal emits
+        // through the channel; attach the capturing sink to a real
+        // model and force one named refusal from forward and one
+        // from step (which shares the forward wrapper, so it must
+        // emit exactly once, not twice).
+        let capture = Arc::new(Capture::default());
+        let model = tiny_model("llama", false, BiasMode::None);
+        let LlamaModel {
+            config, weights, ..
+        } = model;
+        let model = LlamaModel::with_diag(config, weights, capture.clone());
+        let mut cache = model.new_cache().expect("cache");
+        let forward_err = model
+            .forward(&[], &mut cache)
+            .expect_err("empty input must refuse");
+        let step_err = model
+            .step(64, &mut cache)
+            .expect_err("token 64 of 64 must refuse");
+        let events = capture.events.lock().expect("capture lock");
+        let refusals: Vec<&(String, String)> =
+            events.iter().filter(|(e, _)| e == "refusal").collect();
+        assert_eq!(
+            refusals.len(),
+            2,
+            "each named refusal must emit exactly once, got {events:?}"
+        );
+        assert!(
+            refusals.iter().any(|(_, d)| d == &forward_err.to_string()),
+            "the forward refusal must carry its reason, got {refusals:?}"
+        );
+        assert!(
+            refusals.iter().any(|(_, d)| d == &step_err.to_string()),
+            "the step refusal must carry its reason, got {refusals:?}"
+        );
     }
 
     #[test]

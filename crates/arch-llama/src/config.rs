@@ -30,6 +30,7 @@
 
 use gguf::{GgufFile, MetadataValue};
 
+use crate::diag::Diag;
 use crate::error::{LlamaError, Result};
 
 /// The architecture strings this module serves.
@@ -125,6 +126,26 @@ impl LlamaConfig {
     /// Parse a config from a GGUF file's metadata. Fails loud on the
     /// first missing or impossible value; see the module docs.
     pub fn from_file(file: &GgufFile) -> Result<Self> {
+        Self::from_file_inner(file)
+    }
+
+    /// [`from_file`](Self::from_file) with a diagnostic sink lent
+    /// by the caller: every refusal emits through the sink as a
+    /// `refusal` event before the error propagates. A config parse
+    /// runs before any model (and its own sink) exists, so the
+    /// sink has to be supplied at this entry point for the refusal
+    /// to emit.
+    pub fn from_file_with_diag(file: &GgufFile, diag: &dyn Diag) -> Result<Self> {
+        let result = Self::from_file_inner(file);
+        if let Err(err) = &result {
+            diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`from_file`](Self::from_file) without the refusal
+    /// emission: the diag entry point wraps this.
+    fn from_file_inner(file: &GgufFile) -> Result<Self> {
         let mc = file.model_config()?;
         let arch = mc.architecture.clone();
         if !ARCHITECTURES.contains(&arch.as_str()) {

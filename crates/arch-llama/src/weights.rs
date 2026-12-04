@@ -28,6 +28,7 @@
 use gguf::GgufFile;
 
 use crate::config::LlamaConfig;
+use crate::diag::Diag;
 use crate::error::{LlamaError, Result};
 
 /// One tensor handed over by a [`TensorSource`]: its name, its shape
@@ -186,6 +187,29 @@ impl Weights {
     /// missing or misshaped tensor aborts the load with a named
     /// error; a partially loaded model is never returned.
     pub fn load<S: TensorSource>(source: &S, cfg: &LlamaConfig) -> Result<Weights> {
+        Self::load_inner(source, cfg)
+    }
+
+    /// [`load`](Self::load) with a diagnostic sink lent by the
+    /// caller: every refusal emits through the sink as a `refusal`
+    /// event before the error propagates. A load runs before any
+    /// model (and its own sink) exists, so the sink has to be
+    /// supplied at this entry point for the refusal to emit.
+    pub fn load_with_diag<S: TensorSource>(
+        source: &S,
+        cfg: &LlamaConfig,
+        diag: &dyn Diag,
+    ) -> Result<Weights> {
+        let result = Self::load_inner(source, cfg);
+        if let Err(err) = &result {
+            diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`load`](Self::load) without the refusal emission: the
+    /// diag entry point wraps this.
+    fn load_inner<S: TensorSource>(source: &S, cfg: &LlamaConfig) -> Result<Weights> {
         let hidden = u64::from(cfg.hidden);
         let vocab = u64::from(cfg.vocab_size);
         let ffn = u64::from(cfg.ffn_hidden);

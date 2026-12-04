@@ -21,6 +21,7 @@
 //! [2, 14, 26, 38, 50], sliding window 2048 with an all-true
 //! sliding pattern, mask token 201818, vocab 202048, context 131072.
 
+use crate::diag::Diag;
 use crate::error::{DflashError, Result};
 use crate::metadata::Metadata;
 
@@ -102,6 +103,26 @@ impl DflashConfig {
     /// Parse a config from GGUF metadata. Fails loud on the first
     /// missing or impossible value; see the module docs.
     pub fn from_metadata<M: Metadata>(meta: &M) -> Result<Self> {
+        Self::from_metadata_inner(meta)
+    }
+
+    /// [`from_metadata`](Self::from_metadata) with a diagnostic
+    /// sink lent by the caller: every refusal emits through the
+    /// sink as a `refusal` event before the error propagates. A
+    /// config parse runs before any model (and its own sink)
+    /// exists, so the sink has to be supplied at this entry point
+    /// for the refusal to emit.
+    pub fn from_metadata_with_diag<M: Metadata>(meta: &M, diag: &dyn Diag) -> Result<Self> {
+        let result = Self::from_metadata_inner(meta);
+        if let Err(err) = &result {
+            diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`from_metadata`](Self::from_metadata) without the refusal
+    /// emission: the diag entry point wraps this.
+    fn from_metadata_inner<M: Metadata>(meta: &M) -> Result<Self> {
         let arch = meta
             .get_string(KEY_ARCHITECTURE)
             .ok_or(DflashError::MissingMetadata {

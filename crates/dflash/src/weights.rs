@@ -26,6 +26,7 @@
 //! the wrong shape is a named error, not a surprise inside a matmul.
 
 use crate::config::DflashConfig;
+use crate::diag::Diag;
 use crate::error::{DflashError, Result};
 
 /// One tensor handed over by a [`TensorSource`]: its name, its shape
@@ -205,6 +206,29 @@ impl Weights {
     /// missing or misshaped tensor aborts the load with a named
     /// error; a partially loaded model is never returned.
     pub fn load<S: TensorSource>(source: &S, cfg: &DflashConfig) -> Result<Weights> {
+        Self::load_inner(source, cfg)
+    }
+
+    /// [`load`](Self::load) with a diagnostic sink lent by the
+    /// caller: every refusal emits through the sink as a `refusal`
+    /// event before the error propagates. A load runs before any
+    /// model (and its own sink) exists, so the sink has to be
+    /// supplied at this entry point for the refusal to emit.
+    pub fn load_with_diag<S: TensorSource>(
+        source: &S,
+        cfg: &DflashConfig,
+        diag: &dyn Diag,
+    ) -> Result<Weights> {
+        let result = Self::load_inner(source, cfg);
+        if let Err(err) = &result {
+            diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`load`](Self::load) without the refusal emission: the
+    /// diag entry point wraps this.
+    fn load_inner<S: TensorSource>(source: &S, cfg: &DflashConfig) -> Result<Weights> {
         for (gate, detail) in VARIANT_GATES {
             if source.has_tensor(gate) {
                 return Err(DflashError::UnsupportedFeature {
@@ -380,6 +404,36 @@ mod tests {
             DflashError::MissingTensor { name } => assert_eq!(name, "blk.1.ffn_down.weight"),
             other => panic!("expected MissingTensor, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn load_with_diag_emits_the_refusal() {
+        // G177 proof for the load entry point: a missing tensor
+        // refused through load_with_diag emits one refusal event
+        // carrying the error's reason.
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Capture {
+            events: Mutex<Vec<(String, String)>>,
+        }
+        impl Diag for Capture {
+            fn event(&self, event: &str, detail: &str) {
+                self.events
+                    .lock()
+                    .expect("capture lock")
+                    .push((event.to_string(), detail.to_string()));
+            }
+        }
+        let cfg = tiny_config();
+        let mut source = FakeSource::full(&cfg, false);
+        source.remove("blk.1.ffn_down.weight");
+        let capture = Capture::default();
+        let err = Weights::load_with_diag(&source, &cfg, &capture)
+            .expect_err("missing tensor must fail");
+        let events = capture.events.lock().expect("capture lock");
+        assert_eq!(events.len(), 1, "exactly one event, got {events:?}");
+        assert_eq!(events[0].0, "refusal");
+        assert_eq!(events[0].1, err.to_string());
     }
 
     #[test]

@@ -131,6 +131,22 @@ impl DflashModel {
         features: &[f32],
         positions: &[usize],
     ) -> Result<()> {
+        let result = self.inject_inner(cache, features, positions);
+        if let Err(err) = &result {
+            self.diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`inject`](Self::inject) without the refusal emission: the
+    /// public entry point wraps this and emits every refusal
+    /// through the diag channel before the error propagates.
+    fn inject_inner(
+        &self,
+        cache: &mut DflashCache,
+        features: &[f32],
+        positions: &[usize],
+    ) -> Result<()> {
         if positions.is_empty() {
             return Err(DflashError::EmptyInput);
         }
@@ -169,7 +185,7 @@ impl DflashModel {
             ),
         );
 
-        let fused = self.fuse(features, positions.len())?;
+        let fused = self.fuse_inner(features, positions.len())?;
 
         let cfg = &self.config;
         let rows = positions.len();
@@ -214,6 +230,17 @@ impl DflashModel {
     /// fused rows are a meaningful seam (the verifier-side tooling
     /// and the closed-form proofs both read the model at it).
     pub fn fuse(&self, features: &[f32], rows: usize) -> Result<Vec<f32>> {
+        let result = self.fuse_inner(features, rows);
+        if let Err(err) = &result {
+            self.diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`fuse`](Self::fuse) without the refusal emission: the
+    /// public entry point wraps this and emits every refusal
+    /// through the diag channel before the error propagates.
+    fn fuse_inner(&self, features: &[f32], rows: usize) -> Result<Vec<f32>> {
         let width = self.weights.conditioning_width();
         if features.len() != rows * width {
             return Err(DflashError::ConditioningWidth {
@@ -243,6 +270,23 @@ impl DflashModel {
     /// cache untouched. `tokens.len()` must not exceed the file's
     /// block size.
     pub fn forward_block(
+        &self,
+        cache: &DflashCache,
+        tokens: &[u32],
+        start_position: usize,
+        target: &TargetTensors<'_>,
+    ) -> Result<Vec<f32>> {
+        let result = self.forward_block_inner(cache, tokens, start_position, target);
+        if let Err(err) = &result {
+            self.diag.event("refusal", &err.to_string());
+        }
+        result
+    }
+
+    /// [`forward_block`](Self::forward_block) without the refusal
+    /// emission: the public entry point wraps this and emits every
+    /// refusal through the diag channel before the error propagates.
+    fn forward_block_inner(
         &self,
         cache: &DflashCache,
         tokens: &[u32],
@@ -929,6 +973,59 @@ mod tests {
             .expect_err("duplicate positions in one call must refuse");
         assert!(matches!(err, DflashError::PositionConflict { .. }));
         assert!(cache.is_empty(), "refused injections store nothing");
+    }
+
+    /// A capturing sink for the G177 proof, in the diag.rs seam
+    /// test shape.
+    #[derive(Default)]
+    struct Capture {
+        events: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl Diag for Capture {
+        fn event(&self, event: &str, detail: &str) {
+            self.events
+                .lock()
+                .expect("capture lock")
+                .push((event.to_string(), detail.to_string()));
+        }
+    }
+
+    #[test]
+    fn named_refusals_emit_through_the_diag_channel() {
+        // G177 proof: the diag docs claim every refusal emits
+        // through the channel; attach the capturing sink to a real
+        // model and force one named refusal from inject and one
+        // from forward_block.
+        let capture = Arc::new(Capture::default());
+        let (model, cfg) = analytic_model();
+        let DflashModel {
+            config, weights, ..
+        } = model;
+        let model = DflashModel::with_diag(config, weights, capture.clone());
+        let mut cache = DflashCache::new(&cfg);
+        let inject_err = model
+            .inject(&mut cache, &[0.0; 16], &[0, 1])
+            .expect_err("half-width rows must refuse");
+        let block_err = model
+            .forward_block(&cache, &[], 0, &TargetTensors::default())
+            .expect_err("empty block must refuse");
+        let events = capture.events.lock().expect("capture lock");
+        let refusals: Vec<&(String, String)> =
+            events.iter().filter(|(e, _)| e == "refusal").collect();
+        assert_eq!(
+            refusals.len(),
+            2,
+            "each named refusal must emit exactly once, got {events:?}"
+        );
+        assert!(
+            refusals.iter().any(|(_, d)| d == &inject_err.to_string()),
+            "the inject refusal must carry its reason, got {refusals:?}"
+        );
+        assert!(
+            refusals.iter().any(|(_, d)| d == &block_err.to_string()),
+            "the forward_block refusal must carry its reason, got {refusals:?}"
+        );
     }
 
     // ---- The naive-reference model: every weight pseudo-random,

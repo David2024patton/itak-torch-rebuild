@@ -48,11 +48,14 @@
 # it on the card with HEAD_CMP 0 mismatches at the real
 # down shape.
 #
-# The r2 kernels read and write row pairs
-# unconditionally, so an odd row count falls back to
-# the per-row VDR kernel at the launch site (the wave-11
-# pattern); Glimmer's Q6_K row counts (19,968 down,
-# 1,024 V) are both even.
+# The r2 kernel guards its second row in-kernel
+# (cycle-2 critic fix G090, S3-R01-F4): at an odd row
+# count the last workgroup computes only its first
+# row and never reads or writes past the buffers.
+# Launch sites may still fall back to the per-row VDR
+# kernel at odd counts (the wave-11 pattern);
+# Glimmer's Q6_K row counts (19,968 down, 1,024 V)
+# are both even.
 #
 # Route: behind MOJO_ENGINE_GEMV_Q6K_R2 (default off),
 # resolved through the dispatch table's q6k_vdr_r2
@@ -69,6 +72,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from diag import log_debug
+from kernels.k1_gemv import vdr_grid
 from kernels.q6k_gemv import (
     SB_BYTES,
     SB_ELEMS,
@@ -110,6 +114,17 @@ def q6k_r2_scale_slot(h: Int, s: Int, t: Int) -> Int:
     per-element route."""
     return 8 * h + t // 4 + 2 * s
 
+def q6k_r2_grid(rows: Int) raises -> Int:
+    """The module's named launch geometry: the r2 grid
+    for `rows` rows, refusing a non-positive row count
+    by name (q6k_r2_bad_shape) instead of handing the
+    launcher a silent empty or negative grid."""
+    if rows <= 0:
+        raise Error(
+            "q6k_r2_bad_shape: rows must be positive, got " + String(rows)
+        )
+    return vdr_grid(rows, Q6K_R2_ROWS)
+
 def q6k_r2_note_loaded(rows: Int, cols: Int) -> String:
     """The module's load note, mirroring dequant.mojo's
     note_loaded: one diag line naming the shape this
@@ -146,13 +161,16 @@ def q6k_gemv_kernel_vdr_r2(
     var row0 = Int(block_idx.x) * Q6K_R2_ROWS
     if row0 >= Int(rows):
         return
+    var has_row1 = row0 + 1 < Int(rows)
     var lane = Int(thread_idx.x)
     var group = lane // VDR_GROUP_THREADS
     var t = lane % VDR_GROUP_THREADS
     var assign = q6k_vdr_assignment(t)
     var blocks_per_row = Int(cols) // SB_ELEMS
     var base0 = row0 * blocks_per_row * SB_BYTES
-    var base1 = (row0 + 1) * blocks_per_row * SB_BYTES
+    var base1 = (
+        (row0 + 1) * blocks_per_row * SB_BYTES if has_row1 else base0
+    )
     var w16 = w.unsafe_bitcast[UInt16]()
     var scales = stack_allocation[
         R2_SCALES, Float32, address_space=AddressSpace.SHARED
@@ -182,19 +200,21 @@ def q6k_gemv_kernel_vdr_r2(
             scales[unsafe_offset=g16 + stage[1]] = signed_scale(
                 w, sb0 + 192 + stage[1]
             )
-            scales[unsafe_offset=VDR_GROUPS * 16 + g16 + stage[0]] = (
-                signed_scale(w, sb1 + 192 + stage[0])
-            )
-            scales[unsafe_offset=VDR_GROUPS * 16 + g16 + stage[1]] = (
-                signed_scale(w, sb1 + 192 + stage[1])
-            )
+            if has_row1:
+                scales[unsafe_offset=VDR_GROUPS * 16 + g16 + stage[0]] = (
+                    signed_scale(w, sb1 + 192 + stage[0])
+                )
+                scales[unsafe_offset=VDR_GROUPS * 16 + g16 + stage[1]] = (
+                    signed_scale(w, sb1 + 192 + stage[1])
+                )
             if t == 0:
                 dsh[unsafe_offset=group] = f16_to_f32_gpu(
                     UInt32(w16.unsafe_load[width=1]((sb0 + 208) // 2))
                 )
-                dsh[unsafe_offset=VDR_GROUPS + group] = f16_to_f32_gpu(
-                    UInt32(w16.unsafe_load[width=1]((sb1 + 208) // 2))
-                )
+                if has_row1:
+                    dsh[unsafe_offset=VDR_GROUPS + group] = f16_to_f32_gpu(
+                        UInt32(w16.unsafe_load[width=1]((sb1 + 208) // 2))
+                    )
         barrier()
         if blk < blocks_per_row:
             var sb0 = base0 + blk * SB_BYTES
@@ -238,16 +258,17 @@ def q6k_gemv_kernel_vdr_r2(
                     + scales[unsafe_offset=sc0 + s3]
                     * (quads0[3] * xd).reduce_add()
                 )
-                acc1 += d1 * (
-                    scales[unsafe_offset=sc1 + s0]
-                    * (quads1[0] * xa).reduce_add()
-                    + scales[unsafe_offset=sc1 + s1]
-                    * (quads1[1] * xbq).reduce_add()
-                    + scales[unsafe_offset=sc1 + s2]
-                    * (quads1[2] * xc).reduce_add()
-                    + scales[unsafe_offset=sc1 + s3]
-                    * (quads1[3] * xd).reduce_add()
-                )
+                if has_row1:
+                    acc1 += d1 * (
+                        scales[unsafe_offset=sc1 + s0]
+                        * (quads1[0] * xa).reduce_add()
+                        + scales[unsafe_offset=sc1 + s1]
+                        * (quads1[1] * xbq).reduce_add()
+                        + scales[unsafe_offset=sc1 + s2]
+                        * (quads1[2] * xc).reduce_add()
+                        + scales[unsafe_offset=sc1 + s3]
+                        * (quads1[3] * xd).reduce_add()
+                    )
         barrier()
     # The VDR finish, per row: butterfly xor 1/2/4
     # inside the aligned 8, then the shared finish
@@ -269,4 +290,5 @@ def q6k_gemv_kernel_vdr_r2(
             s0 += shared[unsafe_offset=g]
             s1 += shared[unsafe_offset=VDR_GROUPS + g]
         y[unsafe_offset=row0] = s0
-        y[unsafe_offset=row0 + 1] = s1
+        if has_row1:
+            y[unsafe_offset=row0 + 1] = s1

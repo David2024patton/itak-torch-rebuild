@@ -282,6 +282,26 @@ def spec_sample_residual(
     var residual = List[Float64](capacity=len(p))
     residual.resize(len(p), Float64(0.0))
     for i in range(len(p)):
+        # Cycle-2 fix G049 (residual arm): a non-finite
+        # p[i]/q[i] would silently delete that mass
+        # (NaN fails d > 0.0); refuse by name like the
+        # walk's proposed-token check.
+        if (
+            isnan(Float64(p[i]))
+            or isinf(Float64(p[i]))
+            or isnan(Float64(q[i]))
+            or isinf(Float64(q[i]))
+        ):
+            raise Error(
+                "spec_sampler_contract: residual row element"
+                " at index "
+                + String(i)
+                + " is not finite (p="
+                + String(p[i])
+                + ", q="
+                + String(q[i])
+                + "); refusing a non-finite correction walk"
+            )
         var d = Float64(p[i]) - Float64(q[i])
         if d > 0.0:
             residual[i] = d
@@ -389,6 +409,22 @@ def correct_sampled(
         var token = proposal[k]
         var p_t = Float64(p_rows[k * row_len + token])
         var q_t = Float64(q_rows[k * row_len + token])
+        # Cycle-2 fix G049: a non-finite p_t/q_t would make
+        # the ratio NaN, and NaN < 1.0 is false, so the walk
+        # would accept with accept_below = 1.0 (certain
+        # acceptance of a corrupt row). Refuse by name
+        # before any draw is consumed for this token.
+        if isnan(p_t) or isinf(p_t) or isnan(q_t) or isinf(q_t):
+            raise Error(
+                "spec_sampler_contract: correct_sampled row element"
+                " at position "
+                + String(k)
+                + " is not finite (p="
+                + String(p_t)
+                + ", q="
+                + String(q_t)
+                + "); refusing a non-finite correction walk"
+            )
         var ratio: Float64
         if q_t > 0.0:
             ratio = p_t / q_t

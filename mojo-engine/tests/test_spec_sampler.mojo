@@ -146,6 +146,61 @@ def test_sample_from_and_residual_refuse_bad_rows_by_name() raises:
     assert_true(refused, "mismatched residual rows must refuse by name")
 
 
+def test_correct_sampled_nonfinite_refuses_by_name() raises:
+    # Cycle-2 fix G049: NaN at the proposed token in p or
+    # q refuses before any draw is consumed; a +Inf in p
+    # off the proposed token refuses in the residual arm.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var proposal = List[Int]()
+    proposal.append(0)
+    # p rows: n+1 = 2 rows of width 2; q rows: 1 row.
+    var p_nan = List[Float32]()
+    for v in [nan_val, Float32(0.5), Float32(0.5), Float32(0.5)]:
+        p_nan.append(v)
+    var q_ok = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5)]:
+        q_ok.append(v)
+    var rng = SpecRng(UInt64(7))
+    var state_before = rng.state
+    var refused = False
+    try:
+        _ = correct_sampled(p_nan, q_ok, 2, proposal, rng)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "NaN p at proposed token must refuse")
+    assert_equal(
+        rng.state, state_before, "refusal consumes zero RNG draws"
+    )
+    var p_ok = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5)]:
+        p_ok.append(v)
+    var q_nan = List[Float32]()
+    for v in [nan_val, Float32(0.5)]:
+        q_nan.append(v)
+    refused = False
+    try:
+        _ = correct_sampled(p_ok, q_nan, 2, proposal, rng)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "NaN q at proposed token must refuse")
+    # p_t = 0 against q_t = 1 always rejects, so the walk
+    # reaches the residual, where the +Inf at index 1
+    # refuses by name.
+    var p_inf = List[Float32]()
+    for v in [Float32(0.0), inf, Float32(0.5), Float32(0.5)]:
+        p_inf.append(v)
+    var q_one = List[Float32]()
+    for v in [Float32(1.0), Float32(0.0)]:
+        q_one.append(v)
+    refused = False
+    try:
+        _ = correct_sampled(p_inf, q_one, 2, proposal, rng)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "+Inf in p off the proposed token must refuse")
+
+
 def test_greedy_walk_prefix_bonus_and_refusals() raises:
     var p = List[Int]()
     for v in [10, 20, 30, 40]:

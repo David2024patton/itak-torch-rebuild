@@ -51,6 +51,9 @@ def load_records(path):
             obj = json.loads(line)
             if "meta" in obj and "id" not in obj:
                 continue
+            if obj["id"] in records:
+                raise RuntimeError(
+                    f"duplicate prompt id {obj['id']!r} in {path}")
             records[obj["id"]] = obj
             order.append(obj["id"])
     return records, order

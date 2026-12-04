@@ -34,7 +34,10 @@
 # Named refusals: sampler_empty_logits (shared with the
 # host sampler), sampler_upstream_minp_unsupported (the
 # masked-probs entry has no min-p parameter),
-# sampler_upstream_bad_offset (negative draw offset).
+# sampler_upstream_greedy_distribution (a greedy config
+# has no upstream masked distribution). rng_offset is
+# UInt64 and is passed to upstream unchecked; there is
+# no bad-offset refusal.
 
 from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major

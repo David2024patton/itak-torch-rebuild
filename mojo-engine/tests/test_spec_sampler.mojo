@@ -76,6 +76,47 @@ def test_distribution_nucleus_truncates() raises:
     assert_true(d[2] == Float32(0.0))
 
 
+def _dist_refuses(vals: List[Float32]) -> Bool:
+    try:
+        _ = spec_distribution(vals, 0, len(vals), Float32(1.0), Float32(1.0))
+        return False
+    except e:
+        return String(e).find("spec_sampler_contract") != -1
+
+
+def test_distribution_nonfinite_elements_refuse_by_name() raises:
+    # Cycle-2 fix G106: a NaN or +Inf at ANY position
+    # refuses spec_sampler_contract; a -Inf-only row is
+    # accepted with probability 0 at that index.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var r1 = List[Float32]()
+    for v in [Float32(0.0), nan_val, Float32(1.0)]:
+        r1.append(v)
+    assert_true(_dist_refuses(r1), "[0, NaN, 1] must refuse")
+    var r2 = List[Float32]()
+    for v in [nan_val, Float32(0.0)]:
+        r2.append(v)
+    assert_true(_dist_refuses(r2), "[NaN, 0] must refuse")
+    var r3 = List[Float32]()
+    for v in [Float32(0.0), inf, Float32(1.0)]:
+        r3.append(v)
+    assert_true(_dist_refuses(r3), "[0, +Inf, 1] must refuse")
+    var r4 = List[Float32]()
+    for v in [inf, nan_val]:
+        r4.append(v)
+    assert_true(_dist_refuses(r4), "[+Inf, NaN] must refuse")
+    var r5 = List[Float32]()
+    for v in [Float32(0.0), -inf, Float32(1.0)]:
+        r5.append(v)
+    var d = spec_distribution(r5, 0, 3, Float32(1.0), Float32(1.0))
+    assert_true(d[1] == Float32(0.0), "-Inf keeps probability 0")
+    assert_true(
+        _close(d[0] + d[2], Float32(1.0), Float32(1.0e-6)),
+        "-Inf row still normalizes",
+    )
+
+
 def test_greedy_walk_prefix_bonus_and_refusals() raises:
     var p = List[Int]()
     for v in [10, 20, 30, 40]:

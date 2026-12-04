@@ -171,6 +171,23 @@ def spec_distribution(
             + String(maxv)
             + "); refusing to sample from a non-finite row"
         )
+    # Cycle-2 fix G106: the max check alone misses a NaN
+    # at any non-max position (NaN never wins the max
+    # scan's comparisons), and the exp loop would poison
+    # the row silently. Scan the whole row: NaN and +Inf
+    # refuse by name; -Inf alone stays legal (exp gives
+    # it probability 0).
+    for i in range(length):
+        var v = Float64(logits[start + i])
+        if isnan(v) or (isinf(v) and v > 0.0):
+            raise Error(
+                "spec_sampler_contract: distribution row element"
+                " at index "
+                + String(start + i)
+                + " is not finite ("
+                + String(v)
+                + "); refusing to sample from a non-finite row"
+            )
     var probs = List[Float64](capacity=length)
     probs.resize(length, Float64(0.0))
     var sum = Float64(0.0)

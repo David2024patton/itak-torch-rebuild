@@ -1135,6 +1135,27 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                 "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+        # Cycle-2 fix G164: the checkpoint must belong to
+        # this store's geometry; a foreign handle refuses
+        # by name instead of rewriting this cache.
+        if cp.row_len != self.row_len() or cp.scales_per_row != self.scales_per_row():
+            raise Error(
+                "gpu_kv_checkpoint_layer_drift: checkpoint geometry"
+                " (row " + String(cp.row_len) + ", scales "
+                + String(cp.scales_per_row) + ") does not match this"
+                " cache (row " + String(self.row_len()) + ", scales "
+                + String(self.scales_per_row()) + ")"
+            )
+        for s in range(cp.plan.entries()):
+            if (
+                cp.plan.snap_layer[s] < 0
+                or cp.plan.snap_layer[s] >= len(self.layers)
+            ):
+                raise Error(
+                    "gpu_kv_checkpoint_layer_drift: checkpoint guards"
+                    " layer " + String(cp.plan.snap_layer[s])
+                    + ", cache has " + String(len(self.layers)) + " layers"
+                )
         var restore = device_kv_checkpoint_restore_indices(cp.plan, to)
         var row = self.row_len()
         var sp = self.scales_per_row()
@@ -1210,6 +1231,27 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                 "gpu_kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+        # Cycle-2 fix G164: the checkpoint must belong to
+        # this store's geometry; a foreign handle refuses
+        # by name instead of rewriting this cache.
+        if cp.row_len != self.row_len() or cp.scales_per_row != self.scales_per_row():
+            raise Error(
+                "gpu_kv_checkpoint_layer_drift: checkpoint geometry"
+                " (row " + String(cp.row_len) + ", scales "
+                + String(cp.scales_per_row) + ") does not match this"
+                " cache (row " + String(self.row_len()) + ", scales "
+                + String(self.scales_per_row()) + ")"
+            )
+        for s in range(cp.plan.entries()):
+            if (
+                cp.plan.snap_layer[s] < 0
+                or cp.plan.snap_layer[s] >= len(self.layers)
+            ):
+                raise Error(
+                    "gpu_kv_checkpoint_layer_drift: checkpoint guards"
+                    " layer " + String(cp.plan.snap_layer[s])
+                    + ", cache has " + String(len(self.layers)) + " layers"
+                )
         self.checkpoint_active = False
         _ = log_debug(
             "gpu.kv.checkpoint",

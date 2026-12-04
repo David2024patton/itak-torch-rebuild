@@ -10,15 +10,20 @@
 #
 # Usage (from the mojo-engine/ directory):
 #   mojo run -I src tests/test_tokenizer_parity.mojo [gguf] [tokref]
-# Defaults: the model path from src/config/model.mojo
+# The GATE leg is the tiny-fixture invocation, run explicitly
+# by tests/run_tests.sh (this file is not a TestSuite file and
+# is claimed in no module test list):
+#   mojo run -I src tests/test_tokenizer_parity.mojo \
+#       tests/fixtures/tiny.gguf tests/fixtures/tiny.tokref
+# The default-args leg is SERVER-ONLY: it belongs to the
+# server-window harnesses (the wave_*_timing.sh family), where
+# the real model legitimately exists. Defaults: the model path
+# from src/config/model.mojo
 # (MOJO_ENGINE_MODEL_PATH over DEFAULT_MODEL_PATH) and the
 # committed Glimmer reference at
 # ../crates/tokenizer/conformance/glimmer.tokref (llama.cpp
 # /tokenize output on the real vocabulary; see
-# crates/tokenizer/CONFORMANCE.md). For a VM smoke run against
-# the synthetic fixture:
-#   mojo run -I src tests/test_tokenizer_parity.mojo \
-#       tests/fixtures/tiny.gguf tests/fixtures/tiny.tokref
+# crates/tokenizer/CONFORMANCE.md).
 
 from std.sys import argv, exit
 

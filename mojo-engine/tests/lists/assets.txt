@@ -10,6 +10,11 @@ run_loader_lane.sh
 run_server_proofs.sh
 # Probe and gate helpers the runners and gates build or run.
 config_probe.mojo
+# Excluded from the TestSuite lists by name: the tokenizer
+# conformance harness is not a TestSuite file. Its gate leg is
+# the explicit tiny-fixture invocation in run_tests.sh; the
+# default-args (real-model) leg is server-window only.
+test_tokenizer_parity.mojo
 gpu_proof_attention.mojo
 gpu_proof_attention_direct.mojo
 gpu_proof_attention_tiled.mojo

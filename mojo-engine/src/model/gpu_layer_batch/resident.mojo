@@ -920,10 +920,31 @@ def _kv_append_batch_device[Store: DeviceKvStore](
     per-row route's. With batched unset the loop below
     is the original, launch for launch."""
     if not batched:
+        # Cycle-2 fix G165 (site 5): plan every slot first
+        # (kv_append_batch_plan, the batched path's own
+        # validation, with _append_slot's exact refusals
+        # against the projected counts), then scatter and
+        # commit per row from the plan - the standing loop
+        # validated, scattered, and committed one row at a
+        # time, so a later row's refusal left the earlier
+        # rows committed in the cache.
+        var row = kv.row_len()
+        var slots = kv_append_batch_plan(
+            layer,
+            kv.layer_kind(layer),
+            kv.capacity_positions(layer),
+            kv.next_position(layer),
+            start_position,
+            batch,
+            row,
+            row,
+            row,
+        )
         for i in range(batch):
-            _kv_append_one_device(
-                rt, kv, layer, k_buf, v_buf, i, start_position + i
+            _kv_scatter_row_at_slot(
+                rt, kv, layer, k_buf, v_buf, i, slots[i]
             )
+            kv._append_commit(layer, slots[i], start_position + i)
         return
     var row = kv.row_len()
     var slots = kv_append_batch_plan(

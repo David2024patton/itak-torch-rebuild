@@ -822,6 +822,46 @@ def _validate_split(
         )
 
 
+def _tree_fold_max(vals: List[Float32]) -> Float32:
+    """Pairwise tree maximum (cycle-2 fix G309): fold
+    adjacent pairs until one value remains. Max is
+    order-invariant over finite values, so this equals
+    the serial walk bit for bit."""
+    var work = vals.copy()
+    var m = len(work)
+    while m > 1:
+        var half_m = (m + 1) // 2
+        for i in range(half_m):
+            var a = work[2 * i]
+            if 2 * i + 1 < m:
+                var b = work[2 * i + 1]
+                work[i] = a if a > b else b
+            else:
+                work[i] = a
+        m = half_m
+    return work[0]
+
+
+def _tree_fold_sum(vals: List[Float32]) -> Float32:
+    """Pairwise tree sum (cycle-2 fix G309): the same
+    fold with addition. The accumulation ORDER differs
+    from the serial walk, so the result drifts from the
+    serial sum within rounding; the G309 proof measures
+    the drift against this twin's serial form."""
+    var work = vals.copy()
+    var m = len(work)
+    while m > 1:
+        var half_m = (m + 1) // 2
+        for i in range(half_m):
+            var a = work[2 * i]
+            if 2 * i + 1 < m:
+                work[i] = a + work[2 * i + 1]
+            else:
+                work[i] = a
+        m = half_m
+    return work[0]
+
+
 def attention_split_partials_cpu(
     q: List[Float32],
     keys: List[Float32],
@@ -832,6 +872,7 @@ def attention_split_partials_cpu(
     head_dim: Int,
     splits: Int,
     tile: Int,
+    tree: Bool = False,
 ) raises -> Tuple[List[Float32], List[Float32], List[Float32]]:
     """CPU twin of attention_tiled_kernel: the partials.
 
@@ -917,18 +958,32 @@ def attention_split_partials_cpu(
                         dot += q[h * head_dim + d] * keys[k_off + d]
                     scores[t] = dot * scale
                 var new_max = run_max
-                for t in range(tcount):
-                    if scores[t] > new_max:
-                        new_max = scores[t]
+                if tree:
+                    # G309 tree reduction: the tile max
+                    # by pairwise fold (bit-identical to
+                    # the serial walk; max is
+                    # order-invariant over finite values).
+                    var tile_max = _tree_fold_max(scores)
+                    if tile_max > new_max:
+                        new_max = tile_max
+                else:
+                    for t in range(tcount):
+                        if scores[t] > new_max:
+                            new_max = scores[t]
                 var alpha = Float32(0.0)
                 if run_sum != Float32(0.0):
                     alpha = exp(run_max - new_max)
                 var probs = List[Float32](capacity=tcount)
                 probs.resize(tcount, Float32(0.0))
                 var psum = Float32(0.0)
-                for t in range(tcount):
-                    probs[t] = exp(scores[t] - new_max)
-                    psum += probs[t]
+                if tree:
+                    for t in range(tcount):
+                        probs[t] = exp(scores[t] - new_max)
+                    psum = _tree_fold_sum(probs)
+                else:
+                    for t in range(tcount):
+                        probs[t] = exp(scores[t] - new_max)
+                        psum += probs[t]
                 for d in range(head_dim):
                     var a = acc[d] * alpha
                     for t in range(tcount):
@@ -1119,7 +1174,7 @@ def attention_direct_cpu(
 
 
 def attention_tiled_kernel[
-    TILE: Int
+    TILE: Int, REDUCE_TREE: Bool = False
 ](
     q: Pointer[Float32, MutAnyOrigin],
     keys: Pointer[Float32, MutAnyOrigin],
@@ -1216,13 +1271,37 @@ def attention_tiled_kernel[
                 )
             scores[unsafe_offset=tid] = s * scale
         barrier()
-        if tid == 0:
-            var m = run_max
-            for t2 in range(tcount):
-                if scores[unsafe_offset=t2] > m:
-                    m = scores[unsafe_offset=t2]
-            red[unsafe_offset=0] = m
-        barrier()
+        if REDUCE_TREE:
+            # G309 tree reduction: every thread loads one
+            # staged score (NEG_INF past the tile), thread
+            # 0 folds the running max in, then the
+            # ATTN_THREADS-wide tree folds pairs. Max is
+            # order-invariant, so red[0] is the serial
+            # walk's value bit for bit.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
         var new_max = red[unsafe_offset=0]
         var alpha = Float32(0.0)
         if run_sum != Float32(0.0):
@@ -1242,11 +1321,32 @@ def attention_tiled_kernel[
             ]
             e += ATTN_THREADS
         barrier()
-        if tid == 0:
-            var psum = Float32(0.0)
-            for t4 in range(tcount):
-                psum += scores[unsafe_offset=t4]
-            red[unsafe_offset=1] = psum
+        if REDUCE_TREE:
+            # G309 tree sum: same fold with addition. The
+            # accumulation order differs from the serial
+            # walk, so the partial sum drifts within the
+            # CPU twin's bar (measured in the G309 proof).
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
         if d < hd:
             var a = acc * alpha
             for t5 in range(tcount):
@@ -1268,7 +1368,7 @@ def attention_tiled_kernel[
 
 
 def attention_tiled_direct_kernel[
-    TILE: Int
+    TILE: Int, REDUCE_TREE: Bool = False
 ](
     q: Pointer[Float32, MutAnyOrigin],
     keys: Pointer[Float32, MutAnyOrigin],
@@ -1345,13 +1445,33 @@ def attention_tiled_direct_kernel[
                 )
             scores[unsafe_offset=tid] = sc * scale
         barrier()
-        if tid == 0:
-            var m = run_max
-            for t2 in range(tcount):
-                if scores[unsafe_offset=t2] > m:
-                    m = scores[unsafe_offset=t2]
-            red[unsafe_offset=0] = m
-        barrier()
+        if REDUCE_TREE:
+            # G309 tree reduction: see
+            # attention_tiled_kernel's identical branch.
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = ATTN_NEG_INF
+            if tid == 0:
+                if run_max > red[unsafe_offset=0]:
+                    red[unsafe_offset=0] = run_max
+            barrier()
+            var mstride = ATTN_THREADS // 2
+            while mstride > 0:
+                if tid < mstride:
+                    var other = red[unsafe_offset=tid + mstride]
+                    if other > red[unsafe_offset=tid]:
+                        red[unsafe_offset=tid] = other
+                barrier()
+                mstride //= 2
+        else:
+            if tid == 0:
+                var m = run_max
+                for t2 in range(tcount):
+                    if scores[unsafe_offset=t2] > m:
+                        m = scores[unsafe_offset=t2]
+                red[unsafe_offset=0] = m
+            barrier()
         var new_max = red[unsafe_offset=0]
         var alpha = Float32(0.0)
         if run_sum != Float32(0.0):
@@ -1368,11 +1488,28 @@ def attention_tiled_direct_kernel[
             ]
             e += ATTN_THREADS
         barrier()
-        if tid == 0:
-            var psum = Float32(0.0)
-            for t4 in range(tcount):
-                psum += scores[unsafe_offset=t4]
-            red[unsafe_offset=1] = psum
+        if REDUCE_TREE:
+            if tid < tcount:
+                red[unsafe_offset=tid] = scores[unsafe_offset=tid]
+            else:
+                red[unsafe_offset=tid] = Float32(0.0)
+            barrier()
+            var sstride = ATTN_THREADS // 2
+            while sstride > 0:
+                if tid < sstride:
+                    red[unsafe_offset=tid] = (
+                        red[unsafe_offset=tid]
+                        + red[unsafe_offset=tid + sstride]
+                    )
+                barrier()
+                sstride //= 2
+            red[unsafe_offset=1] = red[unsafe_offset=0]
+        else:
+            if tid == 0:
+                var psum = Float32(0.0)
+                for t4 in range(tcount):
+                    psum += scores[unsafe_offset=t4]
+                red[unsafe_offset=1] = psum
         if d < hd:
             var a = acc * alpha
             for t5 in range(tcount):

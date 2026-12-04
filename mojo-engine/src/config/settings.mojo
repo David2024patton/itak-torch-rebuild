@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 112 editable knobs, in module
+    """The registry: all 113 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -135,6 +135,10 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_UPSTREAM_SCRATCH", "attention", False)
     )
+    # The tiled kernels' per-tile reduction shape
+    # (cycle-2 fix G309): a behavior choice between the
+    # serial thread-0 walk and the shared-memory tree.
+    specs.append(KnobSpec("MOJO_ENGINE_ATTN_REDUCE", "attention", False))
     # kernel selection: a choice among compiled kernels;
     # the scratch envelope is fixed at its max.
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_WAVE32", "kernels", False))
@@ -687,6 +691,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.attention.split_span_positions)
     if env_name == "MOJO_ENGINE_UPSTREAM_SCRATCH":
         return cfg.attention.upstream_scratch
+    if env_name == "MOJO_ENGINE_ATTN_REDUCE":
+        return cfg.attention.attn_reduce
     # kernels
     if env_name == "MOJO_ENGINE_GEMV_WAVE32":
         return String(cfg.kernels.gemv_wave32)

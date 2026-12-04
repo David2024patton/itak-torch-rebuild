@@ -194,6 +194,9 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     var attn_tile_positions: Int
     var attn_max_splits: Int
     var attn_split_span_positions: Int
+    # Cycle-2 fix G309: the resolved ATTN_REDUCE variant
+    # for this model's layer steps (True = tree).
+    var attn_reduce_tree: Bool
     # Wave D prefill GEMM knobs (config seam): the prompt
     # batch size that takes the batched GEMM prefill path and
     # the batch size that takes its register-tiled structure.
@@ -382,6 +385,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         fuse_qkv_vdr: Bool = False,
         gemm_blockdecode: Bool = False,
         prefill_wmma_hdrcache: Bool = False,
+        attn_reduce_tree: Bool = False,
     ) raises:
         # Pathways Stage 1 (card stage, item 11): the
         # cache route is validated BEFORE anything is
@@ -570,6 +574,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.fuse_qkv_vdr = fuse_qkv_vdr
         self.gemm_blockdecode = gemm_blockdecode
         self.prefill_wmma_hdrcache = prefill_wmma_hdrcache
+        self.attn_reduce_tree = attn_reduce_tree
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.upstream_scratch_pooled = upstream_scratch_pooled
@@ -866,6 +871,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.gemv_vdr,
                     self.gemv_q6k_r2,
                     self.fuse_qkv_vdr,
+                    self.attn_reduce_tree,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_buf(
@@ -886,6 +892,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.gemv_vdr,
                     self.gemv_q6k_r2,
                     self.fuse_qkv_vdr,
+                    self.attn_reduce_tree,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_buf(
@@ -906,6 +913,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.gemv_vdr,
                     self.gemv_q6k_r2,
                     self.fuse_qkv_vdr,
+                    self.attn_reduce_tree,
                 )
             else:
                 x = gpu_layer_step_buf(
@@ -926,6 +934,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.gemv_vdr,
                     self.gemv_q6k_r2,
                     self.fuse_qkv_vdr,
+                    self.attn_reduce_tree,
                 )
         _ = log_debug(
             "model",

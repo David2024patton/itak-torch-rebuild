@@ -37,6 +37,18 @@ comptime DEFAULT_ATTN_SPLIT_SPAN_POSITIONS = 512
 # and creates the widened output uninitialized (the
 # widen kernel writes every element).
 comptime DEFAULT_UPSTREAM_SCRATCH = "per_call"
+# MOJO_ENGINE_ATTN_REDUCE (cycle-2 fix G309): how the
+# tiled attention kernels reduce each tile's scores.
+# serial0 is the standing route (thread 0 walks the
+# staged tile serially for the tile max and the prob
+# sum); tree reduces both through the shared-memory
+# tree the Wave B kernel already uses. The tile max is
+# order-invariant, so partial maxes are bit-identical
+# under both; the prob sum's accumulation order
+# changes, so tree partial sums drift within the CPU
+# twin's bar (measured in the G309 proof). Making tree
+# the default is a gate call, not part of the fix.
+comptime DEFAULT_ATTN_REDUCE = "serial0"
 
 
 struct AttentionKnobs(Copyable, Movable):
@@ -46,6 +58,7 @@ struct AttentionKnobs(Copyable, Movable):
     var max_splits: Int
     var split_span_positions: Int
     var upstream_scratch: String
+    var attn_reduce: String
 
     def __init__(
         out self,
@@ -53,11 +66,13 @@ struct AttentionKnobs(Copyable, Movable):
         max_splits: Int = DEFAULT_ATTN_MAX_SPLITS,
         split_span_positions: Int = DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
         upstream_scratch: String = DEFAULT_UPSTREAM_SCRATCH,
+        attn_reduce: String = DEFAULT_ATTN_REDUCE,
     ):
         self.tile_positions = tile_positions
         self.max_splits = max_splits
         self.split_span_positions = split_span_positions
         self.upstream_scratch = upstream_scratch
+        self.attn_reduce = attn_reduce
 
 
 def parse_attn_tile_positions(raw: String) raises -> Int:
@@ -92,6 +107,20 @@ def parse_upstream_scratch(raw: String) raises -> String:
     )
 
 
+def parse_attn_reduce(raw: String) raises -> String:
+    """MOJO_ENGINE_ATTN_REDUCE: the tiled attention
+    kernels' per-tile reduction shape (cycle-2 fix
+    G309). serial0 is the standing thread-0 serial
+    walk; tree is the shared-memory tree reduction."""
+    if raw == "serial0" or raw == "tree":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_ATTN_REDUCE value '"
+        + raw
+        + "' is not a reduction variant (legal: serial0, tree)"
+    )
+
+
 def load_attention(view: EnvView) raises -> AttentionKnobs:
     """The attention module's values: the recorded
     defaults, each overridden by its env value when the
@@ -109,4 +138,7 @@ def load_attention(view: EnvView) raises -> AttentionKnobs:
     var raw_scratch = view.get("MOJO_ENGINE_UPSTREAM_SCRATCH")
     if raw_scratch:
         knobs.upstream_scratch = parse_upstream_scratch(raw_scratch.value())
+    var raw_reduce = view.get("MOJO_ENGINE_ATTN_REDUCE")
+    if raw_reduce:
+        knobs.attn_reduce = parse_attn_reduce(raw_reduce.value())
     return knobs^

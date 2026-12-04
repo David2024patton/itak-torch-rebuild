@@ -520,6 +520,42 @@ def _rope_buf(
     return y_dev^
 
 
+def _enqueue_tiled[
+    TILE: Int, TREE: Bool
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_kernel[TILE, TREE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        p_out,
+        p_max,
+        p_sum,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(splits),
+        grid_dim=q_heads * splits,
+        block_dim=ATTN_THREADS,
+    )
+
+
 def _launch_tiled(
     mut rt: GpuRuntime,
     tile: Int,
@@ -535,90 +571,95 @@ def _launch_tiled(
     head_dim: Int,
     scale: Float32,
     splits: Int,
+    reduce_tree: Bool = False,
 ) raises:
     """One attention_tiled_kernel launch at the compiled
     instantiation for `tile` (attn_validate_tile has already
     gated the value). Ported from Lane D2's gpu_layer launch
-    helper, unchanged apart from taking resident buffers."""
-    var grid = q_heads * splits
+    helper, unchanged apart from taking resident buffers.
+    Cycle-2 fix G309: reduce_tree selects the kernels'
+    REDUCE_TREE instantiation (the shared-memory tree
+    reduction) over the standing serial0 form."""
     if tile == 8:
-        rt.ctx.enqueue_function[attention_tiled_kernel[8]](
-            q_dev,
-            k_buf,
-            v_buf,
-            p_out,
-            p_max,
-            p_sum,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            Int32(splits),
-            grid_dim=grid,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled[8, True](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
+        else:
+            _enqueue_tiled[8, False](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
     elif tile == 16:
-        rt.ctx.enqueue_function[attention_tiled_kernel[16]](
-            q_dev,
-            k_buf,
-            v_buf,
-            p_out,
-            p_max,
-            p_sum,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            Int32(splits),
-            grid_dim=grid,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled[16, True](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
+        else:
+            _enqueue_tiled[16, False](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
     elif tile == 32:
-        rt.ctx.enqueue_function[attention_tiled_kernel[32]](
-            q_dev,
-            k_buf,
-            v_buf,
-            p_out,
-            p_max,
-            p_sum,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            Int32(splits),
-            grid_dim=grid,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled[32, True](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
+        else:
+            _enqueue_tiled[32, False](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
     elif tile == 64:
-        rt.ctx.enqueue_function[attention_tiled_kernel[64]](
-            q_dev,
-            k_buf,
-            v_buf,
-            p_out,
-            p_max,
-            p_sum,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            Int32(splits),
-            grid_dim=grid,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled[64, True](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
+        else:
+            _enqueue_tiled[64, False](
+                rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+                kv_heads, q_heads, head_dim, scale, splits,
+            )
     else:
         raise Error(
             "gpu_layer_bad_shape: attention tile "
             + String(tile)
             + " is not a compiled tile (8/16/32/64)"
         )
+
+
+def _enqueue_tiled_direct[
+    TILE: Int, TREE: Bool
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_direct_kernel[TILE, TREE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        y_dev,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        grid_dim=q_heads,
+        block_dim=ATTN_THREADS,
+    )
 
 
 def _launch_tiled_direct(
@@ -633,72 +674,59 @@ def _launch_tiled_direct(
     q_heads: Int,
     head_dim: Int,
     scale: Float32,
+    reduce_tree: Bool = False,
 ) raises:
     """One attention_tiled_direct_kernel launch at the
     compiled instantiation for `tile` (attn_validate_tile
     has already gated the value): the splits == 1 form -
     one block per Q head, direct normalized output, no
-    partial buffers and no merge launch."""
+    partial buffers and no merge launch. Cycle-2 fix
+    G309: reduce_tree selects the REDUCE_TREE
+    instantiation, as in _launch_tiled."""
     if tile == 8:
-        rt.ctx.enqueue_function[attention_tiled_direct_kernel[8]](
-            q_dev,
-            k_buf,
-            v_buf,
-            y_dev,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            grid_dim=q_heads,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled_direct[8, True](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
+        else:
+            _enqueue_tiled_direct[8, False](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
     elif tile == 16:
-        rt.ctx.enqueue_function[attention_tiled_direct_kernel[16]](
-            q_dev,
-            k_buf,
-            v_buf,
-            y_dev,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            grid_dim=q_heads,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled_direct[16, True](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
+        else:
+            _enqueue_tiled_direct[16, False](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
     elif tile == 32:
-        rt.ctx.enqueue_function[attention_tiled_direct_kernel[32]](
-            q_dev,
-            k_buf,
-            v_buf,
-            y_dev,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            grid_dim=q_heads,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled_direct[32, True](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
+        else:
+            _enqueue_tiled_direct[32, False](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
     elif tile == 64:
-        rt.ctx.enqueue_function[attention_tiled_direct_kernel[64]](
-            q_dev,
-            k_buf,
-            v_buf,
-            y_dev,
-            Int32(stored),
-            Int32(kv_heads),
-            Int32(q_heads),
-            Int32(head_dim),
-            Int32(q_heads // kv_heads),
-            scale,
-            grid_dim=q_heads,
-            block_dim=ATTN_THREADS,
-        )
+        if reduce_tree:
+            _enqueue_tiled_direct[64, True](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
+        else:
+            _enqueue_tiled_direct[64, False](
+                rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+                q_heads, head_dim, scale,
+            )
     else:
         raise Error(
             "gpu_layer_bad_shape: attention tile "
@@ -742,6 +770,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     tile: Int,
     max_splits: Int,
     split_span: Int,
+    attn_reduce_tree: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Tiled split-KV attention over the layer's VISIBLE rows
     in absolute-position order, Q resident (Wave D D2+D4
@@ -815,6 +844,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             q_heads,
             head_dim,
             scale,
+            attn_reduce_tree,
         )
     else:
         var p_out = _alloc_f32(rt, splits * q_heads * head_dim)
@@ -835,6 +865,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             head_dim,
             scale,
             splits,
+            attn_reduce_tree,
         )
         rt.ctx.enqueue_function[attention_merge_kernel](
             p_out,

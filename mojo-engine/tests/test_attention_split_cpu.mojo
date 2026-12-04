@@ -398,5 +398,52 @@ def test_split_refusals_by_name() raises:
     assert_equal(saw, 5)
 
 
+def test_g309_tree_reduction_max_bit_identical_drift_in_bar() raises:
+    # Cycle-2 fix G309 proof (CPU twin leg): the tree
+    # reduction's partial MAXES are bit-identical to the
+    # serial0 walk's at every shape (max is
+    # order-invariant), and the partial sums / outputs
+    # drift only by accumulation order, inside this
+    # file's 1e-5 bar. The device kernels carry the same
+    # branch behind REDUCE_TREE; their card golden is
+    # named card-owed in the fix report.
+    comptime NQ = 4
+    comptime NKV = 2
+    comptime HD = 32
+    for stored in [37, 512, 1030]:
+        var q = _make(NQ * HD, 71)
+        var k = _make(stored * NKV * HD, 72)
+        var v = _make(stored * NKV * HD, 73)
+        for splits in [1, 3, 8]:
+            for tile in [8, 32]:
+                var serial = attention_split_partials_cpu(
+                    q, k, v, stored, NQ, NKV, HD, splits, tile, False
+                )
+                var tree = attention_split_partials_cpu(
+                    q, k, v, stored, NQ, NKV, HD, splits, tile, True
+                )
+                for i in range(len(serial[1])):
+                    assert_true(
+                        tree[1][i] == serial[1][i],
+                        "tree partial max must be bit-identical",
+                    )
+                var sum_drift = _max_diff(tree[2], serial[2])
+                var out_drift = _max_diff(tree[0], serial[0])
+                print(
+                    "g309 stored",
+                    stored,
+                    "splits",
+                    splits,
+                    "tile",
+                    tile,
+                    "sum_drift",
+                    sum_drift,
+                    "out_drift",
+                    out_drift,
+                )
+                assert_true(sum_drift <= 1.0e-5, "tree sum drift above bar")
+                assert_true(out_drift <= 1.0e-5, "tree out drift above bar")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

@@ -10,7 +10,7 @@ inside the repo so the evidence travels with the code it justifies.
   shared-weight small-batch kernels streamed at 70-130 GB/s while the
   per-row GEMV kernels reach up to 676 GB/s on the same RX 7900 XTX
   (676 GB/s and the 70-130 GB/s small-batch figures are the requesting
-  run's own measurements, not published data: see the report's Could
+  run's own measurements, not published data and not independently verified: see the report's Could
   Not Verify section), what
   the profiling tooling on RADV/RDNA3 can and cannot show, which
   driver-level levers exist, and the kernel-design techniques the

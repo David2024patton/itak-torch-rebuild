@@ -253,9 +253,7 @@ mix explains the session dose response recorded in
 | 12 | 0.3979 | 0.3877 | 0.5195 | 0.3629 | 0.5424 | 0.3771 |
 
 K20 (Q6_K) and K21 (Q5_K) beat GEMV at nearly every
-in-band row; K19 (Q4_K) loses to GEMV at rows 2-6 on
-this shape and only draws level near rows 9-12 (it
-does better on the FFN shape; see the CSVs). A depth 1
+in-band row; K19 (Q4_K) loses to GEMV at rows 2 and 4 on this shape, wins at row 7 (0.2253 against 0.2534), and wins again at rows 9 and 12 (0.2895 against 0.3393; 0.3877 against 0.3979); it does better on the FFN shape; see the CSVs. A depth 1
 verify batch is 2 rows, deep in K19's losing range,
 while a depth 6 verify and the draft-side forwards
 reach the rows and families where the MMV arm wins;

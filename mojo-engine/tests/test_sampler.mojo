@@ -129,6 +129,31 @@ def test_topk_indices_exact() raises:
     assert_equal(sampler_kept_topk(5, 9), 5, "kept count, k > width")
 
 
+def test_distribution_nan_element_refuses_by_name() raises:
+    # Cycle-2 fix G032: a NaN at a non-max position
+    # refuses spec_sampler_contract; the [NaN, ...] case
+    # still refuses through the max gate as before.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var cfg = SamplerConfig(temperature=Float32(1.0))
+    var refused = False
+    try:
+        _ = sampler_distribution(
+            _row([Float32(1.0), nan_val, Float32(0.5)]), cfg
+        )
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "NaN at a non-max position must refuse by name")
+    refused = False
+    try:
+        _ = sampler_distribution(
+            _row([nan_val, Float32(1.0), Float32(0.5)]), cfg
+        )
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "NaN at index 0 must refuse by name")
+
+
 def test_topk_distribution_support() raises:
     # Logits [3, 2, 1, 0, -1, -2] at T=1 with k=2: support is
     # exactly {0, 1} and the masses are the two-way softmax

@@ -404,6 +404,20 @@ def sampler_distribution(
     weights.resize(n, Float64(0.0))
     var total = Float64(0.0)
     for i in range(n):
+        # Cycle-2 fix G032: a NaN at a non-max position
+        # never trips the max gate above (NaN comparisons
+        # are false) and would silently poison the row
+        # into an all-zero distribution; refuse by name.
+        # (+Inf at a non-max position is impossible once
+        # maxv is finite, and -Inf correctly yields
+        # weight 0, so NaN is the per-element check.)
+        if isnan(Float64(logits[i])):
+            raise Error(
+                "spec_sampler_contract: distribution row element"
+                " at index "
+                + String(i)
+                + " is NaN; refusing to sample from a non-finite row"
+            )
         var e = exp((Float64(logits[i]) - maxv) / t)
         weights[i] = e
         total += e

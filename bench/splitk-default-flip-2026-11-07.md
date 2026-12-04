@@ -70,7 +70,7 @@ protocol. Reading against the criterion:
   itself) is named in the session record.
 
 The criterion is met at fixed factor 4. This lane
-is that flip, and nothing else.
+is that flip, and nothing else. Criterion status, stated exactly: the prefill A/B, no-regression, and identity+golden legs were met in full; the autopsy leg was met at family level only (0 spills across the K13/K14 dump) and per-form attribution by name remains open, via the splitk_mmq test-binary dump method named in the wave20 session record.
 
 ## Factor 8 is disqualified; auto is not the default
 

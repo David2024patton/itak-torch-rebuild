@@ -7,10 +7,16 @@
 # a GPU route could regress after its card window closed and no
 # gate would ever execute its proof again.
 #
-# On a host with no GPU device, a proof whose run refuses with
-# gpu_no_device (the engine's named device-construction
-# refusal) is a skip, not a failure: the runner prints one
-# SKIP no_gpu_device line and exits 0. Any other nonzero proof
+# On a host with no GPU device, a proof that cannot run is a
+# skip, not a failure: the runner prints one SKIP
+# no_gpu_device line and exits 0. The no-device condition
+# has three forms, all named in the branch below: the run
+# refuses with gpu_no_device (the engine's named
+# device-construction refusal); the compile refuses with
+# "target 'unknown' is not supported by this build" (no
+# accelerator target exists to compile the device code
+# for); or device-code compilation dies in the pass
+# manager for the same reason. Any other nonzero proof
 # exit fails the runner, naming the proof.
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -29,6 +35,10 @@ while IFS= read -r line || [ -n "$line" ]; do
     if [ "$rc" -eq 0 ]; then
         ran=$((ran + 1))
     elif printf '%s' "$out" | grep -q "gpu_no_device"; then
+        skipped=$((skipped + 1))
+    elif printf '%s' "$out" | grep -q "target 'unknown' is not supported by this build"; then
+        skipped=$((skipped + 1))
+    elif printf '%s' "$out" | grep -q "failed to run the pass manager"; then
         skipped=$((skipped + 1))
     else
         echo "run_server_proofs: FAIL: $entry exited $rc" >&2

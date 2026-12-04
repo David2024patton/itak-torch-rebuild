@@ -331,11 +331,9 @@ fn run(
                 .tensor("token_embd.weight")
                 .map_err(|e| e.to_string())?;
             let output_head = source.tensor("output.weight").map_err(|e| e.to_string())?;
-            let speculator = DflashSpeculator::new(
-                draft.expect("dflash arm loaded the draft"),
-                embedding,
-                output_head,
-            );
+            let draft = draft
+                .ok_or_else(|| "dflash arm reached without a loaded draft".to_string())?;
+            let speculator = DflashSpeculator::new(draft, embedding, output_head);
             let config = SpecConfig {
                 depth,
                 eos_tokens: eos,

@@ -72,10 +72,11 @@ fn simulate(
     prompt_len: usize,
     depth: usize,
     vocab: usize,
-) -> (usize, usize, usize) {
-    let mut prop =
-        NgramProposer::new(NgramConfig::default(), vocab).expect("default config is valid");
-    prop.commit(&stream[..prompt_len]).expect("commit prompt");
+) -> Result<(usize, usize, usize), String> {
+    let mut prop = NgramProposer::new(NgramConfig::default(), vocab)
+        .map_err(|e| format!("default config refused: {e}"))?;
+    prop.commit(&stream[..prompt_len])
+        .map_err(|e| format!("commit prompt refused: {e}"))?;
     let mut pending = stream[prompt_len];
     let mut pos = prompt_len + 1;
     let (mut rounds, mut proposed, mut accepted_total) = (0usize, 0usize, 0usize);
@@ -84,7 +85,7 @@ fn simulate(
         rounds += 1;
         let tokens = prop
             .propose_block(pending, depth, DraftArm::Greedy, &mut no_draws)
-            .expect("proposal")
+            .map_err(|e| format!("proposal refused: {e}"))?
             .tokens;
         proposed += tokens.len();
         let mut accepted = 0;
@@ -97,14 +98,15 @@ fn simulate(
         accepted_total += accepted;
         let mut committed = vec![pending];
         committed.extend_from_slice(&stream[pos..pos + accepted]);
-        prop.commit(&committed).expect("commit round");
+        prop.commit(&committed)
+            .map_err(|e| format!("commit round refused: {e}"))?;
         if pos + accepted >= stream.len() {
             break;
         }
         pending = stream[pos + accepted];
         pos += accepted + 1;
     }
-    (rounds, proposed, accepted_total)
+    Ok((rounds, proposed, accepted_total))
 }
 
 fn main() -> std::process::ExitCode {
@@ -127,12 +129,24 @@ fn main() -> std::process::ExitCode {
     }
     let repetitive = tokenize(&repetitive_text);
     let prose = tokenize(PROSE);
-    let vocab = (repetitive.iter().chain(prose.iter()).max().expect("tokens") + 1) as usize;
+    let vocab = match repetitive.iter().chain(prose.iter()).max() {
+        Some(max_id) => (max_id + 1) as usize,
+        None => {
+            eprintln!("FAIL: the recorded streams carry no tokens");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
 
     println!("n-gram lockstep acceptance (word-tokenized streams, depth {depth})");
     for (name, stream) in [("repetitive", &repetitive), ("prose", &prose)] {
         let prompt_len = 24.min(stream.len() / 4);
-        let (rounds, proposed, accepted) = simulate(stream, prompt_len, depth, vocab);
+        let (rounds, proposed, accepted) = match simulate(stream, prompt_len, depth, vocab) {
+            Ok(counts) => counts,
+            Err(msg) => {
+                eprintln!("FAIL: {msg}");
+                return std::process::ExitCode::FAILURE;
+            }
+        };
         let rate = if proposed == 0 {
             0.0
         } else {

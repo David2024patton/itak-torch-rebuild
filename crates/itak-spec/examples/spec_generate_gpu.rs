@@ -477,12 +477,12 @@ fn run(
                 (session, "plain + proposer commit")
             }
             _ => {
-                let draft_file = draft_file
-                    .as_ref()
-                    .expect("the dflash arm loaded the draft file");
-                let dcfg = dcfg
-                    .as_ref()
-                    .expect("the dflash arm loaded the draft config");
+                let draft_file = draft_file.as_ref().ok_or_else(|| {
+                    "dflash arm reached without a loaded draft file".to_string()
+                })?;
+                let dcfg = dcfg.as_ref().ok_or_else(|| {
+                    "dflash arm reached without a loaded draft config".to_string()
+                })?;
                 let speculator = match draft_backend {
                     DraftBackend::Cpu => {
                         let dweights = itak_loader::load_dflash_weights(draft_file, dcfg)

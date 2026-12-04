@@ -579,6 +579,41 @@ def test_draft_forward_matches_f64_reference() raises:
     assert_equal(cache.len(), 3)
 
 
+def test_draft_forward_nonfinite_score_refuses_by_name() raises:
+    # Cycle-2 fix G054: one NaN in the conditioning (hence
+    # in a K/Q row) makes an attention score NaN; the
+    # forward refuses spec_dflash_nonfinite_score instead
+    # of silently emitting a NaN-poisoned head output.
+    var path = "/tmp/tiny_spec_dflash_model.gguf"
+    var specs = build_draft(path)
+    _ = specs
+    var gf = parse_gguf(path)
+    var cfg = load_dflash_config(gf)
+    var embd = load_draft_slot(gf, "token_embd.weight")
+    var output = load_draft_slot(gf, "output.weight")
+    var model = DflashModel(cfg^, gf^, embd^, output^)
+    var cache = DflashCache(2, KVH * HD, KVH * HD)
+    var inf = Float32(1.0) / Float32(0.0)
+    var features = List[Float32]()
+    for i in range(3 * 2 * TH):
+        features.append(_w(77, i) * Float32(2.0))
+    features[0] = Float32(0.0) * inf
+    var positions = List[Int]()
+    positions.append(0)
+    positions.append(1)
+    positions.append(2)
+    model.inject(cache, features, positions)
+    var block = model.noise_block(7)
+    try:
+        _ = model.forward_block(cache, block, 3)
+        assert_true(False, "NaN score must refuse")
+    except e:
+        assert_true(
+            String(e).find("spec_dflash_nonfinite_score") != -1,
+            "refusal names itself: " + String(e),
+        )
+
+
 def test_draft_refusals_are_named() raises:
     var path = "/tmp/tiny_spec_dflash_model.gguf"
     var specs = build_draft(path)

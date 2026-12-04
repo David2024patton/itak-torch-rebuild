@@ -59,7 +59,7 @@
 # spec_dflash_block_too_long, spec_dflash_token_out_of_range,
 # spec_dflash_sequence_too_long, spec_dflash_position_conflict.
 
-from std.math import exp, sqrt
+from std.math import exp, isinf, isnan, sqrt
 
 from diag import log_debug
 from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
@@ -803,6 +803,20 @@ struct DflashModel(Movable):
                         * scale
                     )
                     scores.append(s)
+                    # Cycle-2 fix G054: one non-finite score
+                    # would poison the whole head output
+                    # through the softmax below; refuse by
+                    # name at the score.
+                    if isnan(s) or isinf(s):
+                        raise Error(
+                            "spec_dflash_nonfinite_score:"
+                            " attention score at visible index "
+                            + String(vi)
+                            + " is not finite ("
+                            + String(s)
+                            + "); refusing a non-finite draft"
+                            " forward"
+                        )
                     if s > maxv:
                         maxv = s
                 var sum = Float32(0.0)

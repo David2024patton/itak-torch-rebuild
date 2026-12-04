@@ -76,7 +76,7 @@ from gpu.device_kv import (
     kv_capacity_positions,
     kv_row_copy_kernel,
     kv_slot_of,
-    kv_visible_slot,,
+    kv_visible_slot,
     resolve_kv_gather_sync,
 )
 from gpu.kv_store import DeviceKvStore

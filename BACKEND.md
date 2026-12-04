@@ -7,8 +7,10 @@ contract (`Backend` trait; `detect() -> HardwareReport`; depends on
 itak-kernels and itak-diag). This document owns the internals: which
 kernels, in which order, with what memory strategy, what happens when
 the GPU path is not available, and the rule that would move us from
-wgpu to raw Vulkan (ash). DECISIONS 2026-10-26 stands: ROCm and HIP
-are parked; Vulkan is the GPU path.
+wgpu to raw Vulkan (ash). DECISIONS 2026-10-28 stands (superseding
+the parking half of 2026-10-26): ROCm was remediated to a single
+Ubuntu ROCm 7.1 stack and HIP is proven end to end; Vulkan remains
+the serving pick on decode speed.
 
 ## 1. Ground truth (measured 2026-10-28, bench/ and TODO T-0.2, T-P.2)
 

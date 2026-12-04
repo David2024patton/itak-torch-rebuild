@@ -66,6 +66,7 @@ from gpu.context import (
     upload_f32,
 )
 from gpu.device_kv import (
+    kv_append_batch_plan,
     DeviceKvCheckpointPlan,
     device_kv_checkpoint_plan,
     device_kv_checkpoint_restore_indices,
@@ -610,10 +611,12 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
     ) raises:
         """Append a whole batch's K/V rows from the
         RESIDENT batch buffers (wave 7's plan shape):
-        every row is validated by _append_slot and
-        committed by _append_commit in append order,
-        exactly the per-row route's host state
-        transitions and refusals; then one consecutive
+        plan-then-scatter-then-commit (cycle-2 fix G025):
+        kv_append_batch_plan validates EVERY row first,
+        the scatter launches are built, and only then does
+        _append_commit land the host state, in append
+        order, so a mid-batch refusal or a failed scatter
+        leaves zero phantom stored rows; then one consecutive
         slot run moves in ONE narrowing launch per K/V
         (kv_scatter_rows_fp8_kernel), and any other
         shape takes per-row narrowing launches from the
@@ -621,14 +624,21 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         bit-identical under either shape. No synchronize
         (the residency rule)."""
         var row = self.row_len()
-        var slots = List[Int](capacity=batch)
-        for i in range(batch):
-            var slot = self._append_slot(
-                layer, start_position + i, row, row
-            )
-            self._append_commit(layer, slot, start_position + i)
-            slots.append(slot)
+        self._check_layer(layer)
+        var slots = kv_append_batch_plan(
+            layer,
+            self.layers[layer].kind,
+            self.layers[layer].capacity,
+            self.layers[layer].appended,
+            start_position,
+            batch,
+            row,
+            row,
+            row,
+        )
         self.scatter_batch_planned(rt, layer, k_buf, v_buf, slots)
+        for i in range(batch):
+            self._append_commit(layer, slots[i], start_position + i)
 
     # -- planned-batch data movement (the kv_store seam) ----------
 

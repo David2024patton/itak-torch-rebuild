@@ -1269,6 +1269,15 @@ def parse_gguf_open(mut reader: Reader, path: String) raises -> GgufFile:
     for _ in range(metadata_count):
         var key = reader.read_string("metadata key")
         var value = read_metadata_value(reader)
+        # Cycle-2 fix G138: a repeated metadata key refuses
+        # with the tensor directory's duplicate family. The
+        # getters read the first match, so a second value
+        # for the same key would be silently shadowed.
+        for i in range(len(entries)):
+            if entries[i].key == key:
+                raise Error(
+                    "gguf_invalid_format: duplicate metadata key " + key
+                )
         entries.append(MetadataEntry(key, value^))
     _ = log_debug("gguf", "metadata_done kv=" + String(len(entries)))
 

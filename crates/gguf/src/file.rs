@@ -197,9 +197,17 @@ impl GgufFile {
         );
 
         let mut entries = Vec::new();
+        let mut seen_keys = std::collections::HashSet::new();
         for _ in 0..metadata_count {
             let key = reader.read_string("metadata key")?;
             let value = read_metadata_value(&mut reader)?;
+            if !seen_keys.insert(key.clone()) {
+                return Err(GgufError::InvalidFormat {
+                    context: "metadata",
+                    detail: format!("duplicate metadata key {key}"),
+                }
+                .logged());
+            }
             entries.push((key, value));
         }
         let metadata = Metadata::from_entries(entries);

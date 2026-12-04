@@ -52,7 +52,7 @@ from kernels.f32_gemv import (
     F32_THREADS,
     ROWS_PER_WG as F_ROWS_PER_WG,
 )
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     k1_gemv_kernel,
     THREADS as K1_THREADS,
     ROWS_PER_WG as K1_ROWS_PER_WG,

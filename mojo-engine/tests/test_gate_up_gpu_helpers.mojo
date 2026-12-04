@@ -22,7 +22,7 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels.gate_up_gemv import gate_up_gemv_cpu
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     f16_to_f32,
     k1_gemv_cpu,
     k1_w32_scales,

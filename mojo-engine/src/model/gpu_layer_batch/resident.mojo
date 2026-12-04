@@ -75,7 +75,7 @@ from kernels.gemm_wmma_wide import (
     q6k_gemm_wmma_wide_kernel,
     wmma_wide_grid,
 )
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     THREADS as K1_THREADS,
 )
 from kernels.q6k_gemv.q6k_gemv import (

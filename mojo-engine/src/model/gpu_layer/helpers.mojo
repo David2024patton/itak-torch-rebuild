@@ -15,7 +15,7 @@ from kernels.f32_gemv import (
 from kernels.gate_up_gemv import (
     ROWS_PER_WG as GU_ROWS_PER_WG,
 )
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     ROWS_PER_WG as K1_ROWS_PER_WG,
 )
 from kernels.q5k_gemv import (

@@ -89,7 +89,7 @@ from kernels.standalone_cli.standalone_cli import (arg_int, arg_value, read_file
 from gpu.context import GpuRuntime
 from gpu.weights import DeviceSlotF32, DeviceSlotU8
 from kernels.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     SB_BYTES,
     SB_ELEMS,
     SB_WORDS,

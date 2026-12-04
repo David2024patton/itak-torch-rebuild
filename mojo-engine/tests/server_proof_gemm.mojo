@@ -86,7 +86,7 @@ from kernels.gemm import (
     gemm_k1_tiled_grid,
     BATCH_TILE,
 )
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     k1_gemv_kernel,
     THREADS as K1_THREADS,
     ROWS_PER_WG as K1_RPW,

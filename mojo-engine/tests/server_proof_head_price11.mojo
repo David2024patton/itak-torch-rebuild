@@ -65,7 +65,7 @@ from max.gpu.memory import AddressSpace
 from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
-from kernels.k1_gemv import k1_gemv_kernel_vdr, vdr_grid
+from kernels.k1_gemv.k1_gemv import k1_gemv_kernel_vdr, vdr_grid
 from kernels.q5k_gemv import q5k_gemv_kernel
 from kernels.q5k_gemv_g16 import q5k_gemv_kernel_vdr_g16
 from kernels.q5k_gemv_r2 import (

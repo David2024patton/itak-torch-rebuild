@@ -13,7 +13,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.k1_gemv import k1_gemv_cpu
+from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
 from kernels.verify_gemv import (
     VERIFY_T_CAP,
     verify_check_t,

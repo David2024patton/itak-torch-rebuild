@@ -24,7 +24,7 @@
 from std.memory import bitcast
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     f16_to_f32,
     f16_to_f32_gpu,
     k1_gemv_cpu,

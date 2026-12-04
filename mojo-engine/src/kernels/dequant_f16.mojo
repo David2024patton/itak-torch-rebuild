@@ -56,7 +56,7 @@ from kernels.dequant import (
     scale_min_k4_ptr,
     signed_byte,
 )
-from kernels.k1_gemv import scale_min_k4
+from kernels.k1_gemv.k1_gemv import scale_min_k4
 from kernels.gemm_wmma import (
     SB_ELEMS,
     Q4_SB_BYTES,

@@ -89,7 +89,7 @@ from kernels.dequant import (
     signed_byte,
     f16_to_f32 as dequant_f16_to_f32,
 )
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     k1_gemv_cpu,
     f16_to_f32_gpu,
     unpack4_f32,

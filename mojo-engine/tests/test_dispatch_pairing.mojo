@@ -182,7 +182,7 @@ from kernels.gemm_wmma_wide import (
     q5k_gemm_wmma_wide_cpu,
     q6k_gemm_wmma_wide_cpu,
 )
-from kernels.k1_gemv import k1_gemv_cpu
+from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
 from kernels.verify_gemv import verify_gemv_cpu
 from kernels.dequant_f16 import (
     q4k_dequant_f16_cpu,

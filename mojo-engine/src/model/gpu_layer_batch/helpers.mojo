@@ -11,7 +11,7 @@
 from diag import log_debug
 from attention.attention import attention_split_cpu
 from kernels.gemm_wmma_wide import WMMA_WIDE_MIN_BATCH
-from kernels.k1_gemv import (
+from kernels.k1_gemv.k1_gemv import (
     ROWS_PER_WG as K1_RPW,
 )
 from model.model import (

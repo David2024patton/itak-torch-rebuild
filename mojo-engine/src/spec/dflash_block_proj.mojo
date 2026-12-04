@@ -55,7 +55,7 @@ from kernels.gemm import (
     q5k_gemm_cpu,
     q6k_gemm_cpu,
 )
-from kernels.k1_gemv import ROWS_PER_WG as K1_ROWS_PER_WG
+from kernels.k1_gemv.k1_gemv import ROWS_PER_WG as K1_ROWS_PER_WG
 from kernels.verify_gemv import VERIFY_T_CAP, verify_gemv_cpu_typed
 from model.model import (
     DT_F16,

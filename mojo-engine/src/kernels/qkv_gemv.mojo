@@ -50,7 +50,7 @@ from diag import log_debug
 from kernels.standalone_cli.standalone_cli import (arg_int, arg_present, read_file_exact, refuse_with)
 from kernels.gate_up_gemv import gate_up_block_dot
 from kernels.dequant import DT_Q4_K, DT_Q6_K
-from kernels.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
+from kernels.k1_gemv.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
 from kernels.q6k_gemv.q6k_gemv import (
     SB_BYTES as Q6_SB_BYTES,
     VDR_GROUPS,

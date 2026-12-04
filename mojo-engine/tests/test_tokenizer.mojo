@@ -451,6 +451,26 @@ def spm_data() -> TokenizerData:
     return data^
 
 
+def test_spm_undefined_type_refused_on_decode() raises:
+    # Cycle-2 fix G035: with a supplied type array, a
+    # token whose raw type maps to TT_UNDEFINED (raw 0,
+    # or an unrecognized raw value like 7) refuses
+    # tokenizer_undefined_token_type on decode instead of
+    # being silently dropped from the output.
+    for raw in [0, 7]:
+        var data = spm_data()
+        data.token_types[4] = raw
+        var tok = Tokenizer.build(data^)
+        try:
+            _ = tok.decode([4])
+            assert_true(False, "UNDEFINED type must refuse")
+        except e:
+            assert_true(
+                String(e).find("tokenizer_undefined_token_type") != -1,
+                "refusal must name tokenizer_undefined_token_type",
+            )
+
+
 def test_model_string_selects_the_family() raises:
     var tok = Tokenizer.build(spm_data())
     assert_equal(tok.family_kind(), FAMILY_SENTENCEPIECE)

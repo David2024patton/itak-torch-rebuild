@@ -641,6 +641,21 @@ struct Tokenizer(Movable):
             var un = unescape_whitespace(text)
             for b in un.as_bytes():
                 out.append(b)
+            return
+        # Cycle-2 fix G035: with a supplied type array, an
+        # UNDEFINED type has no decode rule; dropping the
+        # piece silently would shorten the output, so
+        # refuse by name.
+        _ = log_debug(
+            "tokenizer",
+            "refusing SPM decode of token with undefined type: " + text,
+        )
+        raise Error(
+            "tokenizer_undefined_token_type: SentencePiece token '"
+            + text
+            + "' carries token type TT_UNDEFINED in a supplied"
+            + " token_type array and has no decode rule"
+        )
 
     def decode(self, ids: List[Int]) raises -> String:
         """Decodes token ids to a string, requiring the full

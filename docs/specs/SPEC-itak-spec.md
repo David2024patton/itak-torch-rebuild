@@ -437,10 +437,11 @@ pub struct BlockProposal<'a> {
 }
 
 /// Everything a proposer may condition on. The hidden-state handle is
-/// optional because the DFlash conditioning question is open (Q1);
-/// a proposer that requires it and finds `None` refuses with
-/// `SpecError::ModeUnavailable` naming the missing input rather than
-/// drafting unconditioned garbage.
+/// optional in the trait because not every proposer conditions on
+/// hidden states; Q1 is SETTLED (Section 10): the DFlash proposer
+/// requires it, and a proposer that requires it and finds `None`
+/// refuses with `SpecError::ModeUnavailable` naming the missing
+/// input rather than drafting unconditioned garbage.
 pub struct ProposeContext<'a> {
     /// The committed sequence prefix (at minimum its tail; the exact
     /// window a proposer may see is its own documented contract).

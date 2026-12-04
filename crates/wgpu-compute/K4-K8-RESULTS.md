@@ -1,5 +1,13 @@
 # K4-K8 results: the wgpu Compute surface completed and proven
 
+> **Historical run record — 2026-10-30.** This document records
+> one run on ubuntu-server on the date below, not the current
+> state of the tree it sits in: its suite counts describe the
+> tree as of that run and no longer match the present tree, and
+> the full log (`~/k4-k8-server-run3.log`) lives outside this
+> repo. Read the verdict as history, not as a present-tense
+> claim about the surface today.
+
 Date: 2026-10-30. Machine: ubuntu-server, AMD Radeon RX 7900 XTX
 (RADV NAVI31, Vulkan). Command:
 `cargo test -p wgpu-compute --release -- --nocapture`.

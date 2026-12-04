@@ -4,7 +4,7 @@
 Usage:
     compare.py GOLDEN.jsonl CANDIDATE.jsonl [--strict]
 
-Both files are JSONL in the golden fixture shape written by gen_golden.sh:
+Both files are JSONL in the golden fixture shape written by gen_golden.py:
 an optional first line {"meta": {...}} followed by one record per prompt:
 
     {"id": ..., "prompt": ...,

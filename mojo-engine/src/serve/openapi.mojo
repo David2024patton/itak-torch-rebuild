@@ -1,10 +1,13 @@
 # openapi.mojo - the static OpenAPI 3 description served at
 # GET /openapi.json. This JSON is the contract the dashboard
-# (and any other client) reads: it is built from the same
-# route table http.mojo dispatches on, and a suite test keeps
-# the two in step (every path here must route, every route
-# must appear here). Non-streaming is stated in the chat
-# operation's description, per the v1 contract.
+# (and any other client) reads: it is a hand-maintained
+# duplicate of the route table http.mojo dispatches on
+# (route_request), and test_openapi_covers_routes in the
+# suite checks that every path in its list appears in this
+# document; it does not check methods, and a route added
+# to http.mojo without updating that list is not caught.
+# Non-streaming is stated in the chat operation's
+# description, per the v1 contract.
 
 from config import ENGINE_NAME, ENGINE_VERSION
 from serve.json import json_escape

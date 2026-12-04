@@ -251,6 +251,30 @@ def test_openapi_covers_routes() raises:
         "/leaderboard",
     ]:
         assert_true(spec.find(path) != -1)
+    # G240: each listed path must also actually route with
+    # its documented method (the reverse direction the old
+    # substring-only check never made).
+    var documented = List[Tuple[String, String]]()
+    documented.append(("GET", "/health"))
+    documented.append(("GET", "/v1/models"))
+    documented.append(("POST", "/v1/chat/completions"))
+    documented.append(("POST", "/v1/attachments/text"))
+    documented.append(("GET", "/stats"))
+    documented.append(("GET", "/debug/log"))
+    documented.append(("GET", "/openapi.json"))
+    documented.append(("GET", "/"))
+    documented.append(("GET", "/mcp/tools"))
+    documented.append(("POST", "/mcp/call"))
+    documented.append(("POST", "/mcp"))
+    documented.append(("GET", "/history"))
+    documented.append(("GET", "/history/export"))
+    documented.append(("POST", "/v1/runs/ingest"))
+    documented.append(("GET", "/leaderboard"))
+    for i in range(len(documented)):
+        assert_true(
+            route_request(documented[i][0], documented[i][1]) != ROUTE_NOT_FOUND
+        )
+    assert_equal(route_request("GET", "/v1/models/x"), ROUTE_MODEL_DETAIL)
 
 
 # -- server.mojo: chat parse + greedy lock -----------------------------------

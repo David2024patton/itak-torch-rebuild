@@ -151,8 +151,11 @@ pub fn distribution(logits: &[f32], temperature: f32, top_p: f32) -> Result<Vec<
 /// tokens whose cumulative mass reaches `top_p`, zero the rest, renormalize.
 fn nucleus_truncate(probs: &mut [f64], top_p: f64) {
     // The shared nucleus ordering (itak_types::sampler):
-    // probability descending, ties by lower token id.
-    let order = itak_types::sampler::nucleus_order(probs);
+    // probability descending, ties by lower token id. Only the
+    // nucleus prefix of that ordering is ever walked here, so
+    // the order is produced by partial selection
+    // (nucleus_threshold_order), not a full-vocabulary sort.
+    let order = nucleus_threshold_order(probs, top_p);
     let mut cumulative = 0.0f64;
     let mut keep = vec![false; probs.len()];
     for &idx in &order {
@@ -175,6 +178,59 @@ fn nucleus_truncate(probs: &mut [f64], top_p: f64) {
             *p /= kept_sum;
         }
     }
+}
+
+/// The nucleus prefix of the shared nucleus ordering, produced
+/// without sorting the whole row: repeated median selection
+/// (`select_nth_unstable` around the chunk median) partitions
+/// off the highest-ranked chunk of the remaining row, only that
+/// chunk is sorted, and the walk stops as soon as the kept
+/// chunks' cumulative mass reaches `top_p`. The result is
+/// exactly the prefix of `itak_types::sampler::nucleus_order`
+/// the truncation walk consumes: the same tokens in the same
+/// order, so the kept set and the renormalized probabilities
+/// are bit-identical to the full-sort walk (pinned by
+/// `nucleus_partial_selection_matches_the_full_sort`).
+fn nucleus_threshold_order(probs: &[f64], top_p: f64) -> Vec<usize> {
+    let by_rank = |a: &usize, b: &usize| {
+        probs[*b]
+            .partial_cmp(&probs[*a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(b))
+    };
+    let mut idx: Vec<usize> = (0..probs.len()).collect();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut cumulative = 0.0f64;
+    let mut start = 0usize;
+    while start < idx.len() {
+        let rest_len = idx.len() - start;
+        if rest_len == 1 {
+            kept.push(idx[start]);
+            break;
+        }
+        // Partition the rest around its median rank: the left
+        // half plus the pivot are the highest-ranked chunk.
+        let nth = rest_len / 2;
+        let (left, pivot, _) = idx[start..].select_nth_unstable_by(nth, by_rank);
+        let mut chunk: Vec<usize> = left.to_vec();
+        chunk.push(*pivot);
+        chunk.sort_by(by_rank);
+        let chunk_len = chunk.len();
+        let mut reached = false;
+        for &i in &chunk {
+            kept.push(i);
+            cumulative += probs[i];
+            if cumulative >= top_p {
+                reached = true;
+                break;
+            }
+        }
+        if reached {
+            break;
+        }
+        start += chunk_len;
+    }
+    kept
 }
 
 /// Draw one token from a probability row using a uniform draw in `[0, 1)`.
@@ -600,6 +656,70 @@ mod tests {
         assert!((d[0] - 0.625).abs() < 1e-5, "got {d:?}");
         assert!((d[1] - 0.375).abs() < 1e-5, "got {d:?}");
         assert_eq!(d[2], 0.0);
+    }
+
+    /// The pre-G476 truncation, verbatim in behavior: full sort
+    /// of the whole row, walk to the mass threshold, zero and
+    /// renormalize. The reference the partial-selection walk
+    /// must match exactly.
+    fn nucleus_truncate_full_sort_reference(probs: &mut [f64], top_p: f64) {
+        let order = itak_types::sampler::nucleus_order(probs);
+        let mut cumulative = 0.0f64;
+        let mut keep = vec![false; probs.len()];
+        for &idx in &order {
+            keep[idx] = true;
+            cumulative += probs[idx];
+            if cumulative >= top_p {
+                break;
+            }
+        }
+        let mut kept_sum = 0.0f64;
+        for (i, p) in probs.iter_mut().enumerate() {
+            if keep[i] {
+                kept_sum += *p;
+            } else {
+                *p = 0.0;
+            }
+        }
+        if kept_sum > 0.0 {
+            for p in probs.iter_mut() {
+                *p /= kept_sum;
+            }
+        }
+    }
+
+    #[test]
+    fn nucleus_partial_selection_matches_the_full_sort() {
+        // Randomized equivalence: probability rows from a
+        // deterministic source, with quantized values so exact
+        // ties are frequent (the tie rule is where a partial
+        // selection would drift), at widths from tiny to past
+        // the real vocabulary's chunk boundaries, and nucleus
+        // thresholds from a single-token nucleus to nearly the
+        // whole row. Kept set and renormalized probabilities
+        // must be exactly equal, element for element.
+        let mut rng = SweepRng(0x2545_F491_4F6C_DD1D);
+        for &len in &[1usize, 2, 3, 7, 8, 9, 31, 100, 999, 4096] {
+            for _ in 0..16 {
+                let mut raw: Vec<f64> = (0..len)
+                    .map(|_| ((rng.next_u64() >> 16) % 17) as f64 + 0.001)
+                    .collect();
+                let sum: f64 = raw.iter().sum();
+                for p in &mut raw {
+                    *p /= sum;
+                }
+                for &top_p in &[0.05f64, 0.3, 0.6, 0.9, 0.999] {
+                    let mut partial = raw.clone();
+                    let mut reference = raw.clone();
+                    nucleus_truncate(&mut partial, top_p);
+                    nucleus_truncate_full_sort_reference(&mut reference, top_p);
+                    assert_eq!(
+                        partial, reference,
+                        "partial selection diverged from the full sort at len {len}, top_p {top_p}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

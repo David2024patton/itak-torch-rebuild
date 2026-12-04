@@ -319,7 +319,15 @@ func (s *Server) engineError(w http.ResponseWriter, err error) {
 func (s *Server) decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("body is not valid JSON: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("body must contain exactly one JSON value")
+		}
 		return fmt.Errorf("body is not valid JSON: %w", err)
 	}
 	return nil

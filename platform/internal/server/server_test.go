@@ -420,6 +420,26 @@ func TestChatValidation(t *testing.T) {
 	}
 }
 
+// TestChatRejectsUnknownFieldsAndTrailingJSON is the G017 proof:
+// decodeBody refuses unknown fields by name and refuses any bytes
+// after the first JSON value, so a misspelled sampling parameter can
+// no longer cross the wire as the engine's default.
+func TestChatRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
+	ts := newServer(t, &fakeEngine{})
+	valid := `{"model":"glimmer","messages":[{"role":"user","content":"x"}]}`
+	cases := map[string]string{
+		"unknown field":     valid[:len(valid)-1] + `,"temperatre":0}`,
+		"second json value": valid + ` {}`,
+		"trailing garbage":  valid + ` xyz`,
+	}
+	for name, body := range cases {
+		code, _, respBody := do(t, ts, http.MethodPost, "/v1/chat/completions", body, testKey)
+		if code != http.StatusBadRequest || errorCode(t, respBody) != "invalid_request" {
+			t.Fatalf("%s: status = %d, body = %s; want 400 invalid_request", name, code, respBody)
+		}
+	}
+}
+
 func TestChatWithoutEngineIsNamedUnavailable(t *testing.T) {
 	ts := newServer(t, nil) // no engine configured
 	code, _, body := do(t, ts, http.MethodPost, "/v1/chat/completions", chatBody, testKey)

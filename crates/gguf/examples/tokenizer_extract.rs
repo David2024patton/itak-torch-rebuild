@@ -2,8 +2,9 @@
 //!
 //! The tokenizer crate deliberately does not depend on this crate, so
 //! conformance work needs the vocabulary in a neutral interchange
-//! format. This tool produces it: it opens a GGUF file (which loads the
-//! whole file, so run it on the machine that holds the model), reads
+//! format. This tool produces it: it opens a GGUF file (which
+//! memory-maps the file, so run it where the file is reachable; the
+//! map costs no anonymous RAM proportional to its size), reads
 //! `tokenizer.ggml.*` through [`GgufFile::tokenizer`] plus the unknown
 //! token id from raw metadata, and writes the arrays out framed.
 //!

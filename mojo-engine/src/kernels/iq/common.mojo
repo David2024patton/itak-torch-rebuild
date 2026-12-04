@@ -11,6 +11,8 @@
 
 from std.memory import bitcast
 
+from diag import log_debug
+
 
 def iq_f16_to_f32(bits: UInt16) -> Float32:
     # Exact f16 -> f32, identical to kernels/dequant.mojo,
@@ -78,3 +80,6 @@ def iq_dequant_check(
             + String(len(w))
             + " bytes"
         )
+    _ = log_debug(
+        "iq", "check type=" + type_name + " elements=" + String(elements)
+    )

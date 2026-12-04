@@ -60,6 +60,8 @@
 # named opt-out and reads the standing VDR kernel back
 # exactly. See config/kernels.mojo and
 # bench/mojo-engine-q6k-r2-2026-12-03.md.
+#
+# Diag seam: phase `q6k_gemv_r2`, via src/diag.mojo.
 
 from max.gpu import thread_idx, block_idx, barrier
 from max.gpu.memory import AddressSpace

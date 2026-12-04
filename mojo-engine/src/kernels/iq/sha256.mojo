@@ -11,6 +11,9 @@
 # big-endian bit length, and the standard round
 # functions over wrapping UInt32 arithmetic.
 
+from diag import log_debug
+
+
 def _k_table() -> List[UInt32]:
     return [
         0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5,
@@ -124,4 +127,5 @@ def sha256_hex(data: List[UInt8]) raises -> String:
             var word = (hs[i] >> UInt32(24 - 8 * shift)) & 0xFF
             out.append(_hex_digit(word >> 4))
             out.append(_hex_digit(word & 0xF))
+    _ = log_debug("iq.sha256", "digest bytes=" + String(len(data)))
     return String(from_utf8=out)

@@ -54,7 +54,7 @@ Card: RX 7900 XTX, 24 GiB = 25,769,803,776 B total.
 Budget cap: card total minus a 1 GiB reserve =
 24,696,061,952 B by default, overridable through config
 (`MOJO_ENGINE_GPU_BUDGET_BYTES`, parsed and refused by name
-in config.mojo like the other values; Lane C1 owns that
+in the `src/config/` package like the other values; Lane C1 owns that
 config addition). If the computed resident total exceeds
 the cap, construction refuses by name:
 `gpu_budget_exceeded`. The observed resident figure (sysfs
@@ -139,7 +139,7 @@ New package `src/gpu/` with `__init__.mojo`, containing:
 
 ## Lane C2: GPU layer assembly - owns these files
 
-- `src/model/gpu_layer.mojo`: host-side launch wrappers and
+- `src/model/gpu_layer/`: host-side launch wrappers and
   the layer step. Public surface the other lanes code
   against:
   - `gpu_logits(rt, weights, hidden) -> List[Float32]`:
@@ -260,7 +260,7 @@ New package `src/gpu/` with `__init__.mojo`, containing:
 
 - File ownership above is exclusive. `tests/run_tests.sh`
   is coordinator-only; lanes add test files and name them
-  in their reports for wiring. `src/config.mojo` is C1-only
+  in their reports for wiring. `src/config/` is C1-only
   this wave. Existing kernel/op modules are read-only for
   all lanes (their kernels are launched, never edited); a
   defect found in one is reported to the coordinator, not

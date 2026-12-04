@@ -357,7 +357,7 @@ impl CpuCompute {
             return Err(step_failed(
                 step,
                 format!(
-                    "projection tensor {} has shape {:?}, expected [in, out] in GGUF stored order",
+                    "projection tensor {} has shape {:?}, expected the [in, out] shape vector for data stored [out][in] row-major in GGUF stored order",
                     weight.name, weight.shape
                 ),
             ));
@@ -434,7 +434,7 @@ impl Compute for CpuCompute {
             return Err(step_failed(
                 step,
                 format!(
-                    "embedding table {} has shape {:?}, expected [{}, {}] in GGUF stored order",
+                    "embedding table {} has shape {:?}, expected the [{}, {}] shape vector for data stored [out][in] row-major in GGUF stored order",
                     table.name, table.shape, hidden, cfg.vocab_size
                 ),
             ));
@@ -711,7 +711,7 @@ impl Compute for CpuCompute {
             return Err(step_failed(
                 step,
                 format!(
-                    "output head {} has shape {:?}, expected [hidden, vocab] in GGUF stored order",
+                    "output head {} has shape {:?}, expected the [hidden, vocab] shape vector for data stored [out][in] row-major in GGUF stored order",
                     head.name, head.shape
                 ),
             ));

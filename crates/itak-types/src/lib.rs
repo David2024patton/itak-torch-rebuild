@@ -13,6 +13,11 @@
 //!   both draw from, so a seed means the same stream of draws in
 //!   both places.
 //!
+//! - [`sampler`]: the sampler core both sampling paths share:
+//!   argmax with lowest-id ties over f32 and f64 rows, and the
+//!   nucleus (top-p) ordering, probability descending with ties
+//!   broken by the lower token id.
+//!
 //! Pure data and pure functions only: no model, no cache, no
 //! device state lives here.
 
@@ -20,3 +25,4 @@
 
 pub mod diag;
 pub mod rng;
+pub mod sampler;

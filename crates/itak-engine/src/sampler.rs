@@ -213,16 +213,16 @@ impl Sampler {
         for (_, p) in self.probs.iter_mut() {
             *p /= total;
         }
-        // Nucleus truncation on the probability-sorted order.
+        // Nucleus truncation on the probability-sorted order:
+        // the shared nucleus ordering (itak_types::sampler) over
+        // the candidate probabilities, probability descending
+        // with ties by the lower token id. The candidate list is
+        // id-ascending (top-k truncation re-sorts it), so position
+        // order in `probs` is token-id order and the shared
+        // tie rule applies unchanged.
+        let prob_values: Vec<f64> = self.probs.iter().map(|&(_, p)| p).collect();
         self.order.clear();
-        self.order.extend(0..self.probs.len());
-        self.order.sort_by(|&a, &b| {
-            self.probs[b]
-                .1
-                .partial_cmp(&self.probs[a].1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(self.probs[a].0.cmp(&self.probs[b].0))
-        });
+        self.order.extend(itak_types::sampler::nucleus_order(&prob_values));
         let mut keep = self.probs.len();
         if self.cfg.top_p > 0.0 && self.cfg.top_p < 1.0 {
             let mut cumulative = 0.0;
@@ -257,18 +257,11 @@ impl Sampler {
     }
 }
 
-/// The lowest id holding the maximum logit (llama.cpp's greedy tie
-/// behavior, and what the reference harness's top-1 records show).
+/// The lowest id holding the maximum logit: the shared scalar
+/// rule (`itak_types::sampler::argmax_f64`), defined once so the
+/// engine and the speculative loop break ties identically.
 fn argmax(logits: &[f64]) -> u32 {
-    let mut best = 0u32;
-    let mut best_val = f64::NEG_INFINITY;
-    for (i, &z) in logits.iter().enumerate() {
-        if z > best_val {
-            best_val = z;
-            best = i as u32;
-        }
-    }
-    best
+    itak_types::sampler::argmax_f64(logits)
 }
 
 #[cfg(test)]

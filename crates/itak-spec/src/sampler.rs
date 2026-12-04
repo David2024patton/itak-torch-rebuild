@@ -26,11 +26,13 @@
 //!   speculative-sampling correction: the emitted distribution equals the
 //!   target's, token for token in distribution.
 //!
-//! Distribution construction mirrors the engine sampler
-//! (`crates/itak-engine/src/sampler.rs`) so both paths mean the same thing
-//! by a temperature: a numerically stable softmax over `(z - max) / T` in
-//! f64, nucleus truncation that sorts by probability descending with ties
-//! broken by the lower token id, and argmax ties broken by the lowest id.
+//! Distribution construction shares its core with the engine
+//! sampler through `itak_types::sampler`, so both paths mean the
+//! same thing by a temperature: a numerically stable softmax over
+//! `(z - max) / T` in f64, nucleus truncation over the shared
+//! nucleus ordering (probability descending, ties by the lower
+//! token id), and argmax ties broken by the lowest id (the shared
+//! scalar rule the laned [`argmax`] below merges to).
 //!
 //! Contract: every public entry point states the shape it needs (a
 //! non-empty logit row; a walk whose target rows cover the proposal
@@ -62,15 +64,9 @@ pub fn argmax(logits: &[f32]) -> u32 {
     /// `j, j + LANES, j + 2 * LANES, ...` in increasing order.
     const LANES: usize = 8;
     if logits.len() < LANES {
-        let mut best = 0usize;
-        let mut best_val = f32::NEG_INFINITY;
-        for (i, &v) in logits.iter().enumerate() {
-            if v > best_val {
-                best_val = v;
-                best = i;
-            }
-        }
-        return best as u32;
+        // The shared scalar scan (itak_types::sampler): the same
+        // rule the laned path below merges to, defined once.
+        return itak_types::sampler::argmax_f32(logits);
     }
     // Each lane's sentinel index is its own first index, so a lane
     // whose elements never beat the sentinel (all NaN or all
@@ -154,13 +150,9 @@ pub fn distribution(logits: &[f32], temperature: f32, top_p: f32) -> Result<Vec<
 /// Nucleus truncation in place: keep the smallest set of highest-probability
 /// tokens whose cumulative mass reaches `top_p`, zero the rest, renormalize.
 fn nucleus_truncate(probs: &mut [f64], top_p: f64) {
-    let mut order: Vec<usize> = (0..probs.len()).collect();
-    order.sort_by(|&a, &b| {
-        probs[b]
-            .partial_cmp(&probs[a])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
-    });
+    // The shared nucleus ordering (itak_types::sampler):
+    // probability descending, ties by lower token id.
+    let order = itak_types::sampler::nucleus_order(probs);
     let mut cumulative = 0.0f64;
     let mut keep = vec![false; probs.len()];
     for &idx in &order {

@@ -74,7 +74,7 @@ Every canonical combination runs the same battery; the shapes are constants of t
 
 1. **resolve** (host): the referee above.
 2. **golden** (card, `tests/server_proof_gpu_generate.mojo`): teacher-forced first-8 against the combination's applicable golden record. A combination whose storage or numerics legitimately move tokens runs under its own frozen record when one exists (records live in `tools/tuner/golden_records.txt`, keyed by route signature; a signature earns one only by David's grant). With no record, a divergence is flagged NUMERICS-REVIEW with the first differing index and both token lists recorded — never auto-passed, never auto-promoted. Diverging from its OWN record is GOLDEN_FAIL.
-3. **fingerprint** (card, `tests/server_proof_prefill.mojo`): the fingerprint pair at 512 and 1,022 with distances from the reference pair (369.1010090652853 / 99.85849310085177) and the worst per-element drift measured.
+3. **fingerprint** (card, `tests/server_proof_prefill.mojo`): the fingerprint pair at 512 and 1,022 with (distances from the reference pair: 368.83943708986044 / 99.86595419794321 on the landed tree, the wave-12 promoted pair; the build-base pair 369.1010090652853 / 99.85849310085177 is the split-dot OFF route's reading and is superseded, see Landing note reconciliation 1) and the worst per-element drift measured.
 4. **prefill** (card, same executor): prefill tok/s at 512 and 1,022.
 5. **decode** (card, `tests/server_proof_decode_price9.mojo`): plain decode tok/s.
 6. **decode_attn** (card, stored-depth legs at 18 / 512 / 2,048 stored): only for combinations that touch attention or the cache.

@@ -400,8 +400,16 @@ def test_response_and_health_shapes() raises:
     assert_true(h.find('"sampler":{"name":"greedy","temperature":0.0') != -1)
     assert_true(h.find('"backend":"gpu"') != -1)
     var r = chat_response_json(
-        "chatcmpl-mojo-1", 1700000000, "M", " Paris.", "stop", 6, 4, 2000, 900, 3.5
+        "chatcmpl-mojo-1", 1700000000, "M", " Paris.", "stop", 6, 4, 2000, 900,
+        900_000_000, 3.5,
     )
+    # G295: with prefill_ms truncated to 0 the ns figure
+    # still yields the true rate (6 tokens / 0.4 ms).
+    var fast = chat_response_json(
+        "chatcmpl-mojo-2", 1700000000, "M", " x", "stop", 6, 1, 1, 0, 400_000,
+        3.5,
+    )
+    assert_true(fast.find('"prefill_tok_s":15000.0') != -1)
     assert_true(r.find('"prefill_ms":900') != -1)
     assert_true(r.find('"ttft_ms":null') != -1)
     assert_true(r.find('"temperature":0.0') != -1)

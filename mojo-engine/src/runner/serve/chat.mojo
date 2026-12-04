@@ -97,6 +97,7 @@ def _do_chat(
         len(outcome.ids),
         total_ms,
         outcome.prefill_ms,
+        outcome.prefill_ns,
         decode_tok_s,
         req.debug_level,
     )

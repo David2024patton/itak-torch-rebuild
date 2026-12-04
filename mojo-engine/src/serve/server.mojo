@@ -292,6 +292,7 @@ def chat_response_json(
     completion_tokens: Int,
     total_ms: Int,
     prefill_ms: Int,
+    prefill_ns: Int,
     decode_tok_s: Float64,
     debug_level: String = DEBUG_LEVEL_BENCHMARK,
 ) -> String:
@@ -304,8 +305,15 @@ def chat_response_json(
     in this shape and prefill_ms carries the number instead
     of a second invented measurement (the run record says
     the same via ttft_note)."""
+    # Cycle-2 fix G295: derive the rate from the nanosecond
+    # figure when the caller carries one (the run record for
+    # the same run does); the millisecond figure is
+    # truncated and understates fast prefills - a 0.4 ms
+    # prefill read 0.0 here while the record read ~15000.
     var prefill_tok_s = Float64(0.0)
-    if prefill_ms > 0:
+    if prefill_ns > 0:
+        prefill_tok_s = Float64(prompt_tokens) * 1.0e9 / Float64(prefill_ns)
+    elif prefill_ms > 0:
         prefill_tok_s = Float64(prompt_tokens) * 1000.0 / Float64(prefill_ms)
     var out = String("{")
     out += '"id":"' + json_escape(completion_id) + '"'

@@ -51,7 +51,7 @@ from kernels.standalone_cli.standalone_cli import (arg_int, arg_present, read_fi
 from kernels.gate_up_gemv import gate_up_block_dot
 from kernels.dequant import DT_Q4_K, DT_Q6_K
 from kernels.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     SB_BYTES as Q6_SB_BYTES,
     VDR_GROUPS,
     VDR_GROUP_THREADS,
@@ -61,7 +61,7 @@ from kernels.q6k_gemv import (
     q6k_vdr_assignment,
     signed_scale,
 )
-from kernels.q6k_gemv_r2 import q6k_r2_scale_slot, q6k_r2_stage_lane
+from kernels.q6k_gemv.q6k_gemv_r2 import q6k_r2_scale_slot, q6k_r2_stage_lane
 
 comptime THREADS = 256
 comptime GROUP_THREADS = 16

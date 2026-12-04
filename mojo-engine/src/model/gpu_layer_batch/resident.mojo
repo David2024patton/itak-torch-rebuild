@@ -78,7 +78,7 @@ from kernels.gemm_wmma_wide import (
 from kernels.k1_gemv import (
     THREADS as K1_THREADS,
 )
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     THREADS as Q6_THREADS,
 )
 from max.gpu import block_dim

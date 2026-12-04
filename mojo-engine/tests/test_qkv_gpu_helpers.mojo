@@ -29,7 +29,7 @@ from kernels.k1_gemv import (
     k1_w32_scales,
     unpack_q_f32,
 )
-from kernels.q6k_gemv import q6k_gemv_cpu
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 from kernels.dequant import DT_Q4_K, DT_Q6_K
 from kernels.qkv_gemv import (
     qkv_gemv_cpu,

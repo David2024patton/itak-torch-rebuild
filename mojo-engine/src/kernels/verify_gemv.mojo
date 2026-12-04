@@ -107,7 +107,7 @@ from kernels.q5k_gemv import (
     SB_ELEMS as Q5K_SB_ELEMS,
     SB_WORDS as Q5K_SB_WORDS,
 )
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     load_word as q6k_load_word,
     q6k_gemv_cpu,
     q6k_stream_quads,

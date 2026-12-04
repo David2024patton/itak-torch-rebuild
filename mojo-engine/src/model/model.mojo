@@ -52,7 +52,7 @@ from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
 from kv.cache import KvCache, LayerKind, glimmer_layer_pattern
 from attention.attention import attention_cpu_rotated_cache, ROPE_NONE
 from kernels.k1_gemv import k1_gemv_cpu
-from kernels.q6k_gemv import q6k_gemv_cpu
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 from kernels.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu, f16_gemv_cpu
 from config.kernels import DEFAULT_DEQUANT_IQ_GRID, DEFAULT_IQ_TABLES_DIR

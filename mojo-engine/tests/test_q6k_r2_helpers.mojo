@@ -27,8 +27,8 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.q6k_gemv import q6k_gemv_cpu
-from kernels.q6k_gemv_r2 import q6k_r2_scale_slot, q6k_r2_stage_lane
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
+from kernels.q6k_gemv.q6k_gemv_r2 import q6k_r2_scale_slot, q6k_r2_stage_lane
 
 
 def lcg_next(state: UInt32) -> UInt32:

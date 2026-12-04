@@ -42,7 +42,7 @@ from kernels.q5k_gemv import (
     THREADS as Q5_THREADS,
     q5k_gemv_kernel,
 )
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     THREADS as Q6_THREADS,
     q6k_gemv_kernel,
 )

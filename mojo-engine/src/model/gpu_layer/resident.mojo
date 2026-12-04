@@ -64,7 +64,7 @@ from kernels.q5k_gemv_w32 import (
     W32_THREADS as Q5_W32_THREADS,
     q5k_gemv_kernel_w32,
 )
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     THREADS as Q6_THREADS,
     VDR_THREADS as Q6_VDR_THREADS,
     W32_THREADS as Q6_W32_THREADS,
@@ -72,7 +72,7 @@ from kernels.q6k_gemv import (
     q6k_gemv_kernel_vdr,
     q6k_gemv_kernel_w32,
 )
-from kernels.q6k_gemv_r2 import (
+from kernels.q6k_gemv.q6k_gemv_r2 import (
     Q6K_R2_ROWS,
     q6k_gemv_kernel_vdr_r2,
 )

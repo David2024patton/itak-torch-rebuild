@@ -73,7 +73,7 @@ from std.memory import stack_allocation
 
 from diag import log_debug
 from kernels.k1_gemv import vdr_grid
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     SB_BYTES,
     SB_ELEMS,
     VDR_GROUPS,

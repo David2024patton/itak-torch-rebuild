@@ -91,7 +91,7 @@ from kernels.k1_gemv import (
     THREADS as K1_THREADS,
     ROWS_PER_WG as K1_RPW,
 )
-from kernels.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
 from kernels.q5k_gemv import (
     q5k_gemv_kernel,
     THREADS as Q5_THREADS,

@@ -42,7 +42,7 @@ from std.time import perf_counter_ns
 from max.gpu import block_idx, thread_idx
 from max.gpu.host import DeviceBuffer, DeviceContext
 
-from kernels.q6k_gemv import (
+from kernels.q6k_gemv.q6k_gemv import (
     SB_BYTES as Q6_SB_BYTES,
     SB_ELEMS as Q6_SB_ELEMS,
     THREADS as Q6_THREADS,
@@ -53,7 +53,7 @@ from kernels.q6k_gemv import (
     q6k_gemv_kernel_w32,
     vdr_grid,
 )
-from kernels.q6k_gemv_r2 import (
+from kernels.q6k_gemv.q6k_gemv_r2 import (
     Q6K_R2_ROWS,
     q6k_gemv_kernel_vdr_r2,
 )

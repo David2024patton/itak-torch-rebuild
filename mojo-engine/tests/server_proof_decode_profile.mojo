@@ -62,7 +62,7 @@ from kernels.q5k_gemv import (
     THREADS as Q5_THREADS,
     ROWS_PER_WG as Q5_ROWS_PER_WG,
 )
-from kernels.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_kernel, THREADS as Q6_THREADS
 from model.gpu_layer import (
     GATE_THREADS,
     attention_device_resident_cfg,

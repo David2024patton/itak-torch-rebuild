@@ -17,7 +17,7 @@ from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
 from kernels.q5k_gemv import q5k_gemv_cpu
-from kernels.q6k_gemv import q6k_gemv_cpu
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 from kernels.verify_gemv import (
     DT_F16,
     DT_F32,

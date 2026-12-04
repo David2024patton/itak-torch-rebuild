@@ -533,6 +533,38 @@ def split_json_array(raw: String) raises -> List[String]:
     raise Error("serve_bad_json: unterminated JSON array")
 
 
+def json_content_part_has_image(body: String) raises -> Bool:
+    """True when any content part inside the `messages`
+    array is typed as an image: a `"type"` key whose string
+    value is "image_url", "image", or "input_image"
+    (cycle-2 fix G066). The scan is scoped to the messages
+    array text, and each `"type"` value is read with the
+    real string scanner, so a type-shaped text inside a
+    string value never matches."""
+    var messages_raw = json_raw_field(body, "messages")
+    if messages_raw == "":
+        return False
+    var needle = String('"type"')
+    var from_idx = 0
+    while True:
+        var at = _find_substring(messages_raw, needle, from_idx)
+        if at == -1:
+            return False
+        var i = _skip_ws(messages_raw, at + needle.byte_length())
+        if i < messages_raw.byte_length() and messages_raw.as_bytes()[i] == 58:
+            var vstart = _skip_ws(messages_raw, i + 1)
+            var parsed = parse_json_string_at(messages_raw, vstart)
+            if (
+                parsed[0] == "image_url"
+                or parsed[0] == "image"
+                or parsed[0] == "input_image"
+            ):
+                return True
+            from_idx = parsed[1]
+        else:
+            from_idx = at + needle.byte_length()
+
+
 def json_content_strings(body: String) raises -> List[String]:
     """Every `"content": "..."` string value in order.
 

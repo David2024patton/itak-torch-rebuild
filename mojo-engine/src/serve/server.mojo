@@ -18,6 +18,7 @@ from config import ENGINE_NAME, ENGINE_VERSION
 from serve.history import DEBUG_LEVEL_BENCHMARK, valid_debug_level
 from serve.json import (
     has_json_key,
+    json_content_part_has_image,
     json_content_strings,
     json_escape,
     json_float_field,
@@ -133,6 +134,11 @@ def chat_request_has_image(body: String) raises -> Bool:
     if has_json_key(body, "images"):
         return True
     if has_json_key(body, "input_image"):
+        return True
+    # Cycle-2 fix G066: a message content part typed as an
+    # image is an image too (the docstring above always
+    # claimed this; the scan now exists).
+    if json_content_part_has_image(body):
         return True
     return False
 

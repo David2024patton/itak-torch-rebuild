@@ -252,6 +252,31 @@ def test_chat_content_scoped_to_messages() raises:
     assert_equal(req.prompt_text, "hello")
 
 
+def test_chat_image_content_part_refused() raises:
+    # G066: an image carried as a typed content part refuses
+    # vision_not_ready, like the top-level shapes.
+    assert_equal(
+        _refusal_name(
+            '{"messages":[{"role":"user","content":['
+            '{"type":"text","text":"hi"},'
+            '{"type":"image_url","image_url":{"url":"data:.."}}]}]}'
+        ),
+        "vision_not_ready",
+    )
+    assert_equal(
+        _refusal_name(
+            '{"messages":[{"role":"user","content":['
+            '{"type":"image","source":{}}]}]}'
+        ),
+        "vision_not_ready",
+    )
+    # Text-only content parts still parse.
+    var req = parse_chat_request(
+        '{"messages":[{"role":"user","content":"hello"}]}', 64, 512, 32768
+    )
+    assert_equal(req.prompt_text, "hello")
+
+
 def test_chat_parse_shapes() raises:
     var a = parse_chat_request('{"prompt":"hello"}', 64, 512, 32768)
     assert_equal(a.prompt_text, "hello")

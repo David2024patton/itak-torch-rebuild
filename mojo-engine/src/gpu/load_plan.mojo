@@ -522,29 +522,36 @@ def plan_load(
         if fits_capacity >= min_draft_cache_positions:
             if fits_capacity < capacity:
                 capacity = fits_capacity
-            draft = _draft_bytes(
-                draft_fixed_bytes, draft_cache_bytes_per_position, capacity
-            )
-            total = _plan_total(
-                weights_bytes, kv, prefix, draft, scratch_bytes
-            )
-            yields.append(String("draft_cache"))
-            return LoadPlan(
-                weights_bytes,
-                kv,
-                kv_scales,
-                prefix_pool_bytes,
-                prefix,
-                draft,
-                scratch_bytes,
-                total,
-                budget_bytes,
-                requested_context_len,
-                context,
-                requested_draft_cache_capacity,
-                capacity,
-                _join_yields(yields),
-            )
+                draft = _draft_bytes(
+                    draft_fixed_bytes,
+                    draft_cache_bytes_per_position,
+                    capacity,
+                )
+                total = _plan_total(
+                    weights_bytes, kv, prefix, draft, scratch_bytes
+                )
+                yields.append(String("draft_cache"))
+                return LoadPlan(
+                    weights_bytes,
+                    kv,
+                    kv_scales,
+                    prefix_pool_bytes,
+                    prefix,
+                    draft,
+                    scratch_bytes,
+                    total,
+                    budget_bytes,
+                    requested_context_len,
+                    context,
+                    requested_draft_cache_capacity,
+                    capacity,
+                    _join_yields(yields),
+                )
+            # No shrink: the repricing bought nothing, so
+            # the draft_cache yield is NOT recorded and this
+            # line does not settle the plan; the plan falls
+            # through to the floor state below, unsettled
+            # for this line (cycle-2 critic fix G478).
         capacity = min_draft_cache_positions
         draft = _draft_bytes(
             draft_fixed_bytes, draft_cache_bytes_per_position, capacity

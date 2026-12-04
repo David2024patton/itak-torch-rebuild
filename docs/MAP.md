@@ -5,21 +5,24 @@ WHAT THIS FILE IS: the whole project laid out, at docs/MAP.md: every
 module, page, screen, engine, and service, and every link between them
 traced BOTH ways (what it points to, and what points back at it). It
 exists so anyone can see the entire system at once and think about it
-whole. A rendered visual version is generated from this file.
+whole. A rendered visual version is generated from the NODES.md and
+WIRES.md tables by tools/relmap/, never from this file.
 
 EXACT STRUCTURE:
-- "## The grid": a table of every node: name, kind (page, screen,
-  module, engine, service, external), what it owns.
-- "## Links": a table of every connection: from, to, kind (navigates,
-  calls, reads, writes, emits, hosts), and the backlink (the reverse
-  relationship, named, or "none").
-- "## Diagram": a Mermaid flowchart of the same nodes and links, kept
-  in sync with the tables above it.
-- "## Flows": the two or three main journeys through the system, in
-  words, step by step.
+- "## The grid (summary by area)": one row per area, summarising the
+  full node table in docs/relational-map/NODES.md.
+- "## Links (summary)": the load-bearing wires only; the full wire
+  table is docs/relational-map/WIRES.md.
+- "## Diagram": an overview Mermaid flowchart; per-area diagrams are
+  in docs/relational-map/DIAGRAM.md.
+- "## Flows": the main journeys through the system, in words, step
+  by step.
+A rendered visual version is generated from the NODES.md and WIRES.md
+tables by tools/relmap/, never from this file.
 
 RULES:
-- Every node in the tables appears in the diagram and vice versa.
+- Every node in NODES.md appears in at least one DIAGRAM.md diagram
+  and vice versa; this summary names areas, not nodes.
 - When a module or link is added or removed, this file changes in the
   same commit.
 - Facts only: the map shows what exists, with planned nodes marked

@@ -292,6 +292,18 @@ def append_row(dir: String, row: LedgerRow) raises:
             + row.stage
             + " contains a newline"
         )
+    if find_sub(row.detail, ";") >= 0:
+        var segments = row.detail.split(";")
+        for si in range(len(segments)):
+            var segment = trim(String(segments[si]))
+            if find_sub(segment, "=") < 0:
+                raise Error(
+                    "tuner_ledger_bad_detail: detail for "
+                    + row.combo
+                    + "/"
+                    + row.stage
+                    + " contains a ';' inside a value"
+                )
     append_file(ledger_jsonl_path(dir), row_to_json(row) + "\n")
     var rows = read_ledger(dir)
     write_file(ledger_md_path(dir), ledger_markdown(rows))

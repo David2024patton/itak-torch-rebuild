@@ -542,6 +542,26 @@ def test_ledger_resume_and_malformed() raises:
         refusal.startswith("tuner_ledger_malformed"),
         "the refusal must name tuner_ledger_malformed, got " + refusal,
     )
+    var bad_refused = False
+    var bad_refusal = String("")
+    try:
+        append_row(
+            dir,
+            LedgerRow(
+                "s", "c", "prefill", "MEASURED", "prefill512=300;note=a;b"
+            ),
+        )
+    except e:
+        bad_refused = True
+        bad_refusal = String(e)
+    assert_true(
+        bad_refused, "a detail with a ';' inside a value must refuse"
+    )
+    assert_true(
+        bad_refusal.startswith("tuner_ledger_bad_detail"),
+        "the refusal must name tuner_ledger_bad_detail, got "
+        + bad_refusal,
+    )
 
 
 def test_report_ranks_and_flags() raises:

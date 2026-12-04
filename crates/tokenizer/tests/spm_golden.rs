@@ -341,8 +341,20 @@ fn tinyllama_decode_reproduces_fixture_text() {
         // Completion: the terminal stop token carries no text in the
         // golden records, so it is excluded when a record ended on
         // EOS (the golden runner's rule).
-        let ids = if record.ended_with_eos {
-            &record.completion_token_ids[..record.completion_token_ids.len() - 1]
+        let ids: &[u32] = if record.ended_with_eos {
+            record
+                .completion_token_ids
+                .strip_suffix(&[record
+                    .completion_token_ids
+                    .last()
+                    .copied()
+                    .unwrap_or_default()])
+                .unwrap_or_else(|| {
+                    panic!(
+                        "record {} ended_with_eos with no completion ids",
+                        record.id
+                    )
+                })
         } else {
             &record.completion_token_ids[..]
         };

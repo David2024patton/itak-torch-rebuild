@@ -451,7 +451,9 @@ struct PrefixPool(Copyable, Movable):
         exactly this salt. A disagreement means the 64-bit
         hash collided; refuse BY NAME instead of serving
         another request's rows."""
-        var block = self.blocks[idx].copy()
+        # Cycle-2 fix G088: verify against a borrowed ref,
+        # not a per-block copy of the whole stored block.
+        ref block = self.blocks[idx]
         if block.salt != salt:
             var _refusal_msg_8 = (
                 "prefix_hash_collision: block salt disagrees with"

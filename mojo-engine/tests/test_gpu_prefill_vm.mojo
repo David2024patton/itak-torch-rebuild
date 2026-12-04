@@ -1,7 +1,7 @@
 # test_gpu_prefill_vm.mojo - VM tests for Wave D Lane D1's
 # batched-prefill pure parts (src/model/gpu_layer_batch.mojo
-# shape validators and row slicing, src/model/gpu_model.mojo's
-# prefill row helpers).
+# shape validators and row slicing, the gpu_model
+# package's prefill row helpers).
 #
 # The device launches themselves are proven on the card by
 # tests/server_proof_gemm.mojo, tests/server_proof_prefill.mojo

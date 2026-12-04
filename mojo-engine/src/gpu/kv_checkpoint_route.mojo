@@ -17,8 +17,9 @@
 # verify round without caring which route produced it.
 # This struct is that route-blind handle: exactly one
 # slot is filled, the is_* flags say which, and the
-# model's session wrappers (model/gpu_model.mojo) are
-# the only producers and consumers.
+# model's session wrappers (the model.gpu_model
+# package, cycle-2 fix G063) are the only producers
+# and consumers.
 #
 # The checkpoint types themselves stay in their store
 # modules: their plans are the shared

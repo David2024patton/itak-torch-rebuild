@@ -241,18 +241,24 @@ impl KvSnapshot {
             // A structurally sound snapshot can still carry corrupt
             // payloads: a NaN or infinite K/V element would restore
             // silently and poison every later attention score.
-            // Refuse the first non-finite element by name.
-            for (flat, value) in layer.keys.iter().enumerate() {
+            // Refuse the first non-finite element by name, in one
+            // scan over both blocks instead of a pass per block.
+            let elements = layer
+                .keys
+                .iter()
+                .enumerate()
+                .map(|(flat, value)| ("key", flat, value))
+                .chain(
+                    layer
+                        .values
+                        .iter()
+                        .enumerate()
+                        .map(|(flat, value)| ("value", flat, value)),
+                );
+            for (which, flat, value) in elements {
                 if !value.is_finite() {
                     return Err(inconsistent(format!(
-                        "layer {index}: key element at flat index {flat} is not finite ({value})"
-                    )));
-                }
-            }
-            for (flat, value) in layer.values.iter().enumerate() {
-                if !value.is_finite() {
-                    return Err(inconsistent(format!(
-                        "layer {index}: value element at flat index {flat} is not finite ({value})"
+                        "layer {index}: {which} element at flat index {flat} is not finite ({value})"
                     )));
                 }
             }
@@ -427,12 +433,8 @@ impl KvSnapshot {
             out.extend_from_slice(&(layer.rows(self.geometry.row_floats()) as u64).to_le_bytes());
         }
         for layer in &self.layers {
-            for value in &layer.keys {
-                out.extend_from_slice(&value.to_le_bytes());
-            }
-            for value in &layer.values {
-                out.extend_from_slice(&value.to_le_bytes());
-            }
+            extend_f32_block(&mut out, &layer.keys);
+            extend_f32_block(&mut out, &layer.values);
         }
         let sum = hash::checksum(&out);
         out.extend_from_slice(&sum.to_le_bytes());
@@ -568,6 +570,18 @@ fn inconsistent(detail: String) -> KvError {
     KvError::InconsistentSnapshot { detail }
 }
 
+/// Append one f32 block to `out` as little-endian bytes: the
+/// endianness conversion runs in one chunked pass over a scratch
+/// block and the block lands in `out` with a single bulk
+/// `extend_from_slice`, instead of one 4-byte extend per float.
+fn extend_f32_block(out: &mut Vec<u8>, values: &[f32]) {
+    let mut block = vec![0_u8; values.len() * 4];
+    for (chunk, value) in block.chunks_exact_mut(4).zip(values) {
+        chunk.copy_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&block);
+}
+
 /// A strict little-endian cursor over a snapshot byte stream.
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -624,10 +638,17 @@ impl<'a> Reader<'a> {
                 detail: "float count overflows the byte count".to_string(),
             })?;
         let bytes = self.take(byte_count)?;
-        Ok(bytes
-            .chunks_exact(4)
-            .map(|chunk| f32::from_le_bytes(chunk.try_into().expect("chunks of 4")))
-            .collect())
+        // One bulk pass over the block's bytes: the destination
+        // is allocated once at the block's exact size and filled
+        // by a single chunked conversion, not grown float by
+        // float.
+        let mut out = Vec::with_capacity(count);
+        out.extend(
+            bytes
+                .chunks_exact(4)
+                .map(|chunk| f32::from_le_bytes(chunk.try_into().expect("chunks of 4"))),
+        );
+        Ok(out)
     }
 }
 

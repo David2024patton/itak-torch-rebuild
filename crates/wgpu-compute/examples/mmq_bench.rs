@@ -4,9 +4,11 @@
 //! Q6_K tensors resident, each projection shape run through
 //! the GEMV replay, the shipped f32 GEMM (t32x128), and the
 //! MMQ at both tile shapes, with the K12 quantize pass timed
-//! both alone and composed into the MMQ total. The GEMV at
-//! batch 1 doubles as the window canary (~816 GB/s Q4_K,
-//! ~832 GB/s Q6_K in a healthy window).
+//! both alone and composed into the MMQ total. One explicit
+//! batch-1 GEMV pass per tensor runs before the table as the
+//! window canary (~816 GB/s Q4_K, ~832 GB/s Q6_K in a healthy
+//! window; CANARY_FLOOR_GB_S names the floor it is read
+//! against).
 //!
 //! The wide-tile double-buffered MMQ (K15 for Q4_K, K16 for
 //! Q6_K) runs in the same per-tensor table at every tile
@@ -56,6 +58,12 @@ fn lcg_input(seed: u64, count: usize) -> Vec<f32> {
 
 /// One encodable dispatch, whichever kernel built it; the
 /// bench times compositions, not types.
+/// The window canary's floor: healthy windows put the
+/// batch-1 GEMV stream at ~816 GB/s (Q4_K) and ~832 GB/s
+/// (Q6_K); a canary under this floor names the window slow
+/// before any MMQ verdict is read from it.
+const CANARY_FLOOR_GB_S: f64 = 700.0;
+
 enum BenchCall {
     K1(K1Call),
     K2(K2Call),
@@ -282,6 +290,27 @@ fn main() -> ExitCode {
         match ty {
             GgmlType::Q4K => {
                 let w = k1.upload(ctx, name, raw, *inn, *out).expect("k1 upload");
+                // The window canary first: one explicit
+                // batch-1 GEMV pass, labeled, before the table.
+                let canary = [BenchCall::K1(
+                    k1.prepare(ctx, &w, &in_buf, &out_buf, 1)
+                        .expect("k1 canary prepare"),
+                )];
+                let canary_s = time_calls(ctx, &canary, warmup, iters);
+                let canary_gbs = *bytes as f64 / canary_s / 1e9;
+                println!(
+                    "  {:<22} {:>9.3} ms  {:>9.0} tok/s  {:>7.1} GB/s stream  canary (batch-1 gemv)",
+                    "canary",
+                    canary_s * 1e3,
+                    1.0 / canary_s,
+                    canary_gbs
+                );
+                if canary_gbs < CANARY_FLOOR_GB_S {
+                    println!(
+                        "  CANARY FAIL: {canary_gbs:.1} GB/s is below the {CANARY_FLOOR_GB_S:.0} GB/s floor \
+                         (healthy windows ~816 Q4_K / ~832 Q6_K); treat this window's MMQ verdicts as suspect"
+                    );
+                }
                 let gemv = [BenchCall::K1(
                     k1.prepare(ctx, &w, &in_buf, &out_buf, batch)
                         .expect("k1 prepare"),
@@ -339,6 +368,27 @@ fn main() -> ExitCode {
             }
             GgmlType::Q6K => {
                 let w = k2.upload(ctx, name, raw, *inn, *out).expect("k2 upload");
+                // The window canary first: one explicit
+                // batch-1 GEMV pass, labeled, before the table.
+                let canary = [BenchCall::K2(
+                    k2.prepare(ctx, &w, &in_buf, &out_buf, 1)
+                        .expect("k2 canary prepare"),
+                )];
+                let canary_s = time_calls(ctx, &canary, warmup, iters);
+                let canary_gbs = *bytes as f64 / canary_s / 1e9;
+                println!(
+                    "  {:<22} {:>9.3} ms  {:>9.0} tok/s  {:>7.1} GB/s stream  canary (batch-1 gemv)",
+                    "canary",
+                    canary_s * 1e3,
+                    1.0 / canary_s,
+                    canary_gbs
+                );
+                if canary_gbs < CANARY_FLOOR_GB_S {
+                    println!(
+                        "  CANARY FAIL: {canary_gbs:.1} GB/s is below the {CANARY_FLOOR_GB_S:.0} GB/s floor \
+                         (healthy windows ~816 Q4_K / ~832 Q6_K); treat this window's MMQ verdicts as suspect"
+                    );
+                }
                 let gemv = [BenchCall::K2(
                     k2.prepare(ctx, &w, &in_buf, &out_buf, batch)
                         .expect("k2 prepare"),

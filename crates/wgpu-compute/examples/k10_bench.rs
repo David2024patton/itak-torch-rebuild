@@ -3,8 +3,9 @@
 //! at a prefill batch through the GEMV kernels and through
 //! the GEMM variants, and report per-tensor pass time,
 //! tokens/s (batch rows per second), and the effective weight
-//! stream. The GEMV at batch 1 doubles as the window canary:
-//! its GB/s is the number BACKEND.md's healthy windows put at
+//! stream. One explicit batch-1 GEMV pass per tensor runs
+//! before the table as the window canary: its GB/s is the
+//! number BACKEND.md's healthy windows put at
 //! ~816 (Q4_K) and ~832 (Q6_K), so a slow window shows itself
 //! before any GEMM verdict is read from it.
 //!
@@ -72,12 +73,19 @@ impl BenchCall {
     }
 }
 
+/// The window canary's floor: BACKEND.md's healthy windows
+/// put the batch-1 GEMV stream at ~816 GB/s (Q4_K) and
+/// ~832 GB/s (Q6_K); a canary under this floor names the
+/// window slow before any GEMM verdict is read from it.
+const CANARY_FLOOR_GB_S: f64 = 700.0;
+
 struct TensorBench {
     name: String,
     family: &'static str,
     bytes: u64,
     inn: usize,
     out: usize,
+    canary: BenchCall,
     calls: Vec<(String, BenchCall)>,
 }
 
@@ -237,9 +245,14 @@ fn main() -> ExitCode {
         let in_buf = ctx.upload_f32("bench input", &input);
         let out_buf = ctx.scratch_buffer("bench output", (batch as usize * out * 4) as u64);
         let mut calls: Vec<(String, BenchCall)> = Vec::new();
+        let canary: BenchCall;
         match ty {
             GgmlType::Q4K => {
                 let w = k1.upload(ctx, name, raw, *inn, *out).expect("k1 upload");
+                canary = BenchCall::K1(
+                    k1.prepare(ctx, &w, &in_buf, &out_buf, 1)
+                        .expect("k1 canary prepare"),
+                );
                 calls.push((
                     "gemv".to_string(),
                     BenchCall::K1(
@@ -260,6 +273,10 @@ fn main() -> ExitCode {
             }
             GgmlType::Q6K => {
                 let w = k2.upload(ctx, name, raw, *inn, *out).expect("k2 upload");
+                canary = BenchCall::K2(
+                    k2.prepare(ctx, &w, &in_buf, &out_buf, 1)
+                        .expect("k2 canary prepare"),
+                );
                 calls.push((
                     "gemv".to_string(),
                     BenchCall::K2(
@@ -286,6 +303,7 @@ fn main() -> ExitCode {
             bytes: *bytes,
             inn: *inn,
             out: *out,
+            canary,
             calls,
         });
     }
@@ -298,6 +316,22 @@ fn main() -> ExitCode {
             "\n{} [{} x {}] {}: {} bytes",
             bench.name, bench.inn, bench.out, bench.family, bench.bytes
         );
+        // The window canary first: one explicit batch-1 GEMV
+        // pass, labeled, before any table row is read.
+        let canary_secs = time_calls(ctx, std::slice::from_ref(&bench.canary), warmup, iters);
+        let canary_gbs = bench.bytes as f64 / canary_secs / 1e9;
+        println!(
+            "  {:<12} {:9.3} ms/pass  {:9.1} tok/s  stream {canary_gbs:8.1} GB/s  canary (batch-1 gemv)",
+            "canary",
+            canary_secs * 1e3,
+            1.0 / canary_secs
+        );
+        if canary_gbs < CANARY_FLOOR_GB_S {
+            println!(
+                "  CANARY FAIL: {canary_gbs:.1} GB/s is below the {CANARY_FLOOR_GB_S:.0} GB/s floor \
+                 (healthy windows ~816 Q4_K / ~832 Q6_K); treat this window's GEMM verdicts as suspect"
+            );
+        }
         for (label, call) in &bench.calls {
             let secs = time_calls(ctx, std::slice::from_ref(call), warmup, iters);
             let ms = secs * 1e3;

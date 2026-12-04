@@ -103,7 +103,7 @@ def cmd_llama(a):
     with open(log_path, "w") as lf:
         proc = subprocess.Popen(
             [str(bin_dir / "llama-server"), "-m", a.model,
-             "-ngl", str(a.ngl), "-c", str(CTX), "-t", str(THREADS),
+             "-ngl", str(a.ngl), "-c", str(a.ctx), "-t", str(a.threads),
              "--host", "127.0.0.1", "--port", str(a.port)],
             stdout=lf, stderr=subprocess.STDOUT)
     result = {"stack": f"llama-{a.tag}", "bin_dir": str(bin_dir),
@@ -117,7 +117,7 @@ def cmd_llama(a):
                  "--ids", "--no-escape"],
                 capture_output=True, text=True, check=True).stdout.strip())
             body = json.dumps({
-                "prompt": ids, "n_predict": N_TOKENS, "temperature": 0,
+                "prompt": ids, "n_predict": a.n_tokens, "temperature": 0,
                 "seed": 42, "n_probs": 5, "ignore_eos": True,
                 "cache_prompt": False}).encode("utf-8")
             req = urllib.request.Request(
@@ -187,7 +187,7 @@ def cmd_ours(a):
             "prompt_ids": p_ids,
             "generated_ids": generated,
             "top1_probs": [(tops[p][0]["prob"] if tops.get(p) else None)
-                           for p in range(1, N_TOKENS + 1)],
+                           for p in range(1, a.n_tokens + 1)],
             "first_top5": [{"id": t["id"], "prob": t["prob"]}
                            for t in tops.get(1, [])],
             "tops": {str(k): v for k, v in sorted(tops.items())},
@@ -275,11 +275,15 @@ def main():
     q.add_argument("--out-dir", required=True)
     q.add_argument("--repo", default=".")
     q.add_argument("--model", default=MODEL_DEFAULT)
+    q.add_argument("--ctx", type=int, default=CTX)
+    q.add_argument("--threads", type=int, default=THREADS)
+    q.add_argument("--n-tokens", type=int, default=N_TOKENS)
     q.set_defaults(fn=cmd_llama)
     q = sub.add_parser("ours")
     q.add_argument("--tag", required=True)
     q.add_argument("--out-dir", required=True)
     q.add_argument("--log", action="append", required=True)
+    q.add_argument("--n-tokens", type=int, default=N_TOKENS)
     q.set_defaults(fn=cmd_ours)
     q = sub.add_parser("compare")
     q.add_argument("--out-dir", required=True)

@@ -664,9 +664,19 @@ def dequant_q8_1_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
     return out^
 
 
-def iq4nl_value(idx: Int) -> Int:
+def iq4nl_value(idx: Int) raises -> Int:
     """The IQ4_NL non-linear codebook (ggml kvalues_iq4nl):
-    the 16 signed levels a nibble selects."""
+    the 16 signed levels a nibble selects. An index
+    outside 0..15 refuses by name (cycle-2 fix G392):
+    falling through to the idx-15 level would silently
+    decode a corrupt nibble as a real level."""
+    if idx < 0 or idx > 15:
+        raise Error(
+            "dequant_iq4nl_index_out_of_range: iq4nl_value"
+            " index "
+            + String(idx)
+            + " is outside the codebook's 0..15"
+        )
     if idx == 0:
         return -127
     if idx == 1:

@@ -310,5 +310,25 @@ def test_iq4nl_codebook_single_source() raises:
         )
 
 
+def test_iq4nl_value_refuses_out_of_range() raises:
+    # Cycle-2 fix G392: an index outside the codebook
+    # refuses by name instead of falling through to the
+    # idx-15 level.
+    var bads = List[Int]()
+    bads.append(-1)
+    bads.append(16)
+    bads.append(100)
+    for bad in bads:
+        var refused = String("")
+        try:
+            _ = iq4nl_value(bad)
+        except e:
+            refused = String(e)
+        assert_true(
+            refused.find("dequant_iq4nl_index_out_of_range") != -1,
+            "index " + String(bad) + " refuses by name",
+        )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

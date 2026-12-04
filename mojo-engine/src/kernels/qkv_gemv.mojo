@@ -394,6 +394,17 @@ def main() raises:
     var cols = arg_int("qkv_gemv", args, "--cols", "6656")
     var iters = arg_int("qkv_gemv", args, "--iters", "0")
     var warmup = arg_int("qkv_gemv", args, "--warmup", "3")
+    if q_rows <= 0 or k_rows <= 0 or v_rows <= 0 or cols <= 0:
+        raise Error(
+            "gemv_zero_extent: qkv_gemv got q_rows="
+            + String(q_rows)
+            + " k_rows="
+            + String(k_rows)
+            + " v_rows="
+            + String(v_rows)
+            + " cols="
+            + String(cols)
+        )
     if cols % SB_ELEMS != 0:
         refuse_with("qkv_gemv", 
             "bad shape",

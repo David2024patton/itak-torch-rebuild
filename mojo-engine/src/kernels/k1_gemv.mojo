@@ -697,6 +697,13 @@ def main() raises:
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
     var vdr = arg_present(args, "--vdr")
+    if rows <= 0 or cols <= 0:
+        raise Error(
+            "gemv_zero_extent: k1_gemv got rows="
+            + String(rows)
+            + " cols="
+            + String(cols)
+        )
     if cols % SB_ELEMS != 0:
         refuse_with("k1_gemv", 
             "bad shape",

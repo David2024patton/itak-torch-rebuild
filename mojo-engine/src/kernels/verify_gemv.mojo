@@ -809,6 +809,24 @@ def verify_gemv_device_f32(
 ) raises -> DeviceBuffer[DType.float32]:
     """The F32 slot form of verify_gemv_device_u8."""
     _ = verify_check_t(t_count, min_t, max_t)
+    if view.rows <= 0 or view.cols <= 0:
+        raise Error(
+            "gpu_layer_bad_shape: "
+            + view.name
+            + " has non-positive shape "
+            + String(view.rows)
+            + "x"
+            + String(view.cols)
+        )
+    if len(xs_buf) != t_count * view.cols:
+        raise Error(
+            "gpu_layer_bad_shape: "
+            + view.name
+            + " expects an input of "
+            + String(t_count * view.cols)
+            + " elements (T x cols), got "
+            + String(len(xs_buf))
+        )
     var y_dev = rt.acquire_f32(t_count * view.rows)
     rt.ctx.enqueue_function[verify_gemv_kernel_f32](
         view.buffer,
@@ -853,6 +871,13 @@ def main() raises:
     var out_path = arg_value(
         args, "--out", fixture_dir + "/mojo_verify_out_f32.bin"
     )
+    if rows <= 0 or cols <= 0:
+        raise Error(
+            "gemv_zero_extent: verify_gemv got rows="
+            + String(rows)
+            + " cols="
+            + String(cols)
+        )
     try:
         _ = verify_check_t(t_count, 2, VERIFY_T_CAP)
     except e:

@@ -229,6 +229,13 @@ def main() raises:
     var cols = arg_int("gate_up_gemv", args, "--cols", "6656")
     var iters = arg_int("gate_up_gemv", args, "--iters", "0")
     var warmup = arg_int("gate_up_gemv", args, "--warmup", "3")
+    if rows <= 0 or cols <= 0:
+        raise Error(
+            "gemv_zero_extent: gate_up_gemv got rows="
+            + String(rows)
+            + " cols="
+            + String(cols)
+        )
     if cols % SB_ELEMS != 0:
         refuse_with("gate_up_gemv", 
             "bad shape",

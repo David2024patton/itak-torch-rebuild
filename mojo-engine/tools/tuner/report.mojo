@@ -515,17 +515,32 @@ def runs_index(
         )
     for si in range(len(sweep_ids)):
         var rows = sweep_rows[si].copy()
-        var combos_seen = List[String]()
+        # The headline accounting comes from the resolve rows,
+        # not from counting distinct combo names over every row:
+        # the referee enumerates each combination exactly once at
+        # the resolve stage, and its verdict is the accounting of
+        # record (canonical measured / refused / duplicate).
+        var measured = 0
+        var refused = 0
+        var duplicates = 0
         for ri in range(len(rows)):
-            var seen = False
-            for ci in range(len(combos_seen)):
-                if combos_seen[ci] == rows[ri].combo:
-                    seen = True
-                    break
-            if not seen:
-                combos_seen.append(rows[ri].combo)
-        var headline = String("combinations recorded: ") + String(
-            len(combos_seen)
+            if rows[ri].stage == "resolve":
+                if rows[ri].verdict == "OK":
+                    measured += 1
+                elif rows[ri].verdict == "REFUSED":
+                    refused += 1
+                elif rows[ri].verdict == "SKIPPED-DUPLICATE":
+                    duplicates += 1
+        var headline = (
+            String("combinations recorded: ")
+            + String(measured + refused + duplicates)
+            + " enumerated ("
+            + String(measured)
+            + " canonical measured / "
+            + String(refused)
+            + " refused / "
+            + String(duplicates)
+            + " duplicates)"
         )
         var decode_row = row_for(rows, "default", "decode")
         if decode_row:
@@ -539,7 +554,9 @@ def runs_index(
             + headline
             + " | ledger: tools/tuner/runs/"
             + sweep_ids[si]
-            + "/ |\n"
+            + "/ (not committed; see "
+            + sweep_source(sweep_ids[si])
+            + ") |\n"
         )
     out += "\n"
     return out

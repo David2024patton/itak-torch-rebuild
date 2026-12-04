@@ -1,7 +1,8 @@
 //! `torch-math`: reference `f32` math primitives for the iTaK Torch engine.
 //!
 //! This crate is the math the audit of the old Go native engine demanded
-//! (see `~/workspace/model-teardown/audit-native-engine.md`): the forward
+//! (audit of the old Go native engine, 2026-10; findings summarised in
+//! this paragraph): the forward
 //! there had no RoPE at all, no final norm before the LM head, an RMSNorm
 //! epsilon hardcoded to `1e-6`, and the FFN activation hardcoded to
 //! SwiGLU for every family. Here, every one of those choices is a

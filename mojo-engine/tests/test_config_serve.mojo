@@ -27,6 +27,7 @@ from config import (
     DEFAULT_SERVE_PORT,
     EngineConfig,
     ServeKnobs,
+    parse_gpu_peak_bandwidth_gbps,
     validate_serve,
 )
 
@@ -76,6 +77,28 @@ def test_serve_validate_refuses_default_over_max() raises:
         refused = "MOJO_ENGINE_SERVE_DEFAULT_MAX_TOKENS" in String(e)
     assert_true(refused)
     validate_serve(ServeKnobs(default_max_tokens=512, max_tokens=512))
+
+
+def test_parse_gpu_peak_bandwidth_refuses_non_finite() raises:
+    # Cycle-2 critic fixes G408/G409: an overflowing
+    # literal parses to +inf and used to pass the <= 0
+    # check; a non-finite result now refuses by name.
+    var huge = String("1")
+    for _ in range(400):
+        huge += "0"
+    var refused = String("")
+    try:
+        _ = parse_gpu_peak_bandwidth_gbps(huge)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS") != -1
+    )
+    assert_true(refused.find("must be finite") != -1)
+    assert_equal(parse_gpu_peak_bandwidth_gbps("960"), Float64(960.0))
+    assert_equal(
+        parse_gpu_peak_bandwidth_gbps("960.5"), Float64(960.5)
+    )
 
 
 def main() raises:

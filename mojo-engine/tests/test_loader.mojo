@@ -17,6 +17,8 @@ from gguf.loader import (
     load_model,
     loader_state,
 )
+from kernels.iq.tables import IqTables
+from model.model import DT_F32, GlimmerModel
 
 
 def test_loader_state_is_named() raises:
@@ -67,6 +69,66 @@ def test_metadata_array_i64_refuses_u64_overflow() raises:
         "overflow element must refuse with the mismatch error, got: "
         + refused,
     )
+
+
+def test_load_slot_refuses_dims_elements_mismatch() raises:
+    # Cycle-2 fix G234: _load_slot checks rows*cols against
+    # the header's element count. A hand-built GgufFile
+    # whose tensor declares dims [3, 3] (9 elements) but
+    # an element count of 8 refuses with model_bad_shape;
+    # the consistent twin (9 declared) loads.
+    var path = "/tmp/test_loader_slot_shape.gguf"
+    var data = List[UInt8]()
+    for _ in range(36):
+        data.append(UInt8(0))
+    var f = open(path, "w")
+    f.write_bytes(data)
+    f.close()
+    var tables = IqTables(
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+        List[UInt8](),
+    )
+    var dims_bad = List[Int]()
+    dims_bad.append(3)
+    dims_bad.append(3)
+    var tensors_bad = List[TensorInfo]()
+    tensors_bad.append(
+        TensorInfo("token_embd.weight", dims_bad.copy(), DT_F32, 0, 8)
+    )
+    var gf_bad = GgufFile(
+        path, 3, 32, 0, 36, 0, False, 0, List[MetadataEntry](), tensors_bad^
+    )
+    var refused = String("")
+    try:
+        _ = GlimmerModel._load_slot(
+            gf_bad, "token_embd.weight", False, tables
+        )
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("model_bad_shape") != -1,
+        "dims/elements mismatch refuses as model_bad_shape, got: "
+        + refused,
+    )
+    var tensors_ok = List[TensorInfo]()
+    tensors_ok.append(
+        TensorInfo("token_embd.weight", dims_bad.copy(), DT_F32, 0, 9)
+    )
+    var gf_ok = GgufFile(
+        path, 3, 32, 0, 36, 0, False, 0, List[MetadataEntry](), tensors_ok^
+    )
+    var slot = GlimmerModel._load_slot(
+        gf_ok, "token_embd.weight", False, tables
+    )
+    assert_equal(slot.rows, 3)
+    assert_equal(slot.cols, 3)
 
 
 def main() raises:

@@ -538,6 +538,19 @@ struct GlimmerModel(Movable):
                 + String(len(info.dims))
                 + " dims"
             )
+        # Cycle-2 fix G234: the slot's rows*cols must equal
+        # the header's element count; a header whose dims
+        # disagree with its own count refuses here instead
+        # of loading a slot whose shape lies downstream.
+        if rows * cols != info.elements:
+            raise Error(
+                "model_bad_shape: tensor "
+                + name
+                + " dims give "
+                + String(rows * cols)
+                + " elements, header declares "
+                + String(info.elements)
+            )
         var values = List[Float32]()
         if info.type_id == DT_F32:
             values = _bytes_to_f32(bytes.copy())

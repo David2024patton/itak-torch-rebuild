@@ -271,12 +271,12 @@ def _refresh_bench(opts: Options, inv: Inventory, combos: List[Combination]) rai
                 if entry.startswith(opts.bench_dir + "/"):
                     link = name
                 elif entry.startswith("bench/"):
-                    # A filing under mojo-engine/bench/: the
-                    # entry is relative to mojo-engine/, but
-                    # the index lives in the root bench/, so
-                    # re-base it; the bare entry would resolve
-                    # to a bench/bench/ path that does not
-                    # exist.
+                    # An entry given relative to mojo-engine/
+                    # (bench/<name>): the filing lives in
+                    # mojo-engine/bench/, a sibling of bench/,
+                    # so the index must climb out and back in;
+                    # the bare bench/ path resolves to
+                    # bench/bench/, which does not exist.
                     link = "../mojo-engine/" + entry
                 filings.append(
                     filing_info(name, link, text_opt.value(), headlines)

@@ -177,6 +177,28 @@ func TestMacroDefinitionAndCall(t *testing.T) {
 	}
 }
 
+// TestMacroCallRefusesSurplusArguments is the G400 proof:
+// arguments a macro cannot take refuse with ErrUnsupported
+// instead of being silently dropped, as Jinja raises.
+func TestMacroCallRefusesSurplusArguments(t *testing.T) {
+	cases := map[string]string{
+		"surplus positional": `{% macro wrap(c) %}<{{ c }}>{% endmacro %}{{ wrap('a', 'b') }}`,
+		"unknown keyword":    `{% macro wrap(c) %}<{{ c }}>{% endmacro %}{{ wrap(c='a', bogus=1) }}`,
+		"duplicate keyword":  `{% macro wrap(c) %}<{{ c }}>{% endmacro %}{{ wrap('a', c='b') }}`,
+	}
+	for name, tmpl := range cases {
+		_, err := chattemplate.Render(tmpl, nil, chattemplate.Params{})
+		if !errors.Is(err, chattemplate.ErrUnsupported) {
+			t.Fatalf("%s: err = %v, want ErrUnsupported", name, err)
+		}
+	}
+	// A well-formed keyword call still renders.
+	got := render(t, `{% macro wrap(c) %}<{{ c }}>{% endmacro %}{{ wrap(c='x') }}`, nil, chattemplate.Params{})
+	if got != "<x>" {
+		t.Fatalf("keyword call: got %q, want %q", got, "<x>")
+	}
+}
+
 func TestNamespaceStateAcrossIterations(t *testing.T) {
 	tmpl := `{% set ns = namespace(seen=false) %}{% for m in messages %}{% if m['role'] == 'system' %}{% set ns.seen = true %}{% endif %}{% endfor %}{% if ns.seen %}HAS{% else %}NONE{% endif %}`
 	got := render(t, tmpl, []chattemplate.Message{

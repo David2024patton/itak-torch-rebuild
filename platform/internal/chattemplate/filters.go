@@ -243,6 +243,28 @@ func evalCall(x *vExpr, e *env) (value, error) {
 		// reach here.
 		return value{}, fmt.Errorf("%w: function call %s(...)", ErrUnsupported, x.s)
 	}
+	// Jinja raises on arguments the macro cannot take; silently
+	// dropping them hides template bugs (G400). A surplus
+	// positional, a keyword naming no parameter, and a keyword
+	// duplicating a positionally filled parameter all refuse.
+	if len(x.args) > len(m.params) {
+		return value{}, fmt.Errorf("%w: macro %q takes %d arguments, got %d positional", ErrUnsupported, x.s, len(m.params), len(x.args))
+	}
+	for name := range x.kw {
+		known := false
+		for i, param := range m.params {
+			if param == name {
+				known = true
+				if i < len(x.args) {
+					return value{}, fmt.Errorf("%w: macro %q got multiple values for argument %q", ErrUnsupported, x.s, name)
+				}
+				break
+			}
+		}
+		if !known {
+			return value{}, fmt.Errorf("%w: macro %q has no parameter %q", ErrUnsupported, x.s, name)
+		}
+	}
 	vars := map[string]value{}
 	for i, param := range m.params {
 		if i < len(x.args) {

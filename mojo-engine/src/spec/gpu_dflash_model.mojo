@@ -627,6 +627,7 @@ struct DeviceDflashModel(Movable):
     var cpu: DflashModel
     var cache: DeviceDflashCache
     var wmma: Bool
+    var scratch_pool: Bool
 
     @staticmethod
     def build(
@@ -634,12 +635,15 @@ struct DeviceDflashModel(Movable):
         var cpu: DflashModel,
         cache_capacity: Int,
         wmma: Bool = False,
+        scratch_pool: Bool = False,
     ) raises -> DeviceDflashModel:
         """wmma is the engine's existing prefill WMMA flag
         (MOJO_ENGINE_PREFILL_WMMA, off by default), threaded
         from the runner: on the block route's GEMM arm it
         selects the WMMA GEMM kernels for byte slots,
-        exactly the batch layer's own choice."""
+        exactly the batch layer's own choice. scratch_pool
+        is MOJO_ENGINE_DFLASH_SCRATCH_POOL (cycle-2 fix
+        G178), threaded the same way."""
         var weights = DeviceDflashWeights.build(rt, cpu)
         var cache = DeviceDflashCache.build(rt, cpu.cfg.copy(), cache_capacity)
         _ = log_debug(
@@ -649,7 +653,9 @@ struct DeviceDflashModel(Movable):
             + " capacity="
             + String(cache_capacity),
         )
-        return DeviceDflashModel(weights^, cpu^, cache^, wmma)
+        return DeviceDflashModel(
+            weights^, cpu^, cache^, wmma, scratch_pool
+        )
 
     def __init__(
         out self,
@@ -657,11 +663,45 @@ struct DeviceDflashModel(Movable):
         var cpu: DflashModel,
         var cache: DeviceDflashCache,
         wmma: Bool = False,
+        scratch_pool: Bool = False,
     ):
         self.weights = weights^
         self.cpu = cpu^
         self.cache = cache^
         self.wmma = wmma
+        self.scratch_pool = scratch_pool
+
+    def _scratch_f32(
+        self, mut rt: GpuRuntime, n: Int
+    ) raises -> DeviceBuffer[DType.float32]:
+        """One scratch buffer of n floats for a full-write
+        consumer (cycle-2 fix G178): the runtime scratch
+        pool when the knob is on (contents undefined -
+        every routed consumer writes every element before
+        any read: the rope kernels cover all pairs, the
+        scores kernel writes every (row, head, position)
+        element including masked sentinels, the attend
+        kernel writes every output element, the residual
+        and SwiGLU kernels are elementwise-full, and the
+        row placements fill every row - so no zero-fill
+        exception exists), the standing zero-filled
+        allocation when off."""
+        if self.scratch_pool:
+            return rt.acquire_f32(n)
+        return create_zero_f32(rt, n)
+
+    def _release_scratch(
+        self,
+        mut rt: GpuRuntime,
+        var buf: DeviceBuffer[DType.float32],
+        n: Int,
+    ) raises:
+        """Return a routed buffer to the pool once its
+        last launch is enqueued (G178). With the knob off
+        the buffer is simply consumed - the standing
+        code's scope-end destruction, unchanged."""
+        if self.scratch_pool:
+            rt.release_f32(buf^, n)
 
     def cfg(self) -> DflashConfig:
         return self.cpu.cfg.copy()
@@ -798,7 +838,7 @@ struct DeviceDflashModel(Movable):
                 cfg.key_length,
                 cfg.rms_eps,
             )
-            var k_roped = create_zero_f32(rt, rows * k_w)
+            var k_roped = self._scratch_f32(rt, rows * k_w)
             var pairs = rows * cfg.kv_heads * (cfg.key_length // 2)
             var grid = (pairs + _ROPE_THREADS - 1) // _ROPE_THREADS
             rt.ctx.enqueue_function[dflash_rope_neox_kernel](
@@ -814,14 +854,19 @@ struct DeviceDflashModel(Movable):
             all_k.append(k_roped^)
             all_v.append(self._proj_block(rt, layer, 3, fused, rows))
         for r in range(rows):
-            var k_block = create_zero_f32(rt, cfg.block_count * k_w)
-            var v_block = create_zero_f32(rt, cfg.block_count * v_w)
+            var k_block = self._scratch_f32(rt, cfg.block_count * k_w)
+            var v_block = self._scratch_f32(rt, cfg.block_count * v_w)
             for layer in range(cfg.block_count):
                 var k_row = _row_slice(rt, all_k[layer], r, k_w)
                 _row_place(rt, k_block, k_row, layer, k_w)
                 var v_row = _row_slice(rt, all_v[layer], r, v_w)
                 _row_place(rt, v_block, v_row, layer, v_w)
             self.cache.insert_block_device(rt, positions[r], k_block, v_block)
+            self._release_scratch(rt, k_block^, cfg.block_count * k_w)
+            self._release_scratch(rt, v_block^, cfg.block_count * v_w)
+        while len(all_k) > 0:
+            var dead_k = all_k.pop()
+            self._release_scratch(rt, dead_k^, rows * k_w)
         _ = log_debug(
             "spec.gpu_dflash.model",
             "inject rows="
@@ -913,7 +958,9 @@ struct DeviceDflashModel(Movable):
             )
         var rows = len(tokens)
         var hidden = cfg.hidden
-        var x = create_zero_f32(rt, rows * hidden)
+        var pooled_floats = 0
+        var x = self._scratch_f32(rt, rows * hidden)
+        pooled_floats += rows * hidden
         for r in range(rows):
             var row_buf = self._embed_row_device(rt, tokens[r])
             _row_place(rt, x, row_buf, r, hidden)
@@ -949,7 +996,8 @@ struct DeviceDflashModel(Movable):
                 cfg.key_length,
                 cfg.rms_eps,
             )
-            var q_roped = create_zero_f32(rt, rows * q_w)
+            var q_roped = self._scratch_f32(rt, rows * q_w)
+            pooled_floats += rows * q_w
             var q_pairs = rows * cfg.q_heads * (cfg.key_length // 2)
             rt.ctx.enqueue_function[dflash_rope_neox_kernel](
                 q,
@@ -961,7 +1009,8 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(q_pairs + _ROPE_THREADS - 1) // _ROPE_THREADS,
                 block_dim=_ROPE_THREADS,
             )
-            var k_roped = create_zero_f32(rt, rows * k_w)
+            var k_roped = self._scratch_f32(rt, rows * k_w)
+            pooled_floats += rows * k_w
             var k_pairs = rows * cfg.kv_heads * (cfg.key_length // 2)
             rt.ctx.enqueue_function[dflash_rope_neox_kernel](
                 k,
@@ -981,7 +1030,8 @@ struct DeviceDflashModel(Movable):
             for i in range(DFLASH_LAYOUT_LEN):
                 layout_i32.append(Int32(layout_host[i]))
             layout_buf.enqueue_copy_from(layout_i32.unsafe_ptr())
-            var scores = create_zero_f32(rt, rows * cfg.q_heads * total)
+            var scores = self._scratch_f32(rt, rows * cfg.q_heads * total)
+            pooled_floats += rows * cfg.q_heads * total
             var span = rows * cfg.q_heads * total
             rt.ctx.enqueue_function[dflash_block_scores_kernel](
                 q_roped,
@@ -1002,7 +1052,10 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(span + 255) // 256,
                 block_dim=256,
             )
-            var attn = create_zero_f32(rt, rows * cfg.attn_out_width())
+            self._release_scratch(rt, q_roped^, rows * q_w)
+            self._release_scratch(rt, k_roped^, rows * k_w)
+            var attn = self._scratch_f32(rt, rows * cfg.attn_out_width())
+            pooled_floats += rows * cfg.attn_out_width()
             rt.ctx.enqueue_function[dflash_block_attend_kernel](
                 scores,
                 self.cache.values,
@@ -1017,9 +1070,11 @@ struct DeviceDflashModel(Movable):
                 grid_dim=rows * cfg.q_heads,
                 block_dim=cfg.value_length,
             )
+            self._release_scratch(rt, scores^, rows * cfg.q_heads * total)
             # No attention gate in the draft (the CPU chain
             # goes attention -> out projection directly).
             var out = self._proj_block(rt, layer, 6, attn, rows)
+            self._release_scratch(rt, attn^, rows * cfg.attn_out_width())
             if self.weights.has_post_attn[layer]:
                 out = _norm_block(
                     rt,
@@ -1029,7 +1084,8 @@ struct DeviceDflashModel(Movable):
                     hidden,
                     cfg.rms_eps,
                 )
-            var x2 = create_zero_f32(rt, rows * hidden)
+            var x2 = self._scratch_f32(rt, rows * hidden)
+            pooled_floats += rows * hidden
             rt.ctx.enqueue_function[residual_add_kernel](
                 x,
                 out,
@@ -1038,13 +1094,15 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(rows * hidden + GATE_THREADS - 1) // GATE_THREADS,
                 block_dim=GATE_THREADS,
             )
+            self._release_scratch(rt, x^, rows * hidden)
             var h2 = _norm_block(
                 rt, x2, self.weights.norm_buffer(layer, 7), rows, hidden, cfg.rms_eps
             )
             var ffn_w = self.cpu.slot(layer, 8).rows
             var g = self._proj_block(rt, layer, 8, h2, rows)
             var u = self._proj_block(rt, layer, 9, h2, rows)
-            var act = create_zero_f32(rt, rows * ffn_w)
+            var act = self._scratch_f32(rt, rows * ffn_w)
+            pooled_floats += rows * ffn_w
             rt.ctx.enqueue_function[swiglu_kernel](
                 g,
                 u,
@@ -1054,6 +1112,7 @@ struct DeviceDflashModel(Movable):
                 block_dim=GATE_THREADS,
             )
             var ffn = self._proj_block(rt, layer, 10, act, rows)
+            self._release_scratch(rt, act^, rows * ffn_w)
             if self.weights.has_post_ffw[layer]:
                 ffn = _norm_block(
                     rt,
@@ -1063,7 +1122,8 @@ struct DeviceDflashModel(Movable):
                     hidden,
                     cfg.rms_eps,
                 )
-            var x_next = create_zero_f32(rt, rows * hidden)
+            var x_next = self._scratch_f32(rt, rows * hidden)
+            pooled_floats += rows * hidden
             rt.ctx.enqueue_function[residual_add_kernel](
                 x2,
                 ffn,
@@ -1072,10 +1132,12 @@ struct DeviceDflashModel(Movable):
                 grid_dim=(rows * hidden + GATE_THREADS - 1) // GATE_THREADS,
                 block_dim=GATE_THREADS,
             )
+            self._release_scratch(rt, x2^, rows * hidden)
             x = x_next^
         var normed = _norm_block(
             rt, x, self.weights.output_norm_buf, rows, hidden, cfg.rms_eps
         )
+        self._release_scratch(rt, x^, rows * hidden)
         var logits: DeviceBuffer[DType.float32]
         if self.cpu.output.type_id == DT_F32:
             if len(self.weights.out_f32) != 1:
@@ -1118,6 +1180,16 @@ struct DeviceDflashModel(Movable):
             + " committed="
             + String(committed),
         )
+        if self.scratch_pool:
+            _ = log_debug(
+                "spec.gpu_dflash.model",
+                "scratch_pool zero_fill_saved_bytes="
+                + String(pooled_floats * 4)
+                + " rows="
+                + String(rows)
+                + " total="
+                + String(total),
+            )
         return logits^
 
     def forward_block_device(

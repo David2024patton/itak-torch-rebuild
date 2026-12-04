@@ -68,6 +68,16 @@ comptime DEFAULT_SPEC_VERIFY_RESIDENT = False
 # private-buffer route is the named opt-out.
 comptime DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS = False
 
+# MOJO_ENGINE_DFLASH_SCRATCH_POOL (cycle-2 fix G178):
+# the DFlash device forward's scratch buffers come from
+# the runtime scratch pool (acquire_f32 / release_f32)
+# instead of a fresh zero-filled allocation per buffer
+# per call. Every routed buffer is a full-write
+# consumer (the pool's contract), so the undefined
+# contents are never read. Off by default; off is the
+# standing create_zero route, launch-for-launch.
+comptime DEFAULT_SPEC_DFLASH_SCRATCH_POOL = False
+
 
 struct SpecKnobs(Copyable, Movable):
     """The spec module's values.
@@ -92,6 +102,7 @@ struct SpecKnobs(Copyable, Movable):
     var verify_resident: Bool
     var verify_resident_set: Bool
     var verify_rope_scalar_pos: Bool
+    var dflash_scratch_pool: Bool
 
     def __init__(
         out self,
@@ -105,6 +116,7 @@ struct SpecKnobs(Copyable, Movable):
         verify_resident: Bool = DEFAULT_SPEC_VERIFY_RESIDENT,
         verify_resident_set: Bool = False,
         verify_rope_scalar_pos: Bool = DEFAULT_SPEC_VERIFY_ROPE_SCALAR_POS,
+        dflash_scratch_pool: Bool = DEFAULT_SPEC_DFLASH_SCRATCH_POOL,
     ):
         self.dflash = dflash
         self.draft_path = draft_path
@@ -116,6 +128,7 @@ struct SpecKnobs(Copyable, Movable):
         self.verify_resident = verify_resident
         self.verify_resident_set = verify_resident_set
         self.verify_rope_scalar_pos = verify_rope_scalar_pos
+        self.dflash_scratch_pool = dflash_scratch_pool
 
 
 def parse_spec_dflash(raw: String) raises -> Bool:
@@ -162,6 +175,13 @@ def parse_spec_verify_resident(raw: String) raises -> Bool:
     return parse_flag(raw, "MOJO_ENGINE_SPEC_VERIFY_RESIDENT")
 
 
+def parse_spec_dflash_scratch_pool(raw: String) raises -> Bool:
+    """MOJO_ENGINE_DFLASH_SCRATCH_POOL: route the DFlash
+    device forward's scratch through the runtime pool
+    (cycle-2 fix G178)."""
+    return parse_flag(raw, "MOJO_ENGINE_DFLASH_SCRATCH_POOL")
+
+
 def parse_verify_rope_scalar_pos(raw: String) raises -> Bool:
     """MOJO_ENGINE_VERIFY_ROPE_SCALAR_POS: compute the
     verify RoPE positions in-kernel from scalars
@@ -205,6 +225,11 @@ def load_spec(view: EnvView) raises -> SpecKnobs:
     if raw_vrope:
         knobs.verify_rope_scalar_pos = parse_verify_rope_scalar_pos(
             raw_vrope.value()
+        )
+    var raw_dpool = view.get("MOJO_ENGINE_DFLASH_SCRATCH_POOL")
+    if raw_dpool:
+        knobs.dflash_scratch_pool = parse_spec_dflash_scratch_pool(
+            raw_dpool.value()
         )
     return knobs^
 

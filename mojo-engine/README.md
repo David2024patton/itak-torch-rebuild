@@ -37,7 +37,7 @@ or "0", they build the CPU model. Both runners load the same
 configuration: the settings package in `src/config/` layers an
 editable `engine-settings.txt` under the environment (default
 < file < env), and every knob is named in the registry there
-(90 knobs at the current tree). The foundation entry point
+(91 knobs at the current tree). The foundation entry point
 still exists for smoke checks: `pixi run engine` runs
 `src/main.mojo` (hello + config load).
 

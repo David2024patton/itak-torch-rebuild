@@ -141,6 +141,7 @@ comptime VERIFY_T_CAP = 8
 
 
 def refuse(what: String, detail: String) -> None:
+    _ = log_debug("verify_gemv.refusal", what + ": " + detail)
     print("REFUSAL verify_gemv_mojo: ", what, ": ", detail, sep="")
     exit(2)
 

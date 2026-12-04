@@ -60,6 +60,7 @@ comptime GROUPS = THREADS // GROUP_THREADS
 
 
 def refuse(what: String, detail: String) -> None:
+    _ = log_debug("gate_up_gemv.refusal", what + ": " + detail)
     print("REFUSAL gate_up_gemv_mojo: ", what, ": ", detail, sep="")
     exit(2)
 

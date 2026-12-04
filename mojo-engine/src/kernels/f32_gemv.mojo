@@ -65,6 +65,7 @@ comptime SEG_ELEMS = 256
 
 
 def refuse(what: String, detail: String) -> None:
+    _ = log_debug("f32_gemv.refusal", what + ": " + detail)
     print("REFUSAL f32_gemv_mojo: ", what, ": ", detail, sep="")
     exit(2)
 

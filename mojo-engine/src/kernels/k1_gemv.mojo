@@ -64,6 +64,7 @@ comptime SB_WORDS = SB_BYTES // 4
 
 
 def refuse(what: String, detail: String) -> None:
+    _ = log_debug("k1_gemv.refusal", what + ": " + detail)
     print("REFUSAL k1_gemv_mojo: ", what, ": ", detail, sep="")
     exit(2)
 

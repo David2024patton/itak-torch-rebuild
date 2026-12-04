@@ -164,9 +164,10 @@ reproduces each prompt with exactly the one leading space, and
 decode of the fixture completion ids reproduces all 15 completion
 texts. The `examples/conformance.rs` harness, fed the same tokdata
 and a fixture-derived `.tokref`, also reports 15/15 prompts
-token-identical; its decode round-trip line differs by exactly
-that leading space, because the harness's identity expectation was
-written for the byte-level family.
+token-identical and 15/15 decode round-trips exact: the harness's
+round-trip expectation is family-aware (it strips at most the one
+SPM prefix space; the byte-level family keeps the strict identity
+expectation).
 
 One rule the source did not fully settle: llama.cpp partitions
 text around special tokens with its own special-token table, while

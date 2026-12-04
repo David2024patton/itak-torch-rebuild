@@ -218,6 +218,26 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
         } else {
             None
         };
+        // The parallel arrays must agree with the token count at
+        // load (the invariant src/data.rs documents); refuse a
+        // mismatch here, by name, instead of letting a truncated
+        // section surface later as a construction error.
+        if !token_types.is_empty() && token_types.len() != tokens.len() {
+            return Err(format!(
+                "token_types length {} does not match tokens length {}",
+                token_types.len(),
+                tokens.len()
+            ));
+        }
+        if let Some(scores) = &scores {
+            if scores.len() != tokens.len() {
+                return Err(format!(
+                    "scores length {} does not match tokens length {}",
+                    scores.len(),
+                    tokens.len()
+                ));
+            }
+        }
         let data = TokenizerData {
             model: if model == "-" { None } else { Some(model) },
             tokens,

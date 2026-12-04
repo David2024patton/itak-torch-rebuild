@@ -117,6 +117,30 @@ fn scores_length_must_match_the_vocabulary() {
 }
 
 #[test]
+fn non_finite_scores_are_refused_at_construction() {
+    // A NaN or infinite score has no defined merge order (the
+    // bigram heap's comparator maps it to Equal against everything),
+    // so construction refuses it by name and index (G311).
+    let mut data = spm_data();
+    let mut scores = vec![0.0f32; 11];
+    scores[3] = f32::NAN;
+    data.scores = Some(scores);
+    assert_eq!(
+        Tokenizer::new(data).unwrap_err(),
+        Error::NonFiniteScore { index: 3 }
+    );
+
+    let mut data = spm_data();
+    let mut scores = vec![0.0f32; 11];
+    scores[5] = f32::INFINITY;
+    data.scores = Some(scores);
+    assert_eq!(
+        Tokenizer::new(data).unwrap_err(),
+        Error::NonFiniteScore { index: 5 }
+    );
+}
+
+#[test]
 fn spm_encode_uses_pieces_and_prefix() {
     let tok = Tokenizer::new(spm_data()).expect("spm builds");
     // No BOS from encode (the caller's job); the space prefix picks

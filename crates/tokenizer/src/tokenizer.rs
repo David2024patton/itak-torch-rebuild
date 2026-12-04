@@ -69,8 +69,9 @@ impl Tokenizer {
     /// [`Error::TokenTypeLengthMismatch`], [`Error::InvalidMerge`],
     /// [`Error::SpecialTokenOutOfRange`],
     /// [`Error::UnsupportedTokenizerModel`],
-    /// [`Error::UnsupportedPreTokenizer`], or
-    /// [`Error::ScoresLengthMismatch`] when the data is malformed.
+    /// [`Error::UnsupportedPreTokenizer`],
+    /// [`Error::ScoresLengthMismatch`], or
+    /// [`Error::NonFiniteScore`] when the data is malformed.
     pub fn new(data: TokenizerData) -> Result<Tokenizer> {
         let family = match data.model.as_deref() {
             None | Some("gpt2") => TokenizerFamily::ByteLevelBpe,
@@ -110,6 +111,10 @@ impl Tokenizer {
                         scores: scores.len(),
                         tokens: data.tokens.len(),
                     });
+                }
+                if let Some(index) = scores.iter().position(|s| !s.is_finite()) {
+                    dbglog!("refusing non-finite score at index {index}");
+                    return Err(Error::NonFiniteScore { index });
                 }
                 scores.clone()
             }

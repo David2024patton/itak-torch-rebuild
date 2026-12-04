@@ -65,6 +65,13 @@ pub enum Error {
         /// Length of the `tokens` vector.
         tokens: usize,
     },
+    /// A `scores` entry was NaN or infinite: SentencePiece merging
+    /// is ordered by score, so a non-finite score has no defined
+    /// merge order and is refused at construction.
+    NonFiniteScore {
+        /// Index (token id) of the offending score.
+        index: usize,
+    },
     /// SentencePiece re-segmentation needed the byte token for a byte
     /// the vocabulary does not carry (llama.cpp's `byte_to_token`
     /// throws in the same situation; there is no fallback token).
@@ -115,6 +122,9 @@ impl fmt::Display for Error {
                 f,
                 "scores length {scores} does not match tokens length {tokens}"
             ),
+            Error::NonFiniteScore { index } => {
+                write!(f, "scores[{index}] is NaN or infinite")
+            }
             Error::MissingByteToken(byte) => {
                 write!(f, "vocabulary has no byte token for byte {byte:#04x}")
             }

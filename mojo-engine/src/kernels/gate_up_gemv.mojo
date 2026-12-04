@@ -43,6 +43,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from diag import log_debug
+from kernels.standalone_cli import (arg_int, read_file_exact, refuse_with)
 from kernels.k1_gemv import (
     SB_BYTES,
     SB_ELEMS,
@@ -57,12 +58,6 @@ comptime THREADS = 128
 comptime ROWS_PER_WG = 2
 comptime GROUP_THREADS = 16
 comptime GROUPS = THREADS // GROUP_THREADS
-
-
-def refuse(what: String, detail: String) -> None:
-    _ = log_debug("gate_up_gemv.refusal", what + ": " + detail)
-    print("REFUSAL gate_up_gemv_mojo: ", what, ": ", detail, sep="")
-    exit(2)
 
 
 def gate_up_block_dot(
@@ -217,48 +212,12 @@ def gate_up_gemv_cpu(
     return (gate^, up^)
 
 
-def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
-    with open(path, "r") as f:
-        var data = f.read_bytes(expected + 1)
-        if len(data) != expected:
-            print(
-                "REFUSAL gate_up_gemv_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
-            )
-            exit(2)
-        return data^
-
-
-def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
-        if args[i] == flag:
-            return args[i + 1]
-    return default
-
-def arg_int(args: List[String], flag: String, default: String) -> Int:
-    """arg_value with the numeric validation routed through
-    refuse(): a non-integer value is a named refusal with
-    exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
-    try:
-        return Int(raw)
-    except:
-        refuse("bad value", flag + " must be an integer, got " + raw)
-        return 0
-
-
-
 def main() raises:
     var args = List[String]()
     for a in argv():
         args.append(String(a))
     if len(args) < 2:
-        refuse(
+        refuse_with("gate_up_gemv", 
             "usage",
             (
                 "gate_up_gemv <fixture_dir> [--rows N] [--cols N]"
@@ -266,31 +225,31 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var rows = arg_int(args, "--rows", "19968")
-    var cols = arg_int(args, "--cols", "6656")
-    var iters = arg_int(args, "--iters", "0")
-    var warmup = arg_int(args, "--warmup", "3")
+    var rows = arg_int("gate_up_gemv", args, "--rows", "19968")
+    var cols = arg_int("gate_up_gemv", args, "--cols", "6656")
+    var iters = arg_int("gate_up_gemv", args, "--iters", "0")
+    var warmup = arg_int("gate_up_gemv", args, "--warmup", "3")
     if cols % SB_ELEMS != 0:
-        refuse(
+        refuse_with("gate_up_gemv", 
             "bad shape",
             "cols must be a multiple of 256 (Q4_K super-block), got "
             + String(cols),
         )
     if rows % ROWS_PER_WG != 0:
-        refuse(
+        refuse_with("gate_up_gemv", 
             "bad shape",
             "rows must be a multiple of the 2-pair workgroup tile, got "
             + String(rows),
         )
     var row_bytes = (cols // SB_ELEMS) * SB_BYTES
     var weights_bytes = rows * row_bytes
-    var gate_host = read_file_exact(
+    var gate_host = read_file_exact("gate_up_gemv", 
         fixture_dir + "/weights_gate_q4k.bin", weights_bytes
     )
-    var up_host = read_file_exact(
+    var up_host = read_file_exact("gate_up_gemv", 
         fixture_dir + "/weights_up_q4k.bin", weights_bytes
     )
-    var x_host = read_file_exact(fixture_dir + "/input_f32.bin", cols * 4)
+    var x_host = read_file_exact("gate_up_gemv", fixture_dir + "/input_f32.bin", cols * 4)
     _ = log_debug(
         "gate_up_gemv.load",
         "fixture dir "

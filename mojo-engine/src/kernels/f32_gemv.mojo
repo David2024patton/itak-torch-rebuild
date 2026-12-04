@@ -54,6 +54,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
+from kernels.standalone_cli import (arg_int, arg_value, read_file_exact, refuse_with)
 from kernels.dequant import f16_to_f32, note_loaded
 
 comptime THREADS = 128
@@ -62,12 +63,6 @@ comptime ROWS_PER_WG = 2
 comptime GROUP_THREADS = 16
 comptime GROUPS = THREADS // GROUP_THREADS
 comptime SEG_ELEMS = 256
-
-
-def refuse(what: String, detail: String) -> None:
-    _ = log_debug("f32_gemv.refusal", what + ": " + detail)
-    print("REFUSAL f32_gemv_mojo: ", what, ": ", detail, sep="")
-    exit(2)
 
 
 def f16_to_f32_gpu(bits: UInt32) -> Float32:
@@ -319,48 +314,12 @@ def f16_gemv_cpu(
     return y^
 
 
-def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
-    with open(path, "r") as f:
-        var data = f.read_bytes(expected + 1)
-        if len(data) != expected:
-            print(
-                "REFUSAL f32_gemv_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
-            )
-            exit(2)
-        return data^
-
-
-def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
-        if args[i] == flag:
-            return args[i + 1]
-    return default
-
-def arg_int(args: List[String], flag: String, default: String) -> Int:
-    """arg_value with the numeric validation routed through
-    refuse(): a non-integer value is a named refusal with
-    exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
-    try:
-        return Int(raw)
-    except:
-        refuse("bad value", flag + " must be an integer, got " + raw)
-        return 0
-
-
-
 def main() raises:
     var args = List[String]()
     for a in argv():
         args.append(String(a))
     if len(args) < 2:
-        refuse(
+        refuse_with("f32_gemv", 
             "usage",
             (
                 "f32_gemv <fixture_dir> [--dtype f32|f16] [--rows N]"
@@ -370,20 +329,20 @@ def main() raises:
     var fixture_dir = args[1]
     var dtype = arg_value(args, "--dtype", "f32")
     if dtype != "f32" and dtype != "f16":
-        refuse("bad dtype", "expected f32 or f16, got " + dtype)
-    var rows = arg_int(args, "--rows", "64")
-    var cols = arg_int(args, "--cols", "6656")
-    var iters = arg_int(args, "--iters", "0")
-    var warmup = arg_int(args, "--warmup", "3")
+        refuse_with("f32_gemv", "bad dtype", "expected f32 or f16, got " + dtype)
+    var rows = arg_int("f32_gemv", args, "--rows", "64")
+    var cols = arg_int("f32_gemv", args, "--cols", "6656")
+    var iters = arg_int("f32_gemv", args, "--iters", "0")
+    var warmup = arg_int("f32_gemv", args, "--warmup", "3")
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     if cols % SEG_ELEMS != 0:
-        refuse(
+        refuse_with("f32_gemv", 
             "bad shape",
             "cols must be a multiple of the 256-element segment, got "
             + String(cols),
         )
     if dtype == "f16" and rows % ROWS_PER_WG != 0:
-        refuse(
+        refuse_with("f32_gemv", 
             "bad shape",
             "rows must be a multiple of the 2-row workgroup tile, got "
             + String(rows),
@@ -391,8 +350,8 @@ def main() raises:
     var elem_bytes = 4 if dtype == "f32" else 2
     var weights_bytes = rows * cols * elem_bytes
     var wname = "/weights_f32.bin" if dtype == "f32" else "/weights_f16.bin"
-    var w_host = read_file_exact(fixture_dir + wname, weights_bytes)
-    var x_host = read_file_exact(fixture_dir + "/input_f32.bin", cols * 4)
+    var w_host = read_file_exact("f32_gemv", fixture_dir + wname, weights_bytes)
+    var x_host = read_file_exact("f32_gemv", fixture_dir + "/input_f32.bin", cols * 4)
     _ = log_debug(
         "f32_gemv.load",
         "dtype "

@@ -47,6 +47,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from diag import log_debug
+from kernels.standalone_cli import (arg_int, arg_present, read_file_exact, refuse_with)
 from kernels.gate_up_gemv import gate_up_block_dot
 from kernels.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
 from kernels.q6k_gemv import (
@@ -62,12 +63,6 @@ comptime GROUP_THREADS = 16
 comptime GROUPS = THREADS // GROUP_THREADS
 comptime QK_ROWS_PER_WG = 4
 comptime Q4_SB_BYTES = 144
-
-
-def refuse(what: String, detail: String) -> None:
-    _ = log_debug("qkv_gemv.refusal", what + ": " + detail)
-    print("REFUSAL qkv_gemv_mojo: ", what, ": ", detail, sep="")
-    exit(2)
 
 
 def qkv_segment(bid: Int, q_wgs: Int, k_wgs: Int) -> Tuple[Int, Int]:
@@ -371,49 +366,6 @@ def qkv_gemv_cpu_vq4k(
     return (q^, k^, v^)
 
 
-def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
-    with open(path, "r") as f:
-        var data = f.read_bytes(expected + 1)
-        if len(data) != expected:
-            print(
-                "REFUSAL qkv_gemv_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
-            )
-            exit(2)
-        return data^
-
-
-def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
-        if args[i] == flag:
-            return args[i + 1]
-    return default
-
-def arg_int(args: List[String], flag: String, default: String) -> Int:
-    """arg_value with the numeric validation routed through
-    refuse(): a non-integer value is a named refusal with
-    exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
-    try:
-        return Int(raw)
-    except:
-        refuse("bad value", flag + " must be an integer, got " + raw)
-        return 0
-
-
-
-def arg_present(args: List[String], flag: String) -> Bool:
-    for i in range(len(args)):
-        if args[i] == flag:
-            return True
-    return False
-
-
 def bytes_of(rows_list: List[Float32]) -> List[UInt8]:
     var out = List[UInt8](capacity=len(rows_list) * 4)
     out.resize(len(rows_list) * 4, UInt8(0))
@@ -428,7 +380,7 @@ def main() raises:
     for a in argv():
         args.append(String(a))
     if len(args) < 2:
-        refuse(
+        refuse_with("qkv_gemv", 
             "usage",
             (
                 "qkv_gemv <fixture_dir> [--q-rows N] [--k-rows N]"
@@ -436,19 +388,19 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var q_rows = arg_int(args, "--q-rows", "4096")
-    var k_rows = arg_int(args, "--k-rows", "1024")
-    var v_rows = arg_int(args, "--v-rows", "1024")
-    var cols = arg_int(args, "--cols", "6656")
-    var iters = arg_int(args, "--iters", "0")
-    var warmup = arg_int(args, "--warmup", "3")
+    var q_rows = arg_int("qkv_gemv", args, "--q-rows", "4096")
+    var k_rows = arg_int("qkv_gemv", args, "--k-rows", "1024")
+    var v_rows = arg_int("qkv_gemv", args, "--v-rows", "1024")
+    var cols = arg_int("qkv_gemv", args, "--cols", "6656")
+    var iters = arg_int("qkv_gemv", args, "--iters", "0")
+    var warmup = arg_int("qkv_gemv", args, "--warmup", "3")
     if cols % SB_ELEMS != 0:
-        refuse(
+        refuse_with("qkv_gemv", 
             "bad shape",
             "cols must be a multiple of 256 (super-block), got " + String(cols),
         )
     if q_rows % QK_ROWS_PER_WG != 0 or k_rows % QK_ROWS_PER_WG != 0:
-        refuse(
+        refuse_with("qkv_gemv", 
             "bad shape",
             "q/k rows must be multiples of the 4-row tile, got "
             + String(q_rows)
@@ -457,7 +409,7 @@ def main() raises:
         )
     var v_q4k = arg_present(args, "--v-q4k")
     if v_q4k and v_rows % QK_ROWS_PER_WG != 0:
-        refuse(
+        refuse_with("qkv_gemv", 
             "bad shape",
             "v rows must be a multiple of the 4-row tile for a Q4_K V,"
             " got "
@@ -467,14 +419,14 @@ def main() raises:
     var q_bytes = q_rows * blocks * Q4_SB_BYTES
     var k_bytes = k_rows * blocks * Q4_SB_BYTES
     var v_bytes = v_rows * blocks * (Q4_SB_BYTES if v_q4k else Q6_SB_BYTES)
-    var q_host = read_file_exact(fixture_dir + "/weights_q_q4k.bin", q_bytes)
-    var k_host = read_file_exact(fixture_dir + "/weights_k_q4k.bin", k_bytes)
-    var v_host = read_file_exact(
+    var q_host = read_file_exact("qkv_gemv", fixture_dir + "/weights_q_q4k.bin", q_bytes)
+    var k_host = read_file_exact("qkv_gemv", fixture_dir + "/weights_k_q4k.bin", k_bytes)
+    var v_host = read_file_exact("qkv_gemv", 
         fixture_dir
         + ("/weights_v_q4k.bin" if v_q4k else "/weights_v_q6k.bin"),
         v_bytes,
     )
-    var x_host = read_file_exact(fixture_dir + "/input_f32.bin", cols * 4)
+    var x_host = read_file_exact("qkv_gemv", fixture_dir + "/input_f32.bin", cols * 4)
     _ = log_debug(
         "qkv_gemv.load",
         "fixture dir "

@@ -53,6 +53,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
+from kernels.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
 
 comptime THREADS = 128
 comptime ROWS_PER_WG = 2
@@ -61,12 +62,6 @@ comptime GROUPS = THREADS // GROUP_THREADS
 comptime SB_ELEMS = 256
 comptime SB_BYTES = 144
 comptime SB_WORDS = SB_BYTES // 4
-
-
-def refuse(what: String, detail: String) -> None:
-    _ = log_debug("k1_gemv.refusal", what + ": " + detail)
-    print("REFUSAL k1_gemv_mojo: ", what, ": ", detail, sep="")
-    exit(2)
 
 
 def f16_to_f32(bits: UInt16) -> Float32:
@@ -457,7 +452,6 @@ def vdr_grid(rows: Int, rows_per_wg: Int) -> Int:
     return ((wgs + VDR_GRID_PAD - 1) // VDR_GRID_PAD) * VDR_GRID_PAD
 
 
-
 def k1_vdr_block_dot(
     w32: Pointer[UInt32, MutAnyOrigin],
     bw: Int,
@@ -683,55 +677,12 @@ def k1_gemv_cpu(
     return y^
 
 
-def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
-    with open(path, "r") as f:
-        var data = f.read_bytes(expected + 1)
-        if len(data) != expected:
-            print(
-                "REFUSAL k1_gemv_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
-            )
-            exit(2)
-        return data^
-
-
-def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
-        if args[i] == flag:
-            return args[i + 1]
-    return default
-
-def arg_int(args: List[String], flag: String, default: String) -> Int:
-    """arg_value with the numeric validation routed through
-    refuse(): a non-integer value is a named refusal with
-    exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
-    try:
-        return Int(raw)
-    except:
-        refuse("bad value", flag + " must be an integer, got " + raw)
-        return 0
-
-
-
-def arg_present(args: List[String], flag: String) -> Bool:
-    for i in range(len(args)):
-        if args[i] == flag:
-            return True
-    return False
-
-
 def main() raises:
     var args = List[String]()
     for a in argv():
         args.append(String(a))
     if len(args) < 2:
-        refuse(
+        refuse_with("k1_gemv", 
             "usage",
             (
                 "k1_gemv <fixture_dir> [--rows N] [--cols N] [--iters N]"
@@ -739,21 +690,21 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var rows = arg_int(args, "--rows", "19968")
-    var cols = arg_int(args, "--cols", "6656")
-    var iters = arg_int(args, "--iters", "0")
-    var warmup = arg_int(args, "--warmup", "3")
+    var rows = arg_int("k1_gemv", args, "--rows", "19968")
+    var cols = arg_int("k1_gemv", args, "--cols", "6656")
+    var iters = arg_int("k1_gemv", args, "--iters", "0")
+    var warmup = arg_int("k1_gemv", args, "--warmup", "3")
     var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
     var vdr = arg_present(args, "--vdr")
     if cols % SB_ELEMS != 0:
-        refuse(
+        refuse_with("k1_gemv", 
             "bad shape",
             "cols must be a multiple of 256 (Q4_K super-block), got "
             + String(cols),
         )
     if rows % ROWS_PER_WG != 0:
-        refuse(
+        refuse_with("k1_gemv", 
             "bad shape",
             "rows must be a multiple of the 2-row workgroup tile, got "
             + String(rows),
@@ -761,10 +712,10 @@ def main() raises:
     var row_bytes = (cols // SB_ELEMS) * SB_BYTES
     var weights_bytes = rows * row_bytes
     _ = log_debug("k1_gemv.load", "fixture dir " + fixture_dir)
-    var w_host = read_file_exact(
+    var w_host = read_file_exact("k1_gemv", 
         fixture_dir + "/weights_q4k.bin", weights_bytes
     )
-    var x_host = read_file_exact(fixture_dir + "/input_f32.bin", cols * 4)
+    var x_host = read_file_exact("k1_gemv", fixture_dir + "/input_f32.bin", cols * 4)
     _ = log_debug(
         "k1_gemv.load",
         "weights "

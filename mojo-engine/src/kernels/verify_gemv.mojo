@@ -85,6 +85,7 @@ from std.memory import stack_allocation
 from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
+from kernels.standalone_cli import (arg_int, arg_value, read_file_exact, refuse_with)
 from gpu.context import GpuRuntime
 from gpu.weights import DeviceSlotF32, DeviceSlotU8
 from kernels.f32_gemv import f16_gemv_cpu, f32_gemv_cpu
@@ -138,12 +139,6 @@ comptime GROUPS = THREADS // GROUP_THREADS
 # policy range: the configured [min_t, max_t] must fit under
 # it (verify_check_t refuses otherwise, by name).
 comptime VERIFY_T_CAP = 8
-
-
-def refuse(what: String, detail: String) -> None:
-    _ = log_debug("verify_gemv.refusal", what + ": " + detail)
-    print("REFUSAL verify_gemv_mojo: ", what, ": ", detail, sep="")
-    exit(2)
 
 
 def verify_check_t(t: Int, min_t: Int, max_t: Int) raises -> Int:
@@ -837,55 +832,12 @@ def verify_gemv_device_f32(
     return y_dev^
 
 
-def read_file_exact(path: String, expected: Int) raises -> List[UInt8]:
-    with open(path, "r") as f:
-        var data = f.read_bytes(expected + 1)
-        if len(data) != expected:
-            print(
-                "REFUSAL verify_gemv_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
-            )
-            exit(2)
-        return data^
-
-
-def arg_value(args: List[String], flag: String, default: String) -> String:
-    for i in range(len(args) - 1):
-        if args[i] == flag:
-            return args[i + 1]
-    return default
-
-def arg_int(args: List[String], flag: String, default: String) -> Int:
-    """arg_value with the numeric validation routed through
-    refuse(): a non-integer value is a named refusal with
-    exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
-    try:
-        return Int(raw)
-    except:
-        refuse("bad value", flag + " must be an integer, got " + raw)
-        return 0
-
-
-
-def arg_present(args: List[String], flag: String) -> Bool:
-    for i in range(len(args)):
-        if args[i] == flag:
-            return True
-    return False
-
-
 def main() raises:
     var args = List[String]()
     for a in argv():
         args.append(String(a))
     if len(args) < 2:
-        refuse(
+        refuse_with("verify_gemv", 
             "usage",
             (
                 "verify_gemv <fixture_dir> [--rows N] [--cols N]"
@@ -893,30 +845,30 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var rows = arg_int(args, "--rows", "6656")
-    var cols = arg_int(args, "--cols", "6656")
-    var t_count = arg_int(args, "--t", "4")
-    var iters = arg_int(args, "--iters", "0")
-    var warmup = arg_int(args, "--warmup", "3")
+    var rows = arg_int("verify_gemv", args, "--rows", "6656")
+    var cols = arg_int("verify_gemv", args, "--cols", "6656")
+    var t_count = arg_int("verify_gemv", args, "--t", "4")
+    var iters = arg_int("verify_gemv", args, "--iters", "0")
+    var warmup = arg_int("verify_gemv", args, "--warmup", "3")
     var out_path = arg_value(
         args, "--out", fixture_dir + "/mojo_verify_out_f32.bin"
     )
     try:
         _ = verify_check_t(t_count, 2, VERIFY_T_CAP)
     except e:
-        refuse("bad T", String(e))
+        refuse_with("verify_gemv", "bad T", String(e))
     if cols % SB_ELEMS != 0:
-        refuse(
+        refuse_with("verify_gemv", 
             "bad shape",
             "cols must be a multiple of 256 (Q4_K super-block), got "
             + String(cols),
         )
     var row_bytes = (cols // SB_ELEMS) * SB_BYTES
     var weights_bytes = rows * row_bytes
-    var w_host = read_file_exact(
+    var w_host = read_file_exact("verify_gemv", 
         fixture_dir + "/weights_q4k.bin", weights_bytes
     )
-    var x_host = read_file_exact(
+    var x_host = read_file_exact("verify_gemv", 
         fixture_dir + "/input_f32.bin", t_count * cols * 4
     )
     var ctx = DeviceContext()

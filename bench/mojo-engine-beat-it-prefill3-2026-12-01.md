@@ -240,7 +240,7 @@ stale-binary trap avoided by deleting the previous
 window's build directory before staging):
 - Golden gate PASS on the promoted tree.
 - No-env default: 2,174/2,180/2,167 ms at 512
-  (median 2,174 ms, 235.62 tok/s) and
+  (median 2,174 ms, 235.51 tok/s) and
   5,172/5,177/5,178 ms at 1,022 (median 5,177 ms,
   197.41 tok/s); resolved dq=1 big=1 fast=1 with
   dqfast on all 2,496 dequant launches. The

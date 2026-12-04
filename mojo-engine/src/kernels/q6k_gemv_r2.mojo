@@ -68,6 +68,7 @@ from max.gpu.memory import AddressSpace
 from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
+from diag import log_debug
 from kernels.q6k_gemv import (
     SB_BYTES,
     SB_ELEMS,
@@ -108,6 +109,21 @@ def q6k_r2_scale_slot(h: Int, s: Int, t: Int) -> Int:
     arithmetic, pinned by the helper tests against the
     per-element route."""
     return 8 * h + t // 4 + 2 * s
+
+def q6k_r2_note_loaded(rows: Int, cols: Int) -> String:
+    """The module's load note, mirroring dequant.mojo's
+    note_loaded: one diag line naming the shape this
+    route was loaded for, returned so the caller (the
+    dispatch wrapper that selects the r2 route) can pin
+    it in its own record."""
+    return log_debug(
+        "q6k_gemv_r2",
+        "shape "
+        + String(rows)
+        + " rows x "
+        + String(cols)
+        + " cols via=vdr_r2",
+    )
 
 
 def q6k_gemv_kernel_vdr_r2(

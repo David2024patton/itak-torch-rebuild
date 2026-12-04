@@ -4,7 +4,12 @@
 # dispatch/table.mojo (cycle-1 fix L166); table.mojo
 # re-exports the whole dispatch surface.
 
-from config import EngineConfig, resolve_attn_route, resolve_paths
+from config import (
+    EngineConfig,
+    resolve_attn_route,
+    resolve_paths,
+    sample_path_slot_line,
+)
 from diag import log_debug
 
 from dispatch.keys import (
@@ -81,10 +86,12 @@ struct EffectiveFlags(Copyable, Movable):
     resolved route per path slot, recorded by
     dispatched_flags after the variant resolutions
     (design Part 2.3). The paths-owned slots carry the
-    resolution's values; the slots whose selectors land
-    in later stages (rope_recipe, weight_format,
-    device_path, sample_path, attn_state_layers) carry
-    their standing values until their axes build."""
+    resolution's values; sample_path's selector landed
+    in cycle-2 fix G116/G187 (MOJO_ENGINE_SAMPLE_PATH,
+    stamped in dispatched_flags below); the slots whose
+    selectors land in later stages (rope_recipe,
+    weight_format, device_path, attn_state_layers)
+    carry their standing values until their axes build."""
 
     var gemv_wave32: Bool
     var fuse_gate_up: Bool
@@ -961,6 +968,22 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         flags.prefill_attn_upstream_bf16,
         resolved.cache_dtype,
         "knob" if config.prefill.attn_upstream_bf16_set else "default",
+    )
+    # The sample-path slot (cycle-2 fix G187): the knob
+    # (G116) is a direct selector with no preset axis and
+    # no combination legality, so the resolved value is
+    # simply stamped here, on both branches like every
+    # paths leg, and its paths.slot line rides the diag
+    # seam - the telemetry combination record's
+    # path.sampler_route now reports a value a selector
+    # actually chose.
+    flags.sample_path = config.paths.sample_path
+    _ = log_debug(
+        "paths",
+        sample_path_slot_line(
+            flags.sample_path,
+            "knob" if config.paths.sample_path_set else "default",
+        ),
     )
     return flags^
 

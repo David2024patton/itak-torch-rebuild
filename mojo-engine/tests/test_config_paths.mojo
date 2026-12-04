@@ -41,6 +41,7 @@ from config import (
     parse_matmul_operand,
     parse_path_preset,
     parse_sample_path,
+    sample_path_slot_line,
     parse_settings_text,
     plan_reload,
     preset_by_name,
@@ -137,6 +138,28 @@ def test_parsers_refuse_unknown_values_by_name() raises:
     assert_true(refused[4].find("paths_bad_activation_dtype") != -1)
     assert_true(refused[5].find("paths_bad_sample_path") != -1)
     assert_true(refused[5].find("MOJO_ENGINE_SAMPLE_PATH") != -1)
+
+
+def test_sample_path_stamped_on_effective_flags() raises:
+    # Cycle-2 fix G187: dispatched_flags stamps the
+    # resolved sample_path on both the unset (default)
+    # and set (knob) configurations, and the slot line
+    # the resolution emits is the builder's exact text.
+    var cfg = EngineConfig.load()
+    var flags = dispatched_flags(cfg)
+    assert_equal(flags.sample_path, String("host"))
+    assert_equal(
+        sample_path_slot_line(flags.sample_path, "default"),
+        String("paths.slot slot=sample_path route=host source=default"),
+    )
+    var view = _view_from("[paths]\nSAMPLE_PATH = device\n")
+    var cfg2 = EngineConfig.load_from(view)
+    var flags2 = dispatched_flags(cfg2)
+    assert_equal(flags2.sample_path, String("device"))
+    assert_equal(
+        sample_path_slot_line(flags2.sample_path, "knob"),
+        String("paths.slot slot=sample_path route=device source=knob"),
+    )
 
 
 def test_preset_table_holds_only_earned_presets() raises:

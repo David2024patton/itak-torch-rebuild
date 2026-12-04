@@ -777,6 +777,20 @@ def attn_slot_line(upstream_selected: Bool, source: String) -> String:
     )
 
 
+def sample_path_slot_line(value: String, source: String) -> String:
+    """The paths.slot line for the sample-path slot
+    (cycle-2 fixes G116/G187): the selector is a direct
+    knob, not a preset axis, so the line is built here
+    and emitted by dispatched_flags where the value is
+    stamped on EffectiveFlags."""
+    return (
+        "paths.slot slot=sample_path route="
+        + value
+        + " source="
+        + source
+    )
+
+
 def resolve_attn_route(
     upstream_selected: Bool, cache_dtype: String, source: String
 ) raises -> String:

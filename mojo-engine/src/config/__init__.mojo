@@ -277,6 +277,7 @@ from config.paths import (
     preset_by_name,
     resolve_attn_route,
     resolve_paths,
+    sample_path_slot_line,
     upstream_attn_combo_error,
 )
 from config.spec import (

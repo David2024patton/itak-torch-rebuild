@@ -35,15 +35,20 @@ for lane_path in "$LANES_ROOT"/*/; do
     if [ "$(cd "$lane_path" && pwd)" = "$(cd "$BASE_DIR" && pwd)" ]; then
         tag="BASE"
     fi
-    table="$lane_path/mojo-engine/src/dispatch/table.mojo"
-    if [ -f "$table" ]; then
-        grep -oE 'comptime VARIANT_[A-Z0-9_]+ = "[^"]+"' "$table" \
-            | sed -E 's/.*= "([^"]+)"/\1/' \
-            | sort -u \
-            | while IFS= read -r v; do
-                printf '%s\tvariant\t%s\t%s\n' "$tag" "$v" "dispatch variant in lane $lane"
-              done
-    fi
+    # The VARIANT_* constants live in dispatch/keys.mojo since
+    # the dispatch split; a lane predating the split keeps them
+    # in table.mojo, so both files are grepped.
+    for table in "$lane_path/mojo-engine/src/dispatch/keys.mojo" \
+                 "$lane_path/mojo-engine/src/dispatch/table.mojo"; do
+        if [ -f "$table" ]; then
+            { grep -oE 'comptime VARIANT_[A-Z0-9_]+ = "[^"]+"' "$table" || true; } \
+                | sed -E 's/.*= "([^"]+)"/\1/' \
+                | sort -u \
+                | while IFS= read -r v; do
+                    printf '%s\tvariant\t%s\t%s\n' "$tag" "$v" "dispatch variant in lane $lane"
+                  done
+        fi
+    done
     paths="$lane_path/mojo-engine/src/config/paths.mojo"
     if [ -f "$paths" ]; then
         awk '

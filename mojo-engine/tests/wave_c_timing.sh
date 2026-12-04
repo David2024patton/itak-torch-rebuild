@@ -261,9 +261,12 @@ field_value() {
 }
 
 require_int() { # VALUE NAME FILE
-    case "$1" in
-        ''|*[!0-9-]*) fail "$2_MISSING: no numeric $2 line in $3" ;;
-    esac
+    # Strict integer shape only: the old character-class test
+    # let "-", "1-2" and "--5" through, and awk then coerced
+    # them into plausible numbers instead of the harness
+    # failing by name on a corrupt log.
+    printf '%s' "$1" | grep -qE '^-?[0-9]+$' \
+        || fail "$2_MISSING: no numeric $2 line in $3"
 }
 
 # compute_decode GENERATE_MS PREFILL_MS -> "decode_ms s_per_step tok_s"

@@ -319,12 +319,14 @@ extract_generate() {
     prompt_ids=$(field_value "$file" PROMPT_IDS) || fail "PROMPT_IDS_MISSING: no PROMPT_IDS line in $file"
     tokens=$(field_value "$file" TOKENS) || fail "TOKENS_MISSING: no TOKENS line in $file"
     [ -n "$tokens" ] || fail "TOKENS_MISSING: empty TOKENS line in $file"
-    tokens_count=$(field_value "$file" TOKENS_COUNT || true)
+    tokens_count=$(field_value "$file" TOKENS_COUNT) || fail "TOKENS_COUNT_MISSING: no TOKENS_COUNT line in $file"
+    [ "$tokens_count" = "16" ] || fail "TOKENS_COUNT_NOT_16: TOKENS_COUNT=$tokens_count in $file (decode_steps=15 assumes a 16-token run)"
     golden=$(field_value "$file" GOLDEN_FIRST8_MATCH) || fail "GOLDEN_FIRST8_MATCH_MISSING: no GOLDEN_FIRST8_MATCH line in $file"
     if [ "$golden" != "1" ]; then
         fail "GOLDEN_FIRST8_MATCH_NOT_1: GOLDEN_FIRST8_MATCH=$golden in $file"
     fi
     strict=$(field_value "$file" TEXT_STRICT_OK) || fail "TEXT_STRICT_OK_MISSING: no TEXT_STRICT_OK line in $file"
+    [ "$strict" = "1" ] || fail "TEXT_STRICT_OK_NOT_1: TEXT_STRICT_OK=$strict in $file"
     load_ms=$(field_value "$file" LOAD_MS) || fail "LOAD_MS_MISSING: no LOAD_MS line in $file"
     gen_ms=$(field_value "$file" GENERATE_MS) || fail "GENERATE_MS_MISSING: no GENERATE_MS line in $file"
     pf_ms=$(field_value "$file" PREFILL_MS) || fail "PREFILL_MS_MISSING: no PREFILL_MS line in $file"

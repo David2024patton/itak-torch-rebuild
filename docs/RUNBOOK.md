@@ -25,6 +25,21 @@ RULES:
 
 ## Build
 
+The live line is the Mojo engine in `mojo-engine/`. Its toolchain is
+pinned by `mojo-engine/pixi.toml` (Mojo 1.2.0, MAX 26.7):
+
+```bash
+cd mojo-engine
+pixi install
+pixi run engine   # foundation smoke entry point: src/main.mojo (hello + config load)
+```
+
+The Rust and Go sections below are the paused line: the Rust engine
+and Go platform are paused by David's 2026-11-07 order and kept as
+the parity scorekeeper (docs/MAP.md state key). They are kept here
+so the paused line can still be built and checked, not because it is
+the serving path.
+
 Toolchains are pinned: `rust-toolchain.toml` at the repo root (rust 1.99.1) and the platform's `go.mod` toolchain line (go1.26.10). Build both halves from the repo root:
 
 ```bash
@@ -37,7 +52,27 @@ cargo build --release -p itak-engine
 
 ## Run locally
 
-The pair serves as two processes meeting on a Unix socket. Either start the engine by hand and point the platform at its socket, or let torchd supervise the engine. The full operator walkthrough is in SERVING.md; the short form:
+The Mojo engine's two runners, both under `mojo-engine/src/runner/`:
+
+```bash
+cd mojo-engine
+# one-shot generation (the bench and proof entry point)
+MOJO_ENGINE_GPU=1 mojo run -I src src/runner/generate_main.mojo
+
+# the Mojo-only HTTP API (chat completions, models, stats,
+# history, MCP bridge; see the header of serve_main.mojo)
+MOJO_ENGINE_GPU=1 mojo run -I src src/runner/serve_main.mojo
+```
+
+`MOJO_ENGINE_GPU` selects the device model: set to any value other
+than "" and "0", the runners build the GPU model; unset or "0", they
+build the CPU model. Both runners load the same configuration: the
+settings package in `src/config/` layers an editable
+`engine-settings.txt` under the environment (default < file < env),
+and every knob is named in the registry there (86 knobs at the
+current tree).
+
+The paused line (Rust engine + Go platform) serves as two processes meeting on a Unix socket. Either start the engine by hand and point the platform at its socket, or let torchd supervise the engine. The full operator walkthrough is in SERVING.md; the short form:
 
 ```bash
 # Engine by hand (loads the model; ready when the log says "serving on ...")
@@ -94,7 +129,26 @@ There is no automated deploy for this stack, and production Glimmer serving is d
 
 ## Verify
 
-The gates, as plain commands (do not invent gate scripts; the one exception is `bench/gate.sh`, below):
+The Mojo engine's gates:
+
+```bash
+cd mojo-engine
+pixi run test                            # tests/run_tests.sh: mojo test, both seam modes
+bash tools/tuner/run_tuner_tests.sh      # the sweep harness's own suite (16 self-tests)
+bash tools/tuner/run_host.sh             # host-mode sweep: inventory, enumeration,
+                                         # referee, ranked report, and the bench
+                                         # RUNS.md / CURRENT.md refresh (no card work)
+```
+
+Card work (any GPU proof or timing run on the server's RX 7900 XTX)
+runs inside a card window: take the phase lock
+(`flock -w 14400 /tmp/itak-phase.lock`) before touching the card,
+stop the GPU tenants and restore them afterward, run the golden gate
+before any measured leg, and file the window's record in `bench/`
+(the window discipline as filed in bench/cleared-card-baseline-2026-11-05.md
+and bench/baseline-session-2026-11-06.md).
+
+The paused line's gates, as plain commands (do not invent gate scripts; the one exception is `bench/gate.sh`, below):
 
 ```bash
 cargo test --workspace

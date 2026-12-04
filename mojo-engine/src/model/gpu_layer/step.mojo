@@ -44,7 +44,9 @@ from model.gpu_layer.resident import (
     _attn_gate_buf,
     _proj_layer_buf,
     _proj_output_buf,
+    _qknorm_rope_buf,
     _residual_add_buf,
+    _residual_add_norm_buf,
     _rms_norm_buf,
     _rope_buf,
     _swiglu_buf,
@@ -205,6 +207,13 @@ def gpu_layer_step_hostchain[Store: DeviceKvStore](
             "gpu_layer_bad_shape: position must be >= 0, got "
             + String(position)
         )
+    if fuse_addnorm and kv.cache_dtype() != "f32":
+        raise Error(
+            "gpu_layer_fuse_addnorm_store_unsupported: the fused"
+            " norm+add / qknorm+rope kernels are f32-store only,"
+            " this layer's store is "
+            + kv.cache_dtype()
+        )
     var kind = cfg.kinds[layer].copy()
     var sliding = not kind.is_global
     if sliding and position >= kind.window:
@@ -318,6 +327,7 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
     gemv_q6k_r2: Bool = False,
     fuse_qkv_vdr: Bool = False,
     attn_reduce_tree: Bool = False,
+    fuse_addnorm: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -414,25 +424,51 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         v = _proj_layer_buf(
             rt, weights, cpu_model, layer, 3, h, cfg.hidden, wave32, gemv_vdr, gemv_q6k_r2
         )
-    var q = _rms_norm_buf(
-        rt,
-        q_proj,
-        q_w,
-        _norm_buffer(weights, cpu_model, layer, 4, cfg.head_dim),
-        cfg.head_dim,
-        cfg.rms_eps,
-    )
-    rt.release_f32(q_proj^, q_w)
-    var k = _rms_norm_buf(
-        rt,
-        k_proj,
-        qkv_w,
-        _norm_buffer(weights, cpu_model, layer, 5, cfg.head_dim),
-        cfg.head_dim,
-        cfg.rms_eps,
-    )
-    rt.release_f32(k_proj^, qkv_w)
-    if sliding:
+    var q: DeviceBuffer[DType.float32]
+    var k: DeviceBuffer[DType.float32]
+    if fuse_addnorm:
+        # G052: one launch for both norms and, on sliding
+        # layers, both ropes (the kernel skips the
+        # rotation on global layers, as the standing
+        # chain does).
+        var qk = _qknorm_rope_buf(
+            rt,
+            q_proj,
+            k_proj,
+            _norm_buffer(weights, cpu_model, layer, 4, cfg.head_dim),
+            _norm_buffer(weights, cpu_model, layer, 5, cfg.head_dim),
+            cfg.q_heads,
+            cfg.kv_heads,
+            cfg.head_dim,
+            cfg.rms_eps,
+            position,
+            cfg.rope_base_swa,
+            sliding,
+        )
+        q = qk[0].copy()
+        k = qk[1].copy()
+        rt.release_f32(q_proj^, q_w)
+        rt.release_f32(k_proj^, qkv_w)
+    else:
+        q = _rms_norm_buf(
+            rt,
+            q_proj,
+            q_w,
+            _norm_buffer(weights, cpu_model, layer, 4, cfg.head_dim),
+            cfg.head_dim,
+            cfg.rms_eps,
+        )
+        rt.release_f32(q_proj^, q_w)
+        k = _rms_norm_buf(
+            rt,
+            k_proj,
+            qkv_w,
+            _norm_buffer(weights, cpu_model, layer, 5, cfg.head_dim),
+            cfg.head_dim,
+            cfg.rms_eps,
+        )
+        rt.release_f32(k_proj^, qkv_w)
+    if sliding and not fuse_addnorm:
         # K rotates at write time (the cache holds rotated K);
         # Q rotates before the attention launch (pre-rotated
         # contract), exactly as the hostchain step.
@@ -480,18 +516,34 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         rt, weights, cpu_model, layer, 6, gated, q_w, wave32, gemv_vdr, gemv_q6k_r2
     )
     rt.release_f32(gated^, q_w)
-    var out = _rms_norm_buf(
-        rt,
-        out_proj,
-        cfg.hidden,
-        _norm_buffer(weights, cpu_model, layer, 8, cfg.hidden),
-        cfg.hidden,
-        POST_NORM_EPS,
-    )
-    rt.release_f32(out_proj^, cfg.hidden)
-    var residual2 = _residual_add_buf(rt, residual, out, cfg.hidden)
-    rt.release_f32(residual^, cfg.hidden)
-    rt.release_f32(out^, cfg.hidden)
+    var residual2: DeviceBuffer[DType.float32]
+    if fuse_addnorm:
+        # G052: the suffix-8 norm and the first residual
+        # add as one launch.
+        residual2 = _residual_add_norm_buf(
+            rt,
+            out_proj,
+            residual,
+            cfg.hidden,
+            _norm_buffer(weights, cpu_model, layer, 8, cfg.hidden),
+            cfg.hidden,
+            POST_NORM_EPS,
+        )
+        rt.release_f32(out_proj^, cfg.hidden)
+        rt.release_f32(residual^, cfg.hidden)
+    else:
+        var out = _rms_norm_buf(
+            rt,
+            out_proj,
+            cfg.hidden,
+            _norm_buffer(weights, cpu_model, layer, 8, cfg.hidden),
+            cfg.hidden,
+            POST_NORM_EPS,
+        )
+        rt.release_f32(out_proj^, cfg.hidden)
+        residual2 = _residual_add_buf(rt, residual, out, cfg.hidden)
+        rt.release_f32(residual^, cfg.hidden)
+        rt.release_f32(out^, cfg.hidden)
     var h2 = _rms_norm_buf(
         rt,
         residual2,
@@ -523,18 +575,34 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         rt, weights, cpu_model, layer, 12, act, ffn_w, wave32, gemv_vdr, gemv_q6k_r2
     )
     rt.release_f32(act^, ffn_w)
-    var ffn = _rms_norm_buf(
-        rt,
-        ffn_proj,
-        cfg.hidden,
-        _norm_buffer(weights, cpu_model, layer, 13, cfg.hidden),
-        cfg.hidden,
-        POST_NORM_EPS,
-    )
-    rt.release_f32(ffn_proj^, cfg.hidden)
-    var result = _residual_add_buf(rt, residual2, ffn, cfg.hidden)
-    rt.release_f32(residual2^, cfg.hidden)
-    rt.release_f32(ffn^, cfg.hidden)
+    var result: DeviceBuffer[DType.float32]
+    if fuse_addnorm:
+        # G052: the suffix-13 norm and the second
+        # residual add as one launch.
+        result = _residual_add_norm_buf(
+            rt,
+            ffn_proj,
+            residual2,
+            cfg.hidden,
+            _norm_buffer(weights, cpu_model, layer, 13, cfg.hidden),
+            cfg.hidden,
+            POST_NORM_EPS,
+        )
+        rt.release_f32(ffn_proj^, cfg.hidden)
+        rt.release_f32(residual2^, cfg.hidden)
+    else:
+        var ffn = _rms_norm_buf(
+            rt,
+            ffn_proj,
+            cfg.hidden,
+            _norm_buffer(weights, cpu_model, layer, 13, cfg.hidden),
+            cfg.hidden,
+            POST_NORM_EPS,
+        )
+        rt.release_f32(ffn_proj^, cfg.hidden)
+        result = _residual_add_buf(rt, residual2, ffn, cfg.hidden)
+        rt.release_f32(residual2^, cfg.hidden)
+        rt.release_f32(ffn^, cfg.hidden)
     return result^
 
 
@@ -557,6 +625,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
     gemv_q6k_r2: Bool = False,
     fuse_qkv_vdr: Bool = False,
     attn_reduce_tree: Bool = False,
+    fuse_addnorm: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -619,6 +688,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
         gemv_q6k_r2,
         fuse_qkv_vdr,
         attn_reduce_tree,
+        fuse_addnorm,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

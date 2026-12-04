@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 114 editable knobs, in module
+    """The registry: all 115 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -143,6 +143,7 @@ def knob_specs() -> List[KnobSpec]:
     # the scratch envelope is fixed at its max.
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_WAVE32", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_DECODE_FUSE_ADDNORM", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_VDR", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_GATE_UP", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_MIXED_V", "kernels", False))
@@ -703,6 +704,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.kernels.gemv_wave32)
     if env_name == "MOJO_ENGINE_FUSE_QKV":
         return String(cfg.kernels.fuse_qkv)
+    if env_name == "MOJO_ENGINE_DECODE_FUSE_ADDNORM":
+        return String(cfg.kernels.decode_fuse_addnorm)
     if env_name == "MOJO_ENGINE_FUSE_GATE_UP":
         return String(cfg.kernels.fuse_gate_up)
     if env_name == "MOJO_ENGINE_FUSE_QKV_MIXED_V":

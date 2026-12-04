@@ -76,7 +76,8 @@ from kernels.q6k_gemv.q6k_gemv_r2 import (
     Q6K_R2_ROWS,
     q6k_gemv_kernel_vdr_r2,
 )
-from max.gpu import block_dim
+from max.gpu import barrier, block_dim, block_idx, thread_idx
+from max.gpu.memory import AddressSpace
 from max.gpu.host import DeviceBuffer
 from model.gpu_layer.gate import attn_gate_kernel
 from model.gpu_layer.helpers import (
@@ -103,7 +104,8 @@ from ops.rms_norm import (
 )
 from ops.rope import rope_kernel
 from ops.swiglu import swiglu_kernel
-from std.math import sqrt
+from std.math import cos, pow, sin, sqrt
+from std.memory import stack_allocation
 
 
 
@@ -962,3 +964,247 @@ def _residual_add_buf(
         block_dim=GATE_THREADS,
     )
     return y_dev^
+
+
+# -- G052 fused decode kernels (MOJO_ENGINE_DECODE_FUSE_ADDNORM) ----
+#
+# The two fusions the knob selects, beside their launchers
+# (the gpu_layer gate.mojo precedent: a kernel lives with
+# its launcher in this package). Both replicate the standing
+# kernels' arithmetic statement for statement - the shared
+# reduction is rms_norm_kernel's, the rotation is
+# rope_kernel's f32 angle form - so the fused chain's rows
+# are bit-identical to the unfused chain's; only the launch
+# count changes (norm+add: 2 launches become 1, twice per
+# layer; Q/K norm+rope: 4 launches become 1 on sliding
+# layers, 2 become 1 on global layers).
+
+
+def residual_add_rms_norm_kernel(
+    x: Pointer[Float32, MutAnyOrigin],
+    residual: Pointer[Float32, MutAnyOrigin],
+    w: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    width: Int32,
+    eps: Float32,
+):
+    """y = residual + rms_norm(x) * w, one block per row:
+    rms_norm_kernel's reduction and write arithmetic with
+    the residual add folded into the write pass, replacing
+    the standing _rms_norm_buf + _residual_add_buf pair
+    (in that order: norm first, then add)."""
+    var row = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var n = Int(width)
+    var base = row * n
+    var shared = stack_allocation[
+        RMS_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = Float32(0.0)
+    var i = tid
+    while i < n:
+        var v = x[unsafe_offset=base + i]
+        acc += v * v
+        i += RMS_THREADS
+    shared[unsafe_offset=tid] = acc
+    barrier()
+    var stride = RMS_THREADS // 2
+    while stride > 0:
+        if tid < stride:
+            shared[unsafe_offset=tid] = (
+                shared[unsafe_offset=tid] + shared[unsafe_offset=tid + stride]
+            )
+        barrier()
+        stride //= 2
+    if tid == 0:
+        shared[unsafe_offset=0] = Float32(1.0) / sqrt(
+            shared[unsafe_offset=0] / Float32(n) + eps
+        )
+    barrier()
+    var inv = shared[unsafe_offset=0]
+    i = tid
+    while i < n:
+        y[unsafe_offset=base + i] = (
+            residual[unsafe_offset=base + i]
+            + x[unsafe_offset=base + i] * inv * w[unsafe_offset=i]
+        )
+        i += RMS_THREADS
+
+
+def _residual_add_norm_buf(
+    mut rt: GpuRuntime,
+    x_buf: DeviceBuffer[DType.float32],
+    residual_buf: DeviceBuffer[DType.float32],
+    n: Int,
+    w_buf: DeviceBuffer[DType.float32],
+    row_len: Int,
+    eps: Float32,
+) raises -> DeviceBuffer[DType.float32]:
+    """The fused norm+add launcher (G052): one launch for
+    the standing _rms_norm_buf + _residual_add_buf pair."""
+    gpu_layer_check_norm(n, row_len, row_len)
+    var rows = n // row_len
+    var y_dev = _alloc_f32(rt, n)
+    rt.ctx.enqueue_function[residual_add_rms_norm_kernel](
+        x_buf,
+        residual_buf,
+        w_buf,
+        y_dev,
+        Int32(row_len),
+        eps,
+        grid_dim=rows,
+        block_dim=RMS_THREADS,
+    )
+    return y_dev^
+
+
+def qknorm_rope_kernel(
+    q_in: Pointer[Float32, MutAnyOrigin],
+    k_in: Pointer[Float32, MutAnyOrigin],
+    q_w: Pointer[Float32, MutAnyOrigin],
+    k_w: Pointer[Float32, MutAnyOrigin],
+    q_out: Pointer[Float32, MutAnyOrigin],
+    k_out: Pointer[Float32, MutAnyOrigin],
+    head_dim: Int32,
+    eps: Float32,
+    position: Int32,
+    base: Float32,
+    rotate: Int32,
+    q_heads: Int32,
+):
+    """Per-head RMSNorm of Q and K plus RoPE of both in
+    one launch (G052): grid is q_heads + kv_heads blocks;
+    block b < q_heads owns Q head b, the rest own K
+    heads. The norm phase is rms_norm_kernel's reduction;
+    the rotation is rope_kernel's f32 angle arithmetic at
+    the one decode position, applied to the normed pairs
+    when `rotate` is 1 (sliding layers), skipped
+    otherwise (global layers: norm only, as the standing
+    chain does). An Int32 flag, not a Bool: Bool is not
+    DevicePassable in this MAX version."""
+    var block = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var hd = Int(head_dim)
+    var is_q = block < Int(q_heads)
+    var head = block if is_q else block - Int(q_heads)
+    var src_base = head * hd
+    var shared = stack_allocation[
+        RMS_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var acc = Float32(0.0)
+    var i = tid
+    while i < hd:
+        var v = (
+            q_in[unsafe_offset=src_base + i]
+            if is_q
+            else k_in[unsafe_offset=src_base + i]
+        )
+        acc += v * v
+        i += RMS_THREADS
+    shared[unsafe_offset=tid] = acc
+    barrier()
+    var stride = RMS_THREADS // 2
+    while stride > 0:
+        if tid < stride:
+            shared[unsafe_offset=tid] = (
+                shared[unsafe_offset=tid] + shared[unsafe_offset=tid + stride]
+            )
+        barrier()
+        stride //= 2
+    if tid == 0:
+        shared[unsafe_offset=0] = Float32(1.0) / sqrt(
+            shared[unsafe_offset=0] / Float32(hd) + eps
+        )
+    barrier()
+    var inv = shared[unsafe_offset=0]
+    if rotate != 0:
+        var half = hd // 2
+        var p = tid
+        while p < half:
+            var exponent = -(Float32(2 * p) / Float32(hd))
+            var angle = Float32(position) * pow(base, exponent)
+            var c = cos(angle)
+            var s = sin(angle)
+            var g0 = (
+                q_w[unsafe_offset=2 * p]
+                if is_q
+                else k_w[unsafe_offset=2 * p]
+            )
+            var g1 = (
+                q_w[unsafe_offset=2 * p + 1]
+                if is_q
+                else k_w[unsafe_offset=2 * p + 1]
+            )
+            var a = (
+                q_in[unsafe_offset=src_base + 2 * p] * inv * g0
+                if is_q
+                else k_in[unsafe_offset=src_base + 2 * p] * inv * g0
+            )
+            var b = (
+                q_in[unsafe_offset=src_base + 2 * p + 1] * inv * g1
+                if is_q
+                else k_in[unsafe_offset=src_base + 2 * p + 1] * inv * g1
+            )
+            if is_q:
+                q_out[unsafe_offset=src_base + 2 * p] = a * c - b * s
+                q_out[unsafe_offset=src_base + 2 * p + 1] = a * s + b * c
+            else:
+                k_out[unsafe_offset=src_base + 2 * p] = a * c - b * s
+                k_out[unsafe_offset=src_base + 2 * p + 1] = a * s + b * c
+            p += RMS_THREADS
+    else:
+        i = tid
+        while i < hd:
+            var g = (
+                q_w[unsafe_offset=i] if is_q else k_w[unsafe_offset=i]
+            )
+            var v = (
+                q_in[unsafe_offset=src_base + i] * inv * g
+                if is_q
+                else k_in[unsafe_offset=src_base + i] * inv * g
+            )
+            if is_q:
+                q_out[unsafe_offset=src_base + i] = v
+            else:
+                k_out[unsafe_offset=src_base + i] = v
+            i += RMS_THREADS
+
+
+def _qknorm_rope_buf(
+    mut rt: GpuRuntime,
+    q_buf: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    q_w_buf: DeviceBuffer[DType.float32],
+    k_w_buf: DeviceBuffer[DType.float32],
+    q_heads: Int,
+    kv_heads: Int,
+    head_dim: Int,
+    eps: Float32,
+    position: Int,
+    base: Float32,
+    rotate: Bool,
+) raises -> Tuple[
+    DeviceBuffer[DType.float32], DeviceBuffer[DType.float32]
+]:
+    """The fused Q/K norm(+rope) launcher (G052): one
+    launch for the standing two _rms_norm_buf calls plus,
+    on sliding layers, the two _rope_buf calls."""
+    var q_out = _alloc_f32(rt, q_heads * head_dim)
+    var k_out = _alloc_f32(rt, kv_heads * head_dim)
+    rt.ctx.enqueue_function[qknorm_rope_kernel](
+        q_buf,
+        k_buf,
+        q_w_buf,
+        k_w_buf,
+        q_out,
+        k_out,
+        Int32(head_dim),
+        eps,
+        Int32(position),
+        base,
+        Int32(1) if rotate else Int32(0),
+        Int32(q_heads),
+        grid_dim=q_heads + kv_heads,
+        block_dim=RMS_THREADS,
+    )
+    return (q_out^, k_out^)

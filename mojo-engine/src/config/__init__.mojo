@@ -55,6 +55,7 @@ from config.dispatch import (
 )
 from config.kernels import (
     DEFAULT_DEQUANT_IQ_GRID,
+    DEFAULT_DECODE_FUSE_ADDNORM,
     DEFAULT_FUSE_GATE_UP,
     DEFAULT_FUSE_QKV,
     DEFAULT_FUSE_QKV_MIXED_V,
@@ -66,6 +67,7 @@ from config.kernels import (
     KernelsKnobs,
     load_kernels,
     parse_dequant_iq_grid,
+    parse_decode_fuse_addnorm,
     parse_fuse_gate_up,
     parse_fuse_qkv,
     parse_fuse_qkv_mixed_v,

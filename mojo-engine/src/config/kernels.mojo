@@ -20,6 +20,13 @@ from config.core import EnvView, parse_flag, parse_nonempty_text
 comptime DEFAULT_GEMV_WAVE32 = False
 comptime DEFAULT_FUSE_QKV = False
 comptime DEFAULT_FUSE_GATE_UP = False
+# MOJO_ENGINE_DECODE_FUSE_ADDNORM (cycle-2 fix G052):
+# the decode layer step's two norm+residual-add pairs
+# and the Q/K norm+RoPE chain run as fused kernels
+# (one launch per pair, one for the whole Q/K chain)
+# instead of the standing separate launches. Off is
+# the standing route, launch for launch.
+comptime DEFAULT_DECODE_FUSE_ADDNORM = False
 
 # Cycle-2 critic fix G196 flag (S5 S01-F3), under the
 # same law: FUSE_QKV_VDR routes the fused QKV kernel's
@@ -131,6 +138,7 @@ struct KernelsKnobs(Copyable, Movable):
     var gemv_q5k_hoist_set: Bool
     var gemv_q6k_r2: Bool
     var gemv_q6k_r2_set: Bool
+    var decode_fuse_addnorm: Bool
     var dequant_iq_grid: Bool
     var dequant_iq_grid_set: Bool
     var iq_tables_dir: String
@@ -148,6 +156,7 @@ struct KernelsKnobs(Copyable, Movable):
         gemv_q5k_hoist_set: Bool = False,
         gemv_q6k_r2: Bool = DEFAULT_GEMV_Q6K_R2,
         gemv_q6k_r2_set: Bool = False,
+        decode_fuse_addnorm: Bool = DEFAULT_DECODE_FUSE_ADDNORM,
         dequant_iq_grid: Bool = DEFAULT_DEQUANT_IQ_GRID,
         dequant_iq_grid_set: Bool = False,
         iq_tables_dir: String = DEFAULT_IQ_TABLES_DIR,
@@ -163,9 +172,17 @@ struct KernelsKnobs(Copyable, Movable):
         self.gemv_q5k_hoist_set = gemv_q5k_hoist_set
         self.gemv_q6k_r2 = gemv_q6k_r2
         self.gemv_q6k_r2_set = gemv_q6k_r2_set
+        self.decode_fuse_addnorm = decode_fuse_addnorm
         self.dequant_iq_grid = dequant_iq_grid
         self.dequant_iq_grid_set = dequant_iq_grid_set
         self.iq_tables_dir = iq_tables_dir
+
+
+def parse_decode_fuse_addnorm(raw: String) raises -> Bool:
+    """MOJO_ENGINE_DECODE_FUSE_ADDNORM: the decode
+    layer step's fused norm+add and Q/K norm+RoPE
+    kernels (cycle-2 fix G052)."""
+    return parse_flag(raw, "MOJO_ENGINE_DECODE_FUSE_ADDNORM")
 
 
 def parse_gemv_wave32(raw: String) raises -> Bool:
@@ -280,6 +297,11 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     if raw_iq_grid:
         knobs.dequant_iq_grid = parse_dequant_iq_grid(raw_iq_grid.value())
         knobs.dequant_iq_grid_set = True
+    var raw_fuse_addnorm = view.get("MOJO_ENGINE_DECODE_FUSE_ADDNORM")
+    if raw_fuse_addnorm:
+        knobs.decode_fuse_addnorm = parse_decode_fuse_addnorm(
+            raw_fuse_addnorm.value()
+        )
     var raw_iq_dir = view.get("MOJO_ENGINE_IQ_TABLES_DIR")
     if raw_iq_dir:
         knobs.iq_tables_dir = parse_iq_tables_dir(raw_iq_dir.value())

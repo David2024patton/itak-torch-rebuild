@@ -155,6 +155,7 @@ def _run_gpu_spec(
         eff.prefill_attn_upstream_bf16,
         eff.gemv_q6k_r2,
         attn_reduce_tree=config.attention.attn_reduce == "tree",
+        fuse_addnorm=config.kernels.decode_fuse_addnorm,
     )
     var draft_cap = config.model.gpu_budget_bytes - model.rt.total_reserved()
     var speculator = DeviceDflashSpeculator.open_device(

@@ -125,6 +125,7 @@ def _run_gpu_lookup(
         eff.prefill_attn_upstream_bf16,
         eff.gemv_q6k_r2,
         attn_reduce_tree=config.attention.attn_reduce == "tree",
+        fuse_addnorm=config.kernels.decode_fuse_addnorm,
     )
     var source = LookupDraftSource.open(
         model.cpu, LookupConfig.from_engine_config(config)

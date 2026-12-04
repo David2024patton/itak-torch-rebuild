@@ -143,11 +143,7 @@ bit-exact) and re-opens the batch-invariance gate's
 bit-exact standard - the same family of call as the
 fused-residual-RMSNorm gate exception and the BF16 KV
 re-platform, both already at David's desk from the
-MAX adoption program. The prize is bounded: attention
-is 17.5 percent of the layer at 512 and 25.3 percent
-at 1,022, so even a hypothetical free attention caps
-prefill at about 1.21x / 1.34x from here, and a real
-restructure buys a fraction of the stage. This wave
+MAX adoption program. The prize is bounded: attention is 21.2 percent of the layer at 512 and 33.7 percent at 1,022 (5.075 of 23.979 ms and 18.158 of 53.902 ms in the diagnosis table above), so even a hypothetical free attention caps prefill at about 1.27x / 1.51x from here, and a real restructure buys a fraction of the stage. This wave
 stops at the measurement, per its orders: the lever
 below is the one that is bit-identical by
 construction.

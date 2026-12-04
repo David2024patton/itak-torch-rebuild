@@ -25,6 +25,7 @@
 
 from std.math import isinf, isnan
 
+from diag import log_debug
 from gguf.loader import GgufFile
 
 comptime DFLASH_ARCHITECTURE = "dflash"
@@ -141,12 +142,24 @@ struct DflashConfig(Copyable, Movable):
 
 
 def _missing(key: String) -> Error:
+    # Cycle-2 fix G057: every refusal in this module emits
+    # on the diag seam (phase spec.dflash_config) with the
+    # same name and text the Error carries, before the
+    # raise at the call site.
+    _ = log_debug(
+        "spec.dflash_config",
+        "spec_dflash_missing_metadata: draft file has no " + key,
+    )
     return Error(
         "spec_dflash_missing_metadata: draft file has no " + key
     )
 
 
 def _invalid(key: String, detail: String) -> Error:
+    _ = log_debug(
+        "spec.dflash_config",
+        "spec_dflash_bad_metadata: " + key + ": " + detail,
+    )
     return Error(
         "spec_dflash_bad_metadata: " + key + ": " + detail
     )
@@ -172,6 +185,12 @@ def load_dflash_config(gf: GgufFile) raises -> DflashConfig:
         raise _missing(KEY_ARCHITECTURE)
     var arch = gf.get_string(KEY_ARCHITECTURE)
     if arch != DFLASH_ARCHITECTURE:
+        _ = log_debug(
+            "spec.dflash_config",
+            "spec_dflash_arch_mismatch: draft architecture is '"
+            + arch
+            + "', expected 'dflash'",
+        )
         raise Error(
             "spec_dflash_arch_mismatch: draft architecture is '"
             + arch
@@ -180,6 +199,15 @@ def load_dflash_config(gf: GgufFile) raises -> DflashConfig:
     if gf.has_metadata(KEY_HIDDEN_ACT):
         var act = gf.get_string(KEY_HIDDEN_ACT)
         if act != "silu":
+            _ = log_debug(
+                "spec.dflash_config",
+                "spec_dflash_unsupported_feature: "
+                + KEY_HIDDEN_ACT
+                + " is '"
+                + act
+                + "'; this module implements silu (the"
+                + " reference graph's SwiGLU path)",
+            )
             raise Error(
                 "spec_dflash_unsupported_feature: "
                 + KEY_HIDDEN_ACT

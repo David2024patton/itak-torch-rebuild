@@ -254,6 +254,38 @@ def test_config_refusals_are_named() raises:
         )
 
 
+def test_config_missing_arch_refuses_and_names_key() raises:
+    # Cycle-2 fix G057: a GGUF with no metadata at all
+    # refuses spec_dflash_missing_metadata naming
+    # general.architecture; with MOJO_ENGINE_DEBUG=1 the
+    # same refusal is emitted on the diag seam first as a
+    # [mojo_engine][spec.dflash_config] line (verified from
+    # the seam-on run output in the fix record).
+    var b = List[UInt8]()
+    _put_u32(b, 0x46554747)
+    _put_u32(b, 3)
+    _put_u64(b, 0)
+    _put_u64(b, 0)
+    while len(b) % 32 != 0:
+        b.append(UInt8(0))
+    var path = "/tmp/tiny_spec_dflash_noarch.gguf"
+    var f = open(path, "w")
+    f.write_bytes(b)
+    f.close()
+    try:
+        _ = load_dflash_config(parse_gguf(path))
+        assert_true(False, "missing architecture must refuse")
+    except e:
+        assert_true(
+            String(e).find("spec_dflash_missing_metadata") != -1,
+            "missing-arch refusal names itself",
+        )
+        assert_true(
+            String(e).find("general.architecture") != -1,
+            "missing-arch refusal names the key",
+        )
+
+
 def test_config_nonfinite_scalars_refuse() raises:
     # Cycle-1 fix T24: NaN and +Inf rope bases and RMS
     # epsilons refuse by name. The old comparisons

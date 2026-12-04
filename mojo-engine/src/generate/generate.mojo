@@ -76,7 +76,8 @@
 # tests/test_generate.mojo over the mock).
 #
 # Named refusals: generate_empty_prompt,
-# generate_bad_max_tokens. Shape discipline: greedy_argmax
+# generate_bad_max_tokens, generate_bad_sample_path (a
+# sample_path other than host / device). Shape discipline: greedy_argmax
 # refuses an empty logits row by name, and the model's own
 # logits() is the shape authority for hidden rows - if it
 # reports a hidden-row mismatch it raises by name and this
@@ -175,11 +176,31 @@ trait ResidentForwardModel(ForwardModel):
         consumes the buffer."""
         ...
 
+    def pick_device(
+        mut self,
+        var hidden: DeviceBuffer[DType.float32],
+        mut sampler: Sampler,
+    ) raises -> Int:
+        """Pick the next token for a resident hidden row
+        (cycle-2 fix G116, the MOJO_ENGINE_SAMPLE_PATH=
+        device surface); consumes the buffer. Default:
+        exactly the standing host pick - logits_device
+        crosses the row and the sampler consumes it - so
+        every existing adapter is launch-for-launch
+        unchanged. An adapter with a device-resident pick
+        overrides this one method."""
+        var row = self.logits_device(hidden^)
+        return sampler.pick(row)
+
 
 def generate_device[
     M: ResidentForwardModel
 ](
-    mut model: M, prompt_ids: List[Int], max_tokens: Int, eos_id: Int
+    mut model: M,
+    prompt_ids: List[Int],
+    max_tokens: Int,
+    eos_id: Int,
+    sample_path: String = "host",
 ) raises -> List[Int]:
     """Greedy generation on the resident seam: generate()'s
     exact loop (same refusals, same position accounting, EOS
@@ -188,13 +209,27 @@ def generate_device[
     row crosses to the host once, a per-REQUEST cost), then
     per generated token: step_device keeps the hidden row on
     device through every layer and logits_device brings back
-    only the logits row."""
+    only the logits row.
+
+    sample_path (cycle-2 fix G116, MOJO_ENGINE_SAMPLE_PATH)
+    selects the pick: "host" is the standing route above;
+    "device" drives the adapter's pick_device with a greedy
+    Sampler (whose pick is greedy_argmax and draws nothing,
+    so the token stream is the host route's). Any other
+    value refuses generate_bad_sample_path."""
     if len(prompt_ids) == 0:
         raise Error("generate_empty_prompt: prompt has no token ids")
     if max_tokens <= 0:
         raise Error(
             "generate_bad_max_tokens: max_tokens must be positive, got "
             + String(max_tokens)
+        )
+    if sample_path != "host" and sample_path != "device":
+        raise Error(
+            "generate_bad_sample_path: sample_path must be host or"
+            " device, got '"
+            + sample_path
+            + "'"
         )
     var n = len(prompt_ids)
     var hidden = model.prefill(prompt_ids)
@@ -204,11 +239,16 @@ def generate_device[
     )
     var out = List[Int]()
     var hidden_dev = model.hidden_device(hidden)
+    var sampler = Sampler(SamplerConfig())
     while True:
-        # logits_device consumes the buffer; step_device
-        # replaces it when generation continues.
-        var row = model.logits_device(hidden_dev^)
-        var next_id = greedy_argmax(row)
+        # The pick consumes the buffer on both routes;
+        # step_device replaces it when generation continues.
+        var next_id: Int
+        if sample_path == "device":
+            next_id = model.pick_device(hidden_dev^, sampler)
+        else:
+            var row = model.logits_device(hidden_dev^)
+            next_id = greedy_argmax(row)
         if next_id == eos_id:
             _ = log_debug(
                 "generate.decode",
@@ -358,20 +398,31 @@ def generate_device_sampled[
     max_tokens: Int,
     eos_id: Int,
     sampler_cfg: SamplerConfig,
+    sample_path: String = "host",
 ) raises -> List[Int]:
     """Sampled generation on the resident seam (Wave S1):
     generate_device()'s exact loop with the pick taken by a
-    seeded Sampler. The pick still happens on the host:
-    logits_device already returns the logits row to the
-    host, and Sampler.pick consumes that row, so no new
-    device surface is needed; a device-resident sampler
-    kernel is a separate future lane, not claimed here."""
+    seeded Sampler. On the standing sample_path "host" the
+    pick happens on the host: logits_device returns the
+    logits row and Sampler.pick consumes it. With
+    sample_path "device" (cycle-2 fix G116) the run's
+    Sampler is handed to the adapter's pick_device
+    instead; the trait default is the host pick itself, so
+    an adapter without a device pick produces the identical
+    stream on both routes."""
     if len(prompt_ids) == 0:
         raise Error("generate_empty_prompt: prompt has no token ids")
     if max_tokens <= 0:
         raise Error(
             "generate_bad_max_tokens: max_tokens must be positive, got "
             + String(max_tokens)
+        )
+    if sample_path != "host" and sample_path != "device":
+        raise Error(
+            "generate_bad_sample_path: sample_path must be host or"
+            " device, got '"
+            + sample_path
+            + "'"
         )
     var n = len(prompt_ids)
     var sampler = Sampler(sampler_cfg)
@@ -383,8 +434,12 @@ def generate_device_sampled[
     var out = List[Int]()
     var hidden_dev = model.hidden_device(hidden)
     while True:
-        var row = model.logits_device(hidden_dev^)
-        var next_id = sampler.pick(row)
+        var next_id: Int
+        if sample_path == "device":
+            next_id = model.pick_device(hidden_dev^, sampler)
+        else:
+            var row = model.logits_device(hidden_dev^)
+            next_id = sampler.pick(row)
         if next_id == eos_id:
             _ = log_debug(
                 "generate.decode",

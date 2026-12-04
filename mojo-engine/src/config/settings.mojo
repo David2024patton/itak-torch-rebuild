@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 87 editable knobs, in module
+    """The registry: all 88 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -289,6 +289,11 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_CACHE_LAYOUT", "paths", True))
     specs.append(KnobSpec("MOJO_ENGINE_MATMUL_OPERAND", "paths", False))
     specs.append(KnobSpec("MOJO_ENGINE_ACTIVATION_DTYPE", "paths", True))
+    # sample path (cycle-2 fix G116): the selector picks
+    # where the decode pick runs; the device route owns
+    # device pick buffers, so it is restart-only like the
+    # other paths slots that size or shape allocations.
+    specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_PATH", "paths", True))
     return specs^
 
 
@@ -772,6 +777,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return cfg.paths.matmul_operand
     if env_name == "MOJO_ENGINE_ACTIVATION_DTYPE":
         return cfg.paths.activation_dtype
+    if env_name == "MOJO_ENGINE_SAMPLE_PATH":
+        return cfg.paths.sample_path
     return String("")
 
 
@@ -963,6 +970,8 @@ def _copy_memory_knob(
         dst.paths.cache_layout = src.paths.cache_layout
     elif env_name == "MOJO_ENGINE_ACTIVATION_DTYPE":
         dst.paths.activation_dtype = src.paths.activation_dtype
+    elif env_name == "MOJO_ENGINE_SAMPLE_PATH":
+        dst.paths.sample_path = src.paths.sample_path
 
 
 def plan_reload(

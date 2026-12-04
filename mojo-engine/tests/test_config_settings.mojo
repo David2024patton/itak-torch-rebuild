@@ -181,7 +181,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 88)
+    assert_equal(len(lines), 89)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -195,15 +195,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=87") != -1)
+    assert_true(summary.find("knobs=88") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=85") != -1)
+    assert_true(summary.find("from_default=86") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 87)
+    assert_equal(len(specs), 88)
     var sections = settings_sections()
     assert_equal(len(sections), 14)
     var memory = 0

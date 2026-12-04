@@ -78,6 +78,17 @@ from config.core import EnvView
 from diag import log_debug
 
 comptime DEFAULT_PATH_PRESET = "reference"
+# MOJO_ENGINE_SAMPLE_PATH (cycle-2 fix G116): where the
+# resident decode loop's per-token pick happens. host is
+# the standing route (the full logits row crosses to the
+# host and Sampler.pick / greedy_argmax consume it);
+# device keeps the pick on the model adapter through
+# ResidentForwardModel.pick_device. The knob is a real
+# PathsKnobs slot but NOT a preset axis: presets stay the
+# five precision slots, and this selector resolves
+# directly (dispatched_flags stamps it on
+# EffectiveFlags.sample_path, cycle-2 fix G187).
+comptime DEFAULT_SAMPLE_PATH = "host"
 comptime DEFAULT_CACHE_DTYPE = "f32"
 comptime DEFAULT_CACHE_LAYOUT = "contiguous"
 comptime DEFAULT_MATMUL_OPERAND = "f32"
@@ -104,6 +115,8 @@ struct PathsKnobs(Copyable, Movable):
     var matmul_operand_set: Bool
     var activation_dtype_set: Bool
     var preset_source: String
+    var sample_path: String
+    var sample_path_set: Bool
 
     def __init__(
         out self,
@@ -117,6 +130,8 @@ struct PathsKnobs(Copyable, Movable):
         matmul_operand_set: Bool = False,
         activation_dtype_set: Bool = False,
         preset_source: String = "default",
+        sample_path: String = DEFAULT_SAMPLE_PATH,
+        sample_path_set: Bool = False,
     ):
         self.preset = preset
         self.cache_dtype = cache_dtype
@@ -128,6 +143,8 @@ struct PathsKnobs(Copyable, Movable):
         self.matmul_operand_set = matmul_operand_set
         self.activation_dtype_set = activation_dtype_set
         self.preset_source = preset_source
+        self.sample_path = sample_path
+        self.sample_path_set = sample_path_set
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +164,20 @@ def parse_path_preset(raw: String) raises -> String:
         + raw
         + "' is not a preset in the table (earned presets:"
         + " reference, bf16_cache)"
+    )
+
+
+def parse_sample_path(raw: String) raises -> String:
+    """MOJO_ENGINE_SAMPLE_PATH: where the resident decode
+    pick happens (cycle-2 fix G116). host is the standing
+    host pick over the crossed logits row; device keeps
+    the pick on the adapter's device surface."""
+    if raw == "host" or raw == "device":
+        return raw
+    raise Error(
+        "paths_bad_sample_path: MOJO_ENGINE_SAMPLE_PATH value '"
+        + raw
+        + "' is not a sample path (legal: host, device)"
     )
 
 
@@ -807,4 +838,8 @@ def load_paths(view: EnvView) raises -> PathsKnobs:
         knobs.activation_dtype = parse_activation_dtype(
             raw_activation.value()
         )
+    var raw_sample_path = view.get("MOJO_ENGINE_SAMPLE_PATH")
+    if raw_sample_path:
+        knobs.sample_path_set = True
+        knobs.sample_path = parse_sample_path(raw_sample_path.value())
     return knobs^

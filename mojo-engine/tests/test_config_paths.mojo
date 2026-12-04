@@ -40,6 +40,7 @@ from config import (
     parse_cache_layout,
     parse_matmul_operand,
     parse_path_preset,
+    parse_sample_path,
     parse_settings_text,
     plan_reload,
     preset_by_name,
@@ -79,6 +80,11 @@ def test_paths_defaults_are_the_reference_combination() raises:
     assert_equal(cfg.paths.preset_source, String("default"))
     assert_equal(knob_value(cfg, "MOJO_ENGINE_PATH_PRESET"), String("reference"))
     assert_equal(knob_value(cfg, "MOJO_ENGINE_CACHE_DTYPE"), String("f32"))
+    # Cycle-2 fix G116: the sample-path slot defaults to
+    # the standing host pick, unset.
+    assert_equal(cfg.paths.sample_path, String("host"))
+    assert_true(not cfg.paths.sample_path_set)
+    assert_equal(knob_value(cfg, "MOJO_ENGINE_SAMPLE_PATH"), String("host"))
 
 
 def test_parsers_accept_the_legal_values() raises:
@@ -92,6 +98,8 @@ def test_parsers_accept_the_legal_values() raises:
         assert_equal(parse_matmul_operand(v), v)
     for v in ["f32", "bf16", "f16"]:
         assert_equal(parse_activation_dtype(v), v)
+    assert_equal(parse_sample_path("host"), String("host"))
+    assert_equal(parse_sample_path("device"), String("device"))
 
 
 def test_parsers_refuse_unknown_values_by_name() raises:
@@ -116,13 +124,19 @@ def test_parsers_refuse_unknown_values_by_name() raises:
         _ = parse_activation_dtype("fp8")
     except e:
         refused.append(String(e))
-    assert_equal(len(refused), 5)
+    try:
+        _ = parse_sample_path("pooled")
+    except e:
+        refused.append(String(e))
+    assert_equal(len(refused), 6)
     assert_true(refused[0].find("paths_bad_preset") != -1)
     assert_true(refused[0].find("MOJO_ENGINE_PATH_PRESET") != -1)
     assert_true(refused[1].find("paths_bad_cache_dtype") != -1)
     assert_true(refused[2].find("paths_bad_cache_layout") != -1)
     assert_true(refused[3].find("paths_bad_matmul_operand") != -1)
     assert_true(refused[4].find("paths_bad_activation_dtype") != -1)
+    assert_true(refused[5].find("paths_bad_sample_path") != -1)
+    assert_true(refused[5].find("MOJO_ENGINE_SAMPLE_PATH") != -1)
 
 
 def test_preset_table_holds_only_earned_presets() raises:

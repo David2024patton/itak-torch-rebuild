@@ -839,6 +839,8 @@ struct GlimmerModel(Movable):
     def forward_rows(mut self, tokens: List[Int]) raises -> List[Float32]:
         """The step loop over a token list starting at the
         cache's next position; returns the LAST hidden row."""
+        if len(tokens) == 0:
+            raise Error("gpu_model_bad_shape: forward_rows batch is empty")
         var pos = self.cache.next_position(0)
         var hidden = List[Float32]()
         for i in range(len(tokens)):

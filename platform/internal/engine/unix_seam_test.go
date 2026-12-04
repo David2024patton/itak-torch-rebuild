@@ -227,9 +227,12 @@ func TestTimeoutPoisonsControlConnection(t *testing.T) {
 	}
 }
 
-// hangupEngine handshakes and answers one ping, then closes the
-// connection cleanly: the engine died between requests, so the
-// client's next read meets a clean EOF with no frame consumed.
+// hangupEngine stages the hangup on the client's probe
+// connection (G339: Health and DebugInfo live there): the control
+// connection handshakes and is held; the probe connection
+// handshakes, answers one ping, then closes cleanly, so the
+// client's next probe read meets a clean EOF with no frame
+// consumed.
 func hangupEngine(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "e.sock")
@@ -241,19 +244,13 @@ func hangupEngine(t *testing.T) string {
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatalf("chmod socket: %v", err)
 	}
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		r := bufio.NewReader(conn)
+	answer := func(conn net.Conn, r *bufio.Reader, frames int) {
 		write := func(m map[string]any) bool {
 			out, _ := json.Marshal(m)
 			_, err := conn.Write(append(out, '\n'))
 			return err == nil
 		}
-		for i := 0; i < 2; i++ {
+		for i := 0; i < frames; i++ {
 			line, err := r.ReadBytes('\n')
 			if err != nil {
 				return
@@ -275,7 +272,22 @@ func hangupEngine(t *testing.T) string {
 				}
 			}
 		}
-		// Fall through and close: a clean hangup, mid-conversation.
+	}
+	go func() {
+		ctrl, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = ctrl.Close() }()
+		answer(ctrl, bufio.NewReader(ctrl), 1) // control handshake, then hold
+		probe, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = probe.Close() }()
+		answer(probe, bufio.NewReader(probe), 2) // handshake + one ping
+		// Fall through and close the probe: a clean hangup,
+		// mid-conversation.
 	}()
 	return path
 }

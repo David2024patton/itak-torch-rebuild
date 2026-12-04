@@ -159,7 +159,13 @@ impl DflashModel {
                 });
             }
         }
-        let total = positions[positions.len() - 1] + 1;
+        let total = positions[positions.len() - 1]
+            .checked_add(1)
+            .ok_or(DflashError::PositionConflict {
+                position: positions[positions.len() - 1],
+                detail: "position + 1 overflows usize; the position is outside any representable context length"
+                    .to_string(),
+            })?;
         if total > self.config.context_length as usize {
             return Err(DflashError::SequenceTooLong {
                 total,
@@ -324,7 +330,14 @@ impl DflashModel {
                 });
             }
         }
-        let total = start_position + tokens.len();
+        let total =
+            start_position
+                .checked_add(tokens.len())
+                .ok_or(DflashError::PositionConflict {
+                    position: start_position,
+                    detail: "start position + block length overflows usize; the position is outside any representable context length"
+                        .to_string(),
+                })?;
         if total > cfg.context_length as usize {
             return Err(DflashError::SequenceTooLong {
                 total,
@@ -1065,6 +1078,56 @@ mod tests {
             cache.is_empty(),
             "a refused injection must commit nothing, cache holds {:?}",
             cache.positions()
+        );
+    }
+
+    #[test]
+    fn inject_position_usize_max_is_refused_not_a_panic() {
+        // positions.last() + 1 overflowed usize (panic in debug,
+        // wrap in release) before the context-length check could
+        // refuse it. The checked add must refuse by name instead.
+        let (model, cfg) = analytic_model();
+        let mut cache = DflashCache::new(&cfg);
+        let features = vec![0.0f32; 16];
+        let err = model
+            .inject(&mut cache, &features, &[usize::MAX])
+            .expect_err("usize::MAX position must refuse");
+        assert!(
+            matches!(
+                err,
+                DflashError::PositionConflict {
+                    position: usize::MAX,
+                    ..
+                }
+            ),
+            "expected PositionConflict at usize::MAX, got {err:?}"
+        );
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn forward_block_start_usize_max_is_refused_not_a_panic() {
+        // start_position + tokens.len() overflowed the same way in
+        // the drafting pass.
+        let (model, cfg) = analytic_model();
+        let (emb, head) = analytic_target();
+        let target = TargetTensors {
+            embedding: Some(&emb),
+            output: Some(&head),
+        };
+        let cache = DflashCache::new(&cfg);
+        let err = model
+            .forward_block(&cache, &[1], usize::MAX, &target)
+            .expect_err("usize::MAX start position must refuse");
+        assert!(
+            matches!(
+                err,
+                DflashError::PositionConflict {
+                    position: usize::MAX,
+                    ..
+                }
+            ),
+            "expected PositionConflict at usize::MAX, got {err:?}"
         );
     }
 

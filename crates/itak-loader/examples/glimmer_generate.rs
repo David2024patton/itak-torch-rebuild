@@ -52,6 +52,25 @@ use tokenizer::{TokenType, Tokenizer, TokenizerData};
 /// file value is used untouched. This exists to measure how sensitive
 /// Glimmer's output distribution is to the scale (TODO T-9.3 residue);
 /// it is not a shipped knob and no library code reads it.
+/// Parse the optional `[n_tokens]` argument: absent or unparsable
+/// keeps the historical default of 8, but an explicit 0 refuses
+/// here, at argument parsing. Both generation paths (the model
+/// path in `run` and `run_resident`) emit the prefill winner
+/// unconditionally as step 1, so `n_tokens=0` would still generate
+/// one token instead of none; refusing by name is the honest
+/// contract.
+fn parse_n_tokens(raw: Option<&String>) -> Result<usize, String> {
+    let n = raw.map_or(8, |a| a.parse().unwrap_or(8));
+    if n == 0 {
+        return Err(
+            "n_tokens=0 refused: generation always emits at least the prefill token; \
+             pass 1 or more"
+                .to_string(),
+        );
+    }
+    Ok(n)
+}
+
 fn experiment_logit_scale(raw: Option<&str>, file_value: f32) -> Result<f32, String> {
     let Some(raw) = raw else {
         return Ok(file_value);
@@ -127,10 +146,13 @@ fn main() -> ExitCode {
     let gpu = args.iter().any(|a| a == "--gpu");
     let gpu_trait = args.iter().any(|a| a == "--gpu-trait");
     let gpu_argmax = args.iter().any(|a| a == "--gpu-argmax");
-    let n_tokens: usize = args
-        .get(3)
-        .filter(|a| !a.starts_with("--"))
-        .map_or(8, |a| a.parse().unwrap_or(8));
+    let n_tokens: usize = match parse_n_tokens(args.get(3).filter(|a| !a.starts_with("--"))) {
+        Ok(n) => n,
+        Err(msg) => {
+            eprintln!("FAIL: {msg}");
+            return ExitCode::from(2);
+        }
+    };
     match run(path, prompt, n_tokens, ids_only, gpu, gpu_trait, gpu_argmax) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
@@ -454,6 +476,30 @@ fn run_resident(
         println!("peak_rss_kb={kb}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod arg_tests {
+    use super::parse_n_tokens;
+
+    #[test]
+    fn absent_or_unparsable_n_tokens_defaults_to_eight() {
+        assert_eq!(parse_n_tokens(None), Ok(8));
+        assert_eq!(parse_n_tokens(Some(&"bogus".to_string())), Ok(8));
+        assert_eq!(parse_n_tokens(Some(&"--gpu".to_string())), Ok(8));
+    }
+
+    #[test]
+    fn positive_n_tokens_parse() {
+        assert_eq!(parse_n_tokens(Some(&"1".to_string())), Ok(1));
+        assert_eq!(parse_n_tokens(Some(&"32".to_string())), Ok(32));
+    }
+
+    #[test]
+    fn zero_n_tokens_refuses() {
+        let err = parse_n_tokens(Some(&"0".to_string())).unwrap_err();
+        assert!(err.contains("n_tokens=0"), "refusal names the defect: {err}");
+    }
 }
 
 #[cfg(test)]

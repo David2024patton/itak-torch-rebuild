@@ -596,12 +596,22 @@ fn handle_generate(
     // The bounded queue is the concurrency contract: a submission
     // past capacity refuses by name instead of queueing without
     // limit, and the refusal names the state that refused it.
+    // The queued stat increments BEFORE the send: the worker
+    // decrements it when it starts the job, and a fast worker can
+    // start (and decrement, saturating at zero) before a post-send
+    // increment lands, leaving the count one low for the job's
+    // whole life. A failed send decrements it back, since no
+    // worker will ever start that job.
+    {
+        let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+        st.queued += 1;
+    }
     match jobs.try_send(Work::Generate(job)) {
-        Ok(()) => {
-            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
-            st.queued += 1;
-        }
+        Ok(()) => {}
         Err(TrySendError::Full(_)) => {
+            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued = st.queued.saturating_sub(1);
+            drop(st);
             let msg = format!(
                 "engine busy: {} slot(s) running and the queue is full (max_queued {})",
                 limits.slots, limits.max_queued
@@ -609,6 +619,9 @@ fn handle_generate(
             return refuse(writer, "engine_busy", &msg);
         }
         Err(TrySendError::Disconnected(_)) => {
+            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued = st.queued.saturating_sub(1);
+            drop(st);
             return refuse(writer, "engine_died", "the engine worker is gone");
         }
     }
@@ -687,12 +700,18 @@ fn handle_embed(
         max_tokens_per_input: limits.max_embed_tokens,
         reply: reply_tx,
     };
+    // Same queued-stat ordering as the generate path: increment
+    // before the send, decrement back on failure.
+    {
+        let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+        st.queued += 1;
+    }
     match jobs.try_send(Work::Embed(job)) {
-        Ok(()) => {
-            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
-            st.queued += 1;
-        }
+        Ok(()) => {}
         Err(TrySendError::Full(_)) => {
+            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued = st.queued.saturating_sub(1);
+            drop(st);
             let msg = format!(
                 "engine busy: {} slot(s) running and the queue is full (max_queued {})",
                 limits.slots, limits.max_queued
@@ -700,6 +719,9 @@ fn handle_embed(
             return refuse(writer, "engine_busy", &msg);
         }
         Err(TrySendError::Disconnected(_)) => {
+            let mut st = stats.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued = st.queued.saturating_sub(1);
+            drop(st);
             return refuse(writer, "engine_died", "the engine worker is gone");
         }
     }

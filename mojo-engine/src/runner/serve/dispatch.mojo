@@ -82,6 +82,8 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
                 st.model_name,
                 st.config.serve.attach_warn_tokens,
                 st.config.serve.max_context_bytes,
+                st.config.serve.default_max_tokens,
+                st.config.serve.max_tokens,
             )
         elif route == ROUTE_DEBUG_LOG:
             body = st.ring.to_json()

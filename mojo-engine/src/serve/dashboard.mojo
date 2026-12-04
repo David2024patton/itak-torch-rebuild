@@ -37,8 +37,19 @@
 from serve.json import json_escape
 
 
+# The page-side repeat-runs guard (cycle-2 fix G444): a UI
+# convenience cap on how many times the page replays one
+# send, NOT a serve limit - named so it is not a bare
+# literal mistaken for one.
+comptime DASHBOARD_MAX_REPS = 20
+
+
 def dashboard_html(
-    model_name: String, warn_tokens: Int, max_context_bytes: Int
+    model_name: String,
+    warn_tokens: Int,
+    max_context_bytes: Int,
+    default_max_tokens: Int,
+    max_tokens: Int,
 ) -> String:
     var out = String("")
     out += "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
@@ -109,9 +120,21 @@ def dashboard_html(
         " is</textarea>\n"
     )
     out += "<label for=\"reps\">Repeat runs</label>\n"
-    out += "<input type=\"number\" id=\"reps\" value=\"1\" min=\"1\" max=\"20\">\n"
+    out += (
+        "<input type=\"number\" id=\"reps\" value=\"1\" min=\"1\" max=\""
+        + String(DASHBOARD_MAX_REPS)
+        + "\">\n"
+    )
     out += "<label for=\"maxtok\">Max tokens</label>\n"
-    out += "<input type=\"number\" id=\"maxtok\" value=\"64\" min=\"1\" max=\"512\">\n"
+    # Cycle-2 fix G444: the token caps come from config (the
+    # same cfg the other arguments come from), never literals.
+    out += (
+        "<input type=\"number\" id=\"maxtok\" value=\""
+        + String(default_max_tokens)
+        + "\" min=\"1\" max=\""
+        + String(max_tokens)
+        + "\">\n"
+    )
     out += "<label for=\"debugLevel\">Debug level</label>\n"
     out += "<select id=\"debugLevel\"><option value=\"benchmark\">benchmark</option><option value=\"profile\">profile</option><option value=\"trace\">trace</option></select>\n"
     out += (

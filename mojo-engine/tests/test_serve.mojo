@@ -918,7 +918,9 @@ def test_fact_sheet_tiny_fixture() raises:
 
 
 def test_dashboard_wiring() raises:
-    var page = dashboard_html("SomeModel", 4096, 32768)
+    var page = dashboard_html("SomeModel", 4096, 32768, 64, 2048)
+    # G444: the maxtok input carries the configured caps.
+    assert_true(page.find('id="maxtok" value="64" min="1" max="2048"') != -1)
     for marker in [
         "/v1/chat/completions",
         "/debug/log",

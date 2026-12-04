@@ -230,6 +230,10 @@ fn shapes(backend: &WgpuCompute) -> Vec<MmqShape> {
     if !out.contains(&wide) && K13Pipeline::with_shape(&backend.context().device, wide).is_ok() {
         out.push(wide);
     }
+    assert!(
+        !out.is_empty(),
+        "splitk_mmq: this device built zero MMQ shapes; the split-K gates would pass vacuously"
+    );
     out
 }
 

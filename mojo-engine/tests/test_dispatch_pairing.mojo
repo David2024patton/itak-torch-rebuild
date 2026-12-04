@@ -589,6 +589,33 @@ def test_pairing_walks_every_seeded_entry() raises:
             e.citation.startswith("bench/"),
             "every seeded entry cites a filed bench note",
         )
+        # The citation must name a file that exists, not only
+        # a string with the right prefix: open it (citations
+        # are repo-root relative; the suite runs from the
+        # engine root, so try the repo-root form first).
+        var citation_ok = False
+        try:
+            var cf = open("../" + e.citation, "r")
+            cf.close()
+            citation_ok = True
+        except:
+            pass
+        if not citation_ok:
+            try:
+                var cf2 = open(e.citation, "r")
+                cf2.close()
+                citation_ok = True
+            except:
+                pass
+        assert_true(
+            citation_ok,
+            "seeded entry "
+            + e.key.site
+            + "/"
+            + e.key.tensor_type
+            + " cites a bench note that does not exist: "
+            + e.citation,
+        )
         if not e.selectable:
             losers += 1
             assert_equal(e.variant, VARIANT_WAVE32)

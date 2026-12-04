@@ -107,11 +107,11 @@ The .itf (iTaK Tensor Format) specification from the original design record, imp
 
 ## S12: Open questions
 
-- ROCm remediation on the home server: clean reinstall plus the reset window it likely needs. The server must not reboot is a standing rule, so this waits for a maintenance window David approves. (owner: David)
+- ROCm remediation: SETTLED 2026-10-28 (DECISIONS.md; TODO T-P.2 done). Single Ubuntu ROCm 7.1 stack, HIP proven end to end; Vulkan stays the serving pick on decode speed.
 - Does the trapezoidal beta term in David's Mojo variant carry the paper's decay factor, and were his rotation angles data-dependent? Two line-level checks in nemotron_hybrid.mojo that decide whether his Mamba-3 mode was fully equivalent or two thirds of it. (owner: research)
-- DFlash draft depth for Glimmer on the 7900 XTX: the pasted article claims 16 and 75 to 110+ tok/s; our research said draft n-max 4 and we never benchmarked DFlash itself. One bench session settles it, once the weights are re-downloaded to the array. (owner: bench)
+- DFlash draft depth for Glimmer: SETTLED (TODO T-P.1 closed 2026-10-31; the on-stack sweep in T-9.7 closed 2026-11-04 with depth 1 recorded as the SpecConfig default).
 - Sampling defaults for Glimmer (the article's temp 1.0, top-p 0.95, top-k 64 versus the values validated in our accuracy runs). Settle by accuracy prompts, not by preference. (owner: bench)
-- Glimmer architecture support in itak-ssm and the arch registry: the muse-glimmer family is not in the original's registry. Scope it as its own TODO phase when the dense families are proven. (owner: David)
+- Glimmer architecture support scoping: SETTLED by S13 below (Phase 9, ordered 2026-10-29).
 - License posture for ports: algorithms from the Mojo and Go trees are David's; the Colibri C engine is a separate upstream project. The MoE streaming module implements the pattern in Rust, it does not vendor Colibri code. Confirm before S8 starts. (owner: David)
 
 ## S13: Glimmer first-class, and the audit closure (TODO Phase 9)

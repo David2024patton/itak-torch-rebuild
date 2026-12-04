@@ -128,6 +128,22 @@ def load_reference(path: String) raises -> List[RefCase]:
                 + String(len(ids))
             )
         cases.append(RefCase(prompt^, ids^))
+    # Trailing-data refusal: anything but blank lines
+    # after the declared cases means the file carries
+    # more than its header admits (an appended case, a
+    # second file's tail); parsing only the declared
+    # count would silently ignore it.
+    while cur.pos < len(cur.bytes):
+        var rest = cur.line()
+        var blank = True
+        for cp in codepoints_of(rest):
+            if cp != 0x20 and cp != 0x09:
+                blank = False
+                break
+        if not blank:
+            raise Error(
+                "tokenizer_parity: trailing data after the declared cases"
+            )
     return cases^
 
 
@@ -206,6 +222,10 @@ def run() raises -> Int:
         + String(pad)
     )
     var cases = load_reference(tokref_path)
+    if len(cases) == 0:
+        raise Error(
+            "tokenizer_parity: tokref contains zero cases: " + tokref_path
+        )
     var exact = 0
     var roundtrip_ok = 0
     for idx in range(len(cases)):

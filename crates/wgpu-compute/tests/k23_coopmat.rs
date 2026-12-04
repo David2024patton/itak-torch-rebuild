@@ -47,12 +47,18 @@ fn k23_or_skip(backend: &WgpuCompute) -> Option<K23Pipeline> {
             "skipping k23 test: stock device (no coopmat bridge); \
              run with WGPU_COMPUTE_COOPMAT_BRIDGE=1 on a coopmat device"
         );
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but stock device (no coopmat bridge)");
+        }
         return None;
     };
     match K23Pipeline::for_device(&ctx.device, &info) {
         Ok(Some(p)) => Some(p),
         Ok(None) => {
             eprintln!("skipping k23 test: device fails the kernel's gates (see diag log)");
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but device fails the k23 kernel's gates");
+            }
             None
         }
         Err(e) => panic!("k23 pipeline construction failed unexpectedly: {e}"),

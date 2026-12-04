@@ -59,12 +59,18 @@ fn k24_or_skip(backend: &WgpuCompute) -> Option<K24Pipeline> {
             "skipping k24 test: stock device (no coopmat bridge); \
              run with WGPU_COMPUTE_COOPMAT_BRIDGE=1 on a coopmat device"
         );
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but stock device (no coopmat bridge)");
+        }
         return None;
     };
     match K24Pipeline::for_device(&ctx.device, &info) {
         Ok(Some(p)) => Some(p),
         Ok(None) => {
             eprintln!("skipping k24 test: device fails the kernel's gates (see diag log)");
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but device fails the k24 kernel's gates");
+            }
             None
         }
         Err(e) => panic!("k24 pipeline construction failed unexpectedly: {e}"),
@@ -78,12 +84,18 @@ fn k23_or_skip(backend: &WgpuCompute) -> Option<K23Pipeline> {
     let ctx = backend.context();
     let Some(info) = ctx.coopmat else {
         eprintln!("skipping k24 v1-parity leg: stock device (no coopmat bridge)");
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but stock device (no coopmat bridge)");
+        }
         return None;
     };
     match K23Pipeline::for_device(&ctx.device, &info) {
         Ok(Some(p)) => Some(p),
         Ok(None) => {
             eprintln!("skipping k24 v1-parity leg: device fails the v1 kernel's gates");
+            if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+                panic!("WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but device fails the v1 kernel's gates");
+            }
             None
         }
         Err(e) => panic!("k23 pipeline construction failed unexpectedly: {e}"),

@@ -82,6 +82,36 @@ def main():
         check("compare_traces: NO REF stage exits 1",
               "NO REF" in r.stdout and r.returncode == 1, f"rc={r.returncode}")
 
+        # A malformed (non-matching, non-empty) line refuses by name
+        # instead of being silently skipped.
+        garbled = td / "garbled.txt"
+        garbled.write_text(trace_line("embed", [1, 2, 3, 4]) + "\n"
+                           + "stage=embed rows=NaN this is not a trace line\n")
+        r = run_traces(garbled, ref)
+        check("compare_traces: malformed line exits 1 with trace_parse_error",
+              r.returncode == 1 and "trace_parse_error" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
+        # An empty trace matches nothing and certifies nothing.
+        emptyt = td / "empty_trace.txt"
+        emptyt.write_text("")
+        r = run_traces(emptyt, ref)
+        check("compare_traces: empty trace exits 1",
+              r.returncode == 1 and "trace_parse_error" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
+        # A reference stage our trace never produced fails the run.
+        ref2 = td / "ref2"
+        ref2.mkdir()
+        np.array([1, 2, 3, 4], dtype="<f4").tofile(ref2 / "embed.bin")
+        np.array([1, 2, 3, 4], dtype="<f4").tofile(ref2 / "result_norm.bin")
+        (ref2 / "manifest.json").write_text(
+            json.dumps({"embed": [4, 1], "result_norm": [4, 1]}))
+        r = run_traces(clean, ref2)
+        check("compare_traces: missing reference stage exits 1",
+              r.returncode == 1 and "MISSING" in r.stdout,
+              f"rc={r.returncode}")
+
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         golden = td / "golden.jsonl"

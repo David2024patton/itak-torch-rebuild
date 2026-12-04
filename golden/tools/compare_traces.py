@@ -50,9 +50,13 @@ def parse_first(s):
 def parse_ours(path):
     stages = {}
     order = []
+    unparsed = 0
     for line in Path(path).read_text().splitlines():
+        if not line.strip():
+            continue
         m = LINE_RE.search(line)
         if not m:
+            unparsed += 1
             continue
         d = m.groupdict()
         rec = {
@@ -69,6 +73,8 @@ def parse_ours(path):
         }
         stages[d["stage"]] = rec
         order.append(d["stage"])
+    if unparsed:
+        raise ValueError(f"trace_parse_error: {unparsed} unparsed line(s) in {path}")
     return stages, order
 
 
@@ -202,7 +208,18 @@ def judge(our, ref):
 def main():
     our_path, ref_dir = sys.argv[1], sys.argv[2]
     manifest = json.loads((Path(ref_dir) / "manifest.json").read_text())
-    ours, order = parse_ours(our_path)
+    try:
+        ours, order = parse_ours(our_path)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    if not order:
+        print(
+            f"trace_parse_error: {our_path} carries zero stage lines; "
+            f"an empty trace matches nothing and certifies nothing",
+            file=sys.stderr,
+        )
+        return 1
     n_layers = sum(1 for s in ours if s.endswith(".out"))
     ref, extra, logits_info = reduce_ref(ref_dir, manifest, n_layers)
 
@@ -227,6 +244,10 @@ def main():
               f"{mt['first_max_diff']:11.3e}{mark}")
         prev_ok = ok
 
+    missing = [stage for stage in ref if stage not in ours]
+    for stage in missing:
+        print(f"{stage:16s} {'MISSING':9s} (reference stage absent from our trace)")
+
     print(f"\nfirst divergent stage: {first_div}")
     if "embd_raw" in extra:
         e = extra["embd_raw"]
@@ -235,9 +256,10 @@ def main():
     if logits_info is not None:
         top, val, p = logits_info
         print(f"reference logits: top-1 id={top} logit={val:.4f} prob={p:.4f}")
-    # The verdict is also the exit status: 1 on any divergence or on
-    # a stage with no reference, 0 only on a full match.
-    return 1 if (first_div is not None or no_ref) else 0
+    # The verdict is also the exit status: 1 on any divergence, on
+    # a stage with no reference, or on a reference stage our trace
+    # never produced; 0 only on a full match.
+    return 1 if (first_div is not None or no_ref or missing) else 0
 
 
 if __name__ == "__main__":

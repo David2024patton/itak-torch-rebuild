@@ -33,7 +33,7 @@
 //!   injection pass. [`DflashModel::forward_block`]: the drafting
 //!   pass producing per-position logits for a block. Both proven
 //!   arithmetically on CPU (closed-form and naive-reference tests
-//!   in this crate) and against the real file on the server.
+//!   in this crate) and, for configuration only, against metadata values measured from the real file (census 2026-10-30, copied into `testkit::real_draft_metadata`); no test in this crate opens the real GGUF file.
 //! - Fail-loud errors everywhere: a missing key, a missing tensor,
 //!   a wrong conditioning width, or an unsupported variant is a
 //!   named [`DflashError`], never a substituted value.

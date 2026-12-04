@@ -662,8 +662,9 @@ fn main() -> ExitCode {
     println!("wrote {out_path} ({disagreements} disagreeing cells)");
     if disagreements > 0 {
         eprintln!(
-            "warning: {disagreements} cells disagreed with the GEMV control and are marked agree=0"
+            "FAIL: {disagreements} cells disagreed with the GEMV control and are marked agree=0"
         );
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

@@ -51,22 +51,84 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
                 + line
                 + "'"
             )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_12)
+            raise Error(_refusal_msg_12)
+        if f[0] == "":
+            var _refusal_msg_11 = (
+                "dispatch_table_empty_site: line "
+                + String(li + 1)
+                + " has an empty site field: '"
+                + line
+                + "'"
+            )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_11)
+            raise Error(_refusal_msg_11)
+        if f[3] == "":
+            var _refusal_msg_10 = (
+                "dispatch_table_empty_arch: line "
+                + String(li + 1)
+                + " has an empty arch field: '"
+                + line
+                + "'"
+            )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_10)
+            raise Error(_refusal_msg_10)
+        if f[4] == "":
+            var _refusal_msg_9 = (
+                "dispatch_table_empty_batch: line "
+                + String(li + 1)
+                + " has an empty batch field: '"
+                + line
+                + "'"
+            )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_9)
+            raise Error(_refusal_msg_9)
+        if f[5] == "":
+            var _refusal_msg_8 = (
+                "dispatch_table_empty_variant: line "
+                + String(li + 1)
+                + " has an empty variant field: '"
+                + line
+                + "'"
+            )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_8)
+            raise Error(_refusal_msg_8)
         if f[6] != "0" and f[6] != "1":
-            raise Error(
+            var _refusal_msg_7 = (
                 "dispatch_table_bad_entry: line "
                 + String(li + 1)
                 + " selectable must be 0 or 1, got '"
                 + f[6]
                 + "'"
             )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_7)
+            raise Error(_refusal_msg_7)
         if f[7] != "0" and f[7] != "1":
-            raise Error(
+            var _refusal_msg_6 = (
                 "dispatch_table_bad_entry: line "
                 + String(li + 1)
                 + " identity must be 0 or 1, got '"
                 + f[7]
                 + "'"
             )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_6)
+            raise Error(_refusal_msg_6)
+        if f[0] not in [SITE_DECODE_GEMV, SITE_DECODE_FFN_PAIR, SITE_DECODE_QKV, SITE_DECODE_ATTENTION, SITE_PREFILL_GEMM, SITE_PREFILL_ATTENTION, SITE_PREFILL_RESIDENCY, SITE_PREFILL_KV_APPEND, SITE_SPEC_VERIFY, SITE_SPEC_VERIFY_RESIDENCY]:
+            var _refusal_msg_5 = "dispatch_table_unknown_site: line " + String(li + 1) + " names site '" + f[0] + "', which is not a dispatch site: '" + line + "'"
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_5)
+            raise Error(_refusal_msg_5)
+        if f[2] not in [SHAPE_ROW, SHAPE_ANY, SHAPE_PREFILL_512, SHAPE_PREFILL_1022]:
+            var _refusal_msg_4 = "dispatch_table_unknown_shape: line " + String(li + 1) + " names shape class '" + f[2] + "': '" + line + "'"
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_4)
+            raise Error(_refusal_msg_4)
+        if f[4] not in ["b1", "b2_11", "b12p"]:
+            var _refusal_msg_3 = "dispatch_table_unknown_batch: line " + String(li + 1) + " names batch class '" + f[4] + "': '" + line + "'"
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_3)
+            raise Error(_refusal_msg_3)
+        if f[5] not in [VARIANT_REFERENCE, VARIANT_VDR, VARIANT_WAVE32, VARIANT_FUSE_GATE_UP, VARIANT_GATE_UP_SEPARATE_VDR, VARIANT_Q5K_VDR_HOIST, VARIANT_Q6K_VDR_R2, VARIANT_FUSE_QKV, VARIANT_FUSE_QKV_MIXED_V, VARIANT_WMMA, VARIANT_WMMA_WIDE, VARIANT_DEQUANT_F16, VARIANT_DEQUANT_F16_BIG, VARIANT_DEQUANT_F16_FAST, VARIANT_DEQUANT_F16_DBUF, VARIANT_DEQUANT_F16_ARENA, VARIANT_ATTN_GQA, VARIANT_ATTN_GQA_SPLITDOT, VARIANT_ATTN_F32, VARIANT_ATTN_UPSTREAM_BF16, VARIANT_PREFILL_RESIDENT, VARIANT_PREFILL_KV_APPEND_BATCH, VARIANT_VERIFY_GEMV, VARIANT_VERIFY_RESIDENT]:
+            var _refusal_msg_2 = "dispatch_table_unknown_variant: line " + String(li + 1) + " names variant '" + f[5] + "', which is not a named dispatch variant: '" + line + "'"
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_2)
+            raise Error(_refusal_msg_2)
         # Cycle-1 fix L33: a duplicate (key, variant) row
         # refuses by name - under first-match resolution
         # the second row could never fire, so accepting

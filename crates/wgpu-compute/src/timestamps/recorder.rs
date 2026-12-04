@@ -368,7 +368,7 @@ impl DiagRecorder {
         // Every error exit from here on must unmap the staging
         // buffer first: map_async leaves it in the mapped/pending
         // state, and a drain that returns without clearing it
-        // wedges the recorder — every later drain's map fails
+        // wedges the recorder: every later drain's map fails
         // against the stale mapping, forever.
         let map_result = device
             .poll(wgpu::PollType::wait_indefinitely())

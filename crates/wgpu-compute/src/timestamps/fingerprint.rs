@@ -174,8 +174,8 @@ pub fn fingerprint_hex(hash: u64) -> String {
 /// on an exact tie: the host twin of the device argmax rule
 /// `forward_argmax` documents, so a forward's recorded argmax
 /// is the token the greedy path would have picked. `None` on
-/// an empty slice. NaN elements are skipped outright — the
-/// device rule is that a NaN can never win — so a slice of
+/// an empty slice. NaN elements are skipped outright (the
+/// device rule is that a NaN can never win), so a slice of
 /// nothing but NaN also yields `None`, never index 0 by
 /// default.
 #[must_use]

@@ -30,7 +30,7 @@
 //! once to f32 on upload; the shader only loads the pair. The
 //! table's error against the f64 reference is therefore one
 //! f64 evaluation rounded once to f32 (at most half an ulp of
-//! f32 per value), at any position — the earlier in-shader f32
+//! f32 per value), at any position. The earlier in-shader f32
 //! `pow`/`sin`/`cos` evaluation drifted with position in a way
 //! no fixed tolerance bound stated.
 //!
@@ -133,8 +133,8 @@ fn append_main(@builtin(workgroup_id) wid: vec3<u32>,
 /// dispatch: one f32 pair per (row, pair within the row), in
 /// the shader's index order (`row * pairs_per_row + head *
 /// pairs_per_head + pair`, times 2 for the pair). Every angle
-/// is evaluated in f64 — `position * base^(-2 * pair /
-/// head_dim)`, then `cos`/`sin` in f64 — and rounded once to
+/// is evaluated in f64 (`position * base^(-2 * pair /
+/// head_dim)`, then `cos`/`sin` in f64) and rounded once to
 /// f32, so the values the shader loads carry at most half an
 /// f32 ulp of error against the f64 reference at any position.
 /// Shared with K9's fused preparation, whose rotation is this

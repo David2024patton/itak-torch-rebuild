@@ -45,13 +45,20 @@
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A sink for the engine's diagnostic events: a named event plus a
-/// detail string. Implementations must be cheap to call, because
-/// any thread in the process may emit at any time.
-pub trait Diag: Send + Sync {
-    /// Record one event.
-    fn event(&self, event: &str, detail: &str);
-}
+// The sink trait is a shared type: it is defined once in
+// itak-types (the contracts home) and re-exported here, so the
+// engine and the speculative loop emit through one trait shape.
+// Implementations must be cheap to call, because any thread in
+// the process may emit at any time. This crate keeps only its
+// own stderr sink, whose timestamped line format is the
+// engine's historical operator log format.
+// The engine binary's own code names only the trait and its
+// stderr sink; NullDiag rides the re-export so this module
+// presents the same seam surface as the library crates, and the
+// allow keeps the workspace's deny-warnings gate quiet about
+// the name this binary itself never constructs.
+#[allow(unused_imports)]
+pub use itak_types::diag::{Diag, NullDiag};
 
 /// The default sink: one timestamped line per event on stderr, in
 /// the format the engine has always logged.

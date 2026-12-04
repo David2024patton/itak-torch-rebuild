@@ -4,6 +4,10 @@
 //! bit lives here exactly once and is re-exported by the crates
 //! that used to define it privately:
 //!
+//! - [`diag`]: the diagnostic sink seam ([`diag::Diag`] and
+//!   [`diag::NullDiag`]) both crates emit refusals and lifecycle
+//!   events through; each crate keeps only its own stderr sink's
+//!   line format.
 //! - [`rng`]: the seeded xorshift64* generator the speculative
 //!   loop (`itak-spec`) and the engine sampler (`itak-engine`)
 //!   both draw from, so a seed means the same stream of draws in
@@ -14,4 +18,5 @@
 
 #![forbid(unsafe_code)]
 
+pub mod diag;
 pub mod rng;

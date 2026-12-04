@@ -22,19 +22,12 @@
 //! - `spec.sweep.refused`: the sweep stopped, with the depth it stopped
 //!   at and the refusal text.
 
-/// One sink for the loop's structured diagnostic events.
-pub trait Diag: Send + Sync {
-    /// Record one event: a dotted name plus `key=value` detail fields.
-    fn event(&self, name: &str, detail: &str);
-}
-
-/// A sink that drops every event (tests and quiet embeddings).
-#[derive(Debug, Default)]
-pub struct NullDiag;
-
-impl Diag for NullDiag {
-    fn event(&self, _name: &str, _detail: &str) {}
-}
+// The sink trait and the dropping sink are shared types: they are
+// defined once in itak-types (the contracts home) and re-exported
+// here, so the loop and the engine emit through one trait shape.
+// This crate keeps only its own stderr sink, whose `[diag]` line
+// format is this crate's own.
+pub use itak_types::diag::{Diag, NullDiag};
 
 /// A sink that writes events to stderr, one line each.
 #[derive(Debug, Default)]

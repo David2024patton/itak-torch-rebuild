@@ -115,13 +115,21 @@ def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
             # No per-element drift on record: a moved
             # pair is itself the flag (the gate's
             # philosophy: unmeasured numerics are not
-            # assumed inside the bound).
+            # assumed inside the bound). The distance
+            # is parsed numerically, never string
+            # compared: "0.0" is zero, and a present but
+            # unparseable distance flags like an
+            # unparseable drift_max above.
             var d512 = detail_value(detail, "dist512")
             var d1022 = detail_value(detail, "dist1022")
-            if (d512 and d512.value() != "0") or (
-                d1022 and d1022.value() != "0"
-            ):
-                flagged = True
+            if d512:
+                var p512 = parse_number_opt(d512.value())
+                if not p512 or p512.value() != 0.0:
+                    flagged = True
+            if d1022:
+                var p1022 = parse_number_opt(d1022.value())
+                if not p1022 or p1022.value() != 0.0:
+                    flagged = True
         if flagged:
             var already = False
             for i in range(len(flags)):

@@ -32,14 +32,14 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.gemm import q4k_gemm_cpu
-from kernels.gemm_wmma import q4k_gemm_wmma_cpu, q6k_gemm_wmma_cpu, q5k_gemm_wmma_cpu
+from kernels.gemm.gemm import q4k_gemm_cpu
+from kernels.gemm.gemm_wmma import q4k_gemm_wmma_cpu, q6k_gemm_wmma_cpu, q5k_gemm_wmma_cpu
 from kernels.dequant_f16 import (
     q4k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
     q5k_dequant_f16_cpu,
 )
-from kernels.gemm_f16_wmma import (
+from kernels.gemm.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
     check_gemm_f16_dims,
     f16_gemm_wmma_big_cpu,

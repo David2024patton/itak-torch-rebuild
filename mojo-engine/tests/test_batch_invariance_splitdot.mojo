@@ -55,7 +55,7 @@ from attention.attention import (
 )
 from diag import log_debug
 from gpu.context import rope_span_position
-from kernels.gemm import (
+from kernels.gemm.gemm import (
     f32_gemm_cpu,
     q4k_gemm_cpu,
     q5k_gemm_cpu,

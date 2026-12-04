@@ -171,13 +171,13 @@ from dispatch.table import (
     VARIANT_Q6K_VDR_R2,
     seeded_table,
 )
-from kernels.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm import q4k_gemm_cpu, q5k_gemm_cpu, q6k_gemm_cpu
+from kernels.gemm.gemm_wmma import (
     q4k_gemm_wmma_cpu,
     q5k_gemm_wmma_cpu,
     q6k_gemm_wmma_cpu,
 )
-from kernels.gemm_wmma_wide import (
+from kernels.gemm.gemm_wmma_wide import (
     q4k_gemm_wmma_wide_cpu,
     q5k_gemm_wmma_wide_cpu,
     q6k_gemm_wmma_wide_cpu,
@@ -189,7 +189,7 @@ from kernels.dequant_f16 import (
     q5k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
 )
-from kernels.gemm_f16_wmma import (
+from kernels.gemm.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
     f16_gemm_wmma_big_cpu,
     f16_gemm_wmma_big_dbuf_cpu,

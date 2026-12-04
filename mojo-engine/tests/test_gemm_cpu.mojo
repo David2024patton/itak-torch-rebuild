@@ -15,7 +15,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.gemm import (
+from kernels.gemm.gemm import (
     q4k_gemm_cpu,
     q6k_gemm_cpu,
     q5k_gemm_cpu,

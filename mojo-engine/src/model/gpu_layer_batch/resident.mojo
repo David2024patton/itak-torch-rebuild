@@ -40,7 +40,7 @@ from kernels.dequant_f16 import (
 from kernels.f32_gemv import (
     THREADS as F_THREADS,
 )
-from kernels.gemm import (
+from kernels.gemm.gemm import (
     f32_gemm_kernel,
     f32_gemm_tiled_kernel,
     gemm_k1_grid,
@@ -54,21 +54,21 @@ from kernels.gemm import (
     q6k_gemm_kernel,
     q6k_gemm_tiled_kernel,
 )
-from kernels.gemm_f16_wmma import (
+from kernels.gemm.gemm_f16_wmma import (
     WMMA_BIG_THREADS,
     f16_gemm_wmma_big_dbuf_kernel,
     f16_gemm_wmma_big_kernel,
     f16_gemm_wmma_wide_kernel,
     wmma_big_grid,
 )
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm_wmma import (
     WMMA_THREADS,
     q4k_gemm_wmma_kernel,
     q5k_gemm_wmma_kernel,
     q6k_gemm_wmma_kernel,
     wmma_grid,
 )
-from kernels.gemm_wmma_wide import (
+from kernels.gemm.gemm_wmma_wide import (
     WMMA_WIDE_THREADS,
     q4k_gemm_wmma_wide_kernel,
     q5k_gemm_wmma_wide_kernel,

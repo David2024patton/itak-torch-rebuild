@@ -20,21 +20,21 @@
 
 from max.gpu.host import DeviceContext
 
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm_wmma import (
     q4k_gemm_wmma_kernel,
     q6k_gemm_wmma_kernel,
     q5k_gemm_wmma_kernel,
     wmma_grid,
     WMMA_THREADS,
 )
-from kernels.gemm_wmma_wide import (
+from kernels.gemm.gemm_wmma_wide import (
     q4k_gemm_wmma_wide_kernel,
     q6k_gemm_wmma_wide_kernel,
     q5k_gemm_wmma_wide_kernel,
     wmma_wide_grid,
     WMMA_WIDE_THREADS,
 )
-from kernels.gemm_f16_wmma import (
+from kernels.gemm.gemm_f16_wmma import (
     f16_gemm_wmma_wide_kernel,
     f16_gemm_wmma_big_kernel,
     f16_gemm_wmma_big_dbuf_kernel,

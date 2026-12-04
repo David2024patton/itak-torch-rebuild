@@ -49,7 +49,7 @@
 # refuses, same name). Diag: spec.dflash_block events.
 
 from diag import log_debug
-from kernels.gemm import (
+from kernels.gemm.gemm import (
     f32_gemm_cpu,
     q4k_gemm_cpu,
     q5k_gemm_cpu,

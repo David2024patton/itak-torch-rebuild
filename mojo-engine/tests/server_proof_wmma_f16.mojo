@@ -71,7 +71,7 @@ from gpu.context import (
     download_f32,
     create_zero_f32,
 )
-from kernels.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
+from kernels.gemm.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
 from kernels.dequant_f16 import (
     q4k_dequant_f16_kernel,
     q6k_dequant_f16_kernel,
@@ -86,7 +86,7 @@ from kernels.dequant_f16 import (
     DEQUANT_F16_THREADS,
     DEQUANT_F16_FAST_THREADS,
 )
-from kernels.gemm_f16_wmma import (
+from kernels.gemm.gemm_f16_wmma import (
     f16_gemm_wmma_cpu,
     f16_gemm_wmma_wide_kernel,
     f16_gemm_wmma_big_kernel,
@@ -96,7 +96,7 @@ from kernels.gemm_f16_wmma import (
     wmma_big_grid,
     WMMA_BIG_THREADS,
 )
-from kernels.gemm_wmma_wide import wmma_wide_grid, WMMA_WIDE_THREADS
+from kernels.gemm.gemm_wmma_wide import wmma_wide_grid, WMMA_WIDE_THREADS
 
 
 def lcg_next(state: UInt32) -> UInt32:

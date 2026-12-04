@@ -26,13 +26,13 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
+from kernels.gemm.gemm_wmma import (
     q4k_gemm_wmma_cpu,
     q6k_gemm_wmma_cpu,
     q5k_gemm_wmma_cpu,
 )
-from kernels.gemm_wmma_wide import (
+from kernels.gemm.gemm_wmma_wide import (
     q4k_gemm_wmma_wide_cpu,
     q6k_gemm_wmma_wide_cpu,
     q5k_gemm_wmma_wide_cpu,

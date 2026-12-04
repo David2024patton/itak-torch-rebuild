@@ -36,8 +36,8 @@ from gpu.context import (
     download_f32,
     create_zero_f32,
 )
-from kernels.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
+from kernels.gemm.gemm_wmma import (
     q4k_gemm_wmma_kernel,
     q6k_gemm_wmma_kernel,
     q5k_gemm_wmma_kernel,

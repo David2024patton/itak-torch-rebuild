@@ -87,7 +87,7 @@ from max.gpu.compute.mma import mma
 from std.memory import stack_allocation
 
 from diag import log_debug
-from kernels.gemm_wmma import (
+from kernels.gemm.gemm_wmma import (
     WMMA_TILE,
     WMMA_THREADS,
     WMMA_ACC_ELEMS,
@@ -95,7 +95,7 @@ from kernels.gemm_wmma import (
     wmma_c_col,
     _round_f16,
 )
-from kernels.gemm_wmma_wide import (
+from kernels.gemm.gemm_wmma_wide import (
     WMMA_WIDE_TILE_M,
     WMMA_WIDE_TILE_N,
     WMMA_WIDE_THREADS,

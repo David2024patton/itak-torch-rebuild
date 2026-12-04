@@ -787,6 +787,27 @@ def test_ingest_decode_tok_s_range() raises:
     assert_equal(zero.decode_tok_s, 0.0)
 
 
+def test_ingest_token_id_arrays_validated() raises:
+    # G172: malformed id arrays refuse; well-formed ones
+    # round-trip canonically; [] lands as "".
+    var base = _GOOD_RECORD + ',"prompt_token_ids":'
+    assert_true(
+        _record_refusal(base + "[1 2]}").startswith("serve_ingest_bad_record")
+    )
+    assert_true(
+        _record_refusal(base + "[1,,2]}").startswith("serve_ingest_bad_record")
+    )
+    assert_true(
+        _record_refusal(base + '[1,"x"]}').startswith(
+            "serve_ingest_bad_record"
+        )
+    )
+    var ok = parse_run_record(base + "[13796, 26, 1573]}", 0)
+    assert_equal(ok.prompt_ids_csv, "13796,26,1573")
+    var empty = parse_run_record(base + "[]}", 0)
+    assert_equal(empty.prompt_ids_csv, "")
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())

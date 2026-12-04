@@ -185,15 +185,76 @@ def ids_csv(ids: List[Int]) -> String:
     return out
 
 
-def csv_of_raw_array(raw: String) -> String:
-    """Inverse of the record's array emission: strip the
-    brackets and spaces from a raw JSON number array,
-    leaving the comma-joined ids."""
-    var out = String("")
-    for b in raw.as_bytes():
-        if b != UInt8(91) and b != UInt8(93) and b != UInt8(32):
-            out += String(chr(Int(b)))
-    return out
+def csv_of_raw_array(raw: String) raises -> String:
+    """Inverse of the record's array emission, as a
+    VALIDATING parser (cycle-2 fix G172): accepts only
+    optional surrounding brackets/whitespace and a
+    comma-separated list of integers (optional leading '-',
+    at least one digit per element; an empty array reads
+    ""). Any other byte refuses serve_ingest_bad_record
+    naming the byte position - the old strip-and-keep
+    rewrite silently merged [1 2] into the single id "12"
+    and the hash chain then certified the rewritten ids.
+    The output is re-joined from the parsed Ints (ids_csv),
+    so the stored csv is always the canonical form."""
+    var bytes = raw.as_bytes()
+    var n = len(bytes)
+
+    var ids = List[Int]()
+    var i = 0
+    while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
+        i += 1
+    if i < n and bytes[i] == 91:  # '['
+        i += 1
+    while True:
+        while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
+            i += 1
+        if i >= n or bytes[i] == 93:  # ']' or end: done
+            if i < n:
+                i += 1
+            break
+        var neg = False
+        if bytes[i] == 45:  # '-'
+            neg = True
+            i += 1
+        var value = 0
+        var digits = 0
+        while i < n and 48 <= Int(bytes[i]) and Int(bytes[i]) <= 57:
+            if value > (9223372036854775807 - 9) // 10:
+                raise Error(
+                "serve_ingest_bad_record: token id array is malformed"
+                " near byte " + String(i)
+            )
+            value = value * 10 + (Int(bytes[i]) - 48)
+            digits += 1
+            i += 1
+        if digits == 0:
+            raise Error(
+                "serve_ingest_bad_record: token id array is malformed"
+                " near byte " + String(i)
+            )
+        ids.append(-value if neg else value)
+        while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
+            i += 1
+        if i < n and bytes[i] == 44:  # ','
+            i += 1
+            continue
+        if i >= n or bytes[i] == 93:
+            if i < n:
+                i += 1
+            break
+        raise Error(
+                "serve_ingest_bad_record: token id array is malformed"
+                " near byte " + String(i)
+            )
+    while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
+        i += 1
+    if i != n:
+        raise Error(
+                "serve_ingest_bad_record: token id array is malformed"
+                " near byte " + String(i)
+            )
+    return ids_csv(ids)
 
 
 def compute_record_sha256(

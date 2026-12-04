@@ -36,15 +36,18 @@ pub enum Dtype {
     Q4_0,
     /// ggml type 8.
     Q8_0,
+    /// ggml type 10.
+    Q2K,
+    /// ggml type 11.
+    Q3K,
     /// ggml type 12.
     Q4K,
     /// ggml type 13.
     Q5K,
     /// ggml type 14.
     Q6K,
-    /// ggml type 30 (mainline assignment; the original Go loader read
-    /// this id as a 2-bit type and corrupted every BF16 tensor, which is
-    /// why the mapping lives in exactly one place).
+    /// ggml type 30 (mainline assignment; the mapping is mirrored in
+    /// the gguf crate's GgmlType table).
     Bf16,
     /// A type id this module does not name. Carried, not hidden: the
     /// compute layer decides whether it can work with the tensor, and
@@ -60,6 +63,8 @@ impl Dtype {
             1 => Dtype::F16,
             2 => Dtype::Q4_0,
             8 => Dtype::Q8_0,
+            10 => Dtype::Q2K,
+            11 => Dtype::Q3K,
             12 => Dtype::Q4K,
             13 => Dtype::Q5K,
             14 => Dtype::Q6K,

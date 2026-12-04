@@ -2,7 +2,8 @@
 //!
 //! Owns one loaded model and serves the platform's socket protocol
 //! (see protocol.rs, the one definition of the wire format): hello,
-//! ping, debug, and generate with streamed token events. The model
+//! ping, debug, generate with streamed token events, embed, and
+//! chat_template. The model
 //! runs on a configured number of worker threads (slots) because the
 //! CPU compute backend serves one sequence per instance; jobs queue
 //! in a bounded channel and submissions past its capacity are

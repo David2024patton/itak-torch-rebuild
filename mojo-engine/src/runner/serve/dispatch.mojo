@@ -183,19 +183,19 @@ def _check_ids_csv(csv: String, vocab: Int, idx: Int, field: String) raises:
     stored and interpolated raw into later JSON."""
     if csv == "":
         return
-    var bytes = csv.as_string_slice()
+    var bytes = csv.as_bytes()
     var n = len(bytes)
     var i = 0
     while i < n:
         var neg = False
-        if bytes[i] == "-":
+        if bytes[i] == UInt8(45):
             neg = True
             i += 1
         var value = 0
         var digits = 0
-        while i < n and bytes[i] != ",":
+        while i < n and bytes[i] != UInt8(44):
             var c = bytes[i]
-            if c < "0" or c > "9":
+            if c < UInt8(48) or c > UInt8(57):
                 raise Error(
                     "serve_ingest_bad_record: record "
                     + String(idx)

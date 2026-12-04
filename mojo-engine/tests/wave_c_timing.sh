@@ -35,8 +35,14 @@
 #   is exact-match, not a distribution, and one full pass either
 #   matches or it does not. GPU generate runs are cheap by
 #   comparison, so the GPU path gets the one extra warmup run
-#   above (cold-start effects land in run 1, the timed figure is
-#   run 2). If the fresh CPU control is skipped, the Wave B
+#   above (cold-start effects land in run 1). The timed figure
+#   is the MEDIAN of three timed runs (runs 2-4): a single run
+#   carries no trace of its own variance, and filed bars in
+#   this project are compared at the 0.2-3 percent level, well
+#   inside single-run noise. The summary prints TIMED_RUNS and
+#   the timed runs' decode_ms median/min/max, and DECODE_TOK_S
+#   is computed from the median decode_ms at 3 decimals. If the
+#   fresh CPU control is skipped, the Wave B
 #   recorded CPU numbers below are the control and are labeled
 #   recorded-not-concurrent everywhere they appear:
 #     CPU_CONTROL_SOURCE=recorded_wave_b_not_concurrent
@@ -275,7 +281,7 @@ compute_decode() {
         d = g - p
         if (d <= 0) { print "NONPOSITIVE 0 0"; exit 0 }
         step_ms = d / steps
-        printf "%d %.4f %.6f", d, step_ms / 1000.0, 1000.0 / step_ms
+        printf "%d %.4f %.3f", d, step_ms / 1000.0, 1000.0 / step_ms
     }'
 }
 
@@ -358,7 +364,7 @@ extract_generate() {
 }
 
 # ---- run mode: execute proof + runner on the staged tree ----
-TEACHER_LOG=""; GPU_LOG1=""; GPU_LOG2=""; CPU_RUN_LOG=""
+TEACHER_LOG=""; GPU_LOG1=""; GPU_LOG2=""; GPU_LOG3=""; GPU_LOG4=""; CPU_RUN_LOG=""
 run_server() {
     if [ -z "$EXPECTED" ] && [ $# -ge 1 ]; then EXPECTED="$1"; fi
     [ -n "$EXPECTED" ] || fail "ARG: expected commit argument required (or --expected)"
@@ -371,6 +377,8 @@ run_server() {
     TEACHER_LOG="$OUT_DIR/teacher_forced_gpu.log"
     GPU_LOG1="$OUT_DIR/generate_gpu_run1.log"
     GPU_LOG2="$OUT_DIR/generate_gpu_run2.log"
+    GPU_LOG3="$OUT_DIR/generate_gpu_run3.log"
+    GPU_LOG4="$OUT_DIR/generate_gpu_run4.log"
     CPU_RUN_LOG="$OUT_DIR/generate_cpu_control.log"
     note "logs: teacher=$TEACHER_LOG gpu1=$GPU_LOG1 gpu2=$GPU_LOG2"
     local rc
@@ -384,11 +392,21 @@ run_server() {
     rc=$?
     echo "GPU_RUN1_EXIT=$rc"
     [ "$rc" -eq 0 ] || fail "GPU_GENERATE_RUN1_EXIT_NONZERO: exit $rc, log $GPU_LOG1"
-    note "GPU generate run 1 completed; running run 2 (timed) ..."
+    note "GPU generate run 1 completed; running run 2 (timed 1 of 3) ..."
     ( cd "$ENGINE_DIR" && MOJO_ENGINE_GPU=1 "$mojo_bin" run -I src src/runner/generate_main.mojo ) > "$GPU_LOG2" 2>&1
     rc=$?
     echo "GPU_RUN2_EXIT=$rc"
     [ "$rc" -eq 0 ] || fail "GPU_GENERATE_RUN2_EXIT_NONZERO: exit $rc, log $GPU_LOG2"
+    note "running run 3 (timed 2 of 3) ..."
+    ( cd "$ENGINE_DIR" && MOJO_ENGINE_GPU=1 "$mojo_bin" run -I src src/runner/generate_main.mojo ) > "$GPU_LOG3" 2>&1
+    rc=$?
+    echo "GPU_RUN3_EXIT=$rc"
+    [ "$rc" -eq 0 ] || fail "GPU_GENERATE_RUN3_EXIT_NONZERO: exit $rc, log $GPU_LOG3"
+    note "running run 4 (timed 3 of 3) ..."
+    ( cd "$ENGINE_DIR" && MOJO_ENGINE_GPU=1 "$mojo_bin" run -I src src/runner/generate_main.mojo ) > "$GPU_LOG4" 2>&1
+    rc=$?
+    echo "GPU_RUN4_EXIT=$rc"
+    [ "$rc" -eq 0 ] || fail "GPU_GENERATE_RUN4_EXIT_NONZERO: exit $rc, log $GPU_LOG4"
     if [ "$WITH_CPU_CONTROL" -eq 1 ]; then
         note "running fresh CPU control (once, MOJO_ENGINE_GPU unset) ..."
         ( cd "$ENGINE_DIR" && env -u MOJO_ENGINE_GPU "$mojo_bin" run -I src src/runner/generate_main.mojo ) > "$CPU_RUN_LOG" 2>&1
@@ -439,16 +457,49 @@ print_summary() {
     echo "TEACHER_LOG=$TEACHER_LOG"
     echo "GPU_RUN1_LOG=$GPU_LOG1"
     echo "GPU_RUN2_LOG=${GPU_LOG2:-NONE}"
+    echo "GPU_RUN3_LOG=${GPU_LOG3:-NONE}"
+    echo "GPU_RUN4_LOG=${GPU_LOG4:-NONE}"
     echo "CPU_CONTROL_LOG=${CPU_LOG:-NONE}"
     echo "TEACHER_FORCED_VERDICT_LINE=$TEACHER_VERDICT"
     # Per-run blocks, each read fresh from its log file.
     extract_generate "$GPU_LOG1" "GPU_RUN1_"
-    local timed_log="$GPU_LOG1"
-    if [ -n "$GPU_LOG2" ]; then
-        extract_generate "$GPU_LOG2" "GPU_RUN2_"
-        timed_log="$GPU_LOG2"; TIMED_LABEL=2
+    # Timed runs: every generate run after the warmup. The
+    # canonical timed run is the one whose decode_ms is the
+    # median of the timed runs, so the summary's headline
+    # figures are a median's, and the sample count and spread
+    # print beside them (a single run's figure at six-decimal
+    # precision hid its own variance; DECODE_TOK_S now comes
+    # from the median decode_ms and prints at 3 decimals).
+    local timed_logs=() timed_labels=() timed_dms=()
+    local cand label
+    for cand in "$GPU_LOG2" "$GPU_LOG3" "$GPU_LOG4"; do
+        [ -n "$cand" ] || continue
+        label=$(( ${#timed_logs[@]} + 2 ))
+        extract_generate "$cand" "GPU_RUN${label}_"
+        timed_logs+=("$cand"); timed_labels+=("$label"); timed_dms+=("$G_DECODE_MS")
+    done
+    local timed_log="$GPU_LOG1" n_timed=${#timed_dms[@]}
+    if [ "$n_timed" -eq 0 ]; then
+        # No post-warmup run was supplied: run 1 is the only
+        # timed run there is.
+        timed_logs=("$GPU_LOG1"); timed_labels=("1"); timed_dms=("$G_DECODE_MS")
+        n_timed=1
     fi
+    local dms_sorted dms_min dms_max dms_med med_i
+    dms_sorted=$(printf '%s\n' "${timed_dms[@]}" | sort -n)
+    dms_min=$(printf '%s' "$dms_sorted" | head -n 1)
+    dms_max=$(printf '%s' "$dms_sorted" | tail -n 1)
+    dms_med=$(printf '%s' "$dms_sorted" | sed -n "$(( (n_timed + 1) / 2 ))p")
+    for med_i in "${!timed_dms[@]}"; do
+        if [ "${timed_dms[$med_i]}" = "$dms_med" ]; then
+            timed_log="${timed_logs[$med_i]}"; TIMED_LABEL="${timed_labels[$med_i]}"; break
+        fi
+    done
     echo "TIMED_RUN=$TIMED_LABEL"
+    echo "TIMED_RUNS=$n_timed"
+    echo "DECODE_MS_MEDIAN=$dms_med"
+    echo "DECODE_MS_MIN=$dms_min"
+    echo "DECODE_MS_MAX=$dms_max"
     # Canonical unprefixed GPU numbers = the timed run, re-read
     # from the timed run's log file.
     extract_generate "$timed_log" "GPU_"
@@ -459,7 +510,7 @@ print_summary() {
     local g_open="$G_MODEL_OPEN_MS" g_pf="$G_PREFILL_MS" g_dec_s="$G_DECODE_S_PER_STEP" g_dec_ms="$G_DECODE_MS"
     [ "$(field_value "$timed_log" MODEL_PATH_KIND)" = "gpu" ] || fail "MODEL_PATH_KIND_NOT_GPU: timed GPU log $timed_log does not print MODEL_PATH_KIND gpu"
     echo "DECODE_STEPS=$DECODE_STEPS"
-    echo "DECODE_FORMULA=decode_ms=GENERATE_MS-PREFILL_MS; decode_s_per_step=decode_ms/15/1000; decode_tok_s=15*1000/decode_ms"
+    echo "DECODE_FORMULA=decode_ms=GENERATE_MS-PREFILL_MS; decode_s_per_step=decode_ms/15/1000; decode_tok_s=15*1000/decode_ms (canonical run = the median-decode_ms run of TIMED_RUNS timed runs)"
     # CPU comparison: fresh control if present, else recorded.
     if [ -n "$CPU_LOG" ]; then
         echo "CPU_CONTROL_SOURCE=fresh_staged_tree"

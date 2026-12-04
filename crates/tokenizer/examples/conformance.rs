@@ -96,6 +96,8 @@ fn parse_id(value: &str) -> Option<u32> {
 fn data_from_info(
     info: &gguf::TokenizerInfo,
     model: Option<String>,
+    pre: Option<String>,
+    add_space_prefix: Option<bool>,
     unknown: Option<u32>,
 ) -> TokenizerData {
     TokenizerData {
@@ -112,8 +114,8 @@ fn data_from_info(
         eos_token_id: info.eos_token_id,
         unknown_token_id: unknown,
         padding_token_id: info.padding_token_id,
-        add_space_prefix: None,
-        pre: None,
+        add_space_prefix,
+        pre,
     }
 }
 
@@ -194,11 +196,12 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
             unknown_token_id: unk,
             padding_token_id: pad,
             add_space_prefix: None,
-            pre: None,
+            pre: if pre == "-" { None } else { Some(pre) },
         };
         let desc = format!(
-            "tokdata model={} pre={pre}",
-            data.model.as_deref().unwrap_or("-")
+            "tokdata model={} pre={}",
+            data.model.as_deref().unwrap_or("-"),
+            data.pre.as_deref().unwrap_or("-")
         );
         Ok((data, desc))
     } else {
@@ -213,8 +216,17 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
             .opt_string("tokenizer.ggml.model")
             .map_err(|e| e.to_string())?
             .map(str::to_string);
+        let pre = file
+            .metadata()
+            .opt_string("tokenizer.ggml.pre")
+            .map_err(|e| e.to_string())?
+            .map(str::to_string);
+        let add_space_prefix = file
+            .metadata()
+            .opt_bool("tokenizer.ggml.add_space_prefix")
+            .map_err(|e| e.to_string())?;
         let desc = format!("gguf {}", path.display());
-        Ok((data_from_info(&info, model, unk), desc))
+        Ok((data_from_info(&info, model, pre, add_space_prefix, unk), desc))
     }
 }
 

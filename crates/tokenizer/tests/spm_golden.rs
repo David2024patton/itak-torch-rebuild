@@ -73,7 +73,7 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
     let mut frame = Frame::open(Path::new(TOKDATA));
     assert_eq!(frame.line(), "ITAK-TOKDATA-2");
     let model = frame.field("model");
-    let _pre = frame.field("pre");
+    let pre = frame.field("pre");
     let parse_id = |v: String| {
         if v == "-" {
             None
@@ -117,7 +117,7 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
         unknown_token_id: unk,
         padding_token_id: pad,
         add_space_prefix: None,
-        pre: None,
+        pre: if pre == "-" { None } else { Some(pre) },
     };
     let tok = Tokenizer::new(data).expect("tinyllama tokenizer builds");
     (tok, bos)

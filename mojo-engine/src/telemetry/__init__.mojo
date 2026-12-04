@@ -13,6 +13,7 @@ from telemetry.exporter import (
     TELEMETRY_BATCH_MAX_SPANS,
     TELEMETRY_POST_TIMEOUT_MS,
     Telemetry,
+    emit_span_oneshot,
     report_refusal_oneshot,
 )
 from telemetry.http import Endpoint, PostResult, parse_endpoint, post_json

@@ -75,6 +75,7 @@ from std.math import isinf, isnan
 
 from config import EngineConfig
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from kernels.verify_gemv.verify_gemv import verify_check_t
 from model.gpu_model import GpuGlimmerModel
 from spec.draft_source import DraftSource
@@ -391,6 +392,8 @@ struct GpuSpecSession[S: DraftSource](Movable):
             var vocab = self.target.cpu.cfg.vocab
             self.pending = self._draw(last_logits, (last_len - 1) * vocab)
         self.begun = True
+        _ = emit_span_oneshot("begin")
+        _ = emit_span_oneshot("spec_begin_chunks")
         _ = log_debug(
             "spec.gpu_session.begin",
             "prompt=" + String(len(prompt)) + " pending=" + String(self.pending),
@@ -410,6 +413,7 @@ struct GpuSpecSession[S: DraftSource](Movable):
             n = self.source.max_depth()
         if cap >= 0 and n > cap:
             n = cap
+        _ = emit_span_oneshot("round")
         _ = log_debug(
             "spec.round.begin",
             "base=" + String(base) + " depth=" + String(n),

@@ -39,6 +39,8 @@
 # refusal), plus an automatic flush when the batch
 # reaches TELEMETRY_BATCH_MAX_SPANS.
 
+from std.os import getenv
+
 from diag import log_debug
 from dispatch.table import EffectiveFlags
 from telemetry.http import post_json
@@ -465,6 +467,35 @@ struct Telemetry(Copyable, Movable):
         attrs.append(attr_string("http.route", path))
         attrs.append(attr_int("http.response_bytes", response_bytes))
         self.emit("serve.request", attrs^)
+
+
+def emit_span_oneshot(name: String) -> String:
+    """One span from a module that holds no sink
+    (cycle-2 fix G078): the diag seam's shape for
+    telemetry. The endpoint is read from
+    MOJO_ENGINE_OTEL_ENDPOINT on every call, exactly
+    as diag reads MOJO_ENGINE_DEBUG on every call;
+    unset or empty returns "" at once (one getenv,
+    nothing else). Set, a throwaway sink emits the
+    one span and flushes under the sink's never-raises
+    discipline, and the span name is returned - the
+    return value is what a test asserts on, the same
+    capture contract log_debug carries. Modules on
+    hot paths keep the runners' threaded sink as the
+    production road; this seam exists so the spec/
+    and gpu/ modules are on the telemetry channel at
+    all, one span per public entry point, named with
+    the event name the module already uses for
+    log_debug."""
+    var endpoint = getenv("MOJO_ENGINE_OTEL_ENDPOINT")
+    if endpoint == "":
+        return ""
+    var tel = Telemetry(endpoint, "mojo-engine", "", "")
+    if not tel.enabled:
+        return ""
+    tel.emit(name, List[Attr]())
+    tel.flush()
+    return name
 
 
 def report_refusal_oneshot(

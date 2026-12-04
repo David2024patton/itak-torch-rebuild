@@ -36,6 +36,7 @@
 from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GpuRuntime, upload_f32, upload_u8
 
 # (Release: build() reserves the exact total on the runtime's
@@ -226,6 +227,7 @@ struct DeviceWeights(Movable):
             for layer in range(model.cfg.layers):
                 for s in range(LAYER_SUFFIX_COUNT):
                     weights._add_slot(rt, model.slot(layer, s))
+            _ = emit_span_oneshot("device weights")
             _ = log_debug(
                 "gpu",
                 "device weights built slots="
@@ -294,6 +296,7 @@ struct DeviceWeights(Movable):
             )
         rt.unreserve_weights(self.total_resident_bytes)
         self.reservation_released = True
+        _ = emit_span_oneshot("device weights")
         _ = log_debug(
             "gpu",
             "device weights reservation released bytes="

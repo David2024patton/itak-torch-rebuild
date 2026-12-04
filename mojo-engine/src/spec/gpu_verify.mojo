@@ -76,6 +76,7 @@ from max.gpu.host import DeviceBuffer
 
 from attention.attention import attn_split_count, attn_validate_tile
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GpuRuntime, create_zero_f32, download_f32, upload_f32
 from gpu.device_kv import DeviceKvCache, kv_row_copy_kernel
 from gpu.kv_store import DeviceKvStore
@@ -444,6 +445,7 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
         attn_split_span,
         attn_max_splits,
     )
+    _ = emit_span_oneshot("spec verify")
     _ = log_debug(
         "spec.gpu_verify",
         "layer="
@@ -516,6 +518,7 @@ def gpu_layer_step_verify_buf[Store: DeviceKvStore](
         )
     var attn: DeviceBuffer[DType.float32]
     if wraps:
+        _ = emit_span_oneshot("spec verify")
         _ = log_debug(
             "spec.gpu_verify",
             "route=rows layer="
@@ -786,6 +789,7 @@ def _verify_logits_chain_buf(
         block_dim=_LOGIT_THREADS,
     )
     rt.release_f32(raw^, total)
+    _ = emit_span_oneshot("spec verify")
     _ = log_debug(
         "spec.gpu_verify",
         "logits batch=" + String(batch) + " vocab=" + String(raw_len),

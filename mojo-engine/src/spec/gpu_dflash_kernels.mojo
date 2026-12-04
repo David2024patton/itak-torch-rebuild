@@ -59,6 +59,7 @@ from max.gpu.memory import AddressSpace
 from max.gpu import barrier, block_dim, block_idx, thread_idx
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 
 # The attention layout buffer: [k_a_stride, k_a_off,
 # k_b_stride, v_a_stride, v_a_off, v_b_stride], element
@@ -292,6 +293,7 @@ def dflash_inject_src_rows(
                     + " session must capture every target layer"
                 )
             out.append(ci * block_len + r)
+    _ = emit_span_oneshot("inject src")
     _ = log_debug(
         "spec.gpu_dflash",
         "inject src rows=" + String(len(out)),

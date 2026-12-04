@@ -8,6 +8,7 @@
 # keep working.
 
 from max.gpu import thread_idx, block_idx, block_dim
+from telemetry import emit_span_oneshot
 
 comptime _KV_BLOCK = 256
 comptime _KV_SCATTER_BLOCK = 256
@@ -160,6 +161,7 @@ def kv_append_slots_consecutive(slots: List[Int]) -> Bool:
     slots[0] + i for every i): the only shape the
     one-launch rows scatter may carry. Pure; host-tested.
     (Moved here with the scatter kernels.)"""
+    _ = emit_span_oneshot("kv append slots")
     if len(slots) == 0:
         return False
     for i in range(len(slots)):

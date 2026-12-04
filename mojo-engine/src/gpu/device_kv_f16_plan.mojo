@@ -5,6 +5,7 @@
 
 from config.paths import cache_bytes_per_element
 from kv.cache import checked_mul
+from telemetry import emit_span_oneshot
 
 
 # ---------------------------------------------------------------------------
@@ -17,6 +18,7 @@ def device_kv_f16_bytes_per_position(row_len: Int) raises -> Int:
     (row elements x the paths definition at f16 x 2 for
     K and V): 1,024 B at Glimmer's row of 256. Cycle-1
     fix L95: checked arithmetic."""
+    _ = emit_span_oneshot("kv plan f16")
     return checked_mul(
         checked_mul(
             row_len,

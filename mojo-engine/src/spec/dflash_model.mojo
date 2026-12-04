@@ -62,6 +62,7 @@
 from std.math import exp, isinf, isnan, sqrt
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gguf.loader import GgufFile, parse_gguf, f32_from_bits, ggml_type_name
 from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
@@ -637,6 +638,7 @@ struct DflashModel(Movable):
                     + " floats, expected layers * k_width = "
                     + String(cache.layers * cache.k_width)
                 )
+                _ = emit_span_oneshot("inject")
                 _ = log_debug("spec.dflash.cache", _diag_msg_k)
                 raise Error(_diag_msg_k)
             if len(all_v_blocks[r]) != cache.layers * cache.v_width:
@@ -744,6 +746,7 @@ struct DflashModel(Movable):
             x, rows, hidden, self.output_norm, self.cfg.rms_eps
         )
         var logits = _proj_rows(self.output.copy(), normed, rows, hidden)
+        _ = emit_span_oneshot("forward_block")
         _ = log_debug(
             "spec.dflash.forward",
             "tokens="

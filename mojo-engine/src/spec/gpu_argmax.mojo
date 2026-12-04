@@ -42,6 +42,7 @@ from max.gpu.memory import AddressSpace
 from std.memory import stack_allocation
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GpuRuntime
 
 comptime ARGMAX_THREADS = 256
@@ -239,6 +240,7 @@ def row_argmax_device(
     var out = List[Int](capacity=rows)
     for i in range(rows):
         out.append(Int(host[i]))
+    _ = emit_span_oneshot("row_argmax_device")
     _ = log_debug(
         "spec.gpu_argmax",
         "rows=" + String(rows) + " row_len=" + String(row_len),

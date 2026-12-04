@@ -34,6 +34,7 @@ from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GpuRuntime, create_zero_f32
 from model.gpu_layer_batch import kv_batch_scatter_kernel
 from spec.dflash_config import DflashConfig
@@ -130,6 +131,8 @@ struct DeviceDflashCache(Movable):
         var v_floats = cfg.block_count * capacity_positions * cfg.v_width()
         var keys = create_zero_f32(rt, k_floats)
         var values = create_zero_f32(rt, v_floats)
+        _ = emit_span_oneshot("built")
+        _ = emit_span_oneshot("built")
         _ = log_debug(
             "spec.gpu_dflash.cache",
             "built capacity="
@@ -203,6 +206,7 @@ struct DeviceDflashCache(Movable):
         )
         if position + 1 > self.appended:
             self.appended = position + 1
+        _ = emit_span_oneshot("insert")
         _ = log_debug(
             "spec.gpu_dflash.cache",
             "insert pos=" + String(position) + " len=" + String(self.appended),
@@ -302,6 +306,7 @@ struct DeviceDflashCache(Movable):
                 block_dim=_SCATTER_THREADS,
             )
         self.appended = appended_sim
+        _ = emit_span_oneshot("insert_blocks")
         _ = log_debug(
             "spec.gpu_dflash.cache",
             "insert_blocks rows="

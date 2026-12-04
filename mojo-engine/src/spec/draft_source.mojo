@@ -1,5 +1,9 @@
 # draft_source.mojo - the DraftSource seam (Wave PL-SPEC).
 #
+# telemetry is emitted by implementations (the draft
+# sources and the session that drives them), not by
+# this declaration module (cycle-2 fix G078).
+#
 # The drafting side of the speculative loop sits behind ONE
 # trait, shaped after crates/itak-spec's Speculator trait +
 # the session's DraftSource dispatch (which already carries

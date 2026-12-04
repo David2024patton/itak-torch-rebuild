@@ -1,4 +1,6 @@
 # gpu package: the MAX device plumbing for the Mojo/MAX
+# telemetry: the modules in this package emit spans
+# through the telemetry seam (cycle-2 fix G078).
 # engine (Wave C lane C1, 2026-11-07).
 #
 # context.mojo: GpuRuntime (DeviceContext ownership, budget

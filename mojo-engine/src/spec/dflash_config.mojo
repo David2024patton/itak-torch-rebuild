@@ -26,6 +26,7 @@
 from std.math import isinf, isnan
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gguf.loader import GgufFile
 
 comptime DFLASH_ARCHITECTURE = "dflash"
@@ -185,6 +186,7 @@ def load_dflash_config(gf: GgufFile) raises -> DflashConfig:
         raise _missing(KEY_ARCHITECTURE)
     var arch = gf.get_string(KEY_ARCHITECTURE)
     if arch != DFLASH_ARCHITECTURE:
+        _ = emit_span_oneshot("load_dflash_config")
         _ = log_debug(
             "spec.dflash_config",
             "spec_dflash_arch_mismatch: draft architecture is '"

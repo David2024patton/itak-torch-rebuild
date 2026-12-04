@@ -69,6 +69,7 @@ from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gguf.loader import resolve_gguf_read
 from gpu.scratch import ScratchPool
 
@@ -93,6 +94,7 @@ def gpu_budget_total(weights: Int, kv: Int, scratch: Int) raises -> Int:
             + " scratch="
             + String(scratch)
         )
+        _ = emit_span_oneshot("gpu_budget_total")
         _ = log_debug("gpu", _diag_msg_1)
         raise Error(_diag_msg_1)
     var total = weights + kv
@@ -110,6 +112,7 @@ def check_gpu_budget(weights: Int, kv: Int, scratch: Int, cap: Int) raises:
 "gpu_budget_exceeded: budget cap must be positive, got "
             + String(cap)
         )
+        _ = emit_span_oneshot("check_gpu_budget")
         _ = log_debug("gpu", _diag_msg_3)
         raise Error(_diag_msg_3)
     var total = gpu_budget_total(weights, kv, scratch)
@@ -150,6 +153,7 @@ def budget_release(current: Int, amount: Int, what: String) raises -> Int:
             + " must not be negative, got "
             + String(amount)
         )
+        _ = emit_span_oneshot("budget_release")
         _ = log_debug("gpu", _diag_msg_5)
         raise Error(_diag_msg_5)
     if amount > current:
@@ -433,6 +437,7 @@ struct GpuRuntime(Movable):
         """
         check_gpu_budget(0, 0, GPU_SCRATCH_ENVELOPE_BYTES, budget_cap_bytes)
         var ctx = Self._make_context()
+        _ = emit_span_oneshot("runtime created")
         _ = log_debug(
             "gpu",
             "runtime created cap="
@@ -491,6 +496,7 @@ struct GpuRuntime(Movable):
             self.budget_cap_bytes,
         )
         self.weights_bytes += additional
+        _ = emit_span_oneshot("reserve weights")
         _ = log_debug(
             "gpu",
             "reserve weights +"
@@ -517,6 +523,7 @@ struct GpuRuntime(Movable):
             self.budget_cap_bytes,
         )
         self.kv_bytes += additional
+        _ = emit_span_oneshot("reserve kv")
         _ = log_debug(
             "gpu",
             "reserve kv +"
@@ -536,6 +543,7 @@ struct GpuRuntime(Movable):
         self.weights_bytes = budget_release(
             self.weights_bytes, amount, "weights"
         )
+        _ = emit_span_oneshot("unreserve weights")
         _ = log_debug(
             "gpu",
             "unreserve weights -"
@@ -548,6 +556,7 @@ struct GpuRuntime(Movable):
         """Return a KV reservation (teardown path); see
         unreserve_weights."""
         self.kv_bytes = budget_release(self.kv_bytes, amount, "kv")
+        _ = emit_span_oneshot("unreserve kv")
         _ = log_debug(
             "gpu",
             "unreserve kv -"
@@ -579,6 +588,7 @@ struct GpuRuntime(Movable):
                 " positive, got "
                 + String(vectors)
             )
+            _ = emit_span_oneshot("rope_positions")
             _ = log_debug("gpu", _diag_msg_8)
             raise Error(_diag_msg_8)
         if position < 0:
@@ -654,6 +664,7 @@ struct GpuRuntime(Movable):
                 + " / "
                 + String(vectors_per_batch)
             )
+            _ = emit_span_oneshot("rope_positions_span_private")
             _ = log_debug("gpu", _diag_msg_10)
             raise Error(_diag_msg_10)
         if start_position < 0:
@@ -775,6 +786,7 @@ struct GpuRuntime(Movable):
                 " positive, got "
                 + String(n)
             )
+            _ = emit_span_oneshot("dequant_f16_scratch")
             _ = log_debug("gpu", _diag_msg_12)
             raise Error(_diag_msg_12)
         if self.dequant_scratch_capacity < n:
@@ -824,6 +836,7 @@ struct GpuRuntime(Movable):
         self.dequant_f16_cache_keys.append(identity)
         self.dequant_f16_cache_bufs.append(buf.copy())
         self.dequant_f16_cache_bytes += bytes
+        _ = emit_span_oneshot("dequant f16")
         _ = log_debug(
             "gpu",
             "dequant f16 cache fill slot="
@@ -862,6 +875,7 @@ struct GpuRuntime(Movable):
             self.upstream_q_scratch.clear()
             self.upstream_q_scratch.append(fresh^)
             self.upstream_q_scratch_capacity = n
+            _ = emit_span_oneshot("upstream q")
             _ = log_debug(
                 "gpu",
                 "upstream q arena grow capacity=" + String(n),
@@ -888,6 +902,7 @@ struct GpuRuntime(Movable):
             self.upstream_o_scratch.clear()
             self.upstream_o_scratch.append(fresh^)
             self.upstream_o_scratch_capacity = n
+            _ = emit_span_oneshot("upstream o")
             _ = log_debug(
                 "gpu",
                 "upstream o arena grow capacity=" + String(n),
@@ -929,6 +944,7 @@ def upload_u8(
     """Host bytes -> a new device uint8 buffer of the same length."""
     if len(data) == 0:
         var _diag_msg_13 = "gpu_copy_shape: upload_u8 of an empty list"
+        _ = emit_span_oneshot("upload_u8")
         _ = log_debug("gpu", _diag_msg_13)
         raise Error(_diag_msg_13)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](len(data))
@@ -958,6 +974,7 @@ def upload_f32(
     """Host values -> a new device float32 buffer of the same length."""
     if len(data) == 0:
         var _diag_msg_14 = "gpu_copy_shape: upload_f32 of an empty list"
+        _ = emit_span_oneshot("upload_f32")
         _ = log_debug("gpu", _diag_msg_14)
         raise Error(_diag_msg_14)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](len(data))
@@ -990,6 +1007,7 @@ def download_f32(
 "gpu_copy_shape: download_f32 length must not be negative, got "
             + String(n)
         )
+        _ = emit_span_oneshot("download_f32")
         _ = log_debug("gpu", _diag_msg_15)
         raise Error(_diag_msg_15)
     var out = List[Float32](capacity=n)
@@ -1018,6 +1036,7 @@ def download_u8(
 "gpu_copy_shape: download_u8 length must not be negative, got "
             + String(n)
         )
+        _ = emit_span_oneshot("download_u8")
         _ = log_debug("gpu", _diag_msg_16)
         raise Error(_diag_msg_16)
     var out = List[UInt8](capacity=n)
@@ -1042,6 +1061,7 @@ def create_zero_f32(
             " got "
             + String(n)
         )
+        _ = emit_span_oneshot("create_zero_f32")
         _ = log_debug("gpu", _diag_msg_17)
         raise Error(_diag_msg_17)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](n)
@@ -1062,6 +1082,7 @@ def create_zero_u8(
 "gpu_copy_shape: zero uint8 buffer length must be positive, got "
             + String(n)
         )
+        _ = emit_span_oneshot("create_zero_u8")
         _ = log_debug("gpu", _diag_msg_18)
         raise Error(_diag_msg_18)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](n)

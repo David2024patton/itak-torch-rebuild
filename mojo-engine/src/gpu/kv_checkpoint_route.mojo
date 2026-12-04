@@ -1,4 +1,7 @@
 # kv_checkpoint_route.mojo - Pathways Stage 1, card
+# telemetry is emitted by implementations (the stores
+# and sessions that route through here), not by this
+# declaration module (cycle-2 fix G078).
 # stage (item 11): the speculative session's checkpoint
 # handle across cache routes. Extended by Stage 2
 # (2026-12-02) with the FP16 route's slot, and by

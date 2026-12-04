@@ -68,6 +68,7 @@
 from max.gpu.host import DeviceBuffer, DeviceContext
 
 from diag import debug_enabled, log_debug
+from telemetry import emit_span_oneshot
 
 comptime SCRATCH_POOL_MAX_FREE_PER_CLASS = 64
 # Cycle-1 fix L81: the pool-wide parked-bytes cap
@@ -204,6 +205,7 @@ struct ScratchPool(Movable):
             var idx = self.state.find_class(n)
             var buf = self.free[idx].pop()
             if debug_enabled():
+                _ = emit_span_oneshot("scratch reuse")
                 _ = log_debug(
                     "gpu",
                     "scratch reuse n="
@@ -248,6 +250,7 @@ struct ScratchPool(Movable):
                 self.free.append(List[DeviceBuffer[DType.float32]]())
             self.free[idx].append(buf^)
             if debug_enabled():
+                _ = emit_span_oneshot("scratch park")
                 _ = log_debug(
                     "gpu",
                     "scratch park n="

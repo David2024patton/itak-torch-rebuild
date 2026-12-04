@@ -29,6 +29,7 @@
 # propagated untouched.
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from model.model import GlimmerModel
 from spec.dflash_config import DflashConfig
 from spec.dflash_model import DflashModel
@@ -111,6 +112,7 @@ struct DflashSpeculator(DraftSource, Movable):
                 + ", target hidden is "
                 + String(target.cfg.hidden)
             )
+        _ = emit_span_oneshot("open")
         _ = log_debug(
             "spec.dflash",
             "speculator built: block_size="
@@ -154,6 +156,7 @@ struct DflashSpeculator(DraftSource, Movable):
         var tokens = List[Int](capacity=want)
         for k in range(want):
             tokens.append(spec_argmax_row(logits, (k + 1) * vocab, vocab))
+        _ = emit_span_oneshot("propose_block")
         _ = log_debug(
             "spec.dflash.propose",
             "pending="
@@ -224,6 +227,7 @@ struct DflashSpeculator(DraftSource, Movable):
         self.staged = staged^
         self.staged_from = base_position
         self.staged_rows = rows
+        _ = emit_span_oneshot("staged")
         _ = log_debug(
             "spec.dflash.stage",
             "staged rows="
@@ -280,6 +284,7 @@ struct DflashSpeculator(DraftSource, Movable):
         self.staged_from = -1
         self.staged_rows = 0
         self.model.inject(self.cache, features, positions)
+        _ = emit_span_oneshot("commit")
         _ = log_debug(
             "spec.dflash.commit",
             "committed="

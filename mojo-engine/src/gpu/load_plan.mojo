@@ -96,6 +96,7 @@
 # Diag seam: phase `load_plan`.
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES
 from gpu.device_kv import kv_total_bytes
 from gpu.weights import weights_total_bytes
@@ -344,6 +345,7 @@ def plan_load(
             + " scratch "
             + String(scratch_bytes)
         )
+        _ = emit_span_oneshot("plan_load")
         _ = log_debug("load_plan", _diag_msg_5)
         raise Error(_diag_msg_5)
     if draft_fixed_bytes < 0 or draft_cache_bytes_per_position < 0:
@@ -719,6 +721,8 @@ struct LoadLedger(Copyable, Movable):
                 " got "
                 + String(budget_bytes)
             )
+            _ = emit_span_oneshot("emit_plan")
+            _ = emit_span_oneshot("new")
             _ = log_debug("load_plan", _diag_msg_14)
             raise Error(_diag_msg_14)
         return LoadLedger(budget_bytes)
@@ -746,6 +750,7 @@ struct LoadLedger(Copyable, Movable):
                 + String(self.budget_bytes)
                 + " B"
             )
+            _ = emit_span_oneshot("charge")
             _ = log_debug("load_plan", _diag_msg_15)
             raise Error(_diag_msg_15)
         self.committed_bytes = total
@@ -794,6 +799,7 @@ struct LoadLedger(Copyable, Movable):
                 + String(self.live_plans)
                 + " live plans)"
             )
+            _ = emit_span_oneshot("release")
             _ = log_debug("load_plan", _diag_msg_16)
             raise Error(_diag_msg_16)
         _ = self.live_totals.pop(found)

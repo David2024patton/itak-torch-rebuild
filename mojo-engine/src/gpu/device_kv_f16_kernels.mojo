@@ -6,6 +6,7 @@
 from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
@@ -46,6 +47,7 @@ def create_zero_f16(
     rt.ctx.enqueue_function[zero_f16_kernel](
         dev, Int32(n), grid_dim=grid, block_dim=_ZERO_F16_BLOCK
     )
+    _ = emit_span_oneshot("zero_f16")
     _ = log_debug("gpu", "zero_f16 elems=" + String(n))
     return dev^
 

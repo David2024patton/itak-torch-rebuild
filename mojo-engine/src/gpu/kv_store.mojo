@@ -73,6 +73,9 @@
 #
 # Diag: the stores emit their own lines on the gpu phase
 # through src/diag.mojo; this module is declarations only.
+# Telemetry is likewise emitted by implementations (the
+# stores, through the telemetry seam), never here
+# (cycle-2 fix G078).
 
 from max.gpu.host import DeviceBuffer
 

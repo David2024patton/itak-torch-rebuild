@@ -38,6 +38,7 @@
 from std.math import exp, isinf, isnan
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 
 
 struct SpecRng(Copyable, Movable):
@@ -73,6 +74,7 @@ def spec_argmax_row(
 "spec_sampler_contract: argmax row is empty; a"
             " distribution needs at least one token"
         )
+        _ = emit_span_oneshot("spec_argmax_row")
         _ = log_debug("spec.walk", _diag_msg_1)
         raise Error(_diag_msg_1)
     if start < 0 or start + length > len(logits):
@@ -146,6 +148,7 @@ def spec_distribution(
 "spec_sampler_contract: distribution logit row is"
             " empty; a distribution needs at least one token"
         )
+        _ = emit_span_oneshot("spec_distribution")
         _ = log_debug("spec.walk", _diag_msg_3)
         raise Error(_diag_msg_3)
     if start < 0 or start + length > len(logits):
@@ -360,6 +363,7 @@ def correct_greedy(
             + " target rows (one per token plus the bonus row), got "
             + String(len(p_argmax))
         )
+        _ = emit_span_oneshot("correct_greedy")
         _ = log_debug("spec.walk", _diag_msg_6)
         raise Error(_diag_msg_6)
     var accepted = 0
@@ -395,6 +399,7 @@ def correct_sampled(
             + " target rows, got "
             + String(p_row_count)
         )
+        _ = emit_span_oneshot("correct_sampled")
         _ = log_debug("spec.walk", _diag_msg_7)
         raise Error(_diag_msg_7)
     if len(q_rows) < n * row_len:

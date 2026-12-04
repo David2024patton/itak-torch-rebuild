@@ -73,6 +73,7 @@ from config import (
     EngineConfig,
 )
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from model.model import GlimmerModel
 from spec.draft_source import DraftSource
 from spec.sampler_walk import SpecRng
@@ -218,6 +219,8 @@ struct LookupDraftSource(DraftSource, Movable):
         fact this source needs is the target's vocabulary
         width, read from the target itself."""
         var source = LookupDraftSource(cfg, target.cfg.vocab)
+        _ = emit_span_oneshot("lookup_propose_message")
+        _ = emit_span_oneshot("open")
         _ = log_debug(
             "spec.lookup",
             "source built: max_match="
@@ -323,6 +326,7 @@ struct LookupDraftSource(DraftSource, Movable):
         mut self, pending: Int, n: Int
     ) raises -> List[Int]:
         var tokens = self._lookup(pending, n)
+        _ = emit_span_oneshot("propose_block")
         _ = log_debug(
             "spec.lookup.propose",
             lookup_propose_message(
@@ -342,6 +346,7 @@ struct LookupDraftSource(DraftSource, Movable):
         both arms (the Rust proposer's parity rule)."""
         _ = temperature
         var tokens = self._lookup(pending, n)
+        _ = emit_span_oneshot("propose_sampled")
         _ = log_debug(
             "spec.lookup.propose",
             lookup_propose_message(
@@ -379,6 +384,7 @@ struct LookupDraftSource(DraftSource, Movable):
             for i in range(excess, len(self.history)):
                 kept.append(self.history[i])
             self.history = kept^
+        _ = emit_span_oneshot("commit")
         _ = log_debug(
             "spec.lookup.commit",
             "committed="

@@ -64,6 +64,7 @@ from max.gpu.host import DeviceBuffer
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import (
     GPU_SCRATCH_ENVELOPE_BYTES,
     GpuRuntime,
@@ -291,6 +292,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
                         kind, capacity, k_buf^, v_buf^, slot_position^
                     )
                 )
+            _ = emit_span_oneshot("device kv")
             _ = log_debug(
                 "gpu",
                 "device kv built route=cache_f16 layers="
@@ -411,6 +413,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
         self.wide_k.clear()
         self.wide_v.clear()
         self.wide_capacity = 0
+        _ = emit_span_oneshot("device kv")
         _ = log_debug(
             "gpu",
             "device kv reservation released route=cache_f16 bytes="
@@ -724,6 +727,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
                 grid_dim=batch,
                 block_dim=_KV_F16_BLOCK,
             )
+            _ = emit_span_oneshot("kv append")
             _ = log_debug(
                 "gpu",
                 "kv append batched route=cache_f16 layer="
@@ -861,6 +865,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
         # contract (see resolve_kv_gather_sync).
         if not self.gather_queued:
             rt.ctx.synchronize()
+        _ = emit_span_oneshot("kv gather_visible")
         _ = log_debug(
             "gpu",
             "kv gather_visible route=cache_f16 layer="
@@ -1046,6 +1051,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
         rt.ctx.synchronize()
         self.checkpoint_active = True
         var cp = DeviceKvCheckpointF16(plan^, row, snap_keys^, snap_values^)
+        _ = emit_span_oneshot("checkpoint")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "checkpoint route=cache_f16 base="
@@ -1135,6 +1141,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
             )
         for layer in range(len(self.layers)):
             self.layers[layer].appended = to
+        _ = emit_span_oneshot("rewind")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "rewind route=cache_f16 from="
@@ -1177,6 +1184,7 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
                     + ", cache has " + String(len(self.layers)) + " layers"
                 )
         self.checkpoint_active = False
+        _ = emit_span_oneshot("release")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "release route=cache_f16 base="

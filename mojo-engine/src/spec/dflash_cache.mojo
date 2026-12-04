@@ -23,6 +23,7 @@
 # the same.
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 
 
 struct DflashCache(Copyable, Movable):
@@ -65,6 +66,7 @@ struct DflashCache(Copyable, Movable):
                 + " floats, expected layers * k_width = "
                 + String(self.layers * self.k_width)
             )
+            _ = emit_span_oneshot("insert_block")
             _ = log_debug("spec.dflash.cache", _diag_msg_1)
             raise Error(_diag_msg_1)
         if len(v_rows) != self.layers * self.v_width:
@@ -122,6 +124,7 @@ struct DflashCache(Copyable, Movable):
                 + String(self.length)
                 + ")"
             )
+            _ = emit_span_oneshot("key_row")
             _ = log_debug("spec.dflash.cache", _diag_msg_4)
             raise Error(_diag_msg_4)
         var base = (position * self.layers + layer) * self.k_width
@@ -144,6 +147,7 @@ struct DflashCache(Copyable, Movable):
                 + String(self.length)
                 + ")"
             )
+            _ = emit_span_oneshot("value_row")
             _ = log_debug("spec.dflash.cache", _diag_msg_5)
             raise Error(_diag_msg_5)
         var base = (position * self.layers + layer) * self.v_width

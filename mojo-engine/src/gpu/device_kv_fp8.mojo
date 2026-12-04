@@ -58,6 +58,7 @@ from max.gpu.memory import AddressSpace
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import (
     GPU_SCRATCH_ENVELOPE_BYTES,
     GpuRuntime,
@@ -318,6 +319,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                         slot_position^,
                     )
                 )
+            _ = emit_span_oneshot("device kv")
             _ = log_debug(
                 "gpu",
                 "device kv built route=cache_fp8 layers="
@@ -442,6 +444,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         self.wide_k.clear()
         self.wide_v.clear()
         self.wide_capacity = 0
+        _ = emit_span_oneshot("device kv")
         _ = log_debug(
             "gpu",
             "device kv reservation released route=cache_fp8 bytes="
@@ -793,6 +796,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                 grid_dim=batch * self.num_kv_heads,
                 block_dim=_KV_FP8_BLOCK,
             )
+            _ = emit_span_oneshot("kv append")
             _ = log_debug(
                 "gpu",
                 "kv append batched route=cache_fp8 layer="
@@ -933,6 +937,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         # contract (see resolve_kv_gather_sync).
         if not self.gather_queued:
             rt.ctx.synchronize()
+        _ = emit_span_oneshot("kv gather_visible")
         _ = log_debug(
             "gpu",
             "kv gather_visible route=cache_fp8 layer="
@@ -1167,6 +1172,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
             snap_key_scales^,
             snap_value_scales^,
         )
+        _ = emit_span_oneshot("checkpoint")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "checkpoint route=cache_fp8 base="
@@ -1280,6 +1286,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
             )
         for layer in range(len(self.layers)):
             self.layers[layer].appended = to
+        _ = emit_span_oneshot("rewind")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "rewind route=cache_fp8 from="
@@ -1324,6 +1331,7 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                     + ", cache has " + String(len(self.layers)) + " layers"
                 )
         self.checkpoint_active = False
+        _ = emit_span_oneshot("release")
         _ = log_debug(
             "gpu.kv.checkpoint",
             "release route=cache_fp8 base="

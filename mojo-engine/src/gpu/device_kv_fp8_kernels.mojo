@@ -1,4 +1,8 @@
 # device_kv_fp8_kernels.mojo - The device kernels of the FP8 device KV store
+# telemetry: these are device kernels; they cannot emit
+# host-side spans. telemetry for the operations they
+# serve is emitted by the host store and launchers that
+# enqueue them (device_kv_fp8.mojo, cycle-2 fix G078).
 # (split from device_kv_fp8.mojo, cycle-2 fix G061: one feature per module, no
 # behavior change). device_kv_fp8.mojo re-exports every name so existing
 # imports keep working.

@@ -31,6 +31,7 @@
 # spec.gpu_dflash.
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import GPU_SCRATCH_ENVELOPE_BYTES, GpuRuntime
 from model.model import GlimmerModel, TensorSlot
 from spec.dflash_config import DflashConfig
@@ -172,6 +173,8 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         rt.reserve_weights(total_bytes - cache_bytes)
         rt.reserve_kv(cache_bytes)
         var model = DeviceDflashModel.build(rt, cpu_model^, capacity, wmma)
+        _ = emit_span_oneshot("device speculator")
+        _ = emit_span_oneshot("device speculator")
         _ = log_debug(
             "spec.gpu_dflash",
             "device speculator built: bytes="
@@ -223,6 +226,7 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         var tokens = List[Int](capacity=want)
         for k in range(want):
             tokens.append(argmaxes[k + 1])
+        _ = emit_span_oneshot("propose_block")
         _ = log_debug(
             "spec.gpu_dflash.propose",
             "pending="
@@ -291,6 +295,7 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         self.staged = staged^
         self.staged_from = base_position
         self.staged_rows = rows
+        _ = emit_span_oneshot("staged")
         _ = log_debug(
             "spec.gpu_dflash.stage",
             "staged rows="
@@ -344,6 +349,7 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         self.staged_from = -1
         self.staged_rows = 0
         self.model.inject_device(self.rt, features, positions)
+        _ = emit_span_oneshot("commit")
         _ = log_debug(
             "spec.gpu_dflash.commit",
             "committed="

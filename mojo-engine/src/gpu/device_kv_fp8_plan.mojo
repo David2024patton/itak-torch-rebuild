@@ -4,6 +4,7 @@
 # existing imports keep working.
 
 from kv.cache_fp8 import device_fp8_bytes_per_position
+from telemetry import emit_span_oneshot
 
 
 # ---------------------------------------------------------------------------
@@ -19,6 +20,7 @@ def device_kv_fp8_bytes_per_position(
     Glimmer's row of 256 with 2 KV heads. The kv
     module's accounting, re-exported at the device
     seam. Cycle-1 fix L95: raises with the kv figure."""
+    _ = emit_span_oneshot("kv plan fp8")
     return device_fp8_bytes_per_position(row_len, num_kv_heads)
 
 

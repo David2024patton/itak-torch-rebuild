@@ -49,6 +49,7 @@
 # refuses, same name). Diag: spec.dflash_block events.
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from kernels.gemm.gemm import (
     f32_gemm_cpu,
     q4k_gemm_cpu,
@@ -193,6 +194,7 @@ def dflash_block_proj_cpu(
             for i in range(cn * slot.rows):
                 out[c0 * slot.rows + i] = y[i]
             c0 += cn
+    _ = emit_span_oneshot("cpu proj")
     _ = log_debug(
         "spec.dflash_block",
         "cpu proj "

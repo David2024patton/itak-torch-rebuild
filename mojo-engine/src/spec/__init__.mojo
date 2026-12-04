@@ -1,4 +1,6 @@
 # spec package - Wave PL-SPEC speculative decoding (DFlash
+# telemetry: the modules in this package emit spans
+# through the telemetry seam (cycle-2 fix G078).
 # first). Modules: draft_source (the DraftSource seam),
 # dflash_config / dflash_cache / dflash_model /
 # dflash_speculator (the CPU DFlash source),

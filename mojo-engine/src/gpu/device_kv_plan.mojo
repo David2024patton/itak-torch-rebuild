@@ -13,6 +13,7 @@
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from kv.cache import LayerKind, kv_size_accounting
 
 comptime INT_MAX = 9223372036854775807
@@ -31,6 +32,7 @@ def kv_capacity_positions(kind: LayerKind, context_len: Int) raises -> Int:
 "gpu_kv_zero_dimension: context_len must be positive, got "
             + String(context_len)
         )
+        _ = emit_span_oneshot("kv_capacity_positions")
         _ = log_debug("gpu", _diag_msg_1)
         raise Error(_diag_msg_1)
     if kind.is_global:
@@ -94,6 +96,7 @@ def kv_buffer_bytes(
             + " / "
             + String(head_dim)
         )
+        _ = emit_span_oneshot("kv_buffer_bytes")
         _ = log_debug("gpu", _diag_msg_5)
         raise Error(_diag_msg_5)
     if capacity <= 0:
@@ -131,6 +134,7 @@ def kv_total_bytes(
     refusals with the gpu_kv_ prefix."""
     if len(pattern) == 0:
         var _diag_msg_7 = "gpu_kv_zero_dimension: layer pattern must not be empty"
+        _ = emit_span_oneshot("kv_total_bytes")
         _ = log_debug("gpu", _diag_msg_7)
         raise Error(_diag_msg_7)
     if kv_heads <= 0 or head_dim <= 0 or context_len <= 0:
@@ -229,6 +233,7 @@ def kv_append_batch_plan(
             + String(row_len)
             + " (num_kv_heads * head_dim)"
         )
+        _ = emit_span_oneshot("kv_append_batch_plan")
         _ = log_debug("gpu", _diag_msg_12)
         raise Error(_diag_msg_12)
     var slots = List[Int](capacity=batch)
@@ -377,6 +382,7 @@ def device_kv_checkpoint_plan(
             " positive, got "
             + String(rows)
         )
+        _ = emit_span_oneshot("device_kv_checkpoint_plan")
         _ = log_debug("gpu", _diag_msg_16)
         raise Error(_diag_msg_16)
     if len(kinds) == 0 or len(appended) != len(kinds):
@@ -470,6 +476,7 @@ def device_kv_checkpoint_restore_indices(
             + String(plan.base + plan.rows)
             + "]"
         )
+        _ = emit_span_oneshot("device_kv_checkpoint_restore_indices")
         _ = log_debug("gpu", _diag_msg_20)
         raise Error(_diag_msg_20)
     var out = List[Int]()

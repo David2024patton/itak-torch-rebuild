@@ -23,6 +23,7 @@
 from std.math import sin, cos, pow, isnan, isinf
 
 from diag import log_debug
+from telemetry import emit_span_oneshot
 
 
 def rope_neox_cpu(
@@ -36,6 +37,7 @@ def rope_neox_cpu(
 "rope_neox_bad_shape: head_dim must be even and >= 2, got "
             + String(head_dim)
         )
+        _ = emit_span_oneshot("rope_neox_cpu")
         _ = log_debug("spec.rope_neox.cpu", _diag_msg_1)
         raise Error(_diag_msg_1)
     if len(x) == 0 or len(x) % head_dim != 0:

@@ -68,6 +68,7 @@ from max.gpu.host import DeviceBuffer
 from std.os import getenv
 
 from diag import debug_enabled, log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
@@ -285,6 +286,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                         kind, capacity, k_buf^, v_buf^, slot_position^
                     )
                 )
+            _ = emit_span_oneshot("device kv")
+            _ = emit_span_oneshot("device kv")
             _ = log_debug(
                 "gpu",
                 "device kv built layers="
@@ -394,6 +397,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 + String(self.total_bytes)
                 + " B was already released"
             )
+            _ = emit_span_oneshot("release_reservation")
             _ = log_debug("gpu", _diag_msg_21)
             raise Error(_diag_msg_21)
         rt.unreserve_kv(self.total_bytes)
@@ -698,6 +702,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 grid_dim=batch,
                 block_dim=_KV_SCATTER_BLOCK,
             )
+            _ = emit_span_oneshot("kv append")
             _ = log_debug(
                 "gpu.layer",
                 "kv append batched layer="
@@ -790,6 +795,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         # contract (see resolve_kv_gather_sync).
         if not self.gather_queued:
             rt.ctx.synchronize()
+        _ = emit_span_oneshot("kv gather_visible")
         _ = log_debug(
             "gpu",
             "kv gather_visible layer="
@@ -820,6 +826,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             " cache_bf16 or cache_fp8; this store is the"
             " cache_f32 store"
         )
+        _ = emit_span_oneshot("gather_visible_bf16")
         _ = log_debug("gpu", _diag_msg_27)
         raise Error(_diag_msg_27)
 
@@ -940,6 +947,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 " positive, got "
                 + String(rows)
             )
+            _ = emit_span_oneshot("checkpoint")
             _ = log_debug("gpu", _diag_msg_31)
             raise Error(_diag_msg_31)
         if self.checkpoint_active:
@@ -1018,6 +1026,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
 "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+            _ = emit_span_oneshot("rewind_to")
             _ = log_debug("gpu", _diag_msg_33)
             raise Error(_diag_msg_33)
         # Cycle-2 fix G164: the checkpoint must belong to
@@ -1106,6 +1115,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
 "gpu_kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+            _ = emit_span_oneshot("release_checkpoint")
             _ = log_debug("gpu", _diag_msg_34)
             raise Error(_diag_msg_34)
         # Cycle-2 fix G164: the checkpoint must belong to

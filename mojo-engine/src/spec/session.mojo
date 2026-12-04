@@ -48,6 +48,7 @@ from std.math import isinf, isnan
 
 from config import EngineConfig
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from model.model import GlimmerModel
 from spec.draft_source import DraftSource
 from spec.sampler_walk import (
@@ -304,6 +305,8 @@ struct SpecSession[S: DraftSource](Movable):
         var vocab = self.target.cfg.vocab
         self.pending = self._draw(logits, (len(prompt) - 1) * vocab)
         self.begun = True
+        _ = emit_span_oneshot("begin")
+        _ = emit_span_oneshot("burst_next")
         _ = log_debug(
             "spec.session.begin",
             "prompt=" + String(len(prompt)) + " pending=" + String(self.pending),
@@ -325,6 +328,7 @@ struct SpecSession[S: DraftSource](Movable):
             n = self.source.max_depth()
         if cap >= 0 and n > cap:
             n = cap
+        _ = emit_span_oneshot("round")
         _ = log_debug(
             "spec.round.begin",
             "base=" + String(base) + " depth=" + String(n),

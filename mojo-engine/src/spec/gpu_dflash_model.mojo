@@ -65,6 +65,7 @@ from max.gpu.host import DeviceBuffer
 
 from config import DEFAULT_GEMM_TILED_MIN_BATCH
 from diag import log_debug
+from telemetry import emit_span_oneshot
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
@@ -653,6 +654,7 @@ struct DeviceDflashModel(Movable):
         G180), threaded identically."""
         var weights = DeviceDflashWeights.build(rt, cpu)
         var cache = DeviceDflashCache.build(rt, cpu.cfg.copy(), cache_capacity)
+        _ = emit_span_oneshot("built")
         _ = log_debug(
             "spec.gpu_dflash.model",
             "built layers="
@@ -914,6 +916,7 @@ struct DeviceDflashModel(Movable):
         while len(all_k) > 0:
             var dead_k = all_k.pop()
             self._release_scratch(rt, dead_k^, rows * k_w)
+        _ = emit_span_oneshot("inject")
         _ = log_debug(
             "spec.gpu_dflash.model",
             "inject rows="

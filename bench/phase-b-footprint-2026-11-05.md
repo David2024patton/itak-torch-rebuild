@@ -106,8 +106,8 @@ Arithmetic for rows 3-4: the real draft config (measured values,
 FFN 19968, 32 Q heads over 8 KV heads at head dim 128 (so
 q width 4096, k/v width 1024), vocab 202,048. Per layer:
 q 6656x4096 + k 6656x1024 + v 6656x1024 + o 4096x6656 +
-gate/up/down 3 x 6656x19968 = 466,880,768 elements; times 5 =
-2,334,403,840. The `fc` conditioning projection is
+gate/up/down 3 x 6656x19968 = 466,878,464 elements; times 5 =
+2,334,392,320. The `fc` conditioning projection is
 (5 x 6656) x 6656 = 221,511,680. Total about 2.556 x 10^9
 elements, which at the Q4_K_M blend (0.5625 B/elem for Q4_K,
 0.8203 for Q6_K) is 1.44 to 1.61 GB of tensor bytes, inside a file
@@ -172,7 +172,7 @@ The same bytes resident more than once, worst first:
   the target `Weights` will hold minutes later. Head (`output.weight`,
   Q5_K per `crates/muse-glimmer/src/weights.rs:155`):
   202,048 x 6656 = 1,344,831,488 elements x 176/256 B =
-  924,572,274 B = 0.861 GiB. Embedding: same element count,
+  924,571,648 B = 0.861 GiB. Embedding: same element count,
   0.704 GiB stored as Q4_K or 1.027 GiB as Q6_K.
 - **D4. CPU draft arm only (not the measured path):** with
   `--draft=cpu`, the speculator owns dequantized f32 copies for

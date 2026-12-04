@@ -7,8 +7,7 @@
 # suite asserts both modes against the same code), then drives
 # the config probe at process level for the env-override and
 # bad-value cases. Any failure exits nonzero.
-# shellcheck: NOT RUN on the authoring VM (shellcheck absent
-# there, same standing note as bench/gate.sh); bash -n clean.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor
@@ -18,7 +17,7 @@ set -u
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 
@@ -63,6 +62,14 @@ bash tests/wmma_disasm_gate.sh || fail "wmma disassembly gate"
 # kernel) and the full runner chain builds, so no device
 # claim stands on code that never compiled.
 bash tests/gpu_spec_compile_gate.sh || fail "gpu spec compile gate"
+
+# Shell lint gate (cycle-2 fix G189): every shell file in
+# tests/ is clean at -S warning, and the gate FAILS when
+# shellcheck is absent on the gate host (the G434 step
+# above only warns: it covers the gate's own shell before
+# anything runs; this leg is the standing lint gate for
+# the whole shell tree).
+command -v shellcheck >/dev/null && shellcheck -S warning tests/*.sh || fail "shellcheck gate"
 
 # Mojo 1.2 has no `mojo test` subcommand; the toolchain's own
 # runner is std.testing.TestSuite, discovered and run by each

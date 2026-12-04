@@ -13,7 +13,7 @@ set -u
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail() { echo "run_loader_lane: FAIL: $*" >&2; exit 1; }
 

@@ -58,8 +58,7 @@
 # Usage: bash tests/test_list.sh [TESTS_DIR]
 #   TESTS_DIR defaults to the directory holding this script; it
 #   must contain lists/ and the test_*.mojo files themselves.
-# shellcheck: NOT RUN on the authoring VM (shellcheck absent
-# there, same standing note as run_tests.sh); bash -n clean.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 TESTS_DIR=${1:-$(cd "$(dirname "$0")" && pwd)}

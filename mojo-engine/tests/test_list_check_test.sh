@@ -6,10 +6,9 @@
 # negative controls), before run_tests.sh trusts the mechanism
 # with the real list. Also runs the assembler against the real
 # tests/ tree as the discovery-completeness check.
-# shellcheck: NOT RUN on the authoring VM (shellcheck absent
-# there, same standing note as run_tests.sh); bash -n clean.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 HELPER=tests/test_list.sh
 MODULES="core config kernels gguf ops tokenizer kv attention generate model gpu serve spec sampler dispatch telemetry"

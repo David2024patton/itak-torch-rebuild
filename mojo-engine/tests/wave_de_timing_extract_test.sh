@@ -21,8 +21,7 @@
 #            naming that line's EXTRACT failure.
 #
 # Exits 0 only if every case behaves.
-# shellcheck: NOT RUN (not installed on the authoring VM;
-# standing note, same as wave_c_timing_extract_test.sh).
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 TESTS_DIR=$(cd "$(dirname "$0")" && pwd)

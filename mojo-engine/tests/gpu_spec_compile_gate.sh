@@ -33,8 +33,7 @@
 # group's sidecar count is short. On success it prints
 # one GPU_SPEC_GATE line per group plus a PASS line.
 #
-# shellcheck: NOT RUN on the authoring VM (shellcheck
-# absent there, same standing note as tests/run_tests.sh);
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 # bash -n clean.
 set -u
 
@@ -45,7 +44,7 @@ set -u
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail() { echo "gpu_spec_gate: FAIL: $*" >&2; exit 1; }
 

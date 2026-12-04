@@ -20,8 +20,8 @@
 #   4. PASS_EQ: a TEACHER line carrying pass=8/8 (the other
 #      accepted verdict shape) extracts that line.
 #
-# Exits 0 only if all four cases behave. shellcheck: NOT RUN
-# (not installed on the authoring VM; standing note).
+# Exits 0 only if all four cases behave.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 HARNESS="$(cd "$(dirname "$0")" && pwd)/wave_c_timing.sh"

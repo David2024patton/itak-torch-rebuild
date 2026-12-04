@@ -32,7 +32,7 @@ set -u
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 
 if [ -f pixi.toml ] && command -v pixi >/dev/null 2>&1; then
     MOJO=(pixi run mojo)

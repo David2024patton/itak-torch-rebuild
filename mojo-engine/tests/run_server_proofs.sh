@@ -13,7 +13,7 @@
 # SKIP no_gpu_device line and exits 0. Any other nonzero proof
 # exit fails the runner, naming the proof.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail() { echo "run_server_proofs: FAIL: $*" >&2; exit 1; }
 

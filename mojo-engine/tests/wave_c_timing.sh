@@ -155,8 +155,7 @@
 #                         server, run this harness inside the pixi
 #                         env (as tests/run_tests.sh is run), or
 #                         set MOJO_BIN to the env's mojo.
-# shellcheck: NOT RUN on the authoring VM (shellcheck absent
-# there, standing note, same as tests/run_tests.sh); bash -n clean.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor
@@ -359,8 +358,13 @@ extract_generate() {
     echo "${prefix}DECODE_MS=$d_ms"
     echo "${prefix}DECODE_S_PER_STEP=$d_s"
     echo "${prefix}DECODE_TOK_S=$d_tok"
-    G_MODEL_OPEN_MS="$load_ms"; G_PREFILL_MS="$pf_ms"; G_GENERATE_MS="$gen_ms"
-    G_DECODE_S_PER_STEP="$d_s"; G_DECODE_MS="$d_ms"
+    G_MODEL_OPEN_MS="$load_ms"
+    G_PREFILL_MS="$pf_ms"
+    # shellcheck disable=SC2034 # globals contract: set for callers per the header; consumed via the printed summary fields, no in-file reader
+    G_GENERATE_MS="$gen_ms"
+    # shellcheck disable=SC2034 # globals contract: set for callers per the header; consumed via the printed summary fields, no in-file reader
+    G_DECODE_S_PER_STEP="$d_s"
+    G_DECODE_MS="$d_ms"
 }
 
 # ---- run mode: execute proof + runner on the staged tree ----
@@ -507,7 +511,7 @@ print_summary() {
     # summary contract (MODEL_PATH_KIND, TOKENS, ...).
     extract_generate "$timed_log" ""
     # GPU timed values for ratios (globals set by last extract).
-    local g_open="$G_MODEL_OPEN_MS" g_pf="$G_PREFILL_MS" g_dec_s="$G_DECODE_S_PER_STEP" g_dec_ms="$G_DECODE_MS"
+    local g_open="$G_MODEL_OPEN_MS" g_pf="$G_PREFILL_MS" g_dec_ms="$G_DECODE_MS"
     [ "$(field_value "$timed_log" MODEL_PATH_KIND)" = "gpu" ] || fail "MODEL_PATH_KIND_NOT_GPU: timed GPU log $timed_log does not print MODEL_PATH_KIND gpu"
     echo "DECODE_STEPS=$DECODE_STEPS"
     echo "DECODE_FORMULA=decode_ms=GENERATE_MS-PREFILL_MS; decode_s_per_step=decode_ms/15/1000; decode_tok_s=15*1000/decode_ms (canonical run = the median-decode_ms run of TIMED_RUNS timed runs)"

@@ -17,8 +17,7 @@
 # The caller owns the window discipline (phase lock, tenant
 # stop/restore, VRAM bookends); this script owns staging
 # verification, builds, runs, and extraction.
-# shellcheck: NOT RUN (not installed on the authoring VM;
-# standing note, same as wave_c_timing.sh); bash -n clean.
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor

@@ -8,7 +8,7 @@
 # fused-QKV mixed-V variant is built against the file's
 # ACTUAL V types instead of an assumption. Usage:
 #
-#   mojo run -I src tests/qkv_v_census.mojo <model.gguf>
+#   mojo run -I src tools/qkv_v_census.mojo <model.gguf>
 #
 # Prints one line per attn_v tensor (layer order as stored
 # in the file) plus a summary count per type name, and a

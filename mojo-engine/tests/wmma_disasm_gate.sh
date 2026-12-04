@@ -24,8 +24,7 @@
 # a PASS line (the diag seam record: artifact identity +
 # per-kernel and total counts).
 #
-# shellcheck: NOT RUN on the authoring VM (shellcheck
-# absent there, same standing note as tests/run_tests.sh);
+# ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 # bash -n clean.
 set -u
 
@@ -36,7 +35,7 @@ set -u
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 fail() { echo "wmma_gate: FAIL: $*" >&2; exit 1; }
 
@@ -48,38 +47,40 @@ mojo build --target-accelerator gfx1100 --emit asm \
     || fail "gate probe compile for gfx1100"
 
 total=0
-for shape in q4k q6k q5k; do
-    sidecar=$(ls "$OUT_DIR"/*"${shape}"_gemm_wmm*.amdgcn 2>/dev/null | grep -v 'wmma_wide' | head -1)
-    [ -n "$sidecar" ] || fail "no .amdgcn sidecar for ${shape} WMMA kernel"
+# Sidecars are attributed by CONTENT, never by
+# filename: the F16 trio's mangled names share a
+# truncated prefix, and a glob's first match is
+# whichever file ls sorts first, so filename
+# selection can count the wrong kernel (or count a
+# duplicate while the real kernel's sidecar sits
+# uncounted). For each expected kernel symbol,
+# exactly one sidecar may contain it.
+attribute() {
+    sym=$1
+    matches=$(grep -l "$sym" "$OUT_DIR"/*.amdgcn 2>/dev/null)
+    nmatch=$(printf '%s\n' "$matches" | grep -c amdgcn)
+    [ "$nmatch" -eq 1 ] || fail "sidecar attribution for $sym: expected exactly 1 matching sidecar, found $nmatch: $matches"
+    sidecar=$matches
     count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
-    echo "WMMA_GATE kernel ${shape}_gemm_wmma_kernel v_wmma count ${count} artifact $(basename "$sidecar")"
-    [ "$count" -ge 1 ] || fail "${shape} WMMA kernel emitted zero v_wmma instructions"
+    echo "WMMA_GATE kernel ${sym} v_wmma count ${count} artifact $(basename "$sidecar")"
+    [ "$count" -ge 1 ] || fail "${sym} emitted zero v_wmma instructions"
     total=$((total + count))
+}
+for shape in q4k q6k q5k; do
+    attribute "${shape}_gemm_wmma_kernel"
 done
 for shape in q4k q6k q5k; do
-    sidecar=$(ls "$OUT_DIR"/*gemm_wmma_wide*"${shape}"*.amdgcn 2>/dev/null | head -1)
-    [ -n "$sidecar" ] || fail "no .amdgcn sidecar for ${shape} wide WMMA kernel"
-    count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
-    echo "WMMA_GATE kernel ${shape}_gemm_wmma_wide_kernel v_wmma count ${count} artifact $(basename "$sidecar")"
-    [ "$count" -ge 1 ] || fail "${shape} wide WMMA kernel emitted zero v_wmma instructions"
-    total=$((total + count))
+    attribute "${shape}_gemm_wmma_wide_kernel"
 done
-# The three F16 kernels (wide, big, and the wave-4
-# double-buffered big) live in one module
-# and their mangled sidecar names share a truncated
-# prefix, so they cannot be told apart by filename.
-# The gate therefore requires EXACTLY THREE sidecars
-# under the module prefix and at least one v_wmma in
-# EACH: the probe enqueues exactly those three kernels
-# from that module, so a zero in any sidecar fails.
+# Secondary guard for the F16 trio: exactly three
+# sidecars carry the module prefix (the attribution
+# above then binds each of the three symbols to
+# exactly one of them).
 f16_sidecars=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null)
 f16_count=$(printf '%s\n' "$f16_sidecars" | grep -c amdgcn)
 [ "$f16_count" -eq 3 ] || fail "expected 3 f16 WMMA kernel sidecars, found $f16_count"
-for sidecar in $f16_sidecars; do
-    count=$(grep -c '^[[:space:]]*v_wmma_' "$sidecar")
-    echo "WMMA_GATE kernel f16_gemm_wmma (wide/big/dbuf trio) v_wmma count ${count} artifact $(basename "$sidecar")"
-    [ "$count" -ge 1 ] || fail "an f16 WMMA kernel emitted zero v_wmma instructions"
-    total=$((total + count))
+for sym in f16_gemm_wmma_wide_kernel f16_gemm_wmma_big_kernel f16_gemm_wmma_big_dbuf_kernel; do
+    attribute "$sym"
 done
 [ "$total" -ge 1 ] || fail "zero v_wmma instructions in the compiled artifact"
 echo "WMMA_GATE PASS total v_wmma count ${total} target gfx1100 artifact probe.s + 9 kernel sidecars"

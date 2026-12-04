@@ -46,8 +46,36 @@ fn write_bin(dir: &Path, name: &str, data: &[f32]) -> Result<(), String> {
 }
 
 /// out = h * W^T + bias, W in [out][in] row-major (GGUF order).
-fn proj(h: &[f32], rows: usize, w: &[f32], out_w: usize, bias: Option<&[f32]>) -> Vec<f32> {
-    let in_w = w.len() / out_w;
+/// Refuses by name when any buffer is not exactly the shape the
+/// projection slices it as.
+fn proj(
+    h: &[f32],
+    rows: usize,
+    w: &[f32],
+    in_w: usize,
+    out_w: usize,
+    bias: Option<&[f32]>,
+) -> Result<Vec<f32>, String> {
+    if w.len() != out_w * in_w {
+        return Err(format!(
+            "weight buffer holds {} values, not the {out_w}x{in_w} matrix the projection needs",
+            w.len()
+        ));
+    }
+    if h.len() < rows * in_w {
+        return Err(format!(
+            "input buffer holds {} values, fewer than the {rows}x{in_w} rows the projection reads",
+            h.len()
+        ));
+    }
+    if let Some(b) = bias {
+        if b.len() != out_w {
+            return Err(format!(
+                "bias buffer holds {} values, not the {out_w} outputs the projection produces",
+                b.len()
+            ));
+        }
+    }
     let mut out = vec![0.0f32; rows * out_w];
     for r in 0..rows {
         let hr = &h[r * in_w..(r + 1) * in_w];
@@ -60,7 +88,7 @@ fn proj(h: &[f32], rows: usize, w: &[f32], out_w: usize, bias: Option<&[f32]>) -
             out[r * out_w + o] = acc;
         }
     }
-    out
+    Ok(out)
 }
 
 fn run() -> Result<(), String> {
@@ -116,7 +144,26 @@ fn run() -> Result<(), String> {
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
-    let hidden = 1536usize;
+    // Hidden width comes from the model's own metadata, never a
+    // hardcoded constant for one model: `<arch>.embedding_length`.
+    let arch = file
+        .architecture()
+        .map_err(|e| format!("general.architecture: {e}"))?
+        .to_string();
+    let hidden_key = format!("{arch}.embedding_length");
+    let hidden = file
+        .metadata()
+        .get_u32(&hidden_key)
+        .map_err(|e| format!("{hidden_key}: {e}"))? as usize;
+    if hidden == 0 {
+        return Err(format!("{hidden_key} is 0"));
+    }
+    if h.len() % hidden != 0 {
+        return Err(format!(
+            "attn-norm dump holds {} values, not a whole number of {hidden}-wide rows",
+            h.len()
+        ));
+    }
     let rows = h.len() / hidden;
 
     let load = |suffix: &str| -> Result<Option<Vec<f32>>, String> {
@@ -133,23 +180,57 @@ fn run() -> Result<(), String> {
     let wk = load("attn_k.weight")?.ok_or("attn_k.weight absent")?;
     let bq = load("attn_q.bias")?;
     let bk = load("attn_k.bias")?;
-    let q_w = 1536usize;
-    let k_w = 256usize;
+    // Output widths come from the tensors' own directory dims
+    // ([in, out] in GGUF order), cross-checked against the metadata
+    // hidden width, never hardcoded for one model.
+    let width_of = |suffix: &str| -> Result<usize, String> {
+        let name = format!("{p}.{suffix}");
+        let info = file
+            .tensor_info(&name)
+            .map_err(|e| format!("{name}: {e}"))?;
+        let dims = info.dims();
+        if dims.len() != 2 {
+            return Err(format!("{name}: expected 2 dims, found {dims:?}"));
+        }
+        if dims[0] != hidden as u64 {
+            return Err(format!(
+                "{name}: input width {} does not match {hidden_key} {hidden}",
+                dims[0]
+            ));
+        }
+        Ok(dims[1] as usize)
+    };
+    let q_w = width_of("attn_q.weight")?;
+    let k_w = width_of("attn_k.weight")?;
 
     write_bin(
         &out_dir,
         "q_split",
-        &proj(&h, rows, &wq, q_w, bq.as_deref()),
+        &proj(&h, rows, &wq, hidden, q_w, bq.as_deref())?,
     )?;
     write_bin(
         &out_dir,
         "k_split",
-        &proj(&h, rows, &wk, k_w, bk.as_deref()),
+        &proj(&h, rows, &wk, hidden, k_w, bk.as_deref())?,
     )?;
 
     if let Some(wqkv) = load("attn_qkv.weight")? {
         let total_w = q_w + 2 * k_w;
+        if wqkv.len() != total_w * hidden {
+            return Err(format!(
+                "{p}.attn_qkv.weight holds {} values, not the {total_w}x{hidden} fused matrix",
+                wqkv.len()
+            ));
+        }
         let bqkv = load("attn_qkv.bias")?;
+        if let Some(b) = &bqkv {
+            if b.len() != total_w {
+                return Err(format!(
+                    "{p}.attn_qkv.bias holds {} values, not the {total_w} fused outputs",
+                    b.len()
+                ));
+            }
+        }
         let bias_q: Option<&[f32]> = match (&bqkv, &bq) {
             (Some(b), _) => Some(&b[..q_w]),
             (None, Some(b)) => Some(b.as_slice()),
@@ -161,34 +242,67 @@ fn run() -> Result<(), String> {
             (None, None) => None,
         };
         // Contiguous [Q; K; V] row blocks: the llama.cpp slicing.
+        // wqkv was length-checked against total_w x hidden above, so
+        // these block ranges are in bounds by that check.
         let wq_f = &wqkv[..q_w * hidden];
         let wk_f = &wqkv[q_w * hidden..(q_w + k_w) * hidden];
-        write_bin(&out_dir, "q_fused", &proj(&h, rows, wq_f, q_w, bias_q))?;
-        write_bin(&out_dir, "k_fused", &proj(&h, rows, wk_f, k_w, bias_k))?;
-        // Interleaved GQA slicing: per KV group, [6 Q heads; 1 K; 1 V].
-        let group_q = q_w / 2; // 768 rows of Q per KV group
+        write_bin(&out_dir, "q_fused", &proj(&h, rows, wq_f, hidden, q_w, bias_q)?)?;
+        write_bin(&out_dir, "k_fused", &proj(&h, rows, wk_f, hidden, k_w, bias_k)?)?;
+        // Interleaved GQA slicing: per KV group, [group Q heads; 1 K; 1 V].
+        // Group geometry derives from the model's own head counts:
+        // head_dim from `<arch>.attention.head_count`, KV groups from
+        // the K width it implies.
+        let heads_key = format!("{arch}.attention.head_count");
+        let q_heads = file
+            .metadata()
+            .get_u32(&heads_key)
+            .map_err(|e| format!("{heads_key}: {e}"))? as usize;
+        if q_heads == 0 || hidden % q_heads != 0 {
+            return Err(format!(
+                "{heads_key} {q_heads} does not divide {hidden_key} {hidden}"
+            ));
+        }
+        let head_dim = hidden / q_heads;
+        if head_dim == 0 || k_w % head_dim != 0 {
+            return Err(format!(
+                "attn_k width {k_w} is not a whole number of {head_dim}-wide KV heads"
+            ));
+        }
+        let kv_groups = k_w / head_dim;
+        if q_w % kv_groups != 0 {
+            return Err(format!(
+                "attn_q width {q_w} does not split evenly across {kv_groups} KV groups"
+            ));
+        }
+        let group_q = q_w / kv_groups;
         let stride = group_q + 2 * k_w;
         let mut wq_i = vec![0.0f32; q_w * hidden];
         let mut wk_i = vec![0.0f32; k_w * hidden];
-        for g in 0..2usize {
+        for g in 0..kv_groups {
             let src = g * stride * hidden;
+            let q_end = src + group_q * hidden;
+            let k_end = q_end + k_w * hidden;
+            if k_end > wqkv.len() {
+                return Err(format!(
+                    "interleaved group {g} reads fused rows up to value {k_end}, past the {} values attn_qkv.weight holds",
+                    wqkv.len()
+                ));
+            }
             wq_i[g * group_q * hidden..(g + 1) * group_q * hidden]
-                .copy_from_slice(&wqkv[src..src + group_q * hidden]);
-            let ks = src + group_q * hidden;
+                .copy_from_slice(&wqkv[src..q_end]);
             wk_i[g * k_w * hidden..(g + 1) * k_w * hidden]
-                .copy_from_slice(&wqkv[ks..ks + k_w * hidden]);
+                .copy_from_slice(&wqkv[q_end..k_end]);
         }
         write_bin(
             &out_dir,
             "q_fused_interleaved",
-            &proj(&h, rows, &wq_i, q_w, bias_q),
+            &proj(&h, rows, &wq_i, hidden, q_w, bias_q)?,
         )?;
         write_bin(
             &out_dir,
             "k_fused_interleaved",
-            &proj(&h, rows, &wk_i, k_w, bias_k),
+            &proj(&h, rows, &wk_i, hidden, k_w, bias_k)?,
         )?;
-        let _ = total_w;
     }
     eprintln!("qkv_probe: wrote candidates to {}", out_dir.display());
     Ok(())

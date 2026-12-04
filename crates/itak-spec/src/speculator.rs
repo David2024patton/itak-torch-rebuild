@@ -390,6 +390,20 @@ impl DflashSpeculator {
         // is the anchor's own, rows 1..=want back the drafts.
         let logits = self.forward_block_logits(pending, want + 1)?;
         let vocab = self.config.vocab_size as usize;
+        // The rows sliced below run to (want + 1) * vocab; a draft
+        // backend that returns fewer floats must refuse by name
+        // here, once, instead of panicking on the slice (G418).
+        if logits.len() < (want + 1) * vocab {
+            return Err(SpecError::SamplerContract {
+                entry: "propose_block",
+                detail: format!(
+                    "draft backend returned {} logits, but {} rows of vocab {vocab} need {}",
+                    logits.len(),
+                    want + 1,
+                    (want + 1) * vocab
+                ),
+            });
+        }
         let mut tokens = Vec::with_capacity(want);
         let mut dists: Vec<Vec<f32>> = Vec::new();
         for k in 0..want {

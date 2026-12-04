@@ -204,3 +204,5 @@ Merged-tree proof, all repeated at the landing:
   seam-on 3/3, config probes 11/11, engine hello OK).
   The split adds no tests; the totals equal the
   fa48ed0c close-out record exactly.
+
+Correction (2026-12-04): the landing record's 'config probes 11/11' understates the suite at dcb07789, which wires 12 probe_config sections in tests/run_tests.sh; the correct figure is 12/12 rc=0, as later records in this tree read.

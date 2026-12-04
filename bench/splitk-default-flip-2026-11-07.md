@@ -240,3 +240,5 @@ in the next card session:
    sum of the separate -36% (K24) and -18%
    (split-K) walls, and no run has measured it
    yet.
+
+Note (2026-12-04): the identity+golden gate at the shipped value itself (split-K fixed factor 4) has not been run; the flip rests on the =auto and =8 gate arms plus the splitk_mmq kernel drift tests (factors 2, 4, 8 against the host reference). The factor-4 identity+golden run (64-token both-mode run on the real file, per the wave20 leg 1(d) protocol) is owed in the next card window.

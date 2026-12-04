@@ -26,7 +26,18 @@ pub struct Tokenizer {
     /// byte tokens can only be recognized by their `<0xXX>` shape.
     types_supplied: bool,
     vocab: HashMap<String, u32>,
-    merge_ranks: HashMap<(String, String), u32>,
+    /// Interned symbol texts: every token text, merge part, and
+    /// merged combination gets one small integer id, so the BPE
+    /// merge loop works on integers and never allocates per pair
+    /// (critic cycle 2, G110).
+    symbol_texts: Vec<String>,
+    /// Merge ranks keyed by interned symbol-id pairs.
+    merge_ranks: HashMap<(u32, u32), u32>,
+    /// The interned id of each merge pair's combined symbol.
+    merge_combined: HashMap<(u32, u32), u32>,
+    /// Interned symbol id of each byte's byte-mapped char, so a
+    /// piece's initial symbols are one table lookup per byte.
+    byte_symbol: [u32; 256],
     /// Per-token scores, parallel to `tokens` (zero-filled when the
     /// file recorded none). Only the SentencePiece family reads them.
     scores: Vec<f32>,
@@ -125,7 +136,35 @@ impl Tokenizer {
         // SentencePiece family merges by token score and llama.cpp
         // does not read the merges array for it at all, so the array
         // is neither parsed nor validated there.
-        let mut merge_ranks: HashMap<(String, String), u32> = HashMap::new();
+        //
+        // Symbols are interned to integer ids (token texts first,
+        // then merge parts and their combinations), and the merge
+        // tables are keyed by id pairs: the merge loop in
+        // encode_piece then does no per-pair allocation at all.
+        let mut symbol_texts: Vec<String> = Vec::new();
+        let mut symbol_ids: HashMap<String, u32> = HashMap::new();
+        let intern = |text: &str,
+                          texts: &mut Vec<String>,
+                          ids: &mut HashMap<String, u32>|
+         -> u32 {
+            if let Some(&id) = ids.get(text) {
+                return id;
+            }
+            let id = texts.len() as u32;
+            texts.push(text.to_string());
+            ids.insert(text.to_string(), id);
+            id
+        };
+        for token in &data.tokens {
+            intern(token, &mut symbol_texts, &mut symbol_ids);
+        }
+        let mut byte_symbol = [0u32; 256];
+        for (byte, slot) in byte_symbol.iter_mut().enumerate() {
+            let name = crate::byte_level::byte_to_char(byte as u8).to_string();
+            *slot = intern(&name, &mut symbol_texts, &mut symbol_ids);
+        }
+        let mut merge_ranks: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut merge_combined: HashMap<(u32, u32), u32> = HashMap::new();
         if family == TokenizerFamily::ByteLevelBpe {
             merge_ranks.reserve(data.merges.len());
             for (index, merge) in data.merges.iter().enumerate() {
@@ -136,13 +175,18 @@ impl Tokenizer {
                         Some((a.to_string(), b.to_string()))
                     }
                 });
-                let Some(pair) = parsed else {
+                let Some((a, b)) = parsed else {
                     return Err(Error::InvalidMerge {
                         index,
                         value: merge.clone(),
                     });
                 };
-                merge_ranks.insert(pair, index as u32);
+                let left = intern(&a, &mut symbol_texts, &mut symbol_ids);
+                let right = intern(&b, &mut symbol_texts, &mut symbol_ids);
+                let combined_text = format!("{a}{b}");
+                let combined = intern(&combined_text, &mut symbol_texts, &mut symbol_ids);
+                merge_ranks.insert((left, right), index as u32);
+                merge_combined.insert((left, right), combined);
             }
         }
 
@@ -185,7 +229,10 @@ impl Tokenizer {
             token_types,
             types_supplied,
             vocab,
+            symbol_texts,
             merge_ranks,
+            merge_combined,
+            byte_symbol,
             scores,
             add_space_prefix: data
                 .add_space_prefix
@@ -322,15 +369,24 @@ impl Tokenizer {
     }
 
     /// Byte-maps one pre-tokenizer piece and runs BPE over it.
+    ///
+    /// Symbols are interned integer ids end to end (G110): the
+    /// initial symbols are one table lookup per byte, pair ranks are
+    /// looked up by id pair with no allocation, and merges rewrite
+    /// the id vector in place. The merge semantics are unchanged
+    /// from the string-keyed loop this replaced: each pass finds the
+    /// lowest-rank adjacent pair and merges every occurrence of it.
     fn encode_piece(&self, piece: &str, out: &mut Vec<u32>) -> Result<()> {
-        let mapped: String = piece.bytes().map(crate::byte_level::byte_to_char).collect();
-        let mut symbols: Vec<String> = mapped.chars().map(|c| c.to_string()).collect();
+        let mut symbols: Vec<u32> = piece
+            .bytes()
+            .map(|b| self.byte_symbol[b as usize])
+            .collect();
 
         while symbols.len() > 1 {
             // Find the adjacent pair with the lowest merge rank.
             let mut best: Option<(u32, usize)> = None;
             for i in 0..symbols.len() - 1 {
-                let key = (symbols[i].clone(), symbols[i + 1].clone());
+                let key = (symbols[i], symbols[i + 1]);
                 if let Some(&rank) = self.merge_ranks.get(&key) {
                     if best.is_none_or(|(r, _)| rank < r) {
                         best = Some((rank, i));
@@ -338,17 +394,17 @@ impl Tokenizer {
                 }
             }
             let Some((_, first)) = best else { break };
-            let left = symbols[first].clone();
-            let right = symbols[first + 1].clone();
+            let pair = (symbols[first], symbols[first + 1]);
+            let combined = self.merge_combined[&pair];
             // Merge every occurrence of that pair in this pass.
-            let mut merged: Vec<String> = Vec::with_capacity(symbols.len() - 1);
+            let mut merged: Vec<u32> = Vec::with_capacity(symbols.len() - 1);
             let mut i = 0;
             while i < symbols.len() {
-                if i + 1 < symbols.len() && symbols[i] == left && symbols[i + 1] == right {
-                    merged.push(format!("{left}{right}"));
+                if i + 1 < symbols.len() && (symbols[i], symbols[i + 1]) == pair {
+                    merged.push(combined);
                     i += 2;
                 } else {
-                    merged.push(std::mem::take(&mut symbols[i]));
+                    merged.push(symbols[i]);
                     i += 1;
                 }
             }
@@ -356,7 +412,7 @@ impl Tokenizer {
         }
 
         for symbol in &symbols {
-            out.push(self.symbol_id(symbol)?);
+            out.push(self.symbol_id(&self.symbol_texts[*symbol as usize])?);
         }
         Ok(())
     }

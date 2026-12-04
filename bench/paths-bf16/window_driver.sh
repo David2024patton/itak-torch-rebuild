@@ -64,11 +64,18 @@ WIT="$OUT/witness.log"
 WITPID=$!
 trap 'kill $WITPID 2>/dev/null' EXIT
 
+VRAM_USED=$(cat /sys/class/drm/card2/device/mem_info_vram_used 2>/dev/null || echo unknown)
+[ "$VRAM_USED" != "unknown" ] || fail "VRAM read failed"
+[ "$VRAM_USED" -le 2147483648 ] || fail "VRAM not drained (used=$VRAM_USED)"
+
+FAILED_LEGS=()
+
 run_leg() {
     local name="$1"; shift
     echo "=== leg $name start $(date -u +%FT%TZ)" >> "$OUT/driver.log"
     "$@" > "$OUT/$name.log" 2>&1
     local rc=$?
+    [ "$rc" -eq 0 ] || FAILED_LEGS+=("$name:$rc")
     echo "=== leg $name exit=$rc end $(date -u +%FT%TZ)" >> "$OUT/driver.log"
     echo "$name exit=$rc"
 }
@@ -123,4 +130,8 @@ run_leg dflash_bf16 env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
 run_leg needle_56000  "$OUT/proof" needle 56000
 run_leg needle_123000 "$OUT/proof" needle 123000
 
-echo "window_driver: all legs attempted" | tee -a "$OUT/driver.log"
+if [ "${#FAILED_LEGS[@]}" -gt 0 ]; then
+    echo "window_driver: FAIL legs: ${FAILED_LEGS[*]}" | tee "$OUT/DRIVER_FAIL.txt"
+    exit 1
+fi
+echo "window_driver: all legs passed" | tee -a "$OUT/driver.log"

@@ -82,6 +82,33 @@ def main():
         check("compare_traces: NO REF stage exits 1",
               "NO REF" in r.stdout and r.returncode == 1, f"rc={r.returncode}")
 
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        golden = td / "golden.jsonl"
+        cand = td / "cand.jsonl"
+        rec = {"id": "p1", "prompt": "hi", "prompt_token_ids": [1],
+               "completion_token_ids": [2], "completion_text": "yo",
+               "ended_with_eos": True}
+        golden.write_text(json.dumps(rec) + "\n")
+        cand.write_text(json.dumps(rec) + "\n")
+
+        def run_compare(g, c):
+            return subprocess.run(
+                [sys.executable, str(HERE.parent / "compare.py"), str(g), str(c)],
+                capture_output=True, text=True)
+
+        r = run_compare(golden, cand)
+        check("compare.py: identical pair exits 0", r.returncode == 0,
+              f"rc={r.returncode}")
+
+        # An empty golden fixture certifies nothing: 0/0 is not a pass.
+        empty = td / "empty.jsonl"
+        empty.write_text("")
+        r = run_compare(empty, cand)
+        check("compare.py: empty golden fixture exits 1",
+              r.returncode == 1 and "golden_empty_fixture" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
     spec = importlib.util.spec_from_file_location("compare_layers", HERE / "compare_layers.py")
     cl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cl)

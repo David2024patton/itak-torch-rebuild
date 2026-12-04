@@ -123,6 +123,15 @@ def main(argv):
         print(f"refusing to certify: {e}", file=sys.stderr)
         return 1
 
+    if not order:
+        print(
+            f"refusing to certify: golden_empty_fixture: {golden_path} "
+            f"carries zero prompt records; an empty fixture certifies "
+            f"nothing (0/0 is not a pass)",
+            file=sys.stderr,
+        )
+        return 1
+
     if golden_meta is not None and cand_meta is not None:
         mismatched = meta_mismatches(golden_meta, cand_meta)
         if mismatched:

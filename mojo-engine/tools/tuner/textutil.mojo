@@ -168,6 +168,8 @@ def _parse_exponent_tail(t: String, start: Int) -> Optional[Int]:
         i += 1
     if digits == 0:
         return Optional[Int](None)
+    if value > 308:
+        return Optional[Int](None)
     return Optional[Int](-value if neg else value)
 
 

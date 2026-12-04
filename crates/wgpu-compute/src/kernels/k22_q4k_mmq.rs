@@ -60,6 +60,13 @@
 //! compiler outcome, and bench/k22-mmq-2026-11-05.md's
 //! protocol measures it before any speed number is read.
 //!
+//! Measured outcome (bench/k22-mmq-2026-11-05.md, server
+//! verdict 2026-11-06): K22 compiles to 256 VGPR, the
+//! architectural cap, with zero spills, so the occupancy
+//! premise failed in compiled form, the protocol stopped
+//! before any speed run, and no K22 speed number exists;
+//! K24 superseded K22 as the prefill fix.
+//!
 //! Deliberately NOT copied from llama's `mul_mmq`: its
 //! Q4_K staging repack (interleaving two 16-element halves
 //! into one word and permuting the activation order to

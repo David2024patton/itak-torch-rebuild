@@ -202,6 +202,35 @@ func TestChatStreaming(t *testing.T) {
 	}
 }
 
+// TestChatStreamingUnsupportedWriterDoesNotCallEngine is the
+// G112 proof: a ResponseWriter that cannot stream is refused
+// streaming_unsupported before the engine is ever called.
+func TestChatStreamingUnsupportedWriterDoesNotCallEngine(t *testing.T) {
+	fake := &fakeEngine{}
+	srv := server.New(server.Config{
+		Engine:   fake,
+		APIKey:   testKey,
+		Models:   []string{"glimmer"},
+		CacheTTL: time.Minute,
+	})
+	defer srv.Close()
+	streamBody := `{"model":"glimmer","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	rec := httptest.NewRecorder()
+	// The anonymous wrapper promotes only Header/Write/WriteHeader,
+	// hiding the recorder's Flush: the handler sees a writer that
+	// cannot stream.
+	srv.Handler().ServeHTTP(struct{ http.ResponseWriter }{rec}, req)
+	if rec.Code != http.StatusInternalServerError || errorCode(t, rec.Body.Bytes()) != "streaming_unsupported" {
+		t.Fatalf("status = %d, body = %s; want 500 streaming_unsupported", rec.Code, rec.Body.Bytes())
+	}
+	if got := fake.generateCalls.Load(); got != 0 {
+		t.Fatalf("engine Generate called %d times for an unstreamable writer, want 0", got)
+	}
+}
+
 func TestChatMidStreamFailureNonStreamingIsNamedError(t *testing.T) {
 	ts := newServer(t, midFailEngine{&fakeEngine{}})
 	code, _, body := do(t, ts, http.MethodPost, "/v1/chat/completions", chatBody, testKey)

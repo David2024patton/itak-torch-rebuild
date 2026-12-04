@@ -618,6 +618,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, req *chatRequest) {
+	// The streaming capability check comes first, before the
+	// scheduler slot and before the engine: a writer that cannot
+	// stream must refuse the request before any generation is
+	// started on the engine's per-call connection, where nobody
+	// would ever read it.
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response writer cannot stream", "")
+		return
+	}
 	release, ok := s.acquire(w, r)
 	if !ok {
 		return
@@ -651,11 +661,6 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, req *chatReq
 	ch, err := s.eng.Generate(r.Context(), greq)
 	if err != nil {
 		s.engineError(w, err)
-		return
-	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		s.writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response writer cannot stream", "")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

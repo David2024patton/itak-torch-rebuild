@@ -381,6 +381,14 @@ impl GpuContext {
             .collect();
         drop(mapped);
         staging.unmap();
+        if out.len() != count {
+            return Err(WgpuError::Readback {
+                detail: format!(
+                    "staging readback short: wanted {count} values, buffer held {}",
+                    out.len()
+                ),
+            });
+        }
         Ok(out)
     }
 

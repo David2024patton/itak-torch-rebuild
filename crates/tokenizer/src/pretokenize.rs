@@ -1,5 +1,5 @@
 //! The pre-tokenizer: a hand-written scanner implementing the
-//! llama4 / GPT-2 split pattern documented in the crate root. BPE runs
+//! llama4 / GPT-4o split pattern documented in the crate root. BPE runs
 //! per piece, never across piece boundaries.
 //!
 //! The split is lossless: concatenating the returned pieces reproduces

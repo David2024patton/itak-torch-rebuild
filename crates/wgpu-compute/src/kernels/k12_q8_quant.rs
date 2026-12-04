@@ -226,7 +226,8 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>,
     let amax = shm_max[block * 32u];
     let d = amax / 127.0;
     let id = select(0.0, 1.0 / d, d > 0.0);
-    shm_q[lane] = i32(round(x * id));
+    let qv = x * id;
+    shm_q[lane] = i32(sign(qv) * floor(abs(qv) + 0.5));
     workgroupBarrier();
     let blocks_per_row = params.width / 32u;
     let blk = row * blocks_per_row + wid.x * 8u + block;
@@ -656,6 +657,28 @@ mod tests {
         assert_eq!(ds[3], 0.007_812_5 * -127.0);
         let word0 = qs[0].to_le_bytes();
         assert_eq!(word0, [127, (-64i8) as u8, 32, 0]);
+    }
+
+    #[test]
+    fn host_reference_rounds_ties_away_from_zero() {
+        // Tie block: x[0] sets amax = 127 * 2^-7, so d = 2^-7
+        // and the reciprocal is exact; the next five values land
+        // exactly on half quanta (qv = 0.5, 1.5, 2.5, -0.5,
+        // -2.5). The host/ggml rule rounds ties away from zero:
+        // 1, 2, 3, -1, -3. (WGSL round() rounds ties to even,
+        // which is why the shader spells the rule out with
+        // sign/floor/abs instead.)
+        let mut x = vec![0.0f32; 256];
+        x[0] = 0.992_187_5; // 127 quanta, sets d = 2^-7
+        x[1] = 0.003_906_25; // qv = 0.5
+        x[2] = 0.011_718_75; // qv = 1.5
+        x[3] = 0.019_531_25; // qv = 2.5
+        x[4] = -0.003_906_25; // qv = -0.5
+        x[5] = -0.019_531_25; // qv = -2.5
+        let (qs, ds) = quantize_row_q8_1(&x);
+        assert_eq!(ds[0], 0.007_812_5);
+        assert_eq!(qs[0].to_le_bytes(), [127, 1, 2, 3]);
+        assert_eq!(qs[1].to_le_bytes(), [(-1i8) as u8, (-3i8) as u8, 0, 0]);
     }
 
     #[test]

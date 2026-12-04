@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,19 +45,31 @@ const maxGenerationBytes = 16 << 20
 // failed): callers use that to decide whether the connection's
 // frame alignment survived the error.
 func readFrame(r *bufio.Reader) (buf []byte, complete bool, err error) {
+	// Fragments are collected and joined once. Appending each
+	// fragment to the growing buffer instead copies the whole
+	// prefix per fragment (quadratic: a 1 MiB frame costs ~128 MiB
+	// of memcpy). Each fragment is copied aside because ReadSlice's
+	// slice aliases the reader's buffer and dies at the next read.
+	var chunks [][]byte
+	var total int
 	for {
 		chunk, err := r.ReadSlice('\n')
-		buf = append(buf, chunk...)
-		if len(buf) > maxFrameBytes {
+		if len(chunk) > 0 {
+			frag := make([]byte, len(chunk))
+			copy(frag, chunk)
+			chunks = append(chunks, frag)
+			total += len(chunk)
+		}
+		if total > maxFrameBytes {
 			return nil, false, fmt.Errorf("%w: more than %d bytes without a complete frame", ErrFrameTooLarge, maxFrameBytes)
 		}
 		switch {
 		case err == nil:
-			return buf, true, nil
+			return bytes.Join(chunks, nil), true, nil
 		case errors.Is(err, bufio.ErrBufferFull):
 			continue
 		default:
-			return nil, len(buf) > 0, err
+			return nil, total > 0, err
 		}
 	}
 }

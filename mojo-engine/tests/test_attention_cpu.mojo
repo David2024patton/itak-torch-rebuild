@@ -158,6 +158,43 @@ def test_tiny_gqa_matches_f64() raises:
     assert_true(err <= 1.0e-5, "tiny GQA above 1e-5 bar")
 
 
+def test_nonfinite_qkv_refuse_by_name() raises:
+    # Cycle-2 fix G341: one NaN key, one +Inf value, and
+    # one -Inf query element each refuse
+    # attention_cpu_nonfinite naming the right buffer.
+    comptime NQ = 2
+    comptime NKV = 1
+    comptime HD = 4
+    comptime STORED = 2
+    var inf = Float32(1.0) / Float32(0.0)
+    var q = _make(NQ * HD, 1)
+    var k = _make(STORED * NKV * HD, 2)
+    var v = _make(STORED * NKV * HD, 3)
+    k[3] = Float32(0.0) * inf
+    var refused = False
+    try:
+        _ = attention_cpu(q, k, v, 0, STORED, NQ, NKV, HD, 1, ROPE_NONE)
+    except e:
+        refused = String(e).find("attention_cpu_nonfinite: keys") != -1
+    assert_true(refused, "NaN key must refuse naming keys")
+    var k2 = _make(STORED * NKV * HD, 2)
+    v[0] = inf
+    refused = False
+    try:
+        _ = attention_cpu(q, k2, v, 0, STORED, NQ, NKV, HD, 1, ROPE_NONE)
+    except e:
+        refused = String(e).find("attention_cpu_nonfinite: values") != -1
+    assert_true(refused, "+Inf value must refuse naming values")
+    var v2 = _make(STORED * NKV * HD, 3)
+    q[1] = -inf
+    refused = False
+    try:
+        _ = attention_cpu(q, k2, v2, 0, STORED, NQ, NKV, HD, 1, ROPE_NONE)
+    except e:
+        refused = String(e).find("attention_cpu_nonfinite: q") != -1
+    assert_true(refused, "-Inf query must refuse naming q")
+
+
 def test_causal_future_row_never_seen() raises:
     # (b) Row 2 carries a dominating key and a huge value; a
     # query at position 1 handed all 3 rows must ignore row 2.

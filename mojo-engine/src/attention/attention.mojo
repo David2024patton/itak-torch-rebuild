@@ -122,7 +122,8 @@
 # Named refusals: attention_cpu_bad_shape,
 # attention_cpu_nondivisible_heads,
 # attention_cpu_no_visible_keys, attention_cpu_bad_position,
-# attention_cpu_bad_rope_base, attention_tiled_bad_tile,
+# attention_cpu_bad_rope_base, attention_cpu_nonfinite,
+# attention_tiled_bad_tile,
 # attention_split_bad_shape, attention_split_bad_splits,
 # attention_split_bad_config, attention_split_bad_range,
 # attention_split_empty_partials.
@@ -279,6 +280,30 @@ def _attention_impl(
         position,
         rope_base,
     )
+    # Cycle-2 fix G341: _validate checks rope_base's
+    # finiteness but never the Q/K/V rows themselves; one
+    # NaN key would NaN the whole head output silently.
+    for i in range(len(q)):
+        if isnan(q[i]) or isinf(q[i]):
+            raise Error(
+                "attention_cpu_nonfinite: q element "
+                + String(i)
+                + " is not finite"
+            )
+    for i in range(len(keys)):
+        if isnan(keys[i]) or isinf(keys[i]):
+            raise Error(
+                "attention_cpu_nonfinite: keys element "
+                + String(i)
+                + " is not finite"
+            )
+    for i in range(len(values)):
+        if isnan(values[i]) or isinf(values[i]):
+            raise Error(
+                "attention_cpu_nonfinite: values element "
+                + String(i)
+                + " is not finite"
+            )
     var group = num_q_heads // num_kv_heads
     var row = num_kv_heads * head_dim
 
@@ -762,6 +787,29 @@ def attention_split_partials_cpu(
         head_dim,
         splits,
     )
+    # Cycle-2 fix G341 (split twin): the same Q/K/V
+    # finiteness scan as _attention_impl.
+    for i in range(len(q)):
+        if isnan(q[i]) or isinf(q[i]):
+            raise Error(
+                "attention_cpu_nonfinite: q element "
+                + String(i)
+                + " is not finite"
+            )
+    for i in range(len(keys)):
+        if isnan(keys[i]) or isinf(keys[i]):
+            raise Error(
+                "attention_cpu_nonfinite: keys element "
+                + String(i)
+                + " is not finite"
+            )
+    for i in range(len(values)):
+        if isnan(values[i]) or isinf(values[i]):
+            raise Error(
+                "attention_cpu_nonfinite: values element "
+                + String(i)
+                + " is not finite"
+            )
     attn_validate_tile(tile)
     var group = num_q_heads // num_kv_heads
     var row = num_kv_heads * head_dim

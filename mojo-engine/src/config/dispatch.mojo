@@ -6,7 +6,7 @@
 # text's content is validated by the dispatch module's
 # own parser at use.
 
-from config.core import EnvView, parse_flag, parse_serve_dir
+from config.core import EnvView, parse_flag, parse_nonempty_text
 
 # Wave H3 knobs (2026-11-29): tuned dispatch.
 # table_spec is the operator table as text
@@ -65,14 +65,15 @@ def parse_dispatch_table(raw: String) raises -> String:
     """MOJO_ENGINE_DISPATCH_TABLE: the operator dispatch
     table as text; empty selects the seeded table, so this
     parser only runs on a set (non-empty) value and passes
-    it through for parse_dispatch_table to validate."""
-    return parse_serve_dir(raw, "MOJO_ENGINE_DISPATCH_TABLE")
+    it through; the dispatch module's own parser validates
+    the text at use."""
+    return parse_nonempty_text(raw, "MOJO_ENGINE_DISPATCH_TABLE")
 
 
 def parse_dispatch_arch(raw: String) raises -> String:
     """MOJO_ENGINE_DISPATCH_ARCH: the arch string dispatch
     keys resolve against (an operator fact, never probed)."""
-    return parse_serve_dir(raw, "MOJO_ENGINE_DISPATCH_ARCH")
+    return parse_nonempty_text(raw, "MOJO_ENGINE_DISPATCH_ARCH")
 
 
 def load_dispatch(view: EnvView) raises -> DispatchKnobs:

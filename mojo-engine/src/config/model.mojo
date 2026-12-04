@@ -8,7 +8,8 @@
 # this module's context_len; it lives in load_plan.mojo,
 # which owns the floors.
 
-from config.core import EnvView, _parse_float, _parse_positive
+from config.core import EnvView, _parse_float, _parse_positive, parse_nonempty_text
+from diag import debug_value_enabled
 
 comptime DEFAULT_MODEL_PATH = (
     "/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf"
@@ -134,7 +135,7 @@ def parse_model_path(raw: String) raises -> String:
     by the same named parser as every other text knob
     (cycle-2 critic fix G270: this knob and IQ_TABLES_DIR
     used to bypass the parse_* layer entirely)."""
-    return parse_serve_dir(raw, "MOJO_ENGINE_MODEL_PATH")
+    return parse_nonempty_text(raw, "MOJO_ENGINE_MODEL_PATH")
 
 
 def parse_gpu_budget_bytes(raw: String) raises -> Int:

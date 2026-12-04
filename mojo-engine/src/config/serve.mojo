@@ -308,12 +308,12 @@ def load_serve(view: EnvView) raises -> ServeKnobs:
         )
     var raw_hist = view.get("MOJO_ENGINE_SERVE_HISTORY_DIR")
     if raw_hist:
-        knobs.history_dir = parse_serve_dir(
+        knobs.history_dir = parse_nonempty_text(
             raw_hist.value(), "MOJO_ENGINE_SERVE_HISTORY_DIR"
         )
     var raw_models = view.get("MOJO_ENGINE_SERVE_MODELS_DIR")
     if raw_models:
-        knobs.models_dir = parse_serve_dir(
+        knobs.models_dir = parse_nonempty_text(
             raw_models.value(), "MOJO_ENGINE_SERVE_MODELS_DIR"
         )
     var raw_backend = view.get("MOJO_ENGINE_SERVE_BACKEND_TARGET")

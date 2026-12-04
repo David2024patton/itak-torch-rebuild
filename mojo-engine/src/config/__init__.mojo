@@ -27,7 +27,7 @@ from config.core import (
     _parse_nonnegative,
     _parse_positive,
     parse_flag,
-    parse_serve_dir,
+    parse_nonempty_text,
 )
 from config.attention import (
     DEFAULT_ATTN_MAX_SPLITS,

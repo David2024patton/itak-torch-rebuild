@@ -8,7 +8,7 @@
 # Owns: KernelsKnobs, its defaults, its parse_* defs, and
 # load_kernels. No cross-knob validation.
 
-from config.core import EnvView, parse_flag
+from config.core import EnvView, parse_flag, parse_nonempty_text
 
 # Wave F1-B experiment flags (2026-11-29): the wave32-striped
 # GEMV variants and the QKV / Gate-Up fused projection
@@ -217,7 +217,7 @@ def parse_iq_tables_dir(raw: String) raises -> String:
     knob (cycle-2 critic fix G270: this knob and
     MODEL_PATH used to bypass the parse_* layer
     entirely)."""
-    return parse_serve_dir(raw, "MOJO_ENGINE_IQ_TABLES_DIR")
+    return parse_nonempty_text(raw, "MOJO_ENGINE_IQ_TABLES_DIR")
 
 
 def load_kernels(view: EnvView) raises -> KernelsKnobs:

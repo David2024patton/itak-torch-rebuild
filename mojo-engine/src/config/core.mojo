@@ -1,6 +1,11 @@
 # config/core.mojo - the config core: the lookup seam, the
 # shared scalar parsers, and EngineConfig itself.
 #
+# Alias note: parse_nonempty_text was named parse_serve_dir
+# until the cycle-2 critic fix G407 rename; it is the one
+# non-empty-text parser for every text knob, not a
+# serve-only directory parser.
+#
 # David's law: operational limits are config with defaults,
 # never compiled-in constants scattered through the code.
 # Every setting lives in exactly one place (the owning
@@ -240,10 +245,11 @@ def parse_flag(raw: String, env_name: String) raises -> Bool:
     )
 
 
-def parse_serve_dir(raw: String, env_name: String) raises -> String:
-    """A directory path knob (history dir, models dir): any
-    non-empty path is accepted as text; existence is checked
-    by the consumer at use time with its own named refusal."""
+def parse_nonempty_text(raw: String, env_name: String) raises -> String:
+    """A non-empty text knob (directory paths, the dispatch
+    table text, the arch string): any non-empty value is
+    accepted as text; existence/shape is checked by the
+    consumer at use time with its own named refusal."""
     if raw == "":
         raise Error("mojo_engine_config: " + env_name + " must not be empty")
     return raw

@@ -8,7 +8,7 @@
 # lookup module's flag) is cross-module and lives in the
 # core orchestrator.
 
-from config.core import EnvView, _parse_positive, parse_flag, parse_serve_dir
+from config.core import EnvView, _parse_positive, parse_flag, parse_nonempty_text
 
 # Wave PL-SPEC knobs (2026-11-29): speculative decoding,
 # DFlash first. Everything off / inert by default: the flag
@@ -115,7 +115,7 @@ def parse_spec_dflash(raw: String) raises -> Bool:
 
 def parse_spec_draft_path(raw: String) raises -> String:
     """MOJO_ENGINE_SPEC_DRAFT_PATH: the draft GGUF path."""
-    return parse_serve_dir(raw, "MOJO_ENGINE_SPEC_DRAFT_PATH")
+    return parse_nonempty_text(raw, "MOJO_ENGINE_SPEC_DRAFT_PATH")
 
 
 def parse_spec_depth(raw: String) raises -> Int:

@@ -430,7 +430,12 @@ fn handle_conn(
                 return;
             }
         }
-        if line.len() > limits.max_frame_bytes {
+        // The cap is on the frame body; the trailing newline is
+        // framing, not body, so it does not count against the cap.
+        // Counting it (the old check) refused a body of exactly
+        // max_frame_bytes, one byte under what the cap promises.
+        let body_len = line.len() - usize::from(line.ends_with('\n'));
+        if body_len > limits.max_frame_bytes {
             let msg = format!(
                 "frame exceeds the maximum frame size of {} bytes",
                 limits.max_frame_bytes
@@ -1001,6 +1006,21 @@ mod tests {
         write_frame(&mut client, r#"{"op":"ping"}"#);
         let reply = read_reply(&mut client);
         assert!(reply.contains("\"pong\""), "reply: {reply}");
+        drop(client);
+        handle.join().expect("conn thread");
+    }
+
+    #[test]
+    fn frame_body_exactly_at_the_cap_is_accepted() {
+        // The hello body is exactly 24 bytes; with the cap at 24
+        // the frame must pass. The old check counted the trailing
+        // newline against the cap and refused it as 25 bytes.
+        let hello = r#"{"op":"hello","proto":1}"#;
+        assert_eq!(hello.len(), 24);
+        let (mut client, _rx, handle) = serve_conn_with_frame_cap(24);
+        write_frame(&mut client, hello);
+        let reply = read_reply(&mut client);
+        assert!(reply.contains("\"hello_ack\""), "reply: {reply}");
         drop(client);
         handle.join().expect("conn thread");
     }

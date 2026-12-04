@@ -87,8 +87,8 @@ from max.gpu.compute.mma import mma
 from std.memory import stack_allocation
 
 from diag import log_debug
-from kernels.dequant import q6k_element_ptr, q5k_element_ptr
-from kernels.dequant import q4k_element_ptr
+from kernels.dequant.dequant import q6k_element_ptr, q5k_element_ptr
+from kernels.dequant.dequant import q4k_element_ptr
 from kernels.gemm.gemm_wmma import (
     WMMA_TILE,
     WMMA_THREADS,

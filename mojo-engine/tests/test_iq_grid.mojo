@@ -31,7 +31,7 @@
 from std.testing import TestSuite, assert_true, assert_equal
 
 from gguf.loader import f32_from_bits
-from kernels.dequant import dequantize_tensor, dequantize_tensor_tabled, iq4nl_value
+from kernels.dequant.dequant import dequantize_tensor, dequantize_tensor_tabled, iq4nl_value
 from kernels.iq.tables import IqTables, load_iq_tables
 
 comptime TABLES_DIR = "src/kernels/iq/tables"

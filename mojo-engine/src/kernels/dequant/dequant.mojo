@@ -19,7 +19,7 @@
 from std.memory import bitcast
 
 from diag import log_debug
-from kernels.f16conv import (
+from kernels.dequant.f16conv import (
     f16_to_f32,
     read_f16_list,
     read_f16_ptr,

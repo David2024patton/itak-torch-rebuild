@@ -26,7 +26,7 @@ from gpu.weights import (
     DeviceSlotU8,
     DeviceWeights,
 )
-from kernels.dequant_f16 import (
+from kernels.dequant.dequant_f16 import (
     DEQUANT_F16_FAST_THREADS,
     DEQUANT_F16_THREADS,
     dequant_f16_grid,

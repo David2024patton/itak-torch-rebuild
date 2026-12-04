@@ -16,7 +16,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     dequant_bf16_row,
     dequant_q8_0_row,
     dequant_q2_k_row,

@@ -59,7 +59,7 @@ from max.gpu.host import DeviceBuffer
 from diag import log_debug
 from gpu.context import GpuRuntime, download_f32
 from gpu.weights import DeviceWeights
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     read_f16_ptr,
     q4k_element_ptr,
     q6k_element_ptr,

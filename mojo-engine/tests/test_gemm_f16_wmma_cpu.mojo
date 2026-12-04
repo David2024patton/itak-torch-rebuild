@@ -34,7 +34,7 @@ from std.testing import TestSuite, assert_true, assert_equal
 
 from kernels.gemm.gemm import q4k_gemm_cpu
 from kernels.gemm.gemm_wmma import q4k_gemm_wmma_cpu, q6k_gemm_wmma_cpu, q5k_gemm_wmma_cpu
-from kernels.dequant_f16 import (
+from kernels.dequant.dequant_f16 import (
     q4k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
     q5k_dequant_f16_cpu,

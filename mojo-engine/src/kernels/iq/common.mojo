@@ -13,7 +13,7 @@
 
 from std.memory import bitcast
 
-from kernels.f16conv import f16_to_f32 as iq_f16_to_f32
+from kernels.dequant.f16conv import f16_to_f32 as iq_f16_to_f32
 
 from diag import log_debug
 

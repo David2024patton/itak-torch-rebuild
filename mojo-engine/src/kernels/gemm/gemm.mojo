@@ -81,7 +81,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from diag import log_debug
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     q6k_element_ptr,
     q5k_element_ptr,
     read_f16_ptr,

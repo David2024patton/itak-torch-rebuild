@@ -54,11 +54,11 @@ from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
 from kernels.standalone_cli.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     scale_min_k4_list,
     scale_min_k4_ptr as scale_min_k4,
 )
-from kernels.f16conv import f16_to_f32, f16_to_f32_gpu
+from kernels.dequant.f16conv import f16_to_f32, f16_to_f32_gpu
 
 comptime THREADS = 128
 comptime ROWS_PER_WG = 2

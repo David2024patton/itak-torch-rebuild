@@ -48,7 +48,7 @@ from std.memory import bitcast
 
 from config.paths import cache_bytes_per_element
 from diag import log_debug
-from kernels.dequant import bf16_to_f32
+from kernels.dequant.dequant import bf16_to_f32
 from kv.cache import (
     KV_APPEND_DIAG_EVERY,
     KV_APPEND_DIAG_SAMPLED,

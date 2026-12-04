@@ -25,7 +25,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels import dequant
+from kernels.dequant import dequant
 from kernels.q6k_gemv.q6k_gemv import (
     f16_to_f32_gpu,
     load_word,

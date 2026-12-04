@@ -22,7 +22,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels import dequant
+from kernels.dequant import dequant
 from kernels.q5k_gemv.q5k_gemv import (
     f16_to_f32_gpu,
     q5k_block_dot,

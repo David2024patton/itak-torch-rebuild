@@ -45,7 +45,7 @@
 from max.gpu import thread_idx, block_idx
 
 from diag import log_debug
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     q4k_element_list,
     q4k_element_ptr,
     q6k_element_ptr,

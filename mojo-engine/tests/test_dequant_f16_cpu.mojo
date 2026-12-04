@@ -21,9 +21,9 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.dequant import q6k_element_list, q5k_element_list
+from kernels.dequant.dequant import q6k_element_list, q5k_element_list
 from kernels.gemm.gemm_wmma import q4k_element_list, _round_f16
-from kernels.dequant_f16 import (
+from kernels.dequant.dequant_f16 import (
     q4k_dequant_f16_cpu,
     q6k_dequant_f16_cpu,
     q5k_dequant_f16_cpu,

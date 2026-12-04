@@ -72,7 +72,7 @@ from gpu.context import (
     create_zero_f32,
 )
 from kernels.gemm.gemm import q4k_gemm_cpu, q6k_gemm_cpu, q5k_gemm_cpu
-from kernels.dequant_f16 import (
+from kernels.dequant.dequant_f16 import (
     q4k_dequant_f16_kernel,
     q6k_dequant_f16_kernel,
     q5k_dequant_f16_kernel,

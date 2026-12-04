@@ -645,7 +645,9 @@ def best_known_section(
     shapes.append(Tuple[String, String, String, String]("Prefill @512", "prefill", "prefill512", "Prefill @512"))
     shapes.append(Tuple[String, String, String, String]("Prefill @1,022", "prefill", "prefill1022", "Prefill @1,022"))
     shapes.append(Tuple[String, String, String, String]("Plain decode", "decode", "decode", "Plain decode"))
+    shapes.append(Tuple[String, String, String, String]("Decode at 18 stored", "decode_attn", "attn18", ""))
     shapes.append(Tuple[String, String, String, String]("Decode at 512 stored", "decode_attn", "attn512", ""))
+    shapes.append(Tuple[String, String, String, String]("Decode at 2,048 stored", "decode_attn", "attn2048", ""))
     shapes.append(Tuple[String, String, String, String]("Draft at history 20", "draft", "draft20", "Draft effective @history 20"))
     shapes.append(Tuple[String, String, String, String]("Draft at history 2,100", "draft", "draft2100", "Draft effective @history 2,100"))
     var out = String(

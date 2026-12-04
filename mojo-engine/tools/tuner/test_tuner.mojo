@@ -591,6 +591,31 @@ def test_golden_fail_flagged_and_unranked() raises:
     )
 
 
+def test_best_known_decode_depth_shapes() raises:
+    # The best-known table covers the decode-attention
+    # depths the battery measures (18 and 2,048 stored
+    # beside 512): planted decode_attn rows must surface
+    # as their own shape rows.
+    var combos = List[Combination]()
+    combos.append(Combination("combo-a", 1, "knob", "synthetic"))
+    var rows = List[LedgerRow]()
+    rows.append(LedgerRow("s", "combo-a", "decode_attn", "MEASURED", "attn18=40.5;attn512=39.0;attn2048=30.25"))
+    var facts = load_facts("speed | Plain decode | 1 tok/s | bench/planted.md\n")
+    var section = best_known_section(rows, combos, facts)
+    assert_true(
+        find_sub(section, "Decode at 18 stored") >= 0,
+        "the best-known table must carry the 18-stored shape",
+    )
+    assert_true(
+        find_sub(section, "Decode at 2,048 stored") >= 0,
+        "the best-known table must carry the 2,048-stored shape",
+    )
+    assert_true(
+        find_sub(section, "40.5") >= 0 and find_sub(section, "30.25") >= 0,
+        "the planted depth figures must appear in the table",
+    )
+
+
 def test_golden_verdicts() raises:
     var records = load_golden_records("tools/tuner/golden_records.txt")
     var reference = List[Int]()

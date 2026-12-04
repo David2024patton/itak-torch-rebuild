@@ -27,7 +27,12 @@ Deep research run executed 2026-11-04 (run folder
 notes), ordered when the wide-MMQ and K18 small-batch attempts both
 proved slower than the GEMV path they were meant to beat: the question
 put to the run was, exhaustively, what can be done to analyze and fix
-that streaming-rate collapse. The PDF edition delivered from this same
+that streaming-rate collapse. The run's headline streaming figures
+(the per-row GEMV rate of up to 676 GB/s and the 70-130 GB/s
+small-batch rates) are per the 2026-11-04 research mission statement
+(requester-supplied); no bench filing in this repo measures the
+676 GB/s figure, so it is carried as reported, not as a filed
+measurement. The PDF edition delivered from this same
 report lives outside the repo; this archive is the text source of
 record.
 

@@ -1,4 +1,5 @@
 # DFlash depth and acceptance sweep on the new stack (TODO T-9.7): SKELETON, measurements pending
+SUPERSEDED as a results record: the GPU fill-in ran and is filed at bench/spec-sweep-gpu-fixed-2026-11-04.md (winner depth 1, 16.86 tok/s, recorded as the SpecConfig depth default). This skeleton stands as the protocol and anchor record only; its <pending> cells are never to be filled here.
 
 Status: the sweep machinery is landed and tested; the numbers are
 not yet measured. This note is the skeleton the server run fills in:

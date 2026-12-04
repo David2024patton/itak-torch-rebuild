@@ -80,6 +80,14 @@ run_leg() {
     echo "$name exit=$rc"
 }
 
+# VRAM headroom gate (the header's promise): refuse
+# before the first leg when the card is not drained,
+# mirroring bench/mojo/run_k1_race.sh.
+used=$(cat /sys/class/drm/card2/device/mem_info_vram_used 2>/dev/null || echo 0)
+if [ "${used:-0}" -gt 2147483648 ]; then
+    fail "VRAM not drained (used=$used)"
+fi
+
 run_leg construct   "$OUT/proof" construct
 run_leg construct_one_f32  "$OUT/proof" construct_one f32
 run_leg construct_one_bf16 "$OUT/proof" construct_one bf16

@@ -113,9 +113,7 @@ mean shift in units of the stream's standard deviation):
 | final_norm | 2.7e-04 | 7.5e-03 | 7.5e-03 |
 | logits | 1.7e-02 | 3.0e-03 | 3.0e-03 |
 
-The full 107-row table is `compare.txt` in the server staging
-(`~/overnight-forward-diff/`); the comparison script prints it on
-any rerun from the two dumps.
+The full 107-row table is `golden/results-data/layer-diff-glimmer-2026-11-05-compare.txt` in this repo (also in the server staging, `~/overnight-forward-diff/`); the comparison script prints it on any rerun from the two dumps.
 
 At `logits` the strict judge flags one metric over the bar (mean
 shift 1.7e-2 of a standard deviation; the variance agrees to

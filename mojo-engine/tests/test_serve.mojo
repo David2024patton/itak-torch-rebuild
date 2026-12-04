@@ -239,6 +239,19 @@ def test_openapi_covers_routes() raises:
 # -- server.mojo: chat parse + greedy lock -----------------------------------
 
 
+def test_chat_content_scoped_to_messages() raises:
+    # G218: a "content" key outside the messages array must
+    # not leak into the prompt.
+    var req = parse_chat_request(
+        '{"messages":[{"role":"user","content":"hello"}],'
+        '"context_text":"x","extra":{"content":"INJECTED"}}',
+        64,
+        512,
+        32768,
+    )
+    assert_equal(req.prompt_text, "hello")
+
+
 def test_chat_parse_shapes() raises:
     var a = parse_chat_request('{"prompt":"hello"}', 64, 512, 32768)
     assert_equal(a.prompt_text, "hello")

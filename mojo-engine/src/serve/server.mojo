@@ -22,6 +22,7 @@ from serve.json import (
     json_escape,
     json_float_field,
     json_int_field,
+    json_raw_field,
     json_string_array_field,
     json_string_field,
 )
@@ -191,7 +192,12 @@ def parse_chat_request(
     if has_json_key(body, "prompt"):
         prompt = json_string_field(body, "prompt")
     elif has_json_key(body, "messages"):
-        var parts = json_content_strings(body)
+        # Cycle-2 fix G218: harvest content strings from the
+        # messages array only, never the whole body - a
+        # "content" key anywhere else (context_text siblings,
+        # tool results, extra objects) is not prompt text.
+        var messages_raw = json_raw_field(body, "messages")
+        var parts = json_content_strings(messages_raw)
         for i in range(len(parts)):
             if i > 0:
                 prompt += "\n"

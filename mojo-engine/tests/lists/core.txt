@@ -8,3 +8,4 @@ wave_c_timing.sh
 wave_c_timing_extract_test.sh
 wave_d_timing.sh
 wave_e_timing.sh
+wave_de_timing_extract_test.sh

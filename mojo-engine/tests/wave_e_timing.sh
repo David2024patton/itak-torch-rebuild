@@ -71,26 +71,27 @@ BUILD_LOG="$OUT_DIR/build.log"
 note "builds done (log: $BUILD_LOG)"
 
 "$OUT_DIR/proof_batch_layer" >"$OUT_DIR/batch_layer.log" 2>&1 || fail "RUN batch layer proof exit nonzero (see $OUT_DIR/batch_layer.log)"
-grep -q "WAVE_E_BATCH_LAYER_PROOF PASS" "$OUT_DIR/batch_layer.log" || fail "EXTRACT WAVE_E_BATCH_LAYER_PROOF PASS missing"
+grep -qE '^WAVE_E_BATCH_LAYER_PROOF PASS$' "$OUT_DIR/batch_layer.log" || fail "EXTRACT WAVE_E_BATCH_LAYER_PROOF PASS missing"
 note "batch layer proof PASS (log: $OUT_DIR/batch_layer.log)"
 
 "$OUT_DIR/proof_route" >"$OUT_DIR/route.log" 2>&1 || fail "RUN route proof exit nonzero (see $OUT_DIR/route.log)"
-grep -q "WAVE_E_ROUTE_VERDICT PASS" "$OUT_DIR/route.log" || fail "EXTRACT WAVE_E_ROUTE_VERDICT PASS missing"
+grep -qE '^WAVE_E_ROUTE_VERDICT PASS$' "$OUT_DIR/route.log" || fail "EXTRACT WAVE_E_ROUTE_VERDICT PASS missing"
 note "route proof PASS (log: $OUT_DIR/route.log)"
 
 "$OUT_DIR/proof_tf" >"$OUT_DIR/teacher_forced.log" 2>&1 || fail "RUN teacher-forced exit nonzero (see $OUT_DIR/teacher_forced.log)"
-grep -q "TEACHER_FORCED_GPU 8/8" "$OUT_DIR/teacher_forced.log" || fail "EXTRACT TEACHER_FORCED_GPU 8/8 missing"
+grep -qE '^TEACHER_FORCED_GPU 8/8([[:space:]]|$)' "$OUT_DIR/teacher_forced.log" || fail "EXTRACT TEACHER_FORCED_GPU 8/8 missing"
 note "teacher-forced 8/8 (log: $OUT_DIR/teacher_forced.log)"
 
 MOJO_ENGINE_GPU=1 "$OUT_DIR/runner" >"$OUT_DIR/runner.log" 2>&1 || fail "RUN runner exit nonzero (see $OUT_DIR/runner.log)"
-grep -q "MODEL_PATH_KIND gpu" "$OUT_DIR/runner.log" || fail "EXTRACT MODEL_PATH_KIND gpu missing"
-grep -q "GOLDEN_FIRST8_MATCH 1" "$OUT_DIR/runner.log" || fail "EXTRACT GOLDEN_FIRST8_MATCH 1 missing"
+grep -qE '^MODEL_PATH_KIND gpu$' "$OUT_DIR/runner.log" || fail "EXTRACT MODEL_PATH_KIND gpu missing"
+grep -qE '^GOLDEN_FIRST8_MATCH 1$' "$OUT_DIR/runner.log" || fail "EXTRACT GOLDEN_FIRST8_MATCH 1 missing"
 note "runner GOLDEN_FIRST8_MATCH 1 (log: $OUT_DIR/runner.log)"
 
+# Summary law: every line printed here is mandatory; a missing line is a failed window, named EXTRACT <name> missing. No silent fallbacks in this section.
 echo "WAVE_E_TIMING_SUMMARY"
-grep "WAVE_E_BATCH_LAYER " "$OUT_DIR/batch_layer.log" || true
+grep "WAVE_E_BATCH_LAYER " "$OUT_DIR/batch_layer.log" || fail "EXTRACT WAVE_E_BATCH_LAYER missing"
 grep "WAVE_E_ROUTE_SUMMARY" "$OUT_DIR/route.log" || fail "EXTRACT WAVE_E_ROUTE_SUMMARY missing"
 grep "WAVE_E_CROSSOVER" "$OUT_DIR/route.log" || fail "EXTRACT WAVE_E_CROSSOVER missing"
 grep "WAVE_E_ARMS1022" "$OUT_DIR/route.log" || fail "EXTRACT WAVE_E_ARMS1022 missing"
-grep "PREFILL_MS" "$OUT_DIR/runner.log" || true
+grep "PREFILL_MS" "$OUT_DIR/runner.log" || fail "EXTRACT PREFILL_MS missing"
 echo "WAVE_E_TIMING_DONE"

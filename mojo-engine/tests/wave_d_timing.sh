@@ -69,25 +69,26 @@ BUILD_LOG="$OUT_DIR/build.log"
 note "builds done (log: $BUILD_LOG)"
 
 "$OUT_DIR/proof_gemm" >"$OUT_DIR/gemm.log" 2>&1 || fail "RUN server_proof_gemm exit nonzero (see $OUT_DIR/gemm.log)"
-grep -q "GEMM_CORRECTNESS PASS" "$OUT_DIR/gemm.log" || fail "EXTRACT GEMM_CORRECTNESS PASS missing"
-grep -q "GEMM_PROOF PASS" "$OUT_DIR/gemm.log" || fail "EXTRACT GEMM_PROOF PASS missing"
+grep -qE '^GEMM_CORRECTNESS PASS$' "$OUT_DIR/gemm.log" || fail "EXTRACT GEMM_CORRECTNESS PASS missing"
+grep -qE '^GEMM_PROOF PASS$' "$OUT_DIR/gemm.log" || fail "EXTRACT GEMM_PROOF PASS missing"
 note "gemm proof PASS (log: $OUT_DIR/gemm.log)"
 
 "$OUT_DIR/proof_prefill" >"$OUT_DIR/prefill.log" 2>&1 || fail "RUN server_proof_prefill exit nonzero (see $OUT_DIR/prefill.log)"
-grep -q "PREFILL1022_VERDICT PASS" "$OUT_DIR/prefill.log" || fail "EXTRACT PREFILL1022_VERDICT PASS missing"
+grep -qE '^PREFILL1022_VERDICT PASS$' "$OUT_DIR/prefill.log" || fail "EXTRACT PREFILL1022_VERDICT PASS missing"
 note "prefill proof PASS (log: $OUT_DIR/prefill.log)"
 
 "$OUT_DIR/proof_tf" >"$OUT_DIR/teacher_forced.log" 2>&1 || fail "RUN teacher-forced exit nonzero (see $OUT_DIR/teacher_forced.log)"
-grep -q "TEACHER_FORCED_GPU 8/8" "$OUT_DIR/teacher_forced.log" || fail "EXTRACT TEACHER_FORCED_GPU 8/8 missing"
+grep -qE '^TEACHER_FORCED_GPU 8/8([[:space:]]|$)' "$OUT_DIR/teacher_forced.log" || fail "EXTRACT TEACHER_FORCED_GPU 8/8 missing"
 note "teacher-forced 8/8 (log: $OUT_DIR/teacher_forced.log)"
 
 MOJO_ENGINE_GPU=1 "$OUT_DIR/runner" >"$OUT_DIR/runner.log" 2>&1 || fail "RUN runner exit nonzero (see $OUT_DIR/runner.log)"
-grep -q "MODEL_PATH_KIND gpu" "$OUT_DIR/runner.log" || fail "EXTRACT MODEL_PATH_KIND gpu missing"
-grep -q "GOLDEN_FIRST8_MATCH 1" "$OUT_DIR/runner.log" || fail "EXTRACT GOLDEN_FIRST8_MATCH 1 missing"
+grep -qE '^MODEL_PATH_KIND gpu$' "$OUT_DIR/runner.log" || fail "EXTRACT MODEL_PATH_KIND gpu missing"
+grep -qE '^GOLDEN_FIRST8_MATCH 1$' "$OUT_DIR/runner.log" || fail "EXTRACT GOLDEN_FIRST8_MATCH 1 missing"
 note "runner GOLDEN_FIRST8_MATCH 1 (log: $OUT_DIR/runner.log)"
 
+# Summary law: every line printed here is mandatory; a missing line is a failed window, named EXTRACT <name> missing. No silent fallbacks in this section.
 echo "WAVE_D_TIMING_SUMMARY"
-grep "GEMM_TIMING" "$OUT_DIR/gemm.log" || true
+grep "GEMM_TIMING" "$OUT_DIR/gemm.log" || fail "EXTRACT GEMM_TIMING missing"
 grep "PREFILL1022_SUMMARY" "$OUT_DIR/prefill.log" || fail "EXTRACT PREFILL1022_SUMMARY missing"
-grep "PREFILL_MS" "$OUT_DIR/runner.log" || true
+grep "PREFILL_MS" "$OUT_DIR/runner.log" || fail "EXTRACT PREFILL_MS missing"
 echo "WAVE_D_TIMING_DONE"

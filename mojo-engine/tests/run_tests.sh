@@ -27,6 +27,13 @@ fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 bash tests/wave_c_timing_extract_test.sh >/dev/null 2>&1 \
     || fail "wave_c verdict extraction self-test"
 
+# Wave D/E extraction self-test (synthetic logs, stub mojo;
+# pure shell, no toolchain): the D/E harnesses' verdict and
+# summary extraction fails by name on near-miss verdicts and
+# missing timing lines.
+bash tests/wave_de_timing_extract_test.sh >/dev/null 2>&1 \
+    || fail "wave_d/e verdict extraction self-test"
+
 # Test list mechanism self-test (synthetic fixtures; pure shell,
 # no toolchain): proves the assembler assembles and every named
 # refusal fires on its planted defect, before the list below is

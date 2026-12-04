@@ -50,9 +50,9 @@ spec_generate_gpu.rs`:
 - Phase B construction: in n-gram mode the runner builds
   `NgramProposer::new(NgramConfig::default(), vocab)` and
   the session through `SpecSession::new_ngram` over
-  `ResidentTarget::new(resident_session)` — the same
+  `ResidentTarget::new(resident_session)`, the same
   resident session, backend, and leak discipline as the
-  DFlash arm — with `SpecConfig { mode: Ngram, depth,
+  DFlash arm, with `SpecConfig { mode: Ngram, depth,
   eos_tokens, .. }`. No `DflashSpeculator`, no draft session,
   no draft weights in that arm. The prefill line distinguishes
   the arm the CPU runner's way: `spec prefill (resident,
@@ -119,7 +119,7 @@ authored on this VM.
 Server, card free, release build, every run wrapped in
 `bench/failure-bundle.sh` per the standing convention (the
 SPEED line will trip its FAIL marker on the n-gram prose
-arms; that is the target line, not a leg verdict — IDENTITY
+arms; that is the target line, not a leg verdict: IDENTITY
 and GOLDEN inside the log are the leg verdicts, as in the
 baseline session's bundles). Paths: target
 `/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf`,
@@ -168,7 +168,7 @@ From the n-gram lane's fixture record
 stream the proposer accepted everything proposed (rate
 1.0000, 4.23 stream tokens per round at depth 6); on prose
 it proposed almost nothing and accepted nothing (1.008
-tokens/round, the bonus-token floor — plain speed, never
+tokens/round, the bonus-token floor, plain speed, never
 worse). The fixture target sessions read lower (repetitive
 0.45 at depth 1 falling to 0.17 at depth 6 by rate, with the
 accepted COUNT nearly flat in depth; prose 0.29 at depth 1,

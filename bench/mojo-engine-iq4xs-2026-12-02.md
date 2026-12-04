@@ -1,4 +1,4 @@
-# IQ4_XS decoder (grid IQ follow-on) — 2026-12-02
+# IQ4_XS decoder (grid IQ follow-on): 2026-12-02
 
 Lane: `lane/iq4xs` on base 6440d0a0 (mojo-max-engine: the
 IQ real-file leg commit, on the tuner landing c9049a11).
@@ -162,7 +162,7 @@ file.
 ## Suite
 
 Full host suite on the final tree: **673 run / 673 passed /
-0 failed**, run_tests: PASS — the base head's count exactly
+0 failed**, run_tests: PASS, the base head's count exactly
 (this lane extends existing tests and adds none: the vector
 test grows from seven types to eight inside the same test,
 and the dequant-rows contract cases move inside theirs).
@@ -188,12 +188,12 @@ file ran, and the log carries a note saying so.
 
 ## Commits (lane, unpushed)
 
-- ff3c8aee — C1: kvalues_iq4nl table extracted as data
-- 3ca3c263 — C2+C3: kvalues in the loader; IQ4_XS decoder
-- 365c3653 — C4: dispatcher + model wiring under the
+- ff3c8aee: C1: kvalues_iq4nl table extracted as data
+- 3ca3c263: C2+C3: kvalues in the loader; IQ4_XS decoder
+- 365c3653: C4: dispatcher + model wiring under the
   existing switch
-- 689b7582 — C5: reference vectors and contract tests
-- C6 (this commit) — this filing, DECISIONS entry, map
+- 689b7582: C5: reference vectors and contract tests
+- C6 (this commit): this filing, DECISIONS entry, map
   refresh (wire W161), IQ4XS-STATUS.md
 
 Relational map: no new node (PL-IQ already carries the

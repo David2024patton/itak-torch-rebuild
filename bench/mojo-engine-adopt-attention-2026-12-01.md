@@ -1,4 +1,4 @@
-# Adoption Lane 3: RDNA Attention (upstream MAX kernels) — Bench Note
+# Adoption Lane 3: RDNA Attention (upstream MAX kernels): Bench Note
 
 Date: 2026-12-01. Lane: `lane/adopt-attention`, base `0e1f40e` (engine branch
 `mojo-max-engine`, host suite 528/528 at base). Toolchain: MAX 26.7.0 /
@@ -10,7 +10,7 @@ this note names files and symbols only and copies no upstream source text.
 
 ## Verdict
 
-**BLOCKED — but not on the window question.** The sliding window IS
+**BLOCKED, but not on the window question.** The sliding window IS
 supported upstream (Phase A answer: yes, as a parameter). Adoption is
 blocked on the engine side by a dtype wall: the upstream RDNA family
 accepts BF16/FP8 only, and this engine's attention interface, KV storage,

@@ -39,8 +39,7 @@ Decision rules are the ones written in each unit's own note.
   so). Production llama-server (localhost:8080) untouched;
   production Glimmer serving stays down per standing order.
 - Model: /mnt/models/Muse-Glimmer-30B/
-  Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf, sha256
-  4cc57c0f... (recorded value, matches every prior session);
+  Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf, sha256 4cc57c0f51040a226e5a72cc47b7613f7772950e460a665f7083de89f183f60e (full value, re-verified in the wave20 session record, bench/wave20-session-2026-11-07.md);
   DFlash file dflash-Muse-Glimmer-30B-Q4_K_M.gguf.
 - Every verdict run is wrapped in bench/failure-bundle.sh;
   the wrapper's INDEX.md on the server records each run. One

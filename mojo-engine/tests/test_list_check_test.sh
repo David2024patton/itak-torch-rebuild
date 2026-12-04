@@ -135,10 +135,17 @@ expect_refusal "$TMP/noproofs" test_list_missing_list server_proofs
 # assembler must accept the real lists and claim every
 # test_*.mojo on disk exactly once (the helper itself refuses
 # duplicates and unclaimed files; here the counts must agree).
+# Claims run through two channels: the module lists (the
+# assembler's TestSuite lines) and lists/assets.txt, which
+# claims the non-TestSuite test_*.mojo files by name (the
+# tokenizer parity harness is the standing example: a
+# TestSuite-shaped name with an explicit gate leg in
+# run_tests.sh instead). Both channels count here.
 real_out=$(bash "$HELPER" tests) || fail "real tree assembly refused"
 listed=$(printf '%s\n' "$real_out" | grep -c '^tests/test_.*\.mojo$')
+asset_claimed=$(grep -v '^[[:space:]]*#' tests/lists/assets.txt | grep -c '^test_.*\.mojo$')
 ondisk=$(ls tests/test_*.mojo | wc -l)
-[ "$listed" -eq "$ondisk" ] \
-    || fail "real tree: $listed listed vs $ondisk on disk"
+[ "$((listed + asset_claimed))" -eq "$ondisk" ] \
+    || fail "real tree: $listed listed + $asset_claimed asset-claimed vs $ondisk on disk"
 
 echo "test_list_check_test: PASS"

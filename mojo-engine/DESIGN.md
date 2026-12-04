@@ -5,8 +5,9 @@ Status: Waves A, B, C, D, and E landed, 2026-11-07/08, branch
 Beat-It waves 1-12, Pathways stages 1-3, the grid IQ decoders
 with the IQ4_XS follow-on, the autotune sweep harness, the
 OpenTelemetry exporter, and the module splits have landed on
-the same branch; the tree stands frozen at dcb07789
-(2026-12-03) for the five-critic loop. The wave-by-wave record
+the same branch; the tree stands at 966e31e7
+(2026-12-04), the rebuilt tree after the five-critic loop's
+cycle-1 fix round. The wave-by-wave record
 is bench/RUNS.md and bench/CURRENT.md. Wave E is CLOSED:
 the batch (GEMM) prefill step now runs the resident chain
 and the tiled split-KV attention (E1: 1,022-token batch arm
@@ -255,4 +256,4 @@ per job under `src/` (config, diag, gguf/, kernels/, and the
 modules the build order adds), each independently testable,
 each with the diag seam wired and named refusals for bad
 inputs from birth. Operational limits are config with defaults
-(`src/config.mojo`), never compiled-in constants.
+(`src/config/`), never compiled-in constants.

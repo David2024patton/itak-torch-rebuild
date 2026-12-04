@@ -139,6 +139,17 @@ struct EffectiveFlags(Copyable, Movable):
     # defaulted, so every existing positional
     # construction keeps its meaning).
     var gemv_q6k_r2: Bool
+    # Critic cycle-2 fix round (Batch C integration):
+    # the three kernel-route flags whose launch sites
+    # the fix lanes built behind their knobs - the
+    # fused-QKV VDR V segment (G196), the block-decode
+    # tiled GEMM (G085), and the WMMA header-cache GEMM
+    # (G193) - carried here so the runners thread them
+    # to the launch sites; all default off, and off
+    # reads back the standing kernels exactly.
+    var fuse_qkv_vdr: Bool
+    var gemm_blockdecode: Bool
+    var prefill_wmma_hdrcache: Bool
 
     def __init__(
         out self,
@@ -174,6 +185,9 @@ struct EffectiveFlags(Copyable, Movable):
         prefill_attn_upstream_bf16: Bool = False,
         attn_route: String = "attn_f32",
         gemv_q6k_r2: Bool = False,
+        fuse_qkv_vdr: Bool = False,
+        gemm_blockdecode: Bool = False,
+        prefill_wmma_hdrcache: Bool = False,
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_gate_up = fuse_gate_up
@@ -207,6 +221,9 @@ struct EffectiveFlags(Copyable, Movable):
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.attn_route = attn_route
         self.gemv_q6k_r2 = gemv_q6k_r2
+        self.fuse_qkv_vdr = fuse_qkv_vdr
+        self.gemm_blockdecode = gemm_blockdecode
+        self.prefill_wmma_hdrcache = prefill_wmma_hdrcache
 
 
 def apply_dispatch(
@@ -247,6 +264,9 @@ def apply_dispatch(
     prefill_attn_upstream_bf16_set: Bool = False,
     gemv_q6k_r2: Bool = False,
     gemv_q6k_r2_set: Bool = False,
+    fuse_qkv_vdr: Bool = False,
+    gemm_blockdecode: Bool = False,
+    prefill_wmma_hdrcache: Bool = False,
 ) -> EffectiveFlags:
     """Apply the table to the operator's flag set.
 
@@ -798,6 +818,9 @@ def apply_dispatch(
         decisions^,
         prefill_attn_upstream_bf16=out_attn_upstream,
         gemv_q6k_r2=out_q6k_r2,
+        fuse_qkv_vdr=fuse_qkv_vdr,
+        gemm_blockdecode=gemm_blockdecode,
+        prefill_wmma_hdrcache=prefill_wmma_hdrcache,
     )
 
 
@@ -849,6 +872,9 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
             List[DispatchDecision](),
             prefill_attn_upstream_bf16=config.prefill.attn_upstream_bf16,
             gemv_q6k_r2=config.kernels.gemv_q6k_r2,
+            fuse_qkv_vdr=config.kernels.fuse_qkv_vdr,
+            gemm_blockdecode=config.prefill.gemm_blockdecode,
+            prefill_wmma_hdrcache=config.prefill.wmma_hdrcache,
         )
     else:
         var table: DispatchTable
@@ -894,6 +920,9 @@ def dispatched_flags(config: EngineConfig) raises -> EffectiveFlags:
         config.prefill.attn_upstream_bf16_set,
         config.kernels.gemv_q6k_r2,
         config.kernels.gemv_q6k_r2_set,
+        fuse_qkv_vdr=config.kernels.fuse_qkv_vdr,
+        gemm_blockdecode=config.prefill.gemm_blockdecode,
+        prefill_wmma_hdrcache=config.prefill.wmma_hdrcache,
     )
     # Path resolution (Pathways Stage 1, design Part
     # 2.3): after the standing variant resolutions, the

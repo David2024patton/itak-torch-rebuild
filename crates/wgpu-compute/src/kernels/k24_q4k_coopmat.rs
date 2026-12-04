@@ -1,6 +1,6 @@
 //! K24: Q4_K matrix-matrix MMQ through the Vulkan
 //! cooperative matrix extension, v2: the
-//! register-resident form of K23 (the v1 coopmat
+//! register-resident form of K23-COOPMAT (the v1 coopmat
 //! kernel, [`crate::kernels::k23_q4k_coopmat`]).
 //!
 //! K23 proved the concept on the card (correct

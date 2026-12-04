@@ -1,4 +1,4 @@
-//! K23: Q4_K matrix-matrix MMQ through the Vulkan
+//! K23-COOPMAT: Q4_K matrix-matrix MMQ through the Vulkan
 //! cooperative matrix extension, the integer tensor-unit
 //! product llama.cpp's Vulkan backend runs for prefill
 //! on this card family (`mul_mmq_cm1.comp`; the parity

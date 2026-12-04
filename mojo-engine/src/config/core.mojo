@@ -7,8 +7,14 @@
 # module file under src/config/), each one overridable by
 # an env var at launch, and a bad value is refused BY NAME
 # at load time instead of being silently clamped or
-# ignored. Nothing else in the engine reads env vars
-# directly.
+# ignored. Two named seams read the environment outside
+# this package, each documented in its own file: the diag
+# seam (src/diag.mojo, MOJO_ENGINE_DEBUG, consulted on
+# every call) and the one-shot refusal path in the runner
+# mains (MOJO_ENGINE_OTEL_ENDPOINT, read raw because a
+# refusal can fire before config loads). Any other direct
+# env read outside this package is a defect against this
+# paragraph.
 #
 # The split (modularity restructure step 2, 2026-11-30):
 # this file is the core that pulls the config modules in.

@@ -87,7 +87,7 @@ from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
 from kernels.f16conv import f16_to_f32_gpu
-from kernels.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
+from kernels.standalone_cli.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
 from kernels.k1_gemv import vdr_grid
 from kernels.dequant import q5k_element_list, note_loaded
 from kernels.q5k_gemv_vdr import VDR_THREADS, q5k_gemv_kernel_vdr

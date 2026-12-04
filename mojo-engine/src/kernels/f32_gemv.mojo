@@ -55,7 +55,7 @@ from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
 from kernels.f16conv import f16_to_f32_gpu
-from kernels.standalone_cli import (arg_int, arg_value, read_file_exact, refuse_with)
+from kernels.standalone_cli.standalone_cli import (arg_int, arg_value, read_file_exact, refuse_with)
 from kernels.dequant import f16_to_f32, note_loaded
 
 comptime THREADS = 128

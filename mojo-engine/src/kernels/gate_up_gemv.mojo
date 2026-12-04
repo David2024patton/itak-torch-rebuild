@@ -43,7 +43,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from diag import log_debug
-from kernels.standalone_cli import (arg_int, read_file_exact, refuse_with)
+from kernels.standalone_cli.standalone_cli import (arg_int, read_file_exact, refuse_with)
 from kernels.k1_gemv import (
     SB_BYTES,
     SB_ELEMS,

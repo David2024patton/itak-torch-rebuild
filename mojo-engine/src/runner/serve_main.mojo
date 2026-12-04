@@ -97,7 +97,8 @@ from config import (
     plan_reload,
 )
 from telemetry import Telemetry, fnv1a64_hex, report_refusal_oneshot
-from diag import log_debug
+from reasons import ledger_from_knobs, report_reason_oneshot
+from diag import debug_value_enabled, log_debug
 from serve.history import (
     file_sha256_hex,
 )
@@ -199,6 +200,14 @@ def run() raises:
     # and stored in ServeState for every request to borrow.
     if st.config.serve.model_lifetime == "resident":
         ensure_resident_model(st)
+    # The reason ledger, built beside the sink from the
+    # same boot config (MOJO_ENGINE_REASON_LEDGER, off
+    # by default): the accept loop's refusal sites record
+    # beside their tel.refusal calls, and every entry
+    # mirrors to the diag seam as it lands, which is the
+    # serve readback (the loop never ends, so there is
+    # no end-of-run dump here).
+    var ledger = ledger_from_knobs(st.config.reasons)
     if tel.enabled:
         var from_default = 0
         var from_file = 0
@@ -262,6 +271,7 @@ def run() raises:
                 )
                 tel.refusal(String(e), "serve.settings_reload")
                 tel.flush()
+                ledger.record_refusal("serve.settings_reload", String(e))
         try:
             var raw = read_request(
                 cfd,
@@ -293,6 +303,7 @@ def run() raises:
             st.note("serve.refusal", "connection: " + String(e))
             tel.refusal(String(e), "serve.connection")
             tel.flush()
+            ledger.record_refusal("serve.connection", String(e))
             try:
                 send_all(
                     cfd,
@@ -322,5 +333,6 @@ def main():
             String(e),
             "serve_main",
         )
+        report_reason_oneshot(String(e), "serve_main")
         print("REFUSAL", e)
         exit(2)

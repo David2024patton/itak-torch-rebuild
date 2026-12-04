@@ -12,6 +12,7 @@ from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from config import emit_effective, knob_specs, load_env_view
 from diag import log_debug
 from gguf.loader import loader_state
+from reasons import report_reason_oneshot
 from telemetry import Telemetry, fnv1a64_hex, report_refusal_oneshot
 
 
@@ -75,5 +76,6 @@ def main():
             String(e),
             "main",
         )
+        report_reason_oneshot(String(e), "main")
         print("REFUSAL", e)
         exit(2)

@@ -62,6 +62,7 @@ from config.prefix import PrefixKnobs, load_prefix
 from config.sampler import SamplerKnobs, load_sampler
 from config.serve import ServeKnobs, load_serve, validate_serve
 from config.paths import PathsKnobs, load_paths
+from config.reasons import ReasonsKnobs, load_reasons
 from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 from config.speedmon import SpeedmonKnobs, load_speedmon
@@ -287,6 +288,7 @@ struct EngineConfig(Copyable, Movable):
     var speedmon: SpeedmonKnobs
     var paths: PathsKnobs
     var tokenizer: TokenizerKnobs
+    var reasons: ReasonsKnobs
     var build_sha: String
     var settings_file: String
 
@@ -307,6 +309,7 @@ struct EngineConfig(Copyable, Movable):
         var speedmon: SpeedmonKnobs = SpeedmonKnobs(),
         var paths: PathsKnobs = PathsKnobs(),
         var tokenizer: TokenizerKnobs = TokenizerKnobs(),
+        var reasons: ReasonsKnobs = ReasonsKnobs(),
         build_sha: String = "",
         settings_file: String = "",
     ):
@@ -325,6 +328,7 @@ struct EngineConfig(Copyable, Movable):
         self.speedmon = speedmon^
         self.paths = paths^
         self.tokenizer = tokenizer^
+        self.reasons = reasons^
         self.build_sha = build_sha
         self.settings_file = settings_file
 
@@ -387,6 +391,7 @@ struct EngineConfig(Copyable, Movable):
         var speedmon = load_speedmon(view)
         var paths = load_paths(view)
         var tokenizer = load_tokenizer(view)
+        var reasons = load_reasons(view)
 
         # Build provenance for the run-record hash chain: a
         # plain stamp, taken as given ("" when unset).
@@ -411,6 +416,7 @@ struct EngineConfig(Copyable, Movable):
             speedmon=speedmon^,
             paths=paths^,
             tokenizer=tokenizer^,
+            reasons=reasons^,
             build_sha=build_sha,
             settings_file=view.settings_path,
         )

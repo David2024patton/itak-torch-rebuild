@@ -362,6 +362,15 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(
         KnobSpec("MOJO_ENGINE_SPEEDMON_RING_SLICES", "speedmon", False)
     )
+    # reasons: the ledger is constructed once at process
+    # start from the switch and the bound, beside the
+    # telemetry sink, and holds both for the process's
+    # life; no live rebind exists, so both knobs are
+    # restart-only like MOJO_ENGINE_OTEL_ENDPOINT.
+    specs.append(KnobSpec("MOJO_ENGINE_REASON_LEDGER", "reasons", True))
+    specs.append(
+        KnobSpec("MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES", "reasons", True)
+    )
     # paths: the precision path selectors (Pathways
     # Stage 1). The preset, cache dtype, cache layout,
     # and activation dtype size or shape allocations, so
@@ -412,6 +421,7 @@ def settings_sections() -> List[String]:
     sections.append("speedmon")
     sections.append("paths")
     sections.append("tokenizer")
+    sections.append("reasons")
     return sections^
 
 
@@ -889,6 +899,11 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.speedmon.slice_ms)
     if env_name == "MOJO_ENGINE_SPEEDMON_RING_SLICES":
         return String(cfg.speedmon.ring_slices)
+    # reasons
+    if env_name == "MOJO_ENGINE_REASON_LEDGER":
+        return String(cfg.reasons.enabled)
+    if env_name == "MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES":
+        return String(cfg.reasons.max_entries)
     # paths
     if env_name == "MOJO_ENGINE_PATH_PRESET":
         return cfg.paths.preset

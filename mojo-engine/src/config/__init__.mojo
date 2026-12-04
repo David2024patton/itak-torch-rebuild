@@ -5,12 +5,13 @@
 # scalar parsers, and EngineConfig with its orchestrating
 # load(). Each module file (model, attention, kernels,
 # prefill, spec, lookup, load_plan, prefix, sampler,
-# dispatch, serve, settings, telemetry, speedmon, paths) owns its
-# knobs' defaults, parsers, per-module struct, and
-# cross-knob validation; settings owns the knob
-# registry and the live-reload watch, telemetry the
+# dispatch, serve, settings, telemetry, speedmon, paths,
+# reasons) owns its knobs' defaults, parsers, per-module
+# struct, and cross-knob validation; settings owns the
+# knob registry and the live-reload watch, telemetry the
 # OTEL endpoint knob, speedmon the effective speed
-# monitor's knobs, paths the switchable-paths axes.
+# monitor's knobs, paths the switchable-paths axes,
+# reasons the reason ledger's switch and bound.
 #
 # This __init__ is the thin public seam: every name that
 # was importable from the pre-split config module is
@@ -292,6 +293,14 @@ from config.speedmon import (
     parse_speed_monitor,
     parse_speedmon_ring_slices,
     parse_speedmon_slice_ms,
+)
+from config.reasons import (
+    DEFAULT_REASON_LEDGER,
+    DEFAULT_REASON_LEDGER_MAX_ENTRIES,
+    ReasonsKnobs,
+    load_reasons,
+    parse_reason_ledger,
+    parse_reason_ledger_max_entries,
 )
 from config.paths import (
     DEFAULT_ACTIVATION_DTYPE,

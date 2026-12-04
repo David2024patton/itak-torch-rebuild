@@ -104,6 +104,12 @@ from telemetry import (
     fnv1a64_hex,
     report_refusal_oneshot,
 )
+from reasons import (
+    ledger_from_knobs,
+    print_reason_dump,
+    record_dispatch_decisions,
+    report_reason_oneshot,
+)
 from dispatch.table import dispatched_flags
 from generate.generate import (
     generate,
@@ -148,6 +154,13 @@ def run() raises:
         config.build_sha,
         config.telemetry.flush_mode == "deferred",
     )
+    # The reason ledger, built beside the sink from the
+    # same config (MOJO_ENGINE_REASON_LEDGER, off by
+    # default): disabled it holds nothing and every call
+    # below is a no-op; enabled it collects the run's
+    # gate decisions and refusals for the end-of-run
+    # dump.
+    var ledger = ledger_from_knobs(config.reasons)
     if tel.enabled:
         var from_default = 0
         var from_file = 0
@@ -215,6 +228,10 @@ def run() raises:
     var eff = dispatched_flags(config)
     tel.dispatch_resolution(eff)
     tel.flush()
+    # The resolution's gate decisions (every alarm the
+    # table raised) land in the reason ledger at the
+    # same choke point.
+    _ = record_dispatch_decisions(ledger, eff)
     # Wave S1: one SamplerConfig per run from the engine
     # config knobs (construction re-validates by name; the
     # config layer already refused the same values at load).
@@ -284,6 +301,7 @@ def run() raises:
             _run_gpu_lookup(config, path, tok, prompt, sampler_cfg, tel)
         else:
             _run_lookup(config, path, tok, prompt, sampler_cfg, tel)
+        print_reason_dump(ledger)
         return
     if sampler_cfg.is_greedy():
         print("SAMPLER_MODE", "greedy")
@@ -320,6 +338,7 @@ def run() raises:
             _run_gpu_spec(config, path, tok, prompt, sampler_cfg, tel)
         else:
             _run_spec(config, path, tok, prompt, sampler_cfg, tel)
+        print_reason_dump(ledger)
         return
     if use_gpu:
         _run_gpu(
@@ -366,6 +385,7 @@ def run() raises:
             config.speedmon.slice_ms,
             config.speedmon.ring_slices,
         )
+        print_reason_dump(ledger)
         return
 
     var t0 = perf_counter_ns()
@@ -446,6 +466,9 @@ def run() raises:
     # Cycle-2 fix G289: process-exit drain of any deferred
     # telemetry payloads (a no-op in sync mode).
     tel.drain()
+    # The run's reason record, printed as the run's tail
+    # when the ledger switch is on (nothing when off).
+    print_reason_dump(ledger)
 
 
 def main():
@@ -464,5 +487,6 @@ def main():
             String(e),
             "generate_main",
         )
+        report_reason_oneshot(String(e), "generate_main")
         print("REFUSAL", e)
         exit(2)

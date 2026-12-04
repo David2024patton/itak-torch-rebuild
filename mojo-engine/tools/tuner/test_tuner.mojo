@@ -740,8 +740,13 @@ def test_battery_conditional_legs() raises:
     assert_true(
         list_contains(legs, "decode_attn"), "attention force: attn legs apply"
     )
-
-
+    var gqa_single = Combination("planted-gqa", 1, "knob", "planted")
+    gqa_single.set_knob("MOJO_ENGINE_PREFILL_ATTN_GQA", "1")
+    legs = legs_for(gqa_single, inv)
+    assert_true(
+        list_contains(legs, "decode_attn"),
+        "the GQA single (a prefill-section knob) must still run attn legs",
+    )
 def test_planted_filing_appears_in_runs_index() raises:
     var headlines = load_headlines(
         "mojo-engine-planted-2026-12-02 | Planted headline here\n"

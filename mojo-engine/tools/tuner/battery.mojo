@@ -134,6 +134,14 @@ def _touches_attention_or_cache(combo: Combination, inv: Inventory) -> Bool:
             or combo.forced_site == "prefill.residency"
         )
     for i in range(len(combo.knob_env)):
+        # Two attention singles live in the registry's
+        # "prefill" section, so the section check below
+        # misses them; their names decide.
+        if (
+            combo.knob_env[i] == "MOJO_ENGINE_PREFILL_ATTN_GQA"
+            or combo.knob_env[i] == "MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT"
+        ):
+            return True
         var info = inv.knob_named(combo.knob_env[i])
         if info:
             var section = info.value().section

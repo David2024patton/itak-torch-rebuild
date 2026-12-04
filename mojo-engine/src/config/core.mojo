@@ -102,13 +102,15 @@ struct EnvView(Copyable, Movable):
         """The raw value for name, or None when no layer
         supplies one. An unset or empty env value falls
         through to the file layer (the pre-split load()'s
-        "" rule, stated once here); a name no layer
-        supplies reads as None."""
+        "" rule, stated once here); an empty file value
+        reads as unset the same way (cycle-2 critic fix
+        G372: the "" rule applies to both layers); a name
+        no layer supplies reads as None."""
         var raw = getenv(name)
         if raw != "":
             return Optional[String](raw)
         var from_file = self.file_values.get(name)
-        if from_file:
+        if from_file and from_file.value() != "":
             return Optional[String](from_file.value())
         return Optional[String](None)
 

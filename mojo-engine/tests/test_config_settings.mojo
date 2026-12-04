@@ -55,6 +55,25 @@ def test_file_values_behind_the_seam() raises:
     assert_equal(cfg.sampler.top_k, 40)
 
 
+def test_empty_file_value_reads_as_unset() raises:
+    # Cycle-2 critic fix G372: at the EnvView seam, a
+    # file-layer value of "" reads as unset, exactly
+    # like an empty environment variable, so the
+    # default applies instead of the empty string
+    # reaching the knob's parser as a set value. (The
+    # text parser separately refuses a valueless line
+    # by name; this pins the seam's own rule for any
+    # file layer that carries an empty value.)
+    var values = Dict[String, String]()
+    values["MOJO_ENGINE_MODEL_PATH"] = String("")
+    var view = EnvView.with_file_layer(
+        values^, String("test-settings.txt"), True
+    )
+    assert_false(Bool(view.get("MOJO_ENGINE_MODEL_PATH")))
+    var cfg = EngineConfig.load_from(view)
+    assert_equal(
+        cfg.model.model_path, EngineConfig().model.model_path
+    )
 
 
 def test_gpu_knob_registered_and_loads() raises:

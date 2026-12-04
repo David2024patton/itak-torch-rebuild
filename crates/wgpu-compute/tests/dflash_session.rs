@@ -651,7 +651,7 @@ fn k17_rotate_matches_torch_math() {
         return;
     };
     let ctx = backend.context();
-    let pipeline = wgpu_compute::K17Pipeline::new(&ctx.device).expect("k15 pipelines build");
+    let pipeline = wgpu_compute::K17Pipeline::new(&ctx.device).expect("k17 pipeline builds");
     let (rows, heads, head_dim) = (3usize, 2usize, 8usize);
     let positions = [0usize, 5, 127];
     let mut rng = Rng(0x207a7e);
@@ -671,7 +671,7 @@ fn k17_rotate_matches_torch_math() {
     let mut encoder = ctx
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("k15 rotate test"),
+            label: Some("k17 rotate test"),
         });
     call.encode(&mut encoder);
     ctx.queue.submit([encoder.finish()]);

@@ -57,12 +57,14 @@ Regenerate after any codec semantics change:
   python3 tests/gen_f16_vectors.py
 """
 
+import os
 import random
 import struct
 import sys
 from fractions import Fraction
 
-OUT = "tests/fixtures/f16_vectors.bin"
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "fixtures", "f16_vectors.bin")
 
 F16_MAX_FINITE = Fraction(65504)
 # The midpoint between 65504 and the (unrepresentable)

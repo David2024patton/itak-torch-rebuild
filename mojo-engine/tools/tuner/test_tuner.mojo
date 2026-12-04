@@ -727,6 +727,30 @@ def test_planted_filing_appears_in_runs_index() raises:
     )
 
 
+def test_facts_malformed_refuse_by_name() raises:
+    # A malformed standing-facts line must refuse by name
+    # (tuner_facts_malformed, with the line number), never
+    # be silently skipped: a skipped line drops a standing
+    # figure from CURRENT.md without anyone noticing.
+    var err = String("")
+    try:
+        _ = load_facts(
+            "speed | Plain decode | 1 tok/s | bench/planted.md\n"
+            "speed | broken line without fields\n"
+        )
+    except e:
+        err = String(e)
+    assert_true(
+        find_sub(err, "tuner_facts_malformed") >= 0,
+        "a malformed facts line must refuse as tuner_facts_malformed, got: "
+        + err,
+    )
+    assert_true(
+        find_sub(err, "line 2") >= 0,
+        "the refusal must name the line number, got: " + err,
+    )
+
+
 def test_current_regeneration_preserves_hand_notes() raises:
     var facts = load_facts(
         "speed | Plain decode | 1 tok/s | bench/planted.md\n"

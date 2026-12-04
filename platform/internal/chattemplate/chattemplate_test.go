@@ -562,6 +562,36 @@ func TestToJSONFilterRefusals(t *testing.T) {
 	}
 }
 
+// TestContainerEqualityIsDeep is the G205 proof for valuesEqual:
+// lists and dicts compare by content, as Python compares them,
+// where before every container comparison answered false.
+func TestContainerEqualityIsDeep(t *testing.T) {
+	cases := map[string]string{
+		`{% if [1, 2] == [1, 2] %}yes{% else %}no{% endif %}`:                             "yes",
+		`{% if [1, 2] == [2, 1] %}yes{% else %}no{% endif %}`:                             "no",
+		`{% if [1, 2] != [1, 3] %}yes{% else %}no{% endif %}`:                             "yes",
+		`{% if {'a': 1} == {'a': 1} %}yes{% else %}no{% endif %}`:                         "yes",
+		`{% if {'a': 1} == {'a': 2} %}yes{% else %}no{% endif %}`:                         "no",
+		`{% if {'a': [1, {'b': 2}]} == {'a': [1, {'b': 2}]} %}yes{% else %}no{% endif %}`: "yes",
+		`{% if [1] in [[1], [2]] %}yes{% else %}no{% endif %}`:                            "yes",
+	}
+	for tmpl, want := range cases {
+		if got := render(t, tmpl, nil, chattemplate.Params{}); got != want {
+			t.Fatalf("%s: got %q, want %q", tmpl, got, want)
+		}
+	}
+}
+
+// TestToJSONIndentCappedByName is the G205 proof for the indent
+// cap: an absurd indent refuses with ErrBudget at validation
+// time, before any padding is allocated.
+func TestToJSONIndentCappedByName(t *testing.T) {
+	_, err := chattemplate.Render(`{{ {'a': 1} | tojson(indent=100000000) }}`, nil, chattemplate.Params{})
+	if !errors.Is(err, chattemplate.ErrBudget) {
+		t.Fatalf("err = %v, want ErrBudget", err)
+	}
+}
+
 // A tool message with an explicit name renders that name.
 func TestGlimmerToolMessageWithName(t *testing.T) {
 	got := render(t, glimmerTemplate(t), []chattemplate.Message{

@@ -143,6 +143,31 @@ func valuesEqual(a, b value) bool {
 		return a.n == b.n
 	case vStr:
 		return a.s == b.s
+	case vList:
+		// Deep equality, as Python compares lists: same length,
+		// element-wise equal in order.
+		if len(a.list) != len(b.list) {
+			return false
+		}
+		for i := range a.list {
+			if !valuesEqual(a.list[i], b.list[i]) {
+				return false
+			}
+		}
+		return true
+	case vDict:
+		// Deep equality, as Python compares dicts: same keys,
+		// each value equal.
+		if len(a.dict) != len(b.dict) {
+			return false
+		}
+		for k, av := range a.dict {
+			bv, ok := b.dict[k]
+			if !ok || !valuesEqual(av, bv) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

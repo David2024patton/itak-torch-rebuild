@@ -633,6 +633,10 @@ func evalFilter(x *vExpr, e *env) (value, error) {
 // insertion order. The encoded text charges the output budget
 // like any other produced text: a filter can be applied to a
 // whole tool schema at every message.
+// maxToJSONIndent is the largest tojson indent the renderer
+// honors: past it the padding is a memory lever, not formatting.
+const maxToJSONIndent = 8
+
 func evalToJSON(x *vExpr, e *env, base value) (value, error) {
 	if len(x.args) > 0 {
 		return value{}, fmt.Errorf("%w: filter \"tojson\" takes keyword arguments only", ErrUnsupported)
@@ -648,6 +652,13 @@ func evalToJSON(x *vExpr, e *env, base value) (value, error) {
 		case "indent":
 			if v.kind != vNum || v.n < 0 || v.n != float64(int(v.n)) {
 				return value{}, fmt.Errorf("%w: filter \"tojson\" indent is not a non-negative integer", ErrUnsupported)
+			}
+			if v.n > maxToJSONIndent {
+				// The indent is refused at validation time, before
+				// the padding is materialized: an unbounded indent
+				// is a memory lever the output budget only sees
+				// after the allocation.
+				return value{}, fmt.Errorf("%w: filter \"tojson\" indent over %d", ErrBudget, maxToJSONIndent)
 			}
 			indent = int(v.n)
 		case "sort_keys":

@@ -189,7 +189,7 @@ fn dequantized(view: &TensorView) -> TensorData {
     TensorData {
         name: view.name.clone(),
         shape: view.shape.clone(),
-        data: gguf::dequant::dequantize(ty, &view.data, count),
+        data: gguf::dequant::dequantize(ty, &view.data, count).expect("dequantize"),
     }
 }
 

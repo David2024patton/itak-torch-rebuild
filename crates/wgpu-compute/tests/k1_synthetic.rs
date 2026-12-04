@@ -57,7 +57,7 @@ fn k1_proj_matches_cpu_reference_on_synthetic_rows() {
     };
     let view = synthetic_tensor();
     let input = lcg_input(3, 256);
-    let weights = gguf::dequant::dequantize(GgmlType::Q4K, &view.data, 256 * 3);
+    let weights = gguf::dequant::dequantize(GgmlType::Q4K, &view.data, 256 * 3).expect("dequantize");
     let expected = torch_math::matvec(&weights, 3, 256, &input).expect("cpu reference");
 
     // One row (decode shape) and two rows (batch through one

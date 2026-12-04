@@ -490,7 +490,7 @@ fn run(
                         let draft = DflashModel::with_diag(
                             dcfg.clone(),
                             dweights,
-                            Arc::new(DflashStderrDiag),
+                            Arc::new(DflashStderrDiag { prefix: "dflash" }),
                         );
                         let source = itak_loader::DflashTensorSource::new(&target_file);
                         let embedding = source
@@ -519,7 +519,7 @@ fn run(
                             Some(&embedding),
                             Some(&output_head),
                             DflashSessionConfig { kv_capacity },
-                            Arc::new(DflashStderrDiag),
+                            Arc::new(DflashStderrDiag { prefix: "dflash" }),
                         )
                         .map_err(|e| e.to_string())?;
                         println!(

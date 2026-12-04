@@ -139,7 +139,7 @@ fn k10_gemm_matches_cpu_reference_across_batches() {
     let ctx = backend.context();
     let (inn, out_rows) = (512usize, 100usize); // 100 is not a tile multiple
     let bytes = synthetic_q4k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows).expect("dequantize");
     let k1 = K1Pipeline::new(&ctx.device).expect("k1 pipeline");
     let weights = k1
         .upload(ctx, "synthetic.q4k", &bytes, inn, out_rows)
@@ -168,7 +168,7 @@ fn k10_gemm_act_forms_match_cpu_reference() {
     // its own stride.
     let (inn, out_rows, batch) = (512usize, 96usize, 29usize);
     let bytes = synthetic_q4k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows).expect("dequantize");
     let k1 = K1Pipeline::new(&ctx.device).expect("k1 pipeline");
     let weights = k1
         .upload(ctx, "synthetic.q4k.act", &bytes, inn, out_rows)
@@ -235,7 +235,7 @@ fn k11_gemm_matches_cpu_reference_across_batches() {
     let ctx = backend.context();
     let (inn, out_rows) = (512usize, 100usize);
     let bytes = synthetic_q6k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows).expect("dequantize");
     let k2 = K2Pipeline::new(&ctx.device).expect("k2 pipeline");
     let weights = k2
         .upload(ctx, "synthetic.q6k", &bytes, inn, out_rows)
@@ -260,7 +260,7 @@ fn k11_gemm_swiglu_matches_cpu_reference() {
     let ctx = backend.context();
     let (inn, out_rows, batch) = (512usize, 96usize, 29usize);
     let bytes = synthetic_q6k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows).expect("dequantize");
     let k2 = K2Pipeline::new(&ctx.device).expect("k2 pipeline");
     let weights = k2
         .upload(ctx, "synthetic.q6k.act", &bytes, inn, out_rows)

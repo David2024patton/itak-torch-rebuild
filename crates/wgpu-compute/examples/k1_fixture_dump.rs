@@ -120,7 +120,7 @@ fn main() -> ExitCode {
     );
 
     let input = lcg_input(seed, inn);
-    let weights = gguf::dequant::dequantize(GgmlType::Q4K, &bytes, inn * out);
+    let weights = gguf::dequant::dequantize(GgmlType::Q4K, &bytes, inn * out).expect("dequantize");
     let expected = torch_math::matvec(&weights, out, inn, &input).expect("cpu reference matvec");
 
     for (name, data) in [

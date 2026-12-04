@@ -108,7 +108,7 @@ fn k2_proj_matches_cpu_reference_on_synthetic_rows() {
     };
     let view = synthetic_q6k_tensor();
     let input = lcg_input(3, 256);
-    let weights = gguf::dequant::dequantize(GgmlType::Q6K, &view.data, 256 * 3);
+    let weights = gguf::dequant::dequantize(GgmlType::Q6K, &view.data, 256 * 3).expect("dequantize");
     let expected = torch_math::matvec(&weights, 3, 256, &input).expect("cpu reference");
 
     let one = backend.proj(&input, &view, 1).expect("gpu proj, one row");
@@ -129,7 +129,7 @@ fn k3_proj_matches_cpu_reference_on_synthetic_rows() {
     };
     let view = synthetic_q5k_tensor();
     let input = lcg_input(3, 256);
-    let weights = gguf::dequant::dequantize(GgmlType::Q5K, &view.data, 256 * 3);
+    let weights = gguf::dequant::dequantize(GgmlType::Q5K, &view.data, 256 * 3).expect("dequantize");
     let expected = torch_math::matvec(&weights, 3, 256, &input).expect("cpu reference");
 
     let one = backend.proj(&input, &view, 1).expect("gpu proj, one row");
@@ -170,7 +170,7 @@ fn k3_proj_matches_cpu_reference_across_the_2d_grid() {
         data: Arc::from(data.into_boxed_slice()),
     };
     let input = lcg_input(9, 256);
-    let weights = gguf::dequant::dequantize(GgmlType::Q5K, &view.data, 256 * ROWS);
+    let weights = gguf::dequant::dequantize(GgmlType::Q5K, &view.data, 256 * ROWS).expect("dequantize");
     let expected = torch_math::matvec(&weights, ROWS, 256, &input).expect("cpu reference");
     let got = backend.proj(&input, &view, 1).expect("gpu proj, 2d grid");
     assert_matches("k3 2d grid", &got, &expected);

@@ -106,7 +106,7 @@ fn main() -> ExitCode {
     // CPU reference: gguf's dequantizer is ggml-exact, and matvec
     // sums in row order; the GPU sums in a tree, so the comparison
     // tolerance is relative to the output's own scale.
-    let weights = gguf::dequant::dequantize(GgmlType::Q6K, &bytes, inn * out);
+    let weights = gguf::dequant::dequantize(GgmlType::Q6K, &bytes, inn * out).expect("dequantize");
     let expected = torch_math::matvec(&weights, out, inn, &input).expect("cpu reference matvec");
 
     let backend = match WgpuCompute::with_policy(&DetectPolicy::default()) {

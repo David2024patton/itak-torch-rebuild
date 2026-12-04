@@ -58,7 +58,7 @@ fn synthetic_q6k(in_elems: usize, out_rows: usize) -> Vec<u8> {
 /// The CPU f32 reference: dequantize the tensor once,
 /// then matvec per batch row.
 fn reference_f32(bytes: &[u8], inn: usize, out_rows: usize, x: &[f32], batch: usize) -> Vec<f32> {
-    let weights = gguf::dequant::dequantize(GgmlType::Q6K, bytes, inn * out_rows);
+    let weights = gguf::dequant::dequantize(GgmlType::Q6K, bytes, inn * out_rows).expect("dequantize");
     let mut out = Vec::with_capacity(batch * out_rows);
     for b in 0..batch {
         out.extend_from_slice(

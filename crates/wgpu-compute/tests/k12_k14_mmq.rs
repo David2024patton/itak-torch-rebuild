@@ -459,7 +459,7 @@ fn k13_mmq_matches_quantized_reference_across_batches() {
     let ctx = backend.context();
     let (inn, out_rows) = (512usize, 100usize);
     let bytes = synthetic_q4k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q4K, &bytes, inn * out_rows).expect("dequantize");
     let k1 = K1Pipeline::new(&ctx.device).expect("k1 pipeline");
     let weights = k1
         .upload(ctx, "synthetic.q4k", &bytes, inn, out_rows)
@@ -590,7 +590,7 @@ fn k14_mmq_matches_quantized_reference_across_batches() {
     let ctx = backend.context();
     let (inn, out_rows) = (512usize, 100usize);
     let bytes = synthetic_q6k(inn, out_rows);
-    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows);
+    let w_ref = gguf::dequant::dequantize(gguf::GgmlType::Q6K, &bytes, inn * out_rows).expect("dequantize");
     let k2 = K2Pipeline::new(&ctx.device).expect("k2 pipeline");
     let weights = k2
         .upload(ctx, "synthetic.q6k", &bytes, inn, out_rows)

@@ -213,7 +213,7 @@ fn run(
         Some(DflashModel::with_diag(
             dcfg.clone(),
             dweights,
-            Arc::new(DflashStderrDiag),
+            Arc::new(DflashStderrDiag { prefix: "dflash" }),
         ))
     };
 

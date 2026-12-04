@@ -125,7 +125,7 @@ fn build_session(
     report.require_complete().map_err(|e| e.to_string())?;
     let dweights =
         itak_loader::load_dflash_weights(&draft_file, &dcfg).map_err(|e| e.to_string())?;
-    let draft = DflashModel::with_diag(dcfg, dweights, Arc::new(DflashStderrDiag));
+    let draft = DflashModel::with_diag(dcfg, dweights, Arc::new(DflashStderrDiag { prefix: "dflash" }));
 
     let target_file = gguf::GgufFile::open(Path::new(target_path)).map_err(|e| e.to_string())?;
     let gcfg = itak_loader::load_config(&target_file).map_err(|e| e.to_string())?;

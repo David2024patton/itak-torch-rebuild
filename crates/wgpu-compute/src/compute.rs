@@ -1353,7 +1353,8 @@ impl Compute for WgpuCompute {
                 ),
             ));
         }
-        let w = gguf::dequant::dequantize(ty, &weight.data, elements);
+        let w = gguf::dequant::dequantize(ty, &weight.data, elements)
+            .map_err(|e| step_failed(step, e.to_string()))?;
         self.k4
             .rms_norm(&self.ctx, x, &w, rows, eps)
             .map_err(|e| step_failed(step, e.to_string()))

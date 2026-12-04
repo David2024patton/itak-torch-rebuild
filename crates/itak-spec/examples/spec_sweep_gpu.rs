@@ -164,7 +164,7 @@ fn build_session(
         Some(&embedding),
         Some(&output_head),
         DflashSessionConfig::default(),
-        Arc::new(DflashStderrDiag),
+        Arc::new(DflashStderrDiag { prefix: "dflash" }),
     )
     .map_err(|e| e.to_string())?;
     let speculator = DflashSpeculator::gpu(draft_session);

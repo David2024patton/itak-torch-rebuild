@@ -1467,7 +1467,12 @@ pub(crate) fn upload_norm(
         });
     }
     let n = view.shape[0] as usize;
-    let values = gguf::dequant::dequantize(ty, &view.data, n);
+    let values = gguf::dequant::dequantize(ty, &view.data, n).map_err(|e| {
+        GlimmerError::StepFailed {
+            step,
+            detail: e.to_string(),
+        }
+    })?;
     Ok(backend.context().upload_f32(&view.name, &values))
 }
 

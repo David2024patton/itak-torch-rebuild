@@ -442,6 +442,11 @@ impl KvCache {
                 actual: v.len(),
             });
         }
+        if k.iter().chain(v.iter()).any(|x| !x.is_finite()) {
+            return Err(AttentionError::NonFinite {
+                what: "kv_append_non_finite: refusing a non-finite K/V row",
+            });
+        }
         // While a checkpoint is live, an append may not land at or
         // beyond the first position the checkpoint did not save: it
         // would write a ring slot no snapshot holds, and a later

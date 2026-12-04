@@ -9,6 +9,26 @@ fn row(kv_heads: usize, head_dim: usize, fill: f32) -> Vec<f32> {
 }
 
 #[test]
+fn append_refuses_non_finite_rows_by_name() {
+    // G260: a NaN key row or an infinite value row is refused by
+    // name at append and stores nothing; finite appends are
+    // unchanged.
+    let mut cache = KvCache::new(&[LayerKind::Global], 1, 2).unwrap();
+    let err = cache
+        .append(0, &[1.0, f32::NAN], &[0.0, 0.0], 0)
+        .expect_err("NaN key row must refuse");
+    assert!(matches!(err, AttentionError::NonFinite { .. }), "{err}");
+    assert_eq!(cache.stored_len(0).unwrap(), 0);
+    let err = cache
+        .append(0, &[1.0, 1.0], &[0.0, f32::INFINITY], 0)
+        .expect_err("infinite value row must refuse");
+    assert!(matches!(err, AttentionError::NonFinite { .. }), "{err}");
+    assert_eq!(cache.stored_len(0).unwrap(), 0);
+    cache.append(0, &[1.0, 2.0], &[3.0, 4.0], 0).unwrap();
+    assert_eq!(cache.stored_len(0).unwrap(), 1);
+}
+
+#[test]
 fn glimmer_pattern_is_39_windowed_13_global() {
     let pattern = glimmer_layer_pattern();
     assert_eq!(pattern.len(), 52);

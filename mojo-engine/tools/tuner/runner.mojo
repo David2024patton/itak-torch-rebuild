@@ -15,9 +15,13 @@
 #                 tree staging, tenant drain, golden
 #                 gate, stage runs, record-back, tenant
 #                 restore) and refuse to run without
-#                 TUNER_CARD_CONFIRM=1. Preparation
-#                 only: this harness never executes a
-#                 card script.
+#                 TUNER_CARD_CONFIRM=1. Steps and stages
+#                 the harness cannot perform itself are
+#                 not echoed as if done: each refuses
+#                 loudly by name (exit 3), so a prepared
+#                 script never exits 0 having only
+#                 echoed. Preparation only: this harness
+#                 never executes a card script.
 #   record        append one stage row to a sweep
 #                 ledger (the card window's way back
 #                 in), then regenerate the report.
@@ -429,18 +433,23 @@ def _card_script(
         out += "TUNER_TABLE_FILE=\"" + opts.out_dir + "/steps/" + combo.id + ".table\"\n"
         out += "export MOJO_ENGINE_DISPATCH_TABLE=\"$(cat \"$TUNER_TABLE_FILE\")\"\n"
     out += "\n# --- named RUNBOOK steps ---\n"
+    out += "# Steps this harness cannot perform itself are NOT\n"
+    out += "# echoed as if done: each one refuses loudly, naming\n"
+    out += "# the unwired step, and exits 3. A prepared script\n"
+    out += "# must never exit 0 having only echoed intent.\n"
     out += "phase_lock() { exec 9>/tmp/itak-phase.lock; flock -w 14400 9; }\n"
-    out += "stage_tree() { echo 'stage the sweep tree by git archive of the recorded commit; verify sha256 before use'; }\n"
-    out += "tenant_drain() { echo 'pin deploy-glimmer-llama-1 restart policy to no, drain card tenants, verify /health quiet'; }\n"
-    out += "tenant_restore() { echo 'restore tenants, verify /health = 200 on 8091/18098/8095'; }\n"
-    out += "golden_gate() { echo 'teacher-forced first-8 must match the applicable golden record before any timing counts'; }\n"
-    out += "record_back() { echo 'file each stage result with: tuner record --combo " + combo.id + " --stage <stage> --verdict <verdict> --detail <k=v;k=v>'; }\n\n"
+    out += "stage_tree() { echo 'tuner_card_step_unwired: stage_tree (stage the sweep tree by git archive of the recorded commit; verify sha256 before use) is not wired in this script; perform it by hand under the RUNBOOK' >&2; exit 3; }\n"
+    out += "tenant_drain() { echo 'tuner_card_step_unwired: tenant_drain (pin deploy-glimmer-llama-1 restart policy to no, drain card tenants, verify /health quiet) is not wired in this script; perform it by hand under the RUNBOOK' >&2; exit 3; }\n"
+    out += "tenant_restore() { echo 'tuner_card_step_unwired: tenant_restore (restore tenants, verify /health = 200 on 8091/18098/8095) is not wired in this script; perform it by hand under the RUNBOOK' >&2; exit 3; }\n"
+    out += "golden_gate() { echo 'tuner_card_step_unwired: golden_gate (teacher-forced first-8 must match the applicable golden record before any timing counts) is not wired in this script; perform it by hand under the RUNBOOK' >&2; exit 3; }\n"
+    out += "record_back() { echo 'tuner_card_step_unwired: record_back (file each stage result with: tuner record --combo " + combo.id + " --stage <stage> --verdict <verdict> --detail <k=v;k=v>) is not wired in this script; perform it by hand under the RUNBOOK' >&2; exit 3; }\n\n"
     out += "phase_lock\nstage_tree\ntenant_drain\ngolden_gate\n"
     for si in range(len(missing)):
         var stage = missing[si]
         if stage == "resolve":
             continue
-        out += "echo 'stage " + stage + " via " + stage_executor(stage) + "'\n"
+        out += "echo 'tuner_card_stage_unwired: stage " + stage + " via " + stage_executor(stage) + " is not wired in this script; run the stage by hand under the RUNBOOK and file it with record mode' >&2\n"
+        out += "exit 3\n"
     out += "record_back\ntenant_restore\n"
     return out
 

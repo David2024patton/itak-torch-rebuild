@@ -47,7 +47,7 @@ bash tools/tuner/run_host.sh            # sweep id host-dry, tier 1
 bash tools/tuner/run_tuner_tests.sh     # the harness's own suite
 ```
 
-Re-running a sweep id resumes from its ledger: recorded stages are not re-run. Card stages are prepared, never executed, by `prepare-card` mode: one script per canonical combination under the sweep's `steps/`, carrying the RUNBOOK discipline as named steps and refusing to run without `TUNER_CARD_CONFIRM=1`. A card window files results back with the `record` mode; the report regenerates from the ledger.
+Re-running a sweep id resumes from its ledger: recorded stages are not re-run. Card stages are prepared, never executed, by `prepare-card` mode: one script per canonical combination under the sweep's `steps/`, carrying the RUNBOOK discipline as named steps and refusing to run without `TUNER_CARD_CONFIRM=1`. Steps and stages the harness cannot perform itself are not echoed as if done: each refuses loudly by name (`tuner_card_step_unwired` / `tuner_card_stage_unwired`, exit 3), so a prepared script never exits 0 having only echoed. A card window files results back with the `record` mode; the report regenerates from the ledger.
 
 ## The bench pages
 

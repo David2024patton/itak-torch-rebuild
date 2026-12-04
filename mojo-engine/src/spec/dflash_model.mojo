@@ -331,6 +331,12 @@ struct DflashModel(Movable):
         var borrowed_output: TensorSlot,
     ) raises:
         self.cfg = cfg.copy()
+        if self.cfg.hidden % 256 != 0:
+            raise Error(
+                "spec_dflash_bad_shape: draft hidden "
+                + String(self.cfg.hidden)
+                + " is not a whole number of 256-element super-blocks"
+            )
         # Variant gates first: a different draft refuses
         # before any weight is trusted.
         for gate in [

@@ -55,10 +55,10 @@ from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 from config.telemetry import TelemetryKnobs, load_telemetry
 
-# The new engine line starts at 1.1 under the repo's versioning
-# scheme (1.<release number>, counting up, never resets).
-# 1.2: Wave A landed (GGUF loader, tuned K1, the GEMV shape
-# family, the elementwise ops, the tokenizer).
+# Versioning is real SemVer (major.minor.patch). History:
+# the line ran as 1.<release number> up to the standing
+# 1.07 release, which reads 1.7.0 under SemVer (Cycle-1
+# fix T36).
 # Cycle-1 fix T36: the constant now carries real SemVer
 # (major.minor.patch, the repo's versioning law): the
 # standing 1.07 release reads 1.7.0.

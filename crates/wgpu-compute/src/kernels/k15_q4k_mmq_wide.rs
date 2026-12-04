@@ -56,13 +56,17 @@
 //! reassociation noise. The activation transform stays in
 //! K12, upstream, exactly as in K13.
 //!
-//! Selection: the session tries this kernel first for
+//! Selection: at the shipped default the wide form is out
+//! of the ladder entirely, and this kernel is reached only
+//! when the wide row threshold is lowered by env override;
+//! in that position the session tries this kernel first for
 //! chunk projections at or past the wide row threshold
 //! (the backend's `WGPU_COMPUTE_MMQ_WIDE_MIN_ROWS` config,
-//! default 32 rows; see `crate::compute`), then K13, then
-//! the GEMM: the same fallback ladder, one rung longer,
-//! every refusal logged by name. Single-row decode never
-//! reaches any of them.
+//! default 65 rows (past the 64-row chunk cap, so the wide
+//! form is out of the ladder by default); see
+//! `crate::compute`), then K13, then the GEMM: the same
+//! fallback ladder, one rung longer, every refusal logged
+//! by name. Single-row decode never reaches any of them.
 
 use crate::device::GpuContext;
 use crate::error::{Result, WgpuError};

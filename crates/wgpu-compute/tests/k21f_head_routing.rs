@@ -368,21 +368,36 @@ fn mmv_ceiling_unset() -> bool {
     std::env::var_os(MMV_MAX_ROWS_ENV).is_none()
 }
 
+/// The arm-selection refusal every arm test and
+/// `diag_ready` share. Returns true when the arm is not
+/// selected by this process's env: the caller returns
+/// after printing the skip reason. Under
+/// WGPU_COMPUTE_TEST_REQUIRE_GPU=1 an unselected arm is
+/// a failed gate instead: it panics by name, so a
+/// required-GPU run can never pass an arm that never
+/// executed.
+fn arm_not_selected(test: &str, reason: &str) -> bool {
+    if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+        panic!("{test}: arm not selected under WGPU_COMPUTE_TEST_REQUIRE_GPU=1: {reason}");
+    }
+    eprintln!("skipping {test}: {reason}");
+    true
+}
+
 /// The diag conditions both arms read their exposure from:
 /// timing mode on, and a recorder on the device (a device
 /// that grants no timestamp features records nothing, and
 /// the kernel-name assertions would read an empty table).
 fn diag_ready(test: &str, backend: &WgpuCompute) -> bool {
     if DiagMode::from_env() != DiagMode::Timing {
-        eprintln!("skipping {test}: WGPU_COMPUTE_DIAG is not `timing`");
-        return false;
+        return !arm_not_selected(test, "WGPU_COMPUTE_DIAG is not `timing`");
     }
     if backend.context().diag_recorder().is_none() {
-        eprintln!(
-            "skipping {test}: timing requested but the device granted \
-             no timestamp features, so no recorder exists"
+        return !arm_not_selected(
+            test,
+            "timing requested but the device granted no timestamp \
+             features, so no recorder exists",
         );
-        return false;
     }
     true
 }
@@ -456,19 +471,21 @@ fn assert_block_matches_cpu(res_block: &[f32], cpu_block: &[f32], vocab: usize) 
 fn block_head_stays_k3_when_the_head_switch_is_off() {
     let test = "k21f switch-off routing pin";
     if head_switch_on() {
-        if head_switch_unset() {
-            eprintln!(
-                "skipping {test}: {K21F_HEAD_ENV} is unset, which resolves \
-                 the head switch ON at the shipped default; this arm needs \
+        let reason = if head_switch_unset() {
+            format!(
+                "{K21F_HEAD_ENV} is unset, which resolves the head switch \
+                 ON at the shipped default; this arm needs \
                  {K21F_HEAD_ENV}=0 (or an unrecognized value)"
-            );
+            )
         } else {
-            eprintln!(
-                "skipping {test}: {K21F_HEAD_ENV}=1 resolves the head switch \
-                 on; this arm needs {K21F_HEAD_ENV}=0 (or an unrecognized value)"
-            );
+            format!(
+                "{K21F_HEAD_ENV}=1 resolves the head switch on; this arm \
+                 needs {K21F_HEAD_ENV}=0 (or an unrecognized value)"
+            )
+        };
+        if arm_not_selected(test, &reason) {
+            return;
         }
-        return;
     }
     let Some(backend) = backend_or_skip() else {
         return;
@@ -501,18 +518,26 @@ fn block_head_stays_k3_when_the_head_switch_is_off() {
 #[test]
 fn block_head_routes_to_k21f_at_default_construction() {
     let test = "k21f default-construction routing pin";
-    if !head_switch_unset() {
-        eprintln!(
-            "skipping {test}: {K21F_HEAD_ENV} is set; this arm needs it \
-             unset (the shipped default position)"
-        );
+    if !head_switch_unset()
+        && arm_not_selected(
+            test,
+            &format!(
+                "{K21F_HEAD_ENV} is set; this arm needs it unset (the \
+                 shipped default position)"
+            ),
+        )
+    {
         return;
     }
-    if !mmv_ceiling_unset() {
-        eprintln!(
-            "skipping {test}: {MMV_MAX_ROWS_ENV} is set; this arm needs it \
-             unset (the shipped ceiling, 16)"
-        );
+    if !mmv_ceiling_unset()
+        && arm_not_selected(
+            test,
+            &format!(
+                "{MMV_MAX_ROWS_ENV} is set; this arm needs it unset (the \
+                 shipped ceiling, 16)"
+            ),
+        )
+    {
         return;
     }
     let Some(backend) = backend_or_skip() else {
@@ -538,12 +563,16 @@ fn block_head_routes_to_k21f_at_default_construction() {
 #[test]
 fn block_head_stays_k3_fused_with_the_gate_closed() {
     let test = "k21f closed-gate routing pin";
-    if !gate_explicitly_closed() {
-        eprintln!(
-            "skipping {test}: {MMV_MAX_ROWS_ENV} is not set to a closing \
-             value (unset resolves to the shipped ceiling 16, which admits \
-             the block batch); this arm needs {MMV_MAX_ROWS_ENV}=1"
-        );
+    if !gate_explicitly_closed()
+        && arm_not_selected(
+            test,
+            &format!(
+                "{MMV_MAX_ROWS_ENV} is not set to a closing value (unset \
+                 resolves to the shipped ceiling 16, which admits the \
+                 block batch); this arm needs {MMV_MAX_ROWS_ENV}=1"
+            ),
+        )
+    {
         return;
     }
     let Some(backend) = backend_or_skip() else {
@@ -573,19 +602,27 @@ fn block_head_stays_k3_fused_with_the_gate_closed() {
 #[test]
 fn block_head_routes_to_k21f_with_the_gate_open() {
     let test = "k21f open-gate routing pin";
-    if !gate_admits_block_batch() {
-        eprintln!(
-            "skipping {test}: {MMV_MAX_ROWS_ENV} does not admit the block \
-             batch (unset, unparsable, or below 16); this is the open arm"
-        );
+    if !gate_admits_block_batch()
+        && arm_not_selected(
+            test,
+            &format!(
+                "{MMV_MAX_ROWS_ENV} does not admit the block batch \
+                 (unset, unparsable, or below 16); this is the open arm"
+            ),
+        )
+    {
         return;
     }
-    if !head_switch_explicitly_on() {
-        eprintln!(
-            "skipping {test}: {K21F_HEAD_ENV} is not the exact \"1\"; this \
-             arm needs the switch set explicitly (unset resolves on too, \
-             but that position is the default-construction arm's)"
-        );
+    if !head_switch_explicitly_on()
+        && arm_not_selected(
+            test,
+            &format!(
+                "{K21F_HEAD_ENV} is not the exact \"1\"; this arm needs \
+                 the switch set explicitly (unset resolves on too, but \
+                 that position is the default-construction arm's)"
+            ),
+        )
+    {
         return;
     }
     let Some(backend) = backend_or_skip() else {

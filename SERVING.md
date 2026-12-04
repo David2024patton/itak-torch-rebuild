@@ -107,8 +107,10 @@ load failure exits non-zero with the named error.
 
 - One JSON object per line on the socket. Frame kinds: `hello` /
   `hello_ack` (protocol 1), `ping` / `pong`, `debug` /
-  `debug_info`, `generate` answered by streamed `token` frames and a
-  terminal `done` frame, or an `error` frame with a named code;
+  `debug_info`, `generate` answered by streamed `token` frames, the
+  final token frame itself carrying `done` true and `finish_reason`
+  set (there is no separate done frame), or an `error` frame with a
+  named code;
   `embed` answered by an `embeddings` frame; `chat_template`
   answered by the model's template frame or the named
   `no_chat_template` error.
@@ -128,8 +130,9 @@ load failure exits non-zero with the named error.
   submissions past its capacity refuse as `engine_busy`.
 - Error codes and their HTTP mapping: `bad_request`,
   `context_overflow`, `model_not_found`, and `protocol_mismatch`
-  map to 400; `forward_failed`, `detokenize_failed`, and
-  `engine_died` map to 502; `engine_busy` maps to 503. A failure
+  map to 400; `forward_failed`, `detokenize_failed`,
+  `engine_died`, `unknown_op`, `bad_frame`, and `internal` map to
+  502; `engine_busy` maps to 503. A failure
   after streaming has begun reaches the client as a named terminal
   error (an SSE error frame when streaming, the honest status when
   not), never as a truncated 200.

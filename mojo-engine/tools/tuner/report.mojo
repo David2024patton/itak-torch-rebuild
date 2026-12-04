@@ -295,6 +295,12 @@ def generate_report(
     out += _ranked_table(
         "Draft at history 2,100", rows, combos, "draft", "draft2100"
     )
+    out += _ranked_table(
+        "Prefill @4,096", rows, combos, "long_context", "prefill4096"
+    )
+    out += _ranked_table(
+        "Decode at 4,096 stored", rows, combos, "long_context", "attn4096"
+    )
     out += "## Refused combinations\n\n"
     var refused = List[String]()
     for ci in range(len(combos)):

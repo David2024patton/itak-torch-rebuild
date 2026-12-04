@@ -616,6 +616,30 @@ def test_best_known_decode_depth_shapes() raises:
     )
 
 
+def test_report_long_context_tables() raises:
+    # The sweep report ranks the long-context shapes the
+    # battery's long_context leg records (prefill4096 and
+    # attn4096 in the stage row's detail).
+    var combos = List[Combination]()
+    combos.append(Combination("combo-a", 1, "knob", "synthetic"))
+    var rows = List[LedgerRow]()
+    rows.append(LedgerRow("s", "combo-a", "long_context", "MEASURED", "prefill4096=210.5;fp4096=1.5;attn4096=28.25"))
+    var inv = build_inventory(SRC, "")
+    var report = generate_report("s", rows, combos, inv)
+    assert_true(
+        find_sub(report, "## Prefill @4,096") >= 0,
+        "the report must carry the Prefill @4,096 table",
+    )
+    assert_true(
+        find_sub(report, "## Decode at 4,096 stored") >= 0,
+        "the report must carry the wrap-depth decode table",
+    )
+    assert_true(
+        find_sub(report, "210.5") >= 0 and find_sub(report, "28.25") >= 0,
+        "the planted long-context figures must be ranked",
+    )
+
+
 def test_golden_verdicts() raises:
     var records = load_golden_records("tools/tuner/golden_records.txt")
     var reference = List[Int]()
@@ -760,6 +784,25 @@ def test_battery_conditional_legs() raises:
     assert_true(
         list_contains(legs, "draft"),
         "a cache-layout preset changes KV bytes: draft legs apply",
+    )
+    assert_true(
+        list_contains(default_legs, "long_context"),
+        "default runs the long-context legs",
+    )
+    var prefill_legs = legs_for(prefill_knob, inv)
+    assert_true(
+        not list_contains(prefill_legs, "long_context"),
+        "a plain prefill knob runs no long-context legs",
+    )
+    legs = legs_for(gqa_single, inv)
+    assert_true(
+        list_contains(legs, "long_context"),
+        "an attention single runs the long-context legs",
+    )
+    legs = legs_for(cache_path, inv)
+    assert_true(
+        list_contains(legs, "long_context"),
+        "a cache path runs the long-context legs",
     )
 
 

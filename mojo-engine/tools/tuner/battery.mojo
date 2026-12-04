@@ -32,6 +32,25 @@
 #   draft        (card) draft effective tok/s at
 #                histories 20 and 2,100; only for
 #                combinations that touch the spec path.
+#   long_context (card) prefill tok/s and the hidden
+#                fingerprint at 4,096, plus decode
+#                tok/s at 4,096 stored tokens (a depth
+#                past the 2,048 sliding window, so the
+#                ring wraps); only for combinations
+#                that touch attention or the cache.
+#                Its row detail carries prefill4096,
+#                fp4096 and attn4096.
+#
+# Shapes deliberately excluded, with reasons: batch>1
+# legs (the battery prices the batch-1 serving shape;
+# batching is a serving-policy axis, not a route axis),
+# short-prompt prefill legs at 32/128 (the 512 leg
+# already prices the small-shape regime the routes
+# differ in), and prefill shapes beyond 4,096 (the
+# 4,096 leg crosses the window wrap, which is the
+# long-context behavior under test; deeper shapes are
+# priced by the dedicated long-context card proofs,
+# not the sweep).
 #
 # The default combination runs every leg: it is the
 # referee baseline every other row is read against.
@@ -47,6 +66,7 @@ comptime STAGE_PREFILL = "prefill"
 comptime STAGE_DECODE = "decode"
 comptime STAGE_DECODE_ATTN = "decode_attn"
 comptime STAGE_DRAFT = "draft"
+comptime STAGE_LONG_CONTEXT = "long_context"
 
 # The standing fingerprint pair of the promoted
 # default. Landing note (2026-12-02): the pair moved
@@ -75,6 +95,7 @@ def stage_order() -> List[String]:
     stages.append(STAGE_DECODE)
     stages.append(STAGE_DECODE_ATTN)
     stages.append(STAGE_DRAFT)
+    stages.append(STAGE_LONG_CONTEXT)
     return stages^
 
 
@@ -97,6 +118,8 @@ def stage_executor(stage: String) -> String:
         return "tests/server_proof_decode_price9.mojo (stored-depth legs)"
     if stage == STAGE_DRAFT:
         return "tests/server_proof_verify_resident.mojo (session legs)"
+    if stage == STAGE_LONG_CONTEXT:
+        return "tests/server_proof_prefill.mojo (4,096 legs) + tests/server_proof_decode_price9.mojo (wrap-depth leg)"
     return "unknown stage"
 
 
@@ -193,6 +216,8 @@ def legs_for(combo: Combination, inv: Inventory) -> List[String]:
         legs.append(STAGE_DECODE_ATTN)
     if _touches_spec(combo, inv):
         legs.append(STAGE_DRAFT)
+    if _touches_attention_or_cache(combo, inv):
+        legs.append(STAGE_LONG_CONTEXT)
     return legs^
 
 

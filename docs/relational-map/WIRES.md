@@ -210,13 +210,18 @@ runs today.
 | W171 | MJ-SPEEDMON | MJ-TELEM | emits | The run summary rides the telemetry sink as one speedmon.summary span (monitor.emit_summary / emit_summary_span): windows, retained slices, tokens, mean / min / p50 / p95 tok/s from the summary struct, plus the clock, power, and busy attributes ONLY when the source supplied the reading (present count above zero), so an absent reading never reaches the collector as a number. A disabled sink makes the emission a no-op, the sink's standing discipline |
 | W172 | MJ-SPEEDMON | MJ-DIAG | emits | The monitor's own diagnostics ride the diag seam under phase speedmon: the begin line (slice width and ring bound as constructed), the device source's discovery line (which sysfs paths resolved, which read absent), and the one-line summary (summary_line: the same figures the span carries, with absent readings spelled "absent") |
 
+| W168 | MJ-RUNNER | MJ-REASONS | feeds | The runners own the reason ledger beside the telemetry sink (constructed once from the loaded config) and feed it at the choke points: the generate runner records the dispatch resolution's gate decisions after dispatched_flags and prints the ledger dump as the run's tail on every route, the serve loop records beside its tel.refusal calls at the settings-reload and connection sites, and all three mains record refusals escaping run() through the one-shot path (reasons/seam.mojo report_reason_oneshot) |
+| W169 | MJ-REASONS | MJ-DIAG | emits | Every recorded entry mirrors to the diag seam under phase reasons as it lands (ledger_started / ledger_disabled and one reason line per entry, the entry's plain_line shape), so nothing exists only in the ledger; with the seam off the ledger still holds the entries for the run-end dump |
+| W170 | MJ-CONFIG | MJ-REASONS | configures | MOJO_ENGINE_REASON_LEDGER and MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (config/reasons.mojo, registered in the settings registry under the [reasons] section, MEMORY class) decide whether the ledger exists at all and how many entries it holds; off is the default and a pure no-op, and the bound is enforced by oldest-first eviction with the drop count kept on the record |
+
 ## Totals
 
-172 wires: 155 live wires between LIVE nodes, 13 planned wires,
-4 absent wires. (Recounted from the rows at the speedmon lane,
-2026-12-04, under the standing convention that a
-wire with a PLANNED endpoint or a PLANNED-marked relation counts
-as planned: the lane added wires W168 to W172 for node
-MJ-SPEEDMON, all live, to the critic cycle-1 L172 landing's
-count of 167 wires, 150 of
+175 wires: 158 live wires between LIVE nodes, 13 planned wires,
+4 absent wires. (Recounted from the rows at the reason ledger
+landing (cycle-2 landing 9), 2026-12-05, under the standing
+convention that a wire with a PLANNED endpoint or a PLANNED-marked
+relation counts as planned: the landing added wires W173 to W175
+for node MJ-REASONS, all live (renumbered from the lane's W168 to
+W170, which the speedmon landing had already taken for
+MJ-SPEEDMON), to the speedmon landing's count of 172 wires, 155 of
 them live.)

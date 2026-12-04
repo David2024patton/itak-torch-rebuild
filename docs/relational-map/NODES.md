@@ -70,6 +70,7 @@ of it as if present and it is not in the tree.
 | MJ-DIAG | diag seam | module | LIVE |
 | MJ-TELEM | telemetry exporter (OTLP) | module | LIVE |
 | MJ-SPEEDMON | effective speed monitor | module | LIVE |
+| MJ-REASONS | reason ledger | module | LIVE |
 | PL-PATHS | precision path switchboard (paths config and resolution) | module | LIVE |
 | PL-CACHE-BF16 | BF16 cache storage route (host and device) | module | LIVE |
 | PL-CACHE-F16 | FP16 cache storage route (host and device) | module | LIVE |
@@ -152,9 +153,11 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-101 nodes: 85 LIVE (61 on the live Mojo, support, and external lines, 24 on
+102 nodes: 86 LIVE (62 on the live Mojo, support, and external lines, 24 on
 the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
-rows at the speedmon lane, 2026-12-04: MJ-SPEEDMON joined LIVE, one node
+rows at the reason ledger landing (cycle-2 landing 9),
+2026-12-05: MJ-REASONS joined LIVE, one node
+added; the speedmon lane before it, 2026-12-04: MJ-SPEEDMON joined LIVE, one node
 added; the critic cycle-1 L172 landing before it had PL-Q6K-R2 join
 LIVE, one node added; the Pathways Stage 3 landing before it had
 PL-CACHE-FP8 join

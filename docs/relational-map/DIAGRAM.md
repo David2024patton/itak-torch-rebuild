@@ -10,8 +10,9 @@ wires, matching WIRES.md.
 First built from the code at branch head b5522f2 (mojo-max-engine),
 2026-11-18. Verified against the code at branch head 6440d0a0,
 2026-12-03 (relmap visual verification pass). The generated
-visuals under tools/relmap/ are drawn from NODES.md and
-WIRES.md directly and supersede these hand-kept pictures.
+visuals under docs/relational-map/visual/ are drawn by the tool in
+tools/relmap/ from NODES.md and WIRES.md directly and supersede
+these hand-kept pictures.
 
 ## Overview
 

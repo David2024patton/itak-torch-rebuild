@@ -65,8 +65,10 @@
 //! dequantized in registers with no weight staging in
 //! workgroup memory at all (the streaming-rate
 //! research's structural verdict on both staged
-//! attempts). The session routes to it only under its
-//! own env-set threshold, which also defaults off.
+//! attempts). The session routes to it under the
+//! shared MMV env threshold
+//! (`WGPU_COMPUTE_MMV_MAX_ROWS`, shipped default 16,
+//! the full band; setting the env to 1 closes it).
 //!
 //! K21 is the Q5_K arm of the register-streaming
 //! small-batch family (K19 carries Q4_K): the same
@@ -138,6 +140,25 @@
 //! session routes to it only under its own env switch,
 //! which defaults off; see the module's own docs and
 //! `bench/k23-mmq-repack-2026-11-06.md`.
+//!
+//! K23-COOPMAT is the Q4_K MMQ product through the
+//! Vulkan cooperative matrix extension: the same MMQ
+//! math as K13 issued to the matrix units from a GLSL
+//! shader on a bridged device; it is not constructed
+//! on stock devices at all. Routing is config
+//! (`WGPU_COMPUTE_COOPMAT` in `crate::compute`); the
+//! coopmat rung is on by default since the wave20
+//! verdict flip, and this kernel serves as the
+//! fallback behind the v2 selector's explicit `0`;
+//! see the module's own docs.
+//!
+//! K24 is the register-resident v2 of K23-COOPMAT:
+//! fragments preloaded once per sub-block and an
+//! in-register accumulator fold, with K23-COOPMAT's
+//! staging, tile geometry, and buffer contract
+//! unchanged. It is the coopmat rung's shipped
+//! default form; see the module's own docs and
+//! `bench/coopmat-v2-2026-11-07.md`.
 
 pub mod k10_q4k_gemm;
 pub mod k11_q6k_gemm;

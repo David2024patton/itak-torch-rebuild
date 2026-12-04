@@ -213,7 +213,7 @@ One round of speculative decode, for one sequence. Definitions:
   committed prefix plus `pending`; the target cache lags the emitted
   sequence by exactly the pending token.
 - `n`: the verify depth for this round, `min(config.n_max, draft block
-  size, remaining token budget)`. The draft file's block size is 16;
+  size − 1, remaining token budget)`. The draft file's block size is 16;
   `n_max` is config (Section 6.3). A block carries the anchor plus at
   most 15 drafts, so `n <= 15` for Glimmer's draft
   (block_size 16 minus the anchor position; see Q1).

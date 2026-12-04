@@ -22,6 +22,17 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "run_tests: FAIL: $*" >&2; exit 1; }
 
+# Shell lint (cycle-2 fix G434): shellcheck over the gate's
+# own shell when available (absent = WARN + skip, never a
+# silent pass), and a bash -n syntax gate over the same
+# files unconditionally.
+if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck tests/run_tests.sh tests/run_loader_lane.sh tests/probes/*.sh || fail "shellcheck"
+else
+    echo "run_tests: WARN shellcheck absent, skipping shell lint" >&2
+fi
+for s in tests/run_tests.sh tests/run_loader_lane.sh tests/probes/*.sh; do bash -n "$s" || fail "bash -n $s"; done
+
 # Wave E hygiene (Lane E3, item 2): the timing harness verdict-line
 # extraction self-test (synthetic logs; pure shell, no toolchain).
 bash tests/wave_c_timing_extract_test.sh >/dev/null 2>&1 \

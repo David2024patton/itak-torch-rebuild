@@ -49,7 +49,7 @@ from std.os import getenv
 
 from config.attention import AttentionKnobs, load_attention
 from config.dispatch import DispatchKnobs, load_dispatch
-from config.kernels import KernelsKnobs, load_kernels
+from config.kernels import KernelsKnobs, load_kernels, validate_kernels
 from config.load_plan import (
     LoadPlanKnobs,
     load_load_plan,
@@ -376,6 +376,7 @@ struct EngineConfig(Copyable, Movable):
                 " source; set only one"
             )
         validate_prefill(prefill)
+        validate_kernels(kernels)
         var dispatch = load_dispatch(view)
         validate_serve(serve)
         var telemetry = load_telemetry(view)

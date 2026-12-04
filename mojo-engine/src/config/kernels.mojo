@@ -21,6 +21,18 @@ comptime DEFAULT_GEMV_WAVE32 = False
 comptime DEFAULT_FUSE_QKV = False
 comptime DEFAULT_FUSE_GATE_UP = False
 
+# Cycle-2 critic fix G196 flag (S5 S01-F3), under the
+# same law: FUSE_QKV_VDR routes the fused QKV kernel's
+# Q6_K V segment through the staged VDR kernel
+# (qkv_gemv_kernel_vdr in kernels/qkv_gemv.mojo: the
+# block's 16 scales staged once per group instead of
+# re-fetched per thread; V rows bit-identical to the
+# standing Q6_K VDR GEMV). A variant of the fused route:
+# validate_kernels refuses it by name without
+# MOJO_ENGINE_FUSE_QKV. Off by default; 0 reads back
+# qkv_gemv_kernel exactly.
+comptime DEFAULT_FUSE_QKV_VDR = False
+
 # Tuning wave flag (2026-11-29, C1), under the same law
 # (own env var, shared strict parser, off by default, earns
 # a default only with card proof): FUSE_QKV_MIXED_V lets the
@@ -110,6 +122,7 @@ struct KernelsKnobs(Copyable, Movable):
 
     var gemv_wave32: Bool
     var fuse_qkv: Bool
+    var fuse_qkv_vdr: Bool
     var fuse_gate_up: Bool
     var fuse_gate_up_set: Bool
     var fuse_qkv_mixed_v: Bool
@@ -126,6 +139,7 @@ struct KernelsKnobs(Copyable, Movable):
         out self,
         gemv_wave32: Bool = DEFAULT_GEMV_WAVE32,
         fuse_qkv: Bool = DEFAULT_FUSE_QKV,
+        fuse_qkv_vdr: Bool = DEFAULT_FUSE_QKV_VDR,
         fuse_gate_up: Bool = DEFAULT_FUSE_GATE_UP,
         fuse_gate_up_set: Bool = False,
         fuse_qkv_mixed_v: Bool = DEFAULT_FUSE_QKV_MIXED_V,
@@ -140,6 +154,7 @@ struct KernelsKnobs(Copyable, Movable):
     ):
         self.gemv_wave32 = gemv_wave32
         self.fuse_qkv = fuse_qkv
+        self.fuse_qkv_vdr = fuse_qkv_vdr
         self.fuse_gate_up = fuse_gate_up
         self.fuse_gate_up_set = fuse_gate_up_set
         self.fuse_qkv_mixed_v = fuse_qkv_mixed_v
@@ -163,6 +178,15 @@ def parse_fuse_qkv(raw: String) raises -> Bool:
     """MOJO_ENGINE_FUSE_QKV: one fused launch for the Q, K, V
     projections of a decode layer (Wave F1-B)."""
     return parse_flag(raw, "MOJO_ENGINE_FUSE_QKV")
+
+
+def parse_fuse_qkv_vdr(raw: String) raises -> Bool:
+    """MOJO_ENGINE_FUSE_QKV_VDR: run the fused QKV
+    kernel's Q6_K V segment on the staged VDR route
+    (cycle-2 critic fix G196). An explicit 0 is the
+    named opt-out that reads qkv_gemv_kernel back
+    exactly."""
+    return parse_flag(raw, "MOJO_ENGINE_FUSE_QKV_VDR")
 
 
 def parse_fuse_gate_up(raw: String) raises -> Bool:
@@ -231,6 +255,9 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     var raw_fuse_qkv = view.get("MOJO_ENGINE_FUSE_QKV")
     if raw_fuse_qkv:
         knobs.fuse_qkv = parse_fuse_qkv(raw_fuse_qkv.value())
+    var raw_fuse_qkv_vdr = view.get("MOJO_ENGINE_FUSE_QKV_VDR")
+    if raw_fuse_qkv_vdr:
+        knobs.fuse_qkv_vdr = parse_fuse_qkv_vdr(raw_fuse_qkv_vdr.value())
     var raw_fuse_gate_up = view.get("MOJO_ENGINE_FUSE_GATE_UP")
     if raw_fuse_gate_up:
         knobs.fuse_gate_up = parse_fuse_gate_up(raw_fuse_gate_up.value())
@@ -257,3 +284,18 @@ def load_kernels(view: EnvView) raises -> KernelsKnobs:
     if raw_iq_dir:
         knobs.iq_tables_dir = parse_iq_tables_dir(raw_iq_dir.value())
     return knobs^
+
+
+def validate_kernels(knobs: KernelsKnobs) raises:
+    """Cross-knob law for the kernels module, run from
+    config.load right after the module loads: the VDR V
+    segment is a variant of the fused QKV route, so
+    FUSE_QKV_VDR without FUSE_QKV is refused by name
+    (cycle-2 critic fix G196)."""
+    if knobs.fuse_qkv_vdr and not knobs.fuse_qkv:
+        raise Error(
+            "mojo_engine_config: fuse_qkv_vdr_without_fuse_qkv:"
+            " MOJO_ENGINE_FUSE_QKV_VDR=1 requires"
+            " MOJO_ENGINE_FUSE_QKV=1 (the VDR V segment is a"
+            " variant of the fused QKV kernel)"
+        )

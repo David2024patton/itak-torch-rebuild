@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 108 editable knobs, in module
+    """The registry: all 109 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -134,6 +134,7 @@ def knob_specs() -> List[KnobSpec]:
     # the scratch envelope is fixed at its max.
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_WAVE32", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV", "kernels", False))
+    specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_VDR", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_GATE_UP", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_FUSE_QKV_MIXED_V", "kernels", False))
     specs.append(KnobSpec("MOJO_ENGINE_GEMV_VDR", "kernels", False))

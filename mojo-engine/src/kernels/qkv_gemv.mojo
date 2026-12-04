@@ -53,11 +53,15 @@ from kernels.dequant import DT_Q4_K, DT_Q6_K
 from kernels.k1_gemv import SB_ELEMS, SB_WORDS, f16_to_f32_gpu, k1_gemv_cpu
 from kernels.q6k_gemv import (
     SB_BYTES as Q6_SB_BYTES,
+    VDR_GROUPS,
+    VDR_GROUP_THREADS,
     load_word,
     q6k_gemv_cpu,
     q6k_stream_quads,
+    q6k_vdr_assignment,
     signed_scale,
 )
+from kernels.q6k_gemv_r2 import q6k_r2_scale_slot, q6k_r2_stage_lane
 
 comptime THREADS = 256
 comptime GROUP_THREADS = 16
@@ -217,6 +221,177 @@ def qkv_gemv_kernel(
             var bw = (row * blocks_per_row + blk) * SB_WORDS
             acc += gate_up_block_dot(
                 w32, bw, half, w0_off, xa, xbq, xc, xd, sa, sb, sc_, sd
+            )
+        acc += shuffle_xor(acc, UInt32(1))
+        acc += shuffle_xor(acc, UInt32(2))
+        acc += shuffle_xor(acc, UInt32(4))
+        acc += shuffle_xor(acc, UInt32(8))
+        if t == 0:
+            shared[unsafe_offset=group] = acc
+        barrier()
+        if lane == 0:
+            for r in range(QK_ROWS_PER_WG):
+                var s = Float32(0.0)
+                for g in range(QK_ROWS_PER_WG):
+                    s += shared[unsafe_offset=QK_ROWS_PER_WG * r + g]
+                y[unsafe_offset=seg[1] * QK_ROWS_PER_WG + r] = s
+
+
+def qkv_gemv_kernel_vdr(
+    w_q: Pointer[UInt8, MutAnyOrigin],
+    w_k: Pointer[UInt8, MutAnyOrigin],
+    w_v: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y_q: Pointer[Float32, MutAnyOrigin],
+    y_k: Pointer[Float32, MutAnyOrigin],
+    y_v: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    q_wgs: Int32,
+    k_wgs: Int32,
+):
+    """The fused QKV projection with the V segment on the
+    staged VDR route (cycle-2 critic fix G196, S5 S01-F3),
+    behind MOJO_ENGINE_FUSE_QKV_VDR (default off; 0 reads
+    back qkv_gemv_kernel exactly; the knob refuses by
+    name without MOJO_ENGINE_FUSE_QKV). The Q and K
+    segments are qkv_gemv_kernel's verbatim. The V
+    segment keeps the fused grid (one workgroup per V
+    row) but runs the Q6_K VDR accumulation with the r2
+    cooperative staging: lanes 0..127 form VDR_GROUPS
+    groups of VDR_GROUP_THREADS (8); the block loop runs
+    over uniform slots (blk = group + slot * VDR_GROUPS,
+    the r2 slot structure, so the staging barriers stay
+    workgroup-wide and lanes 128..255 reach every
+    barrier while staging and accumulating nothing); per
+    slot, each group stages its block's 16 scales into
+    LDS (thread t stages scales 2t and 2t+1, the
+    q6k_r2_stage_lane map) and thread t == 0 stages the
+    super-scale d; after one barrier each thread
+    accumulates both halves through q6k_stream_quads
+    reading scales from LDS at the q6k_r2_scale_slot
+    indices, in the VDR kernel's exact expression and
+    ascending per-group block order, so V rows are
+    bit-identical to q6k_gemv_kernel_vdr. The finish is
+    the VDR finish: butterfly xor 1/2/4 inside the
+    aligned 8, then the shared sum over the 16 groups.
+    """
+    var bid = Int(block_idx.x)
+    var lane = Int(thread_idx.x)
+    var group = lane // GROUP_THREADS
+    var t = lane % GROUP_THREADS
+    var seg = qkv_segment(bid, Int(q_wgs), Int(k_wgs))
+    var shared = stack_allocation[
+        GROUPS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    if seg[0] == 2:
+        var row = seg[1]
+        var group8 = lane // VDR_GROUP_THREADS
+        var t8 = lane % VDR_GROUP_THREADS
+        var in_vdr = lane < VDR_GROUPS * VDR_GROUP_THREADS
+        var assign = q6k_vdr_assignment(t8)
+        var base = row * blocks_per_row * Q6_SB_BYTES
+        var w16 = w_v.unsafe_bitcast[UInt16]()
+        var scales = stack_allocation[
+            VDR_GROUPS * 16, Float32, address_space=AddressSpace.SHARED
+        ]()
+        var dsh = stack_allocation[
+            VDR_GROUPS, Float32, address_space=AddressSpace.SHARED
+        ]()
+        var stage = q6k_r2_stage_lane(t8)
+        var acc = Float32(0.0)
+        var slots = (blocks_per_row + VDR_GROUPS - 1) // VDR_GROUPS
+        for slot in range(slots):
+            var blk = group8 + slot * VDR_GROUPS
+            var active = in_vdr and blk < blocks_per_row
+            if active:
+                var sb_off = base + blk * Q6_SB_BYTES
+                var g16 = group8 * 16
+                scales[unsafe_offset=g16 + stage[0]] = signed_scale(
+                    w_v, sb_off + 192 + stage[0]
+                )
+                scales[unsafe_offset=g16 + stage[1]] = signed_scale(
+                    w_v, sb_off + 192 + stage[1]
+                )
+                if t8 == 0:
+                    dsh[unsafe_offset=group8] = f16_to_f32_gpu(
+                        UInt32(w16.unsafe_load[width=1]((sb_off + 208) // 2))
+                    )
+            barrier()
+            if active:
+                var sb_off = base + blk * Q6_SB_BYTES
+                var d = dsh[unsafe_offset=group8]
+                var sc0 = group8 * 16
+                for h in range(2):
+                    var ql0_off = assign[0] if h == 0 else assign[1]
+                    var qh_off = assign[2] if h == 0 else assign[3]
+                    var yv = assign[4] if h == 0 else assign[5]
+                    var xb = blk * SB_ELEMS + yv * 4
+                    var xa = x.unsafe_load[width=4](xb)
+                    var xbq = x.unsafe_load[width=4](xb + 32)
+                    var xc = x.unsafe_load[width=4](xb + 64)
+                    var xd = x.unsafe_load[width=4](xb + 96)
+                    var quads = q6k_stream_quads(
+                        load_word(w16, sb_off + ql0_off),
+                        load_word(w16, sb_off + ql0_off + 32),
+                        load_word(w16, sb_off + qh_off),
+                    )
+                    acc += d * (
+                        scales[
+                            unsafe_offset=sc0 + q6k_r2_scale_slot(h, 0, t8)
+                        ]
+                        * (quads[0] * xa).reduce_add()
+                        + scales[
+                            unsafe_offset=sc0 + q6k_r2_scale_slot(h, 1, t8)
+                        ]
+                        * (quads[1] * xbq).reduce_add()
+                        + scales[
+                            unsafe_offset=sc0 + q6k_r2_scale_slot(h, 2, t8)
+                        ]
+                        * (quads[2] * xc).reduce_add()
+                        + scales[
+                            unsafe_offset=sc0 + q6k_r2_scale_slot(h, 3, t8)
+                        ]
+                        * (quads[3] * xd).reduce_add()
+                    )
+            barrier()
+        if in_vdr:
+            acc += shuffle_xor(acc, UInt32(1))
+            acc += shuffle_xor(acc, UInt32(2))
+            acc += shuffle_xor(acc, UInt32(4))
+            if t8 == 0:
+                shared[unsafe_offset=group8] = acc
+        barrier()
+        if lane == 0:
+            var s = Float32(0.0)
+            for g in range(VDR_GROUPS):
+                s += shared[unsafe_offset=g]
+            y_v[unsafe_offset=row] = s
+    else:
+        # Q / K segment: verbatim from qkv_gemv_kernel.
+        var w = w_k if seg[0] == 1 else w_q
+        var y = y_k if seg[0] == 1 else y_q
+        var row_in_tile = group // QK_ROWS_PER_WG
+        var subgroup = group % QK_ROWS_PER_WG
+        var row = seg[1] * QK_ROWS_PER_WG + row_in_tile
+        var half = t // 8
+        var w0_off = 4 + 8 * half + (t % 8)
+        var yv = 16 * half + (t % 8)
+        var w32 = w.unsafe_bitcast[UInt32]()
+        var acc = Float32(0.0)
+        for blk in range(subgroup, blocks_per_row, QK_ROWS_PER_WG):
+            var xb = blk * SB_ELEMS + yv * 4
+            var xa = x.unsafe_load[width=4](xb)
+            var xbq = x.unsafe_load[width=4](xb + 32)
+            var xc = x.unsafe_load[width=4](xb + 128)
+            var xd = x.unsafe_load[width=4](xb + 160)
+            var sa = xa.reduce_add()
+            var sbv = xbq.reduce_add()
+            var sc_ = xc.reduce_add()
+            var sd = xd.reduce_add()
+            var bw = (row * blocks_per_row + blk) * SB_WORDS
+            acc += gate_up_block_dot(
+                w32, bw, half, w0_off, xa, xbq, xc, xd, sa, sbv, sc_, sd
             )
         acc += shuffle_xor(acc, UInt32(1))
         acc += shuffle_xor(acc, UInt32(2))

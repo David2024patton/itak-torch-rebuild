@@ -171,10 +171,18 @@ def read_request(
                 "serve_socket_set_timeout: setsockopt(SO_RCVTIMEO) failed"
             )
         tv.free()
+    # Cycle-2 fix G303: SO_RCVTIMEO is a per-recv IDLE
+    # timeout; the config knob documents a per-CONNECTION
+    # deadline. Enforce the documented one here: a client
+    # dripping one byte just under the idle timeout per
+    # recv held the serial accept loop indefinitely.
+    var started_ns = Int(perf_counter_ns())
     var bytes = List[UInt8]()
     var header_end = -1
     var content_length = 0
     while True:
+        if request_timeout_ms > 0 and Int(perf_counter_ns()) - started_ns > request_timeout_ms * 1_000_000:
+            raise Error("serve_socket_recv: request read deadline exceeded")
         var n = _recv_chunk(fd, bytes)
         var text = string_from_bytes_lossy(bytes.copy())
         header_end = find_header_end(text)

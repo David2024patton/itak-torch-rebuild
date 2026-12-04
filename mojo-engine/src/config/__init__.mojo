@@ -248,10 +248,12 @@ from config.settings import (
 )
 from config.telemetry import (
     DEFAULT_OTEL_ENDPOINT,
+    DEFAULT_OTEL_FLUSH_MODE,
     DEFAULT_TELEMETRY_MODE,
     TelemetryKnobs,
     load_telemetry,
     parse_otel_endpoint,
+    parse_otel_flush_mode,
     parse_telemetry_mode,
 )
 from config.tokenizer import (

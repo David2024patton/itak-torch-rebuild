@@ -180,6 +180,7 @@ def run() raises:
         "mojo-engine",
         ENGINE_VERSION,
         st.config.build_sha,
+        st.config.telemetry.flush_mode == "deferred",
     )
     if tel.enabled:
         var from_default = 0
@@ -216,6 +217,11 @@ def run() raises:
     var settings_watch = SettingsWatch(st.config.settings_file)
     while True:
         var cfd = listener.accept_conn()
+        # Cycle-2 fix G289: deferred telemetry POSTs happen
+        # here, at a request boundary, never inside a
+        # request's own handling.
+        if tel.enabled:
+            tel.drain()
         if settings_watch.changed():
             try:
                 var view = load_env_view()

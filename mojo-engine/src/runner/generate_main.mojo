@@ -134,6 +134,7 @@ def run() raises:
         ENGINE_NAME,
         ENGINE_VERSION,
         config.build_sha,
+        config.telemetry.flush_mode == "deferred",
     )
     if tel.enabled:
         var from_default = 0
@@ -398,6 +399,9 @@ def run() raises:
     var t_pf1 = perf_counter_ns()
     var prefill_ms = (t_pf1 - t_pf0) // 1_000_000
     _report_prefill(prefill_ms, generate_ms, len(out) - 1)
+    # Cycle-2 fix G289: process-exit drain of any deferred
+    # telemetry payloads (a no-op in sync mode).
+    tel.drain()
 
 
 def main():

@@ -37,20 +37,45 @@ comptime DEFAULT_OTEL_ENDPOINT = ""
 # is the named opt-out that reads back today's behavior.
 comptime DEFAULT_TELEMETRY_MODE = "diag"
 
+# Cycle-2 fix G289: the flush mode. sync is the standing
+# behavior (flush() POSTs on the caller's thread - the
+# opt-out); deferred makes flush() only enqueue the
+# serialized payload, and a drain at request boundaries
+# (serve) / process exit and batch-cap (runners) performs
+# the POST, so a dead collector can no longer stall the
+# serial serve loop inside a request. The landed default
+# is sync until the blackhole-endpoint proof promotes
+# deferred.
+comptime DEFAULT_OTEL_FLUSH_MODE = "sync"
+
 
 struct TelemetryKnobs(Copyable, Movable):
     """The telemetry module's values."""
 
     var endpoint: String
     var mode: String
+    var flush_mode: String
 
     def __init__(
         out self,
         endpoint: String = DEFAULT_OTEL_ENDPOINT,
         mode: String = DEFAULT_TELEMETRY_MODE,
+        flush_mode: String = DEFAULT_OTEL_FLUSH_MODE,
     ):
         self.endpoint = endpoint
         self.mode = mode
+        self.flush_mode = flush_mode
+
+
+def parse_otel_flush_mode(raw: String) raises -> String:
+    """MOJO_ENGINE_OTEL_FLUSH_MODE: sync | deferred."""
+    if raw == "sync" or raw == "deferred":
+        return raw
+    raise Error(
+        "mojo_engine_config: MOJO_ENGINE_OTEL_FLUSH_MODE value '"
+        + raw
+        + "' is not a flush mode (legal: sync, deferred)"
+    )
 
 
 def parse_telemetry_mode(raw: String) raises -> String:
@@ -119,4 +144,7 @@ def load_telemetry(view: EnvView) raises -> TelemetryKnobs:
     var raw_mode = view.get("MOJO_ENGINE_TELEMETRY")
     if raw_mode:
         knobs.mode = parse_telemetry_mode(raw_mode.value())
+    var raw_flush = view.get("MOJO_ENGINE_OTEL_FLUSH_MODE")
+    if raw_flush:
+        knobs.flush_mode = parse_otel_flush_mode(raw_flush.value())
     return knobs^

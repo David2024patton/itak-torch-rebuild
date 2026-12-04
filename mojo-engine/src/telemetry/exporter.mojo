@@ -73,6 +73,16 @@ struct Telemetry(Copyable, Movable):
     var batch: List[Span]
     var flushed_spans: Int
     var dropped_spans: Int
+    # Cycle-2 fix G289: deferred flush state. In deferred
+    # mode flush() only enqueues the serialized payload in
+    # `pending`; drain() performs the POSTs at the caller's
+    # boundary (request boundary in serve, process exit in
+    # the runners). The queue is capped; overflow drops the
+    # OLDEST payload with a named diag line, the same
+    # drop discipline as a failed POST.
+    var deferred: Bool
+    var pending: List[String]
+    var pending_spans: List[Int]
 
     def __init__(
         out self,
@@ -80,6 +90,7 @@ struct Telemetry(Copyable, Movable):
         service: String,
         version: String,
         build_sha: String,
+        deferred: Bool = False,
     ):
         self.endpoint = endpoint
         self.service = service
@@ -91,6 +102,9 @@ struct Telemetry(Copyable, Movable):
         self.batch = List[Span]()
         self.flushed_spans = 0
         self.dropped_spans = 0
+        self.deferred = deferred
+        self.pending = List[String]()
+        self.pending_spans = List[Int]()
         if self.enabled:
             self.trace_id = self.ids.trace_id()
             _ = log_debug(
@@ -169,13 +183,36 @@ struct Telemetry(Copyable, Movable):
         """POST the batch to the collector's traces
         endpoint. Success clears the batch; any failure
         drops it with a named diag line and the run
-        continues. Never raises."""
+        continues. Never raises.
+
+        Cycle-2 fix G289: in deferred mode this only
+        enqueues the serialized payload; drain() performs
+        the POST at the caller's boundary, so the network
+        cost never lands on a request's thread."""
         if not self.enabled or len(self.batch) == 0:
             return
         var count = len(self.batch)
         var body = payload_json(
             self.batch, self._resource_attrs(), self.version
         )
+        if self.deferred:
+            if len(self.pending) >= TELEMETRY_BATCH_MAX_SPANS:
+                var dropped = self.pending_spans[0]
+                _ = self.pending.pop(0)
+                _ = self.pending_spans.pop(0)
+                self.dropped_spans += dropped
+                _ = log_debug(
+                    "telemetry",
+                    "batch_dropped spans="
+                    + String(dropped)
+                    + " reason=telemetry_deferred_queue_full"
+                    + " dropped_total="
+                    + String(self.dropped_spans),
+                )
+            self.pending.append(body)
+            self.pending_spans.append(count)
+            self.batch = List[Span]()
+            return
         var res = post_json(
             self.endpoint, body, TELEMETRY_POST_TIMEOUT_MS
         )
@@ -202,6 +239,44 @@ struct Telemetry(Copyable, Movable):
                 + String(self.dropped_spans),
             )
         self.batch = List[Span]()
+
+    def drain(mut self):
+        """POST every queued deferred payload (cycle-2 fix
+        G289), with the same success/drop accounting as a
+        synchronous flush. Called at request boundaries by
+        the serve loop and at process exit by the runners;
+        a no-op in sync mode or when the queue is empty.
+        Never raises."""
+        if not self.enabled:
+            return
+        while len(self.pending) > 0:
+            var body = self.pending.pop(0)
+            var count = self.pending_spans.pop(0)
+            var res = post_json(
+                self.endpoint, body, TELEMETRY_POST_TIMEOUT_MS
+            )
+            if res.ok:
+                self.flushed_spans += count
+                _ = log_debug(
+                    "telemetry",
+                    "batch_flushed spans="
+                    + String(count)
+                    + " status="
+                    + String(res.status),
+                )
+            else:
+                self.dropped_spans += count
+                _ = log_debug(
+                    "telemetry",
+                    "batch_dropped spans="
+                    + String(count)
+                    + " reason="
+                    + res.reason
+                    + " status="
+                    + String(res.status)
+                    + " dropped_total="
+                    + String(self.dropped_spans),
+                )
 
     # -- Typed builders, one per event family. Each is
     # also mirrored to the diag seam by the callers'

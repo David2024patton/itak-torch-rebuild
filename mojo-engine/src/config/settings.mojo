@@ -295,6 +295,7 @@ def knob_specs() -> List[KnobSpec]:
     # the knob is restart-only like SERVE_HOST / PORT.
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
     specs.append(KnobSpec("MOJO_ENGINE_TELEMETRY", "telemetry", True))
+    specs.append(KnobSpec("MOJO_ENGINE_OTEL_FLUSH_MODE", "telemetry", True))
     # paths: the precision path selectors (Pathways
     # Stage 1). The preset, cache dtype, cache layout,
     # and activation dtype size or shape allocations, so

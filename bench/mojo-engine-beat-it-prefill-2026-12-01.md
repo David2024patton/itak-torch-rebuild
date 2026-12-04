@@ -181,8 +181,8 @@ verified the same end state.
 
 ## What remains of the gap
 
-Prefill moved 65.98 -> 135.56 tok/s at 512 (2.07x) and 62.12 ->
-116.83 at 1,022 (1.89x). Effective GEMM rate is now about
+Prefill moved 65.98 -> 135.56 tok/s at 512 (2.05x) and 62.12 ->
+116.83 at 1,022 (1.88x). Effective GEMM rate is now about
 10.8 TFLOP/s. Llama still prefills at 735-932, so a ~5.4-6.9x
 gap remains. Next named suspects, in order:
 

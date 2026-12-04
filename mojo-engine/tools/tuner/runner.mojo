@@ -36,13 +36,28 @@
 # silently rewrite every combination. run_host.sh
 # clears them; a direct caller must too.
 
-from tuner.battery import legs_for, stage_executor, stage_is_card
+from tuner.battery import (
+    golden_verdict,
+    legs_for,
+    load_golden_records,
+    stage_executor,
+    stage_is_card,
+    stage_order,
+)
 from tuner.combine import (
     Combination,
     combinations_markdown,
     enumerate_combinations,
 )
 from tuner.ledger import (
+    VERDICT_GOLDEN_FAIL,
+    VERDICT_MEASURED,
+    VERDICT_NUMERICS_REVIEW,
+    VERDICT_OK,
+    VERDICT_PASS,
+    VERDICT_REFUSED,
+    VERDICT_SKIPPED_DUPLICATE,
+    VERDICT_UNBUILT,
     LedgerRow,
     append_row,
     completed_stages,
@@ -491,11 +506,110 @@ def run_prepare_card(opts: Options) raises:
     print("tuner: prepared card scripts: " + String(written))
 
 
+def _parse_observed_first8(detail: String) raises -> List[Int]:
+    """The observed first-8 a golden record call must carry
+    in --detail as observed=<8 comma-separated ints>."""
+    var at = find_sub(detail, "observed=")
+    if at < 0:
+        raise Error(
+            "tuner_bad_args: a golden record needs --detail"
+            " observed=<8 comma-separated ints>"
+        )
+    var tail = String(detail[byte=at + 9 : detail.byte_length()])
+    var tokens = tail.split(",")
+    var first8 = List[Int]()
+    for t in range(len(tokens)):
+        try:
+            first8.append(Int(trim(String(tokens[t]))))
+        except:
+            raise Error(
+                "tuner_bad_args: observed token "
+                + String(t + 1)
+                + " is not an integer"
+            )
+    if len(first8) != 8:
+        raise Error(
+            "tuner_bad_args: observed carries "
+            + String(len(first8))
+            + " tokens, expected 8"
+        )
+    return first8^
+
+
 def run_record(opts: Options) raises:
     if opts.combo == "" or opts.stage == "" or opts.verdict == "":
         raise Error(
             "tuner_bad_args: record needs --combo, --stage and --verdict"
         )
+    # A recorded verdict is evidence; it is validated before
+    # it is filed, never filed on the caller's say-so: the
+    # combination must be an enumerated one, the stage a
+    # battery stage, the verdict in the ledger vocabulary,
+    # and the (combo, stage) pair not already recorded (a
+    # verdict, once recorded, is the record; row_for reads
+    # the first match, so a second row would be invisible
+    # everywhere the record is read).
+    var inv = build_inventory(opts.src, opts.overlay)
+    var combos = enumerate_combinations(inv, opts.max_tier)
+    var rows = read_ledger(opts.out_dir)
+    var combo_opt = _combo_by_id(combos, opts.combo)
+    if not combo_opt:
+        raise Error(
+            "tuner_record_unknown_combo: '"
+            + opts.combo
+            + "' is not an enumerated combination"
+        )
+    var stages = stage_order()
+    var stage_known = False
+    for i in range(len(stages)):
+        if stages[i] == opts.stage:
+            stage_known = True
+    if not stage_known:
+        raise Error("tuner_record_unknown_stage: '" + opts.stage + "'")
+    if (
+        opts.verdict != VERDICT_OK
+        and opts.verdict != VERDICT_REFUSED
+        and opts.verdict != VERDICT_PASS
+        and opts.verdict != VERDICT_GOLDEN_FAIL
+        and opts.verdict != VERDICT_NUMERICS_REVIEW
+        and opts.verdict != VERDICT_MEASURED
+        and opts.verdict != VERDICT_SKIPPED_DUPLICATE
+        and opts.verdict != VERDICT_UNBUILT
+    ):
+        raise Error(
+            "tuner_record_unknown_verdict: '" + opts.verdict + "'"
+        )
+    if row_for(rows, opts.combo, opts.stage):
+        raise Error(
+            "tuner_record_duplicate_stage: "
+            + opts.combo
+            + "|"
+            + opts.stage
+            + " already recorded; a verdict, once recorded,"
+            + " is the record"
+        )
+    var detail = opts.detail
+    if opts.stage == "golden":
+        # The golden verdict is recomputed from the observed
+        # first-8 against the loaded records, never filed as
+        # the caller's unverified string; the computed detail
+        # replaces the caller's free text.
+        var observed = _parse_observed_first8(opts.detail)
+        var records = load_golden_records(opts.golden_path)
+        var combo = combo_opt.value().copy()
+        var resolved = resolve_combination(combo, inv)
+        var computed = golden_verdict(records, resolved.signature, observed)
+        if opts.verdict != computed[0]:
+            raise Error(
+                "tuner_record_mismatch: caller verdict '"
+                + opts.verdict
+                + "' != computed golden verdict '"
+                + computed[0]
+                + "' ("
+                + computed[1]
+                + ")"
+            )
+        detail = computed[1]
     append_row(
         opts.out_dir,
         LedgerRow(
@@ -503,12 +617,10 @@ def run_record(opts: Options) raises:
             opts.combo,
             opts.stage,
             opts.verdict,
-            _sanitize_error_segment(opts.detail),
+            _sanitize_error_segment(detail),
         ),
     )
-    var inv = build_inventory(opts.src, opts.overlay)
-    var combos = enumerate_combinations(inv, opts.max_tier)
-    var rows = read_ledger(opts.out_dir)
+    rows = read_ledger(opts.out_dir)
     write_file(opts.out_dir + "/report.md", generate_report(opts.sweep, rows, combos, inv))
     print("tuner: recorded " + opts.combo + "|" + opts.stage + " -> " + opts.verdict)
 

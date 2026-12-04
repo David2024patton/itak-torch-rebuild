@@ -84,6 +84,9 @@ from diag import log_debug
 from kernels.dequant import (
     q6k_element_ptr,
     q5k_element_ptr,
+    read_f16_ptr,
+    scale_min_k4_ptr,
+    signed_byte,
     f16_to_f32 as dequant_f16_to_f32,
 )
 from kernels.k1_gemv import (
@@ -651,6 +654,232 @@ def q5k_gemm_tiled_kernel(
                     accs[unsafe_offset=j]
                     + val * x[unsafe_offset=(b0 + j) * Int(cols) + col]
                 )
+    var shared = stack_allocation[
+        BATCH_TILE * Q5_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    for j in range(BATCH_TILE):
+        shared[unsafe_offset=j * Q5_THREADS + tid] = accs[unsafe_offset=j]
+    barrier()
+    var stride = Q5_THREADS // 2
+    while stride > 0:
+        if tid < stride:
+            for j in range(BATCH_TILE):
+                shared[unsafe_offset=j * Q5_THREADS + tid] = (
+                    shared[unsafe_offset=j * Q5_THREADS + tid]
+                    + shared[unsafe_offset=j * Q5_THREADS + tid + stride]
+                )
+        barrier()
+        stride //= 2
+    if tid == 0:
+        for j in range(BATCH_TILE):
+            if j < n_in:
+                y[unsafe_offset=(b0 + j) * Int(rows) + row] = shared[
+                    unsafe_offset=j * Q5_THREADS
+                ]
+
+
+# ---- structure (3b): block-major tiled kernels --------------
+#
+# Cycle-2 critic fix G085 (S5 S01-F1), behind
+# MOJO_ENGINE_GEMM_BLOCKDECODE (default off; 0 reads back
+# the standing *_gemm_tiled_kernel route exactly). The
+# standing tiled kernels re-decode the super-block header
+# (the f16 super-scale through the software f16 loop,
+# plus the scale bytes) for EVERY element through
+# q6k_element_ptr / q5k_element_ptr, although all 256
+# elements of a super-block share one d (and dmin) and
+# only 16 scales. These variants walk the row block by
+# block in ascending block order: per block, threads
+# 0..15 cooperatively decode the block's 16 scales and
+# thread 0 decodes d (and dmin), all into LDS; one
+# barrier; then each thread computes its element(s) of
+# the block from the cached header in the identical
+# expression the per-element helpers use, accumulating
+# into the same BATCH_TILE register accumulators in the
+# same ascending column order the standing tiled kernel
+# accumulates in, so results are bit-identical. The
+# finish (shared reduction tree and stores) is the
+# standing tiled kernel's verbatim.
+
+
+def q6k_gemm_tiled_bd_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var tiles = (Int(batch) + BATCH_TILE - 1) // BATCH_TILE
+    var idx = Int(block_idx.x)
+    var row = idx // tiles
+    var b0 = (idx % tiles) * BATCH_TILE
+    var n_in = BATCH_TILE
+    if b0 + n_in > Int(batch):
+        n_in = Int(batch) - b0
+    var tid = Int(thread_idx.x)
+    var row_bytes = (Int(cols) // SB_ELEMS) * Q6_SB_BYTES
+    var base = row * row_bytes
+    var accs = stack_allocation[BATCH_TILE, Float32]()
+    for j in range(BATCH_TILE):
+        accs[unsafe_offset=j] = Float32(0.0)
+    var bd_scales = stack_allocation[
+        16, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var bd_d = stack_allocation[
+        1, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    for blk in range(blocks_per_row):
+        var sb_off = base + blk * Q6_SB_BYTES
+        if tid < 16:
+            bd_scales[unsafe_offset=tid] = Float32(
+                signed_byte(w[unsafe_offset=sb_off + 192 + tid])
+            )
+        if tid == 0:
+            bd_d[unsafe_offset=0] = read_f16_ptr(w, sb_off + 208)
+        barrier()
+        var within = tid
+        var half = within >> 7
+        var r = within & 127
+        var stream = r >> 5
+        var l = r & 31
+        var is_ = l >> 4
+        var ql_base = sb_off + half * 64
+        var qh_byte = Int(w[unsafe_offset=sb_off + 128 + half * 32 + l])
+        var ql_byte: Int
+        var hq: Int
+        var sc_idx: Int
+        if stream == 0:
+            ql_byte = Int(w[unsafe_offset=ql_base + l])
+            hq = qh_byte & 3
+            sc_idx = is_
+        elif stream == 1:
+            ql_byte = Int(w[unsafe_offset=ql_base + 32 + l])
+            hq = (qh_byte >> 2) & 3
+            sc_idx = is_ + 2
+        elif stream == 2:
+            ql_byte = Int(w[unsafe_offset=ql_base + l])
+            hq = (qh_byte >> 4) & 3
+            sc_idx = is_ + 4
+        else:
+            ql_byte = Int(w[unsafe_offset=ql_base + 32 + l])
+            hq = (qh_byte >> 6) & 3
+            sc_idx = is_ + 6
+        var nib = (ql_byte & 0xF) if stream < 2 else (ql_byte >> 4)
+        var q = nib | (hq << 4)
+        var val = (
+            bd_d[unsafe_offset=0]
+            * bd_scales[unsafe_offset=half * 8 + sc_idx]
+            * Float32(q - 32)
+        )
+        var col = blk * SB_ELEMS + within
+        for j in range(BATCH_TILE):
+            if j < n_in:
+                accs[unsafe_offset=j] = (
+                    accs[unsafe_offset=j]
+                    + val * x[unsafe_offset=(b0 + j) * Int(cols) + col]
+                )
+        barrier()
+    var shared = stack_allocation[
+        BATCH_TILE * Q6_THREADS, Float32, address_space=AddressSpace.SHARED
+    ]()
+    for j in range(BATCH_TILE):
+        shared[unsafe_offset=j * Q6_THREADS + tid] = accs[unsafe_offset=j]
+    barrier()
+    var stride = Q6_THREADS // 2
+    while stride > 0:
+        if tid < stride:
+            for j in range(BATCH_TILE):
+                shared[unsafe_offset=j * Q6_THREADS + tid] = (
+                    shared[unsafe_offset=j * Q6_THREADS + tid]
+                    + shared[unsafe_offset=j * Q6_THREADS + tid + stride]
+                )
+        barrier()
+        stride //= 2
+    if tid == 0:
+        for j in range(BATCH_TILE):
+            if j < n_in:
+                y[unsafe_offset=(b0 + j) * Int(rows) + row] = shared[
+                    unsafe_offset=j * Q6_THREADS
+                ]
+
+
+def q5k_gemm_tiled_bd_kernel(
+    w: Pointer[UInt8, MutAnyOrigin],
+    x: Pointer[Float32, MutAnyOrigin],
+    y: Pointer[Float32, MutAnyOrigin],
+    cols: Int32,
+    batch: Int32,
+    rows: Int32,
+):
+    var tiles = (Int(batch) + BATCH_TILE - 1) // BATCH_TILE
+    var idx = Int(block_idx.x)
+    var row = idx // tiles
+    var b0 = (idx % tiles) * BATCH_TILE
+    var n_in = BATCH_TILE
+    if b0 + n_in > Int(batch):
+        n_in = Int(batch) - b0
+    var tid = Int(thread_idx.x)
+    var row_bytes = (Int(cols) // SB_ELEMS) * Q5_SB_BYTES
+    var base = row * row_bytes
+    var accs = stack_allocation[BATCH_TILE, Float32]()
+    for j in range(BATCH_TILE):
+        accs[unsafe_offset=j] = Float32(0.0)
+    var bd_scales = stack_allocation[
+        8, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var bd_mins = stack_allocation[
+        8, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var bd_d = stack_allocation[
+        1, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var bd_dmin = stack_allocation[
+        1, Float32, address_space=AddressSpace.SHARED
+    ]()
+    var blocks_per_row = Int(cols) // SB_ELEMS
+    for blk in range(blocks_per_row):
+        var sb_off = base + blk * Q5_SB_BYTES
+        if tid < 8:
+            var sm = scale_min_k4_ptr(tid, w, sb_off)
+            bd_scales[unsafe_offset=tid] = sm[0]
+            bd_mins[unsafe_offset=tid] = sm[1]
+        if tid == 0:
+            bd_d[unsafe_offset=0] = read_f16_ptr(w, sb_off)
+            bd_dmin[unsafe_offset=0] = read_f16_ptr(w, sb_off + 2)
+        barrier()
+        # Q5_THREADS (128) is half of SB_ELEMS: each thread
+        # computes elements tid and tid + 128 of the block,
+        # in that order - the standing tiled kernel's own
+        # per-thread column order.
+        for e in range(2):
+            var within = tid + e * Q5_THREADS
+            var g = within >> 6
+            var p = within & 63
+            var l = p & 31
+            var byte = Int(w[unsafe_offset=sb_off + 48 + g * 32 + l])
+            var qh = Int(w[unsafe_offset=sb_off + 16 + l])
+            var pair = within >> 5
+            var q: Int
+            if p < 32:
+                q = (byte & 0xF) + (16 if qh & (1 << pair) != 0 else 0)
+            else:
+                q = (byte >> 4) + (16 if qh & (1 << pair) != 0 else 0)
+            var val = (
+                bd_d[unsafe_offset=0]
+                * bd_scales[unsafe_offset=pair]
+                * Float32(q)
+                - bd_dmin[unsafe_offset=0] * bd_mins[unsafe_offset=pair]
+            )
+            var col = blk * SB_ELEMS + within
+            for j in range(BATCH_TILE):
+                if j < n_in:
+                    accs[unsafe_offset=j] = (
+                        accs[unsafe_offset=j]
+                        + val * x[unsafe_offset=(b0 + j) * Int(cols) + col]
+                    )
+        barrier()
     var shared = stack_allocation[
         BATCH_TILE * Q5_THREADS, Float32, address_space=AddressSpace.SHARED
     ]()

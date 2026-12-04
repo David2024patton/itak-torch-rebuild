@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 106 editable knobs, in module
+    """The registry: all 107 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -147,6 +147,9 @@ def knob_specs() -> List[KnobSpec]:
     )
     specs.append(
         KnobSpec("MOJO_ENGINE_GEMM_TILED_MIN_BATCH", "prefill", False)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_GEMM_BLOCKDECODE", "prefill", False)
     )
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS", "prefill", False)

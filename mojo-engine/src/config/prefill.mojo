@@ -23,6 +23,18 @@ from config.core import EnvView, _parse_positive, parse_flag
 comptime DEFAULT_PREFILL_GEMM_MIN_BATCH = 2
 comptime DEFAULT_GEMM_TILED_MIN_BATCH = 8
 
+# Cycle-2 critic fix G085 flag (S5 S01-F1), under the
+# same law as every experiment flag here: GEMM_BLOCKDECODE
+# routes the Q6_K / Q5_K register-tiled prefill GEMMs
+# through the block-major variants in kernels/gemm.mojo
+# (q6k_gemm_tiled_bd_kernel / q5k_gemm_tiled_bd_kernel:
+# each super-block's header decoded once into LDS per
+# workgroup instead of per element; bit-identical to the
+# standing tiled kernels by construction). Off by
+# default; 0 reads back the standing *_gemm_tiled_kernel
+# route exactly.
+comptime DEFAULT_GEMM_BLOCKDECODE = False
+
 # Prefill routing knob (Wave E, Lane E1): a prompt at or
 # above PREFILL_BATCH_MIN_TOKENS tokens takes the batched
 # prefill route (GEMM projections + resident batch layer
@@ -382,6 +394,7 @@ struct PrefillKnobs(Copyable, Movable):
 
     var gemm_min_batch: Int
     var gemm_tiled_min_batch: Int
+    var gemm_blockdecode: Bool
     var batch_min_tokens: Int
     var wmma: Bool
     var wmma_wide: Bool
@@ -411,6 +424,7 @@ struct PrefillKnobs(Copyable, Movable):
         out self,
         gemm_min_batch: Int = DEFAULT_PREFILL_GEMM_MIN_BATCH,
         gemm_tiled_min_batch: Int = DEFAULT_GEMM_TILED_MIN_BATCH,
+        gemm_blockdecode: Bool = DEFAULT_GEMM_BLOCKDECODE,
         batch_min_tokens: Int = DEFAULT_PREFILL_BATCH_MIN_TOKENS,
         wmma: Bool = DEFAULT_PREFILL_WMMA,
         wmma_wide: Bool = DEFAULT_PREFILL_WMMA_WIDE,
@@ -438,6 +452,7 @@ struct PrefillKnobs(Copyable, Movable):
     ):
         self.gemm_min_batch = gemm_min_batch
         self.gemm_tiled_min_batch = gemm_tiled_min_batch
+        self.gemm_blockdecode = gemm_blockdecode
         self.batch_min_tokens = batch_min_tokens
         self.wmma = wmma
         self.wmma_wide = wmma_wide
@@ -484,6 +499,15 @@ def parse_gemm_tiled_min_batch(raw: String) raises -> Int:
     whole number.
     """
     return _parse_positive(raw, "MOJO_ENGINE_GEMM_TILED_MIN_BATCH")
+
+
+def parse_gemm_blockdecode(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GEMM_BLOCKDECODE: run the Q6_K / Q5_K
+    register-tiled prefill GEMMs through the block-major
+    header-caching variants (cycle-2 critic fix G085).
+    An explicit 0 is the named opt-out that reads the
+    standing tiled kernels back exactly."""
+    return parse_flag(raw, "MOJO_ENGINE_GEMM_BLOCKDECODE")
 
 
 def parse_prefill_batch_min_tokens(raw: String) raises -> Int:
@@ -631,6 +655,11 @@ def load_prefill(view: EnvView) raises -> PrefillKnobs:
     if raw_tiled:
         knobs.gemm_tiled_min_batch = parse_gemm_tiled_min_batch(
             raw_tiled.value()
+        )
+    var raw_blockdecode = view.get("MOJO_ENGINE_GEMM_BLOCKDECODE")
+    if raw_blockdecode:
+        knobs.gemm_blockdecode = parse_gemm_blockdecode(
+            raw_blockdecode.value()
         )
     var raw_route = view.get("MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS")
     if raw_route:

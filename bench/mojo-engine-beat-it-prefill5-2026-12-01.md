@@ -309,9 +309,9 @@ proof passed again on the promoted tree
 ## 4. Remaining gap and next suspect
 
 Prefill at the promoted default: 334.42 tok/s at
-512 tokens, 303.17 at 1,022. Against llama's
-735-932 at 512 (the head-to-head baseline), the
-gap at 512 is now about 2.2-2.8x.
+512 tokens, 303.17 at 1,022. Against llama.cpp's 840 @512
+(2026-12-01 head-to-head, neutral shape), the gap is ~2.5x
+(840 / 334.42); against the fork's 931.92 @512 it is ~2.8x.
 
 Re-ranked suspects for the next wave, from this
 wave's own price table:

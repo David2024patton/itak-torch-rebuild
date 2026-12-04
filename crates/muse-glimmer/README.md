@@ -8,13 +8,9 @@ layers, window 2048; 13 global layers at indices 3, 7, ..., 51; hidden
 500000; logit softcap 20.0, scale 0.19611613; untied Q5_K head; vocab
 202048). Dissection: `~/workspace/glimmer-blueprint/GLIMMER-DISSECTION.md`.
 
-## Status: wired and serving
+## Status: LIVE, paused
 
-This crate is the architecture the serving engine runs. Its trait
-seams are implemented by the sibling crates, and the full forward
-generates on the real file end to end (integration record:
-crates/itak-loader/INTEGRATION-RUN-B.md and the serving proofs in
-bench/ at the repo root).
+This crate is code-complete on the paused Rust line (David's 2026-11-07 order; docs/MAP.md is the status record). It is not the serving engine. Its trait seams are implemented by the sibling crates, and the full forward generated on the real file end to end in the paused line's integration record (crates/itak-loader/INTEGRATION-RUN-B.md).
 
 Real today:
 

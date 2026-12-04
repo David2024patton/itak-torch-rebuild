@@ -7,8 +7,7 @@
 //! with scale 0.19611613). Full dissection:
 //! `~/workspace/glimmer-blueprint/GLIMMER-DISSECTION.md`.
 //!
-//! Status: wired and serving (see this crate's README for the status
-//! record and its integration references). What is real:
+//! Status: LIVE, paused (David's 2026-11-07 order; see docs/MAP.md). What is real:
 //!
 //! - [`GlimmerConfig`] parsed from the file's own GGUF metadata, every
 //!   required key named when absent, the layer pattern derived from

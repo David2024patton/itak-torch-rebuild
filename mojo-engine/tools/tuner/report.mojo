@@ -95,6 +95,8 @@ def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
     var golden = row_for(rows, combo, "golden")
     if golden and golden.value().verdict == "NUMERICS-REVIEW":
         flags.append("NUMERICS-REVIEW")
+    if golden and golden.value().verdict == "GOLDEN_FAIL":
+        flags.append("GOLDEN_FAIL")
     var fp = row_for(rows, combo, "fingerprint")
     if fp:
         var detail = fp.value().detail
@@ -154,6 +156,11 @@ def _ranked_rows(
     var out = List[RankedRow]()
     for ci in range(len(combos)):
         var combo = combos[ci].id
+        if _golden_verdict_of(rows, combo) == "GOLDEN_FAIL":
+            # A combination that failed the golden gate is
+            # not a candidate for best-known, however fast
+            # its (wrong) numbers are.
+            continue
         var row_opt = row_for(rows, combo, stage)
         if not row_opt:
             continue

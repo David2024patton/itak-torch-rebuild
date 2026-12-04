@@ -71,6 +71,8 @@ from tuner.ledger import (
 from tuner.registry import build_inventory
 from tuner.report import (
     FilingInfo,
+    best_known_section,
+    combo_flags,
     current_sections,
     filing_info,
     fresh_current,
@@ -554,6 +556,38 @@ def test_report_ranks_and_flags() raises:
     assert_true(
         find_sub(mid_row, "NUMERICS-REVIEW") < 0,
         "drift 5.96e-07 inside the bound must not flag",
+    )
+
+
+def test_golden_fail_flagged_and_unranked() raises:
+    # A combination whose golden stage returned GOLDEN_FAIL
+    # carries the GOLDEN_FAIL flag and is excluded from the
+    # ranked rows: its speed was measured on wrong tokens.
+    var combos = List[Combination]()
+    combos.append(Combination("combo-bad", 1, "knob", "synthetic"))
+    combos.append(Combination("combo-good", 1, "knob", "synthetic"))
+    var rows = List[LedgerRow]()
+    rows.append(LedgerRow("s", "combo-bad", "prefill", "MEASURED", "prefill512=999;prefill1022=999"))
+    rows.append(LedgerRow("s", "combo-bad", "golden", "GOLDEN_FAIL", "diverges"))
+    rows.append(LedgerRow("s", "combo-good", "prefill", "MEASURED", "prefill512=100;prefill1022=90"))
+    rows.append(LedgerRow("s", "combo-good", "golden", "PASS", "matches"))
+    var flags = combo_flags(rows, "combo-bad")
+    assert_true(
+        list_contains(flags, "GOLDEN_FAIL"),
+        "a GOLDEN_FAIL golden verdict must surface as a flag",
+    )
+    var inv = build_inventory(SRC, "")
+    var report = generate_report("s", rows, combos, inv)
+    var section_start = find_sub(report, "## Prefill @512")
+    var section_end = find_sub(report, "## Prefill @1,022")
+    var section = String(report[byte=section_start:section_end])
+    assert_true(
+        find_sub(section, "combo-bad") < 0,
+        "a GOLDEN_FAIL combination must not appear in ranked rows",
+    )
+    assert_true(
+        find_sub(section, "| 1 | combo-good") >= 0,
+        "the passing combination must rank first once the failure is excluded",
     )
 
 

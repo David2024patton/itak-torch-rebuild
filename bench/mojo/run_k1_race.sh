@@ -5,7 +5,7 @@
 # VRAM drained, then alternates the wgpu and Mojo arms.
 #   K1_BENCH=wgpu|mojo|both   arm selection (default both)
 #   REPS=N ITERS=N WARMUP=N   shape of the race (defaults 3/200/20)
-set -u
+set -euo pipefail
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor
 # telemetry is OFF, always. Modular tools never phone home to
@@ -66,9 +66,9 @@ fi
 echo "race: drain gate PASS (used=$used <= $DRAIN_MAX_BYTES)"
 
 echo "=== fixture dump (wgpu correctness vs CPU reference) ==="
-"$BIN/k1_fixture_dump" --out "$FIX"
+"$BIN/k1_fixture_dump" --out "$FIX" || { echo "race: FAIL: k1_fixture_dump"; exit 1; }
 echo "=== k1_check anchor (official harness) ==="
-"$BIN/k1_check"
+"$BIN/k1_check" || { echo "race: FAIL: k1_check anchor"; exit 1; }
 
 echo "=== mojo correctness run ==="
 ( cd ~/mojo-probe/probe && MOJO_KERNEL_DEBUG=1 ./k1_gemv "$FIX" --iters 0 )
@@ -80,11 +80,13 @@ echo "=== interleaved race: REPS=$REPS ITERS=$ITERS WARMUP=$WARMUP ARM=$ARM ==="
 for rep in $(seq 1 "$REPS"); do
   if [ "$ARM" = "both" ] || [ "$ARM" = "wgpu" ]; then
     echo "--- rep $rep wgpu ---"
-    "$BIN/k1_bench" --budget-mib 72 --iters "$ITERS" --warmup "$WARMUP" | grep -E "resident set|iters|verdict" 
+    "$BIN/k1_bench" --budget-mib 72 --iters "$ITERS" --warmup "$WARMUP" > "$FIX/wgpu_rep$rep.out" 2>&1 || { echo "race: FAIL: k1_bench rep $rep"; exit 1; }
+    grep -E "resident set|iters|verdict" "$FIX/wgpu_rep$rep.out" || { echo "race: FAIL: k1_bench rep $rep produced no verdict lines"; exit 1; }
   fi
   if [ "$ARM" = "both" ] || [ "$ARM" = "mojo" ]; then
     echo "--- rep $rep mojo ---"
-    ( cd ~/mojo-probe/probe && ./k1_gemv "$FIX" --iters "$ITERS" --warmup "$WARMUP" --out "$FIX/mojo_out_rep$rep.bin" | grep -E "MOJO_TIMING|MOJO_OUT|REFUSAL" )
+    ( cd ~/mojo-probe/probe && ./k1_gemv "$FIX" --iters "$ITERS" --warmup "$WARMUP" --out "$FIX/mojo_out_rep$rep.bin" > "$FIX/mojo_rep$rep.out" 2>&1 ) || { echo "race: FAIL: k1_gemv rep $rep"; exit 1; }
+    grep -E "MOJO_TIMING|MOJO_OUT|REFUSAL" "$FIX/mojo_rep$rep.out" || { echo "race: FAIL: k1_gemv rep $rep produced no timing lines"; exit 1; }
   fi
 done
 echo "race: done"

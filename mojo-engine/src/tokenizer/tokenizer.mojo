@@ -34,8 +34,10 @@
 #   tokenizer_unsupported_model, tokenizer_scores_length_mismatch,
 #   tokenizer_unencodable_symbol, tokenizer_invalid_token_id,
 #   tokenizer_malformed_byte_token, tokenizer_invalid_utf8,
-#   tokenizer_missing_byte_token (the last three live in
-#   byte_level.mojo / spm.mojo).
+#   tokenizer_missing_byte_token (tokenizer_invalid_utf8
+#   lives in byte_level.mojo, tokenizer_missing_byte_token in
+#   spm.mojo, and tokenizer_malformed_byte_token in this file's
+#   decode path).
 
 from std.collections import Dict
 

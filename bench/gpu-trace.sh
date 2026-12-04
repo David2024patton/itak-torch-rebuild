@@ -146,6 +146,11 @@ LABEL="$(printf '%s' "$LABEL_RAW" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-48)"
 [ -n "$LABEL" ] || LABEL="run"
 TRACES_DIR="${GPU_TRACE_DIR:-$ROOT/bench/traces}"
 INTERVAL="${GPU_TRACE_INTERVAL:-0.1}"
+case "$INTERVAL" in
+  ''|*[!0-9.]*)
+    echo "FAIL: GPU_TRACE_INTERVAL '$INTERVAL' is not a positive number" >&2; exit 2 ;;
+esac
+awk "BEGIN { exit !($INTERVAL > 0) }" || { echo "FAIL: GPU_TRACE_INTERVAL '$INTERVAL' is not a positive number" >&2; exit 2; }
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_NAME="$STAMP-$LABEL"
 RUNDIR="$TRACES_DIR/$RUN_NAME"

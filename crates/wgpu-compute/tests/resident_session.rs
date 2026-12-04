@@ -810,10 +810,22 @@ fn resident_session_diag_smoke_report() {
 
     let Some(out_path) = std::env::var_os(DIAG_OUT_ENV) else {
         eprintln!("skipping diag smoke: {DIAG_OUT_ENV} is not set");
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!(
+                "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but {DIAG_OUT_ENV} is not set; \
+                 the diag smoke report cannot run"
+            );
+        }
         return;
     };
     if DiagMode::from_env() != DiagMode::Timing {
         eprintln!("skipping diag smoke: WGPU_COMPUTE_DIAG is not `timing`");
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!(
+                "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but WGPU_COMPUTE_DIAG is not \
+                 `timing`; the diag smoke report cannot run"
+            );
+        }
         return;
     }
     let backend = match WgpuCompute::new() {
@@ -899,6 +911,12 @@ fn resident_session_diag_drains_itself() {
 
     if DiagMode::from_env() != DiagMode::Timing {
         eprintln!("skipping diag self-drain: WGPU_COMPUTE_DIAG is not `timing`");
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!(
+                "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but WGPU_COMPUTE_DIAG is not \
+                 `timing`; the diag self-drain check cannot run"
+            );
+        }
         return;
     }
     let backend = match WgpuCompute::new() {
@@ -979,6 +997,12 @@ fn resident_session_diag_off_by_default() {
 
     if DiagMode::from_env() != DiagMode::Off {
         eprintln!("skipping diag off check: this process runs with diag on");
+        if std::env::var("WGPU_COMPUTE_TEST_REQUIRE_GPU").is_ok_and(|v| v == "1") {
+            panic!(
+                "WGPU_COMPUTE_TEST_REQUIRE_GPU=1 but this process runs with diag on; \
+                 the off-mode contract cannot be checked in-process"
+            );
+        }
         return;
     }
     let backend = match WgpuCompute::new() {

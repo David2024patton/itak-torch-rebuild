@@ -1,8 +1,10 @@
 <!--
 WHAT THIS FILE IS: the design spec for the itak-spec module (speculative
-decoding) in the iTaK Torch rebuild. Design only: no engine code is
-specified into existence here, and nothing in this file is a claim that
-code exists. PLAN.md S6 says what itak-spec must contain and ARCHITECTURE.md
+decoding) in the iTaK Torch rebuild. Design first, written 2026-10-29:
+no engine code is specified into existence here. Sections that record
+a landing (the LANDED notes in Section 3) are claims that code exists,
+each cited to the file it was read from; everything else in this file
+is design, not a claim that code exists. PLAN.md S6 says what itak-spec must contain and ARCHITECTURE.md
 Section 3.1 fixes its grid slot; this file fixes the algorithms, the
 interfaces, the rollback semantics, and the bench protocol its TODO items
 (T-3.1 to T-3.4, T-9.6, T-9.7, parked T-P.1) are executed against.

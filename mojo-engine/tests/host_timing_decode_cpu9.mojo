@@ -19,7 +19,7 @@ from std.sys import exit
 from std.time import perf_counter_ns
 
 from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
-from kernels.q5k_gemv import q5k_gemv_cpu
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu
 from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 
 

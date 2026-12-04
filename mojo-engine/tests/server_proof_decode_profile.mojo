@@ -57,7 +57,7 @@ from kernels.k1_gemv.k1_gemv import (
     THREADS as K1_THREADS,
     ROWS_PER_WG as K1_ROWS_PER_WG,
 )
-from kernels.q5k_gemv import (
+from kernels.q5k_gemv.q5k_gemv import (
     q5k_gemv_kernel,
     THREADS as Q5_THREADS,
     ROWS_PER_WG as Q5_ROWS_PER_WG,

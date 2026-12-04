@@ -29,7 +29,7 @@ from kernels.gemm import (
 )
 from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
 from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
-from kernels.q5k_gemv import q5k_gemv_cpu
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu
 from kernels.f32_gemv import f32_gemv_cpu
 
 

@@ -15,14 +15,14 @@ from max.gpu.memory import AddressSpace
 from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
-from kernels.q5k_gemv import (
+from kernels.q5k_gemv.q5k_gemv import (
     ROWS_PER_WG,
     SB_ELEMS,
     SB_WORDS,
     q5k_block_dot,
     q5k_vdr_assignment,
 )
-from kernels.q5k_gemv_vdr import VDR_GROUP_THREADS
+from kernels.q5k_gemv.q5k_gemv_vdr import VDR_GROUP_THREADS
 
 comptime VDR_G16_THREADS = 128
 comptime VDR_G16_GROUPS = VDR_G16_THREADS // VDR_GROUP_THREADS

@@ -102,7 +102,7 @@ from kernels.k1_gemv.k1_gemv import (
     SB_WORDS as K1_SB_WORDS,
 )
 from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu, THREADS as Q6_THREADS
-from kernels.q5k_gemv import q5k_gemv_cpu, THREADS as Q5_THREADS
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu, THREADS as Q5_THREADS
 from kernels.f32_gemv import f32_gemv_cpu, THREADS as F_THREADS
 
 comptime BATCH_TILE = 4

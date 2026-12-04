@@ -66,17 +66,17 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation
 
 from kernels.k1_gemv.k1_gemv import k1_gemv_kernel_vdr, vdr_grid
-from kernels.q5k_gemv import q5k_gemv_kernel
-from kernels.q5k_gemv_g16 import q5k_gemv_kernel_vdr_g16
-from kernels.q5k_gemv_r2 import (
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_kernel
+from kernels.q5k_gemv.q5k_gemv_g16 import q5k_gemv_kernel_vdr_g16
+from kernels.q5k_gemv.q5k_gemv_r2 import (
     q5k_gemv_kernel_vdr_hoist_r2,
     q5k_gemv_kernel_vdr_r2,
 )
-from kernels.q5k_gemv_vdr import (
+from kernels.q5k_gemv.q5k_gemv_vdr import (
     q5k_gemv_kernel_vdr,
     q5k_gemv_kernel_vdr_hoist,
 )
-from kernels.q5k_gemv_w32 import q5k_gemv_kernel_w32
+from kernels.q5k_gemv.q5k_gemv_w32 import q5k_gemv_kernel_w32
 
 comptime ROWS = 202048
 comptime COLS = 6656

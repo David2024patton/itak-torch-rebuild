@@ -98,7 +98,7 @@ from kernels.k1_gemv.k1_gemv import (
     k1_w32_scales,
     unpack_q_f32,
 )
-from kernels.q5k_gemv import (
+from kernels.q5k_gemv.q5k_gemv import (
     q5k_gemv_cpu,
     q5k_packed_scales,
     q5k_qh_bit_quads,

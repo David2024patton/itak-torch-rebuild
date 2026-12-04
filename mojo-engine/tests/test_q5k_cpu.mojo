@@ -19,7 +19,7 @@
 from std.math import sqrt
 from std.testing import TestSuite, assert_true, assert_equal
 
-from kernels.q5k_gemv import q5k_gemv_cpu
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu
 
 
 def lcg_next(state: UInt32) -> UInt32:

@@ -755,7 +755,16 @@ fn generate_inner(
     let mut generated = 0usize;
     let mut last_token = 0u32;
     loop {
-        let token = sampler.pick(&logits);
+        let token = match sampler.pick(&logits) {
+            Some(token) => token,
+            None => {
+                return JobOutcome::Failed {
+                    code: "sampler_failed".to_string(),
+                    message: "sampler refused: the logits row is empty or non-finite"
+                        .to_string(),
+                }
+            }
+        };
         if Some(token) == eos {
             if !flush(reply, &mut streamer, last_token) {
                 return JobOutcome::Aborted { generated };

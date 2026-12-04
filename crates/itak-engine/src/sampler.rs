@@ -105,15 +105,23 @@ impl Sampler {
     /// Pick the next token id from a finished logits row. The pick
     /// joins the penalty counts, so a repeated pick costs more
     /// under the penalties than the first one did.
-    pub fn pick(&mut self, logits: &[f32]) -> u32 {
-        let token = self.select(logits);
+    ///
+    /// Returns `None` when the row cannot name a token at all: an
+    /// empty row, or a row carrying a non-finite (NaN or infinite)
+    /// logit. Fabricating a token for such a row (the old code
+    /// returned token 0 for an empty row, and argmax silently
+    /// landed wherever the NaN comparisons fell) would put words
+    /// in the model's mouth; the caller turns `None` into the
+    /// named `sampler_failed` refusal instead.
+    pub fn pick(&mut self, logits: &[f32]) -> Option<u32> {
+        let token = self.select(logits)?;
         *self.counts.entry(token).or_insert(0) += 1;
-        token
+        Some(token)
     }
 
-    fn select(&mut self, logits: &[f32]) -> u32 {
-        if logits.is_empty() {
-            return 0;
+    fn select(&mut self, logits: &[f32]) -> Option<u32> {
+        if logits.is_empty() || logits.iter().any(|z| !z.is_finite()) {
+            return None;
         }
         // Penalized logits, in id order.
         let adjusted: Vec<f64> = logits
@@ -122,7 +130,7 @@ impl Sampler {
             .map(|(i, &z)| self.adjusted(i as u32, z))
             .collect();
         if self.is_greedy() || logits.len() <= 1 {
-            return argmax(&adjusted);
+            return Some(argmax(&adjusted));
         }
         // Candidate set: top-k by penalized logit when top-k is
         // set and smaller than the row, else the whole row.
@@ -177,11 +185,11 @@ impl Sampler {
         for &idx in &order[..keep] {
             cumulative += probs[idx].1;
             if draw < cumulative {
-                return probs[idx].0;
+                return Some(probs[idx].0);
             }
         }
         // Floating-point edge: the draw rounded up to the kept mass.
-        probs[order[keep - 1]].0
+        Some(probs[order[keep - 1]].0)
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -230,8 +238,8 @@ mod tests {
     #[test]
     fn greedy_picks_argmax_with_lowest_id_ties() {
         let mut s = Sampler::new(cfg(0.0, 0.0, 42));
-        assert_eq!(s.pick(&[1.0, 3.0, 3.0, 2.0]), 1);
-        assert_eq!(s.pick(&[-5.0, -9.0]), 0);
+        assert_eq!(s.pick(&[1.0, 3.0, 3.0, 2.0]), Some(1));
+        assert_eq!(s.pick(&[-5.0, -9.0]), Some(0));
     }
 
     #[test]
@@ -240,7 +248,7 @@ mod tests {
         // seed, so the nucleus is a single token.
         for seed in 0..16 {
             let mut s = Sampler::new(cfg(1.0, 1e-9, seed));
-            assert_eq!(s.pick(&[0.0, 10.0, 0.0, 0.0]), 1, "seed {seed}");
+            assert_eq!(s.pick(&[0.0, 10.0, 0.0, 0.0]), Some(1), "seed {seed}");
         }
     }
 
@@ -282,7 +290,7 @@ mod tests {
         let run = |c: SamplerConfig| -> Vec<u32> {
             let mut s = Sampler::new(c);
             s.observe(&[3, 3, 1]);
-            rows.iter().map(|row| s.pick(row)).collect()
+            rows.iter().map(|row| s.pick(row).expect("finite row")).collect()
         };
         assert_eq!(run(full), run(full));
         // A different seed diverges somewhere in the sequence with
@@ -300,7 +308,7 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..200u64 {
             let mut s = Sampler::new(cfg(1.0e6, 1.0, seed.wrapping_mul(7919) + 1));
-            seen.insert(s.pick(&logits));
+            seen.insert(s.pick(&logits).expect("finite row"));
         }
         assert!(seen.len() >= 3, "only saw {seen:?}");
     }
@@ -310,7 +318,7 @@ mod tests {
         let logits = [0.0, 20.0, 0.0];
         for seed in 0..16 {
             let mut s = Sampler::new(cfg(1.0, 1.0, seed * 31 + 7));
-            assert_eq!(s.pick(&logits), 1, "seed {seed}");
+            assert_eq!(s.pick(&logits), Some(1), "seed {seed}");
         }
     }
 
@@ -321,7 +329,7 @@ mod tests {
             let mut c = cfg(1.3, 1.0, seed);
             c.top_k = 1;
             let mut s = Sampler::new(c);
-            assert_eq!(s.pick(&logits), 3, "seed {seed}");
+            assert_eq!(s.pick(&logits), Some(3), "seed {seed}");
         }
     }
 
@@ -334,13 +342,13 @@ mod tests {
         let logits = [2.0, 1.9, 0.0];
         let mut plain = Sampler::new(cfg(0.0, 0.0, 1));
         plain.observe(&[0, 0, 0, 0, 0]);
-        assert_eq!(plain.pick(&logits), 0);
+        assert_eq!(plain.pick(&logits), Some(0));
 
         let mut c = cfg(0.0, 0.0, 1);
         c.frequency_penalty = 0.5;
         let mut penalized = Sampler::new(c);
         penalized.observe(&[0, 0, 0, 0, 0]);
-        assert_eq!(penalized.pick(&logits), 1);
+        assert_eq!(penalized.pick(&logits), Some(1));
     }
 
     #[test]
@@ -353,17 +361,17 @@ mod tests {
         c.presence_penalty = 0.5;
         let mut once = Sampler::new(c);
         once.observe(&[0]);
-        assert_eq!(once.pick(&logits), 1);
+        assert_eq!(once.pick(&logits), Some(1));
         let mut many = Sampler::new(c);
         many.observe(&[0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(many.pick(&logits), 1);
+        assert_eq!(many.pick(&logits), Some(1));
         // And with the weaker penalty the single hit is not enough.
         let mut weak = Sampler::new(SamplerConfig {
             presence_penalty: 0.3,
             ..c
         });
         weak.observe(&[0, 0, 0]);
-        assert_eq!(weak.pick(&logits), 0);
+        assert_eq!(weak.pick(&logits), Some(0));
     }
 
     #[test]
@@ -375,8 +383,35 @@ mod tests {
         let mut c = cfg(0.0, 0.0, 1);
         c.frequency_penalty = 0.2;
         let mut s = Sampler::new(c);
-        assert_eq!(s.pick(&logits), 0);
-        assert_eq!(s.pick(&logits), 1); // 0 now costs 0.2, sits at 0.8
-        assert_eq!(s.pick(&logits), 2); // then 1 also sits at 0.75
+        assert_eq!(s.pick(&logits), Some(0));
+        assert_eq!(s.pick(&logits), Some(1)); // 0 now costs 0.2, sits at 0.8
+        assert_eq!(s.pick(&logits), Some(2)); // then 1 also sits at 0.75
+    }
+
+    #[test]
+    fn empty_logits_row_refuses_instead_of_fabricating_token_zero() {
+        // The old select returned 0 for an empty row, inventing a
+        // token the model never produced.
+        let mut greedy = Sampler::new(cfg(0.0, 0.0, 1));
+        assert_eq!(greedy.pick(&[]), None);
+        let mut sampled = Sampler::new(cfg(1.0, 1.0, 1));
+        assert_eq!(sampled.pick(&[]), None);
+    }
+
+    #[test]
+    fn non_finite_logits_row_refuses_instead_of_picking_arbitrarily() {
+        // NaN comparisons are all false and +inf beats everything,
+        // so the old argmax landed on an arbitrary token with no
+        // sign anything was wrong.
+        for row in [
+            vec![f32::NAN, 1.0, 2.0],
+            vec![1.0, f32::INFINITY, 2.0],
+            vec![1.0, 2.0, f32::NEG_INFINITY],
+        ] {
+            let mut greedy = Sampler::new(cfg(0.0, 0.0, 1));
+            assert_eq!(greedy.pick(&row), None, "row {row:?}");
+            let mut sampled = Sampler::new(cfg(1.0, 1.0, 1));
+            assert_eq!(sampled.pick(&row), None, "row {row:?}");
+        }
     }
 }

@@ -244,7 +244,13 @@ fn main() -> ExitCode {
     let mut keep_q6: Vec<K2Weights> = Vec::new();
     let mut keep_q5: Vec<K3Weights> = Vec::new();
     for (name, ty, bytes, inn, out) in &chosen {
-        let raw = file.tensor_bytes(name).expect("tensor bytes");
+        let raw = match file.tensor_bytes(name) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("cannot read bytes of {name}: {e}");
+                return ExitCode::from(2);
+            }
+        };
         println!(
             "\n{name} ({ty:?}, {inn}x{out}, {:.1} MB)",
             *bytes as f64 / 1e6

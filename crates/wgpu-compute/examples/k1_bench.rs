@@ -212,7 +212,13 @@ fn main() -> ExitCode {
 
     let mut resident: Vec<Resident> = Vec::new();
     for (name, _bytes, inn, out) in &chosen {
-        let bytes = file.tensor_bytes(name).expect("tensor bytes");
+        let bytes = match file.tensor_bytes(name) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("cannot read bytes of {name}: {e}");
+                return ExitCode::from(2);
+            }
+        };
         let weights = match pipeline.upload(ctx, name, bytes, *inn, *out) {
             Ok(w) => w,
             Err(e) => {

@@ -257,7 +257,13 @@ fn main() -> ExitCode {
     let mut keep_q4: Vec<K1Weights> = Vec::new();
     let mut keep_q6: Vec<K2Weights> = Vec::new();
     for (name, ty, bytes, inn, out) in &chosen {
-        let raw = file.tensor_bytes(name).expect("tensor bytes");
+        let raw = match file.tensor_bytes(name) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("cannot read bytes of {name}: {e}");
+                return ExitCode::from(2);
+            }
+        };
         let input = lcg_input(7, batch as usize * inn);
         let in_buf = ctx.upload_f32("bench input", &input);
         let out_buf = ctx.scratch_buffer("bench output", (batch as usize * out * 4) as u64);

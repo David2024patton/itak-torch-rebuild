@@ -306,6 +306,11 @@ def run() raises:
                     else:
                         req_path = rest
                 tel.serve_request(method, req_path, response.byte_length())
+                # Cycle-2 fix G099: flush on the success path
+                # too - a killed server (the documented way
+                # it ends) must not lose every serve.request
+                # span since the last batch of 32.
+                tel.flush()
         except e:
             st.note("serve.refusal", "connection: " + String(e))
             tel.refusal(String(e), "serve.connection")

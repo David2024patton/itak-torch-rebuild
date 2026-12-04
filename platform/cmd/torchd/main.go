@@ -3,11 +3,12 @@
 // responses; the Rust engine process does the token math behind the
 // engine.Client seam.
 //
-// Configuration is flags plus two environment variables:
+// Configuration is flags plus three environment variables:
 //
 //	TORCH_API_KEY        required API key (no default, never hardcoded);
 //	                     at least 16 characters or startup refuses
 //	TORCH_ALLOW_NO_AUTH  set to 1 to run without a key (loudly logged)
+//	TORCH_LOG_LEVEL      slog level: debug, info (default), warn, or error
 //
 // The bind defaults to 127.0.0.1. Exposing the platform beyond localhost
 // is an explicit -addr decision by the operator, not a default, which is

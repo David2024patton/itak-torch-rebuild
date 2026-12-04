@@ -384,10 +384,12 @@ def q6k_dequant_f16_fast_kernel(
     var hi = stream >= 2
     for grp in range(2):
         var l = l8 + grp * 4
+        var qlb = w.unsafe_load[width=4](ql_base + l)
+        var qhb = w.unsafe_load[width=4](qh_base + l)
         var vals = SIMD[DType.float32, 4](0.0)
         for j in range(4):
-            var ql_byte = Int(w[unsafe_offset=ql_base + l + j])
-            var hq = (Int(w[unsafe_offset=qh_base + l + j]) >> shift) & 3
+            var ql_byte = Int(qlb[j])
+            var hq = (Int(qhb[j]) >> shift) & 3
             var nib = (ql_byte >> 4) if hi else (ql_byte & 0xF)
             vals[j] = a * Float32((nib | (hq << 4)) - 32)
         dst.unsafe_store[width=4](
@@ -420,10 +422,11 @@ def q5k_dequant_f16_fast_kernel(
     for grp in range(2):
         var o = o0 + grp * 16
         var qb = w.unsafe_load[width=4](sb_off + 48 + g * 32 + o)
+        var qhb = w.unsafe_load[width=4](sb_off + 16 + o)
         var vals = SIMD[DType.float32, 4](0.0)
         for j in range(4):
             var nib = (Int(qb[j]) >> 4) if hi else (Int(qb[j]) & 0xF)
-            var qh = Int(w[unsafe_offset=sb_off + 16 + o + j])
+            var qh = Int(qhb[j])
             var q = nib + (16 if qh & u != 0 else 0)
             vals[j] = a * Float32(q) - b
         dst.unsafe_store[width=4](

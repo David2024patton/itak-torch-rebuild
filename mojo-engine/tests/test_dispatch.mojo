@@ -2251,5 +2251,74 @@ def test_apply_dispatch_dequant_f16_arena_operator_set_stands() raises:
     assert_true(eff.prefill_dequant_f16_arena)
 
 
+def _refusal_of(spec: String) -> String:
+    try:
+        _ = parse_dispatch_table(spec)
+    except e:
+        return String(e)
+    return String("")
+
+
+def test_parser_refuses_unknown_names() raises:
+    # Cycle-2 critic fix G081: the parser validates the
+    # closed vocabularies; an unknown site, shape, batch,
+    # or variant refuses by name, naming the line.
+    var bad_site = _refusal_of(
+        "bogus.site|Q4_K|row|gfx1100|b1|vdr|1|0"
+    )
+    assert_true(bad_site.startswith("dispatch_table_unknown_site"))
+    assert_true(bad_site.find("bogus.site") != -1)
+    var bad_shape = _refusal_of(
+        "decode.gemv|Q4_K|tokens_999|gfx1100|b1|vdr|1|0"
+    )
+    assert_true(bad_shape.startswith("dispatch_table_unknown_shape"))
+    var bad_batch = _refusal_of(
+        "decode.gemv|Q4_K|row|gfx1100|b7|vdr|1|0"
+    )
+    assert_true(bad_batch.startswith("dispatch_table_unknown_batch"))
+    var bad_variant = _refusal_of(
+        "decode.gemv|Q4_K|row|gfx1100|b1|wmma_wdie|1|0"
+    )
+    assert_true(
+        bad_variant.startswith("dispatch_table_unknown_variant")
+    )
+    assert_true(bad_variant.find("wmma_wdie") != -1)
+
+
+def test_parser_refuses_empty_fields() raises:
+    # Cycle-2 critic fix G406: an empty site, arch,
+    # batch, or variant field refuses by name instead of
+    # being accepted as a live entry.
+    var no_site = _refusal_of("|Q4_K|row|gfx1100|b1|vdr|1|0")
+    assert_true(no_site.startswith("dispatch_table_empty_site"))
+    var no_arch = _refusal_of("decode.gemv|Q4_K|row||b1|vdr|1|0")
+    assert_true(no_arch.startswith("dispatch_table_empty_arch"))
+    var no_batch = _refusal_of("decode.gemv|Q4_K|row|gfx1100||vdr|1|0")
+    assert_true(no_batch.startswith("dispatch_table_empty_batch"))
+    var no_variant = _refusal_of("decode.gemv|Q4_K|row|gfx1100|b1||1|0")
+    assert_true(
+        no_variant.startswith("dispatch_table_empty_variant")
+    )
+
+
+def test_seeded_table_round_trips_through_text() raises:
+    # G081 proof: every seeded row is inside the closed
+    # vocabularies, so the seeded table formatted back
+    # to operator text parses clean.
+    var seeded = seeded_table()
+    var spec = String("")
+    for i in range(len(seeded.entries)):
+        var e = seeded.entries[i].copy()
+        spec += e.key.site + "|" + e.key.tensor_type + "|"
+        spec += e.key.shape_class + "|" + e.key.arch + "|"
+        spec += e.key.batch_class + "|" + e.variant + "|"
+        spec += "1" if e.selectable else "0"
+        spec += "|"
+        spec += "1" if e.identity else "0"
+        spec += "\n"
+    var parsed = parse_dispatch_table(spec)
+    assert_equal(len(parsed.entries), len(seeded.entries))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

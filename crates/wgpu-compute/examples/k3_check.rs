@@ -14,7 +14,7 @@
 //! output head. Run it on the machine whose GPU is under test
 //! (the 7900 XTX server): the default selection policy refuses
 //! machines without a discrete Vulkan GPU, and this tool
-//! reports that as a SKIP (exit 0), not a failure. A real
+//! reports that as a SKIP (exit 77), not a failure. A real
 //! mismatch exits 1. The CPU reference dequantizes the whole
 //! head (about 5.4 GB of f32), so this tool wants a machine
 //! with the RAM for it; the server has it.
@@ -116,7 +116,7 @@ fn main() -> ExitCode {
                 "SKIP: no suitable GPU on this machine (enumerated: [{}])",
                 seen.join("; ")
             );
-            return ExitCode::SUCCESS;
+            return ExitCode::from(77);
         }
         Err(e) => {
             eprintln!("backend construction failed: {e}");

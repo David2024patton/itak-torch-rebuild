@@ -18,7 +18,7 @@
 //!
 //! Defaults match `k1_check`: the Glimmer Q4_K_M file, its first
 //! FFN gate tensor, seed 42, shipped K1 shape. On a machine with
-//! no suitable GPU the tool reports SKIP (exit 0) after writing
+//! no suitable GPU the tool reports SKIP (exit 77) after writing
 //! the CPU-side files, like `k1_check`.
 
 use std::path::{Path, PathBuf};
@@ -141,7 +141,7 @@ fn main() -> ExitCode {
                 "SKIP: no suitable GPU on this machine (enumerated: [{}])",
                 seen.join("; ")
             );
-            return ExitCode::SUCCESS;
+            return ExitCode::from(77);
         }
         Err(e) => {
             eprintln!("backend construction failed: {e}");

@@ -11,7 +11,7 @@
 //! FFN gate tensor. Run it on the machine whose GPU is under test
 //! (the 7900 XTX server): the default selection policy refuses
 //! machines without a discrete Vulkan GPU, and this tool reports
-//! that as a SKIP (exit 0), not a failure. A real mismatch exits 1.
+//! that as a SKIP (exit 77), not a failure. A real mismatch exits 1.
 //!
 //! `--variant` selects the K1 shape under test (see
 //! `K1Shape::from_name`); the default is the shipped shape for
@@ -110,7 +110,7 @@ fn main() -> ExitCode {
                 "SKIP: no suitable GPU on this machine (enumerated: [{}])",
                 seen.join("; ")
             );
-            return ExitCode::SUCCESS;
+            return ExitCode::from(77);
         }
         Err(e) => {
             eprintln!("backend construction failed: {e}");

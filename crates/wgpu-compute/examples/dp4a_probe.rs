@@ -94,7 +94,7 @@ fn main() -> ExitCode {
                 "SKIP: no suitable GPU on this machine (enumerated: [{}])",
                 seen.join("; ")
             );
-            return ExitCode::SUCCESS;
+            return ExitCode::from(77);
         }
         Err(e) => {
             eprintln!("backend construction failed: {e}");

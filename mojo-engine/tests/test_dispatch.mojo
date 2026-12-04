@@ -2320,5 +2320,38 @@ def test_seeded_table_round_trips_through_text() raises:
     assert_equal(len(parsed.entries), len(seeded.entries))
 
 
+def test_by_name_asks_record_miss_decisions() raises:
+    # Cycle-2 critic fix G302: the q6k_vdr_r2 and
+    # q5k_vdr_hoist by-name asks record their decision
+    # on a miss too (the du/da pattern), so the ask is
+    # never invisible in the decisions record.
+    var eff = apply_dispatch(
+        empty_table(),
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+        False,
+        gemv_q5k_hoist=True,
+        gemv_q6k_r2=True,
+    )
+    var saw_q6k = False
+    var saw_q5k = False
+    for i in range(len(eff.decisions)):
+        var alarm = eff.decisions[i].alarm
+        if alarm.find("variant=q6k_vdr_r2") != -1:
+            saw_q6k = True
+            assert_true(alarm.startswith("dispatch_miss:"))
+        if alarm.find("variant=q5k_vdr_hoist") != -1:
+            saw_q5k = True
+            assert_true(alarm.startswith("dispatch_miss:"))
+    assert_true(saw_q6k)
+    assert_true(saw_q5k)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

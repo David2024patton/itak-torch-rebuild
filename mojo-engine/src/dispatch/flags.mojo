@@ -542,10 +542,9 @@ def apply_dispatch(
         )
         if dq6.hit:
             out_q6k_r2 = True
-            decisions.append(dq6^)
         elif dq6.loser:
             out_q6k_r2 = False
-            decisions.append(dq6^)
+        decisions.append(dq6^)
 
     # Beat-It Wave 11: the hoisted-header Q5_K variant is
     # asked by name at the Q5_K decode GEMV key, only
@@ -559,9 +558,7 @@ def apply_dispatch(
         )
         if dh11.hit:
             out_q5k_hoist = True
-            decisions.append(dh11^)
-        elif dh11.loser:
-            decisions.append(dh11^)
+        decisions.append(dh11^)
 
     if gemv_wave32:
         # The wave32 question is variant-shaped: what does

@@ -168,7 +168,12 @@ struct DeviceKvCheckpointBf16(Movable):
     def snapshot_bytes(self) raises -> Int:
         """Snapshot bytes at this cache's element price:
         the paths module's definition at bf16."""
-        return self.snapshot_elements() * cache_bytes_per_element("bf16")
+        return (
+            2
+            * max(1, self.plan.entries())
+            * self.row_len
+            * cache_bytes_per_element("bf16")
+        )
 
 
 struct DeviceKvCacheBf16(Movable, DeviceKvStore):

@@ -184,7 +184,12 @@ struct DeviceKvCheckpoint(Movable):
         """Snapshot bytes at this cache's element price:
         the paths module's definition at f32 (this cache
         is the standing route's store)."""
-        return self.snapshot_floats() * cache_bytes_per_element("f32")
+        return (
+            2
+            * max(1, self.plan.entries())
+            * self.row_len
+            * cache_bytes_per_element("f32")
+        )
 
 
 struct DeviceKvCache(Movable, DeviceKvStore):

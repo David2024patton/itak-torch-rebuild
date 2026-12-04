@@ -202,10 +202,16 @@ struct DeviceKvCheckpointFp8(Movable):
     def snapshot_bytes(self) raises -> Int:
         """Snapshot bytes, honestly split: codes at the
         paths definition's fp8 element price plus the
-        scales at F32 (4 B each)."""
-        return self.snapshot_elements() * cache_bytes_per_element(
+        scales at F32 (4 B each). Matches the allocation
+        in checkpoint(): each buffer holds at least one
+        row even when the plan guards no slot."""
+        var code_elems = 2 * max(1, self.plan.entries()) * self.row_len
+        var scale_count = (
+            2 * max(1, self.plan.entries()) * self.scales_per_row
+        )
+        return code_elems * cache_bytes_per_element(
             "fp8"
-        ) + self.snapshot_scale_count() * 4
+        ) + scale_count * 4
 
 
 struct DeviceKvCacheFp8(Movable, DeviceKvStore):

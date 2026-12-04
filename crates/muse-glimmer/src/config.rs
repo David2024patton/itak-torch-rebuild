@@ -147,6 +147,12 @@ impl GlimmerConfig {
                 "query head count is not a whole multiple of the KV head count, so grouped-query grouping is impossible",
             ));
         }
+        if key_length == 0 {
+            return Err(invalid(KEY_KEY_LENGTH, "key length is zero"));
+        }
+        if value_length == 0 {
+            return Err(invalid(KEY_VALUE_LENGTH, "value length is zero"));
+        }
         // The head-count times head-dim products are the row widths
         // that size KV cache rows and projection buffers downstream.
         // They are computed checked here so a pair whose product
@@ -225,12 +231,21 @@ impl GlimmerConfig {
             return Err(invalid(KEY_LOGIT_SCALE, "logit scale must be finite"));
         }
 
+        let hidden = required_u32(meta, KEY_HIDDEN)?;
+        if hidden == 0 {
+            return Err(invalid(KEY_HIDDEN, "embedding length is zero"));
+        }
+        let ffn_hidden = required_u32(meta, KEY_FFN_HIDDEN)?;
+        if ffn_hidden == 0 {
+            return Err(invalid(KEY_FFN_HIDDEN, "feed forward length is zero"));
+        }
+
         Ok(GlimmerConfig {
             name: meta.get_string(KEY_NAME),
             block_count,
             context_length,
-            hidden: required_u32(meta, KEY_HIDDEN)?,
-            ffn_hidden: required_u32(meta, KEY_FFN_HIDDEN)?,
+            hidden,
+            ffn_hidden,
             q_heads,
             kv_heads,
             key_length,
@@ -453,6 +468,51 @@ mod tests {
             GlimmerError::InvalidMetadata { key, .. } => {
                 assert_eq!(key, KEY_SLIDING_WINDOW)
             }
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn zero_key_length_is_refused_by_name() {
+        let mut meta = tiny_metadata();
+        meta.insert_u32(KEY_KEY_LENGTH, 0);
+        let err = GlimmerConfig::from_metadata(&meta).expect_err("zero key length must fail");
+        match err {
+            GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_KEY_LENGTH),
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn zero_value_length_is_refused_by_name() {
+        let mut meta = tiny_metadata();
+        meta.insert_u32(KEY_VALUE_LENGTH, 0);
+        let err = GlimmerConfig::from_metadata(&meta).expect_err("zero value length must fail");
+        match err {
+            GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_VALUE_LENGTH),
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn zero_embedding_length_is_refused_by_name() {
+        let mut meta = tiny_metadata();
+        meta.insert_u32(KEY_HIDDEN, 0);
+        let err = GlimmerConfig::from_metadata(&meta).expect_err("zero embedding length must fail");
+        match err {
+            GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_HIDDEN),
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn zero_feed_forward_length_is_refused_by_name() {
+        let mut meta = tiny_metadata();
+        meta.insert_u32(KEY_FFN_HIDDEN, 0);
+        let err =
+            GlimmerConfig::from_metadata(&meta).expect_err("zero feed forward length must fail");
+        match err {
+            GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_FFN_HIDDEN),
             other => panic!("expected InvalidMetadata, got {other:?}"),
         }
     }

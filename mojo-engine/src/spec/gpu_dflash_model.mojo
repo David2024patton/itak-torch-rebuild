@@ -865,6 +865,36 @@ struct DeviceDflashModel(Movable):
             # from the stacked buffers.
             self.cache.insert_blocks_device(rt, all_k, all_v, positions, rows)
         else:
+            # Cycle-2 fix G165 (site 2 twin): validate the
+            # whole run before the first insert -
+            # insert_block_device's own position rules under
+            # its own names, simulated over the run (the
+            # batched route's insert_blocks_device does the
+            # same internally), so a refusing round inserts
+            # nothing instead of leaving the earlier rows
+            # committed.
+            var appended_sim = self.cache.appended
+            for r in range(rows):
+                var position = positions[r]
+                if position < 0 or position >= self.cache.capacity:
+                    raise Error(
+                        "spec_dflash_sequence_too_long: insert at"
+                        " position "
+                        + String(position)
+                        + " with device cache capacity "
+                        + String(self.cache.capacity)
+                    )
+                if position > appended_sim:
+                    raise Error(
+                        "spec_dflash_cache_gap: insert at position "
+                        + String(position)
+                        + " with device cache length "
+                        + String(appended_sim)
+                        + "; positions arrive contiguously or"
+                        + " overwrite a held position"
+                    )
+                if position == appended_sim:
+                    appended_sim += 1
             for r in range(rows):
                 var k_block = self._scratch_f32(rt, cfg.block_count * k_w)
                 var v_block = self._scratch_f32(rt, cfg.block_count * v_w)

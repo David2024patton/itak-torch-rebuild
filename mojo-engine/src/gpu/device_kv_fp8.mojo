@@ -59,6 +59,7 @@ from max.gpu.memory import AddressSpace
 from config.paths import cache_bytes_per_element
 from diag import log_debug
 from gpu.context import (
+    GPU_SCRATCH_ENVELOPE_BYTES,
     GpuRuntime,
     create_zero_f32,
     create_zero_u8,
@@ -790,6 +791,24 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
             var grown = self.wide_capacity + self.wide_capacity // 2
             if grown > target:
                 target = grown
+            # Cycle-2 fix G190: the bf16 route's cycle-1
+            # fix L83 envelope check, ported: the widening
+            # pair grows outside the budget ledger, so its
+            # post-growth bytes are charged against the
+            # scratch envelope here, refusing by name past
+            # it. This route holds no native pair, so the
+            # widening pair is the whole charge.
+            var combined = target * 4 * 2
+            if combined > GPU_SCRATCH_ENVELOPE_BYTES:
+                raise Error(
+                    "gpu_budget_exceeded: cache_fp8 gather pairs"
+                    " would hold "
+                    + String(combined)
+                    + " B after this growth, past the scratch"
+                    " envelope "
+                    + String(GPU_SCRATCH_ENVELOPE_BYTES)
+                    + " B"
+                )
             var fresh_k = rt.ctx.enqueue_create_buffer[DType.float32](target)
             var fresh_v = rt.ctx.enqueue_create_buffer[DType.float32](target)
             self.wide_k.clear()

@@ -883,17 +883,25 @@ struct KvCache(Copyable, Movable):
             )
             _ = log_debug("kv.cache", "refusing: " + _refusal_msg_4)
             raise Error(_refusal_msg_4)
-        if to > self.layers[0].appended:
-            var _refusal_msg_3 = (
-                "kv_rewind_out_of_range: rewind target "
-                + String(to)
-                + " exceeds the layers' appended count "
-                + String(self.layers[0].appended)
-                + "; rewinding there would fabricate positions"
-                " that were never written"
-            )
-            _ = log_debug("kv.cache", "refusing: " + _refusal_msg_3)
-            raise Error(_refusal_msg_3)
+        # Cycle-2 fix G065: the bound is per layer, checked
+        # for EVERY layer before any resize or assignment:
+        # a drifted layer (appended below layer 0's count)
+        # must refuse here, not be raised past its written
+        # rows by the mutation loop below.
+        for layer in range(len(self.layers)):
+            if to > self.layers[layer].appended:
+                var _refusal_msg_3 = (
+                    "kv_rewind_out_of_range: rewind target "
+                    + String(to)
+                    + " exceeds layer "
+                    + String(layer)
+                    + " appended count "
+                    + String(self.layers[layer].appended)
+                    + "; rewinding there would fabricate positions"
+                    " that were never written"
+                )
+                _ = log_debug("kv.cache", "refusing: " + _refusal_msg_3)
+                raise Error(_refusal_msg_3)
         var row = self.row_len()
         var from_pos = self.layers[0].appended
         for layer in range(len(self.layers)):

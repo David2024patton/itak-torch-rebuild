@@ -363,5 +363,47 @@ def test_prefix_dtype_door_refuses_both_directions() raises:
     assert_equal(pool.cache_dtype, String("f32"))
 
 
+def test_rewind_refuses_when_a_layer_drifted() raises:
+    # Cycle-2 fix G065: rewind validates the target against
+    # EVERY layer, not layer 0 only (the f32 route's rule,
+    # this route's twin). Layer 0 drifts two positions past
+    # layer 1; a rewind to layer 0's count refuses by name
+    # and leaves both layers untouched.
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(8))
+    var cache = KvCacheBf16.new(pattern^, 2, 4)
+    for pos in range(4):
+        var row = _row(Float32(pos))
+        cache.append(0, row, row.copy(), pos)
+        cache.append(1, row, row.copy(), pos)
+    var cp = cache.checkpoint(2)
+    for pos in range(4, 6):
+        var row = _row(Float32(pos))
+        cache.append(0, row, row.copy(), pos)
+    var refused = String("")
+    try:
+        cache.rewind_to(cp, 6)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("kv_rewind_out_of_range") != -1,
+        "drifted rewind refuses as kv_rewind_out_of_range",
+    )
+    assert_true(
+        refused.find("layer 1") != -1,
+        "the refusal names the drifted layer",
+    )
+    assert_equal(cache.next_position(0), 6)
+    assert_equal(cache.next_position(1), 4)
+    for pos in range(4, 6):
+        var row = _row(Float32(pos))
+        cache.append(1, row, row.copy(), pos)
+    cache.rewind_to(cp, 5)
+    assert_equal(cache.next_position(0), 5)
+    assert_equal(cache.next_position(1), 5)
+    cache.release_checkpoint(cp)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

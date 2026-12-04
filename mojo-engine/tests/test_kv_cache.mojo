@@ -533,5 +533,45 @@ def test_checkpoint_generation_refusals() raises:
     cache.release_checkpoint(cp_b)
 
 
+def test_rewind_refuses_when_a_layer_drifted() raises:
+    # Cycle-2 fix G065: rewind validates the target against
+    # EVERY layer, not layer 0 only. Layer 0 is appended two
+    # positions past the checkpoint base while layer 1 is
+    # not (the partial-failure drift): a rewind to layer 0's
+    # count must refuse by name and leave both layers
+    # untouched; aligned layers rewind as before.
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(8))
+    var cache = KvCache.new(pattern^, 2, 4)
+    for pos in range(4):
+        _append_pos(cache, 0, 2, 4, pos)
+        _append_pos(cache, 1, 2, 4, pos)
+    var cp = cache.checkpoint(2)
+    for pos in range(4, 6):
+        _append_pos(cache, 0, 2, 4, pos)
+    var refused = String("")
+    try:
+        cache.rewind_to(cp, 6)
+    except e:
+        refused = String(e)
+    assert_true(
+        _refusal_name(refused, "kv_rewind_out_of_range"),
+        "drifted rewind refuses as kv_rewind_out_of_range",
+    )
+    assert_true(
+        refused.find("layer 1") != -1,
+        "the refusal names the drifted layer",
+    )
+    assert_equal(cache.next_position(0), 6)
+    assert_equal(cache.next_position(1), 4)
+    for pos in range(4, 6):
+        _append_pos(cache, 1, 2, 4, pos)
+    cache.rewind_to(cp, 5)
+    assert_equal(cache.next_position(0), 5)
+    assert_equal(cache.next_position(1), 5)
+    cache.release_checkpoint(cp)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

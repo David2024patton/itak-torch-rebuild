@@ -763,5 +763,63 @@ def test_fp8_golden_record_holds() raises:
         )
 
 
+def test_rewind_refuses_when_a_layer_drifted() raises:
+    # Cycle-2 fix G065: rewind validates the target against
+    # EVERY layer, not layer 0 only (the f32 route's rule,
+    # this route's twin). Layer 0 drifts two positions past
+    # layer 1; a rewind to layer 0's count refuses by name
+    # and leaves both layers untouched.
+    var pattern = List[LayerKind]()
+    pattern.append(LayerKind.make_global())
+    pattern.append(LayerKind.make_windowed(8))
+    var cache = KvCacheFp8.new(pattern^, 2, 4)
+    for pos in range(4):
+        var row = _const_row(Float32(pos + 1))
+        cache.append(0, row, row.copy(), pos)
+        cache.append(1, row, row.copy(), pos)
+    var cp = cache.checkpoint(2)
+    for pos in range(4, 6):
+        var row = _const_row(Float32(pos + 1))
+        cache.append(0, row, row.copy(), pos)
+    var refused = String("")
+    try:
+        cache.rewind_to(cp, 6)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("kv_rewind_out_of_range") != -1,
+        "drifted rewind refuses as kv_rewind_out_of_range",
+    )
+    assert_true(
+        refused.find("layer 1") != -1,
+        "the refusal names the drifted layer",
+    )
+    assert_equal(cache.next_position(0), 6)
+    assert_equal(cache.next_position(1), 4)
+    for pos in range(4, 6):
+        var row = _const_row(Float32(pos + 1))
+        cache.append(1, row, row.copy(), pos)
+    cache.rewind_to(cp, 5)
+    assert_equal(cache.next_position(0), 5)
+    assert_equal(cache.next_position(1), 5)
+    cache.release_checkpoint(cp)
+
+
+def test_fp8_block_scale_subnormal_disclosed() raises:
+    # Cycle-2 fix G375: max_abs = 2^-120 puts max_abs / 448
+    # in the F32 subnormal range; the scale is stored as-is
+    # (nonzero, subnormal), as the docstring now discloses.
+    var max_abs = _f32_from_bits(58720256)  # 2^-120 exactly
+    var scale = fp8_block_scale(max_abs)
+    assert_true(scale != Float32(0.0), "subnormal scale is stored, not flushed")
+    assert_true(
+        scale < Float32(1.18e-38),
+        "the stored scale is below the smallest normal F32 (2^-126)",
+    )
+    # A normal-range block keeps a normal scale.
+    var big = fp8_block_scale(_f32_from_bits(226492416))  # 2^-100
+    assert_true(big > Float32(1.18e-38), "2^-100 block scale stays normal")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

@@ -1212,15 +1212,23 @@ struct KvCacheFp8(Copyable, Movable):
                 + String(cp.base + cp.rows)
                 + "]"
             )
-        if to > self.layers[0].appended:
-            raise Error(
-                "kv_rewind_out_of_range: rewind target "
-                + String(to)
-                + " exceeds the layers' appended count "
-                + String(self.layers[0].appended)
-                + "; rewinding there would fabricate positions"
-                " that were never written"
-            )
+        # Cycle-2 fix G065: the bound is per layer, checked
+        # for EVERY layer before any resize or assignment:
+        # a drifted layer (appended below layer 0's count)
+        # must refuse here, not be raised past its written
+        # rows by the mutation loop below.
+        for layer in range(len(self.layers)):
+            if to > self.layers[layer].appended:
+                raise Error(
+                    "kv_rewind_out_of_range: rewind target "
+                    + String(to)
+                    + " exceeds layer "
+                    + String(layer)
+                    + " appended count "
+                    + String(self.layers[layer].appended)
+                    + "; rewinding there would fabricate positions"
+                    " that were never written"
+                )
         var row = self.row_len()
         var sp = self.scales_per_row()
         var from_pos = self.layers[0].appended

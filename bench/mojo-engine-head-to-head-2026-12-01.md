@@ -53,7 +53,6 @@ The PR #30190 verify-token/GQA fold does not engage for
 Glimmer: the source gate needs block_rows >= 2 * gqa_ratio
 (32 for Glimmer's group 16) and this card's coopmat1 path
 gives 16; the fold on/off A/B (L4 vs L4b) is identical within
-noise. b12857 still buys +15.3% prefill over the production
-build at identical flags. The pinned v17 fork (894b3f5)
+noise. b12857 still buys +15.3% prefill over the production-plus-DFlash arm (L4 847.77 vs L2 735.33) at identical flags; against plain production (L1 839.67) the gain is +1.0%. The pinned v17 fork (894b3f5)
 contains no such fold; its own GQA-6 fold arrived at r376,
 outside the pin.

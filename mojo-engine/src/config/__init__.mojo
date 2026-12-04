@@ -250,6 +250,12 @@ from config.telemetry import (
     load_telemetry,
     parse_otel_endpoint,
 )
+from config.tokenizer import (
+    DEFAULT_TOKENIZER_MERGE,
+    TokenizerKnobs,
+    load_tokenizer,
+    parse_tokenizer_merge,
+)
 from config.paths import (
     DEFAULT_ACTIVATION_DTYPE,
     DEFAULT_CACHE_DTYPE,

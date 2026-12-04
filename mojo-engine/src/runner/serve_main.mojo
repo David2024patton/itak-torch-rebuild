@@ -179,6 +179,7 @@ def run() raises:
     var data = load_tokenizer_data(config.model.model_path)
     _ = log_debug("serve", "tokenizer data loaded; building tokenizer")
     var tok = Tokenizer.build(data^)
+    tok.merge_mode = config.tokenizer.merge
     _ = log_debug("serve", "tokenizer built")
     # Fingerprint the served model file (sha256 over its
     # bytes) so its run records are attributable.

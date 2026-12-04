@@ -248,3 +248,242 @@ def encode_segment(
         for b in tb:
             output.append(_byte_to_token(vocab, Int(b)))
     return output^
+
+
+# ---------------------------------------------------------------------------
+# The queued merge variant (cycle-2 fix G118): the Rust
+# side's binary heap of queued bigrams, restored behind
+# MOJO_ENGINE_TOKENIZER_MERGE=queued. Bit-identical to
+# encode_segment by the header's equivalence argument,
+# made operational: a pair's score is a pure function of
+# its combined text, chain order is index order, and a
+# queued entry is stale exactly when its symbols moved
+# or its pair text changed - so the heap's pop order
+# (highest score, ties to the smallest left index) IS
+# the rescan's pick order, and the rev table records the
+# same splits (a pair's split text is fixed while its
+# symbols are unchanged, and a changed symbol re-offers
+# the pair at its formation).
+# ---------------------------------------------------------------------------
+
+
+struct _SpmPairEntry(Copyable, Movable):
+    """One queued bigram: the pair (left, right)'s
+    combined text and its score at offer time."""
+
+    var score: Float64
+    var left: Int
+    var right: Int
+    var text: String
+
+    def __init__(
+        out self, score: Float64, left: Int, right: Int, var text: String
+    ):
+        self.score = score
+        self.left = left
+        self.right = right
+        self.text = text^
+
+
+def _spm_entry_before(a: _SpmPairEntry, b: _SpmPairEntry) -> Bool:
+    """Heap order: higher score first; ties to the
+    smaller left index (the rescan's leftmost rule)."""
+    if a.score != b.score:
+        return a.score > b.score
+    return a.left < b.left
+
+
+def _spm_heap_push(mut heap: List[_SpmPairEntry], var entry: _SpmPairEntry):
+    heap.append(entry^)
+    var i = len(heap) - 1
+    while i > 0:
+        var parent = (i - 1) // 2
+        if not _spm_entry_before(heap[i], heap[parent]):
+            break
+        var tmp = heap[i].copy()
+        heap[i] = heap[parent].copy()
+        heap[parent] = tmp^
+        i = parent
+
+
+def _spm_heap_pop(mut heap: List[_SpmPairEntry]) -> _SpmPairEntry:
+    var top = heap[0].copy()
+    var last = heap.pop()
+    if len(heap) > 0:
+        heap[0] = last^
+        var i = 0
+        while True:
+            var l = 2 * i + 1
+            var r = 2 * i + 2
+            var best = i
+            if l < len(heap) and _spm_entry_before(heap[l], heap[best]):
+                best = l
+            if r < len(heap) and _spm_entry_before(heap[r], heap[best]):
+                best = r
+            if best == i:
+                break
+            var tmp = heap[i].copy()
+            heap[i] = heap[best].copy()
+            heap[best] = tmp^
+            i = best
+    return top^
+
+
+def _spm_offer_pair(
+    mut heap: List[_SpmPairEntry],
+    vocab: Dict[String, Int],
+    scores: List[Float64],
+    text_bytes: List[UInt8],
+    sym_start: List[Int],
+    sym_n: List[Int],
+    sym_next: List[Int],
+    mut rev_left: Dict[String, String],
+    mut rev_right: Dict[String, String],
+    cur: Int,
+) raises:
+    """Offer the pair starting at `cur`, exactly as one
+    rescan step does: when the combined text is a
+    vocabulary token, record its split in the rev table
+    and queue it with the combined token's score (0.0
+    past a short scores array, the L34 rule)."""
+    var nxt = sym_next[cur]
+    if nxt == -1:
+        return
+    var text = _pair_text(text_bytes, sym_start, sym_n, cur, nxt)
+    if text not in vocab:
+        return
+    var tok = vocab[text]
+    if tok < 0:
+        return
+    rev_left[text] = _slice_string(text_bytes, sym_start[cur], sym_n[cur])
+    rev_right[text] = _slice_string(text_bytes, sym_start[nxt], sym_n[nxt])
+    var score = scores[tok] if tok < len(scores) else Float64(0.0)
+    _spm_heap_push(heap, _SpmPairEntry(score, cur, nxt, text^))
+
+
+def encode_segment_queued(
+    vocab: Dict[String, Int],
+    scores: List[Float64],
+    segment: List[Int],
+    prefix_space: Bool,
+) raises -> List[Int]:
+    """encode_segment with the queued merge loop
+    (cycle-2 fix G118): identical prologue, epilogue,
+    and merge picks; the per-round cost is a heap pop
+    instead of a full chain rescan."""
+    var escaped = List[Int]()
+    if prefix_space:
+        escaped.append(SPM_SPACE)
+    var seg_escaped = escape_whitespace_cps(segment)
+    for cp in seg_escaped:
+        escaped.append(cp)
+    var text_bytes = bytes_of_codepoints(escaped)
+
+    var sym_start = List[Int]()
+    var sym_n = List[Int]()
+    var sym_prev = List[Int]()
+    var sym_next = List[Int]()
+    var offs = 0
+    var index = 0
+    while offs < len(text_bytes):
+        var ln = utf8_len(Int(text_bytes[offs]))
+        var remain = len(text_bytes) - offs
+        if ln > remain:
+            ln = remain
+        sym_start.append(offs)
+        sym_n.append(ln)
+        sym_prev.append(index - 1)
+        sym_next.append(-1 if offs + ln == len(text_bytes) else index + 1)
+        offs += ln
+        index += 1
+
+    var rev_left = Dict[String, String]()
+    var rev_right = Dict[String, String]()
+    var heap = List[_SpmPairEntry]()
+    var cur0 = 0 if len(sym_n) > 0 else -1
+    while cur0 != -1:
+        _spm_offer_pair(
+            heap,
+            vocab,
+            scores,
+            text_bytes,
+            sym_start,
+            sym_n,
+            sym_next,
+            rev_left,
+            rev_right,
+            cur0,
+        )
+        cur0 = sym_next[cur0]
+    while len(heap) > 0:
+        var entry = _spm_heap_pop(heap)
+        var left = entry.left
+        var right = entry.right
+        # Staleness: a symbol absorbed, the chain moved,
+        # or the pair's text changed since the offer.
+        if sym_n[left] <= 0 or sym_n[right] <= 0:
+            continue
+        if sym_next[left] != right:
+            continue
+        if _pair_text(text_bytes, sym_start, sym_n, left, right) != entry.text:
+            continue
+        var right_next = sym_next[right]
+        sym_n[left] = sym_n[left] + sym_n[right]
+        sym_n[right] = 0
+        sym_next[left] = right_next
+        if right_next >= 0:
+            sym_prev[right_next] = left
+        var prev = sym_prev[left]
+        if prev >= 0:
+            _spm_offer_pair(
+                heap,
+                vocab,
+                scores,
+                text_bytes,
+                sym_start,
+                sym_n,
+                sym_next,
+                rev_left,
+                rev_right,
+                prev,
+            )
+        if right_next >= 0:
+            _spm_offer_pair(
+                heap,
+                vocab,
+                scores,
+                text_bytes,
+                sym_start,
+                sym_n,
+                sym_next,
+                rev_left,
+                rev_right,
+                left,
+            )
+
+    # Re-segment the final symbols (encode_segment's
+    # epilogue, unchanged).
+    var output = List[Int]()
+    var stack = List[String]()
+    var i = 0 if len(sym_n) > 0 else -1
+    var chain_texts = List[String]()
+    while i != -1:
+        chain_texts.append(_slice_string(text_bytes, sym_start[i], sym_n[i]))
+        i = sym_next[i]
+    for ci in range(len(chain_texts)):
+        stack.append(chain_texts[len(chain_texts) - 1 - ci])
+    while len(stack) > 0:
+        var text = stack.pop()
+        if text in vocab:
+            output.append(vocab[text])
+            continue
+        if text in rev_left:
+            stack.append(rev_right[text])
+            stack.append(rev_left[text])
+            continue
+        var tb = List[UInt8]()
+        for b in text.as_bytes():
+            tb.append(b)
+        for b in tb:
+            output.append(_byte_to_token(vocab, Int(b)))
+    return output^

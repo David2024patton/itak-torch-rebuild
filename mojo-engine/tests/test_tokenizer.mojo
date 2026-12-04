@@ -15,6 +15,7 @@ from tokenizer.byte_level import (
     codepoint_to_byte,
     parse_byte_token,
 )
+from config.tokenizer import parse_tokenizer_merge
 from tokenizer.pretokenize import pretokenize_text
 from tokenizer.tokenizer import (
     FAMILY_BYTE_LEVEL,
@@ -555,6 +556,52 @@ def test_spm_missing_byte_token_is_a_named_error() raises:
             String(e).find("tokenizer_missing_byte_token") != -1,
             "refusal must name tokenizer_missing_byte_token",
         )
+
+
+def test_queued_merge_matches_rescan() raises:
+    """Cycle-2 fix G118: MOJO_ENGINE_TOKENIZER_MERGE's
+    queued variant encodes byte-identically to the
+    standing rescan on both families, across the parity
+    corpus (Latin, accented Latin, CJK, kana, digits,
+    emoji, symbols, merge-heavy repeats)."""
+    var prompts = List[String](
+        [
+            "the the the a he the",
+            "aaaa bbbb abab baba",
+            "café résumé naïve",
+            "日本語のテキスト",
+            "ひらがなカタカナ",
+            "0123456789 1234567890",
+            "😀🎉🚀 emoji test",
+            "!@#$%^&*()_+-=[]{}",
+            "the quick brown fox jumps over the lazy dog",
+        ]
+    )
+    var rescan = Tokenizer.build(synthetic_data())
+    var queued = Tokenizer.build(synthetic_data())
+    queued.merge_mode = "queued"
+    for p in prompts:
+        assert_ids(
+            queued.encode(p), rescan.encode(p), "queued byte-level parity"
+        )
+    var spm_rescan = Tokenizer.build(spm_data())
+    var spm_queued = Tokenizer.build(spm_data())
+    spm_queued.merge_mode = "queued"
+    var spm_prompts = List[String](
+        ["ab a b abab", "aab ab b aa bb", "é ab", "ba ab a", "ababab ab"]
+    )
+    for p in spm_prompts:
+        assert_ids(spm_queued.encode(p), spm_rescan.encode(p), "queued spm parity")
+    var refused = False
+    try:
+        _ = parse_tokenizer_merge("sideways")
+    except e:
+        refused = String(e).find("MOJO_ENGINE_TOKENIZER_MERGE") != -1
+    assert_true(
+        refused, "parse_tokenizer_merge refuses an illegal value by name"
+    )
+    assert_equal(parse_tokenizer_merge("queued"), "queued")
+    assert_equal(parse_tokenizer_merge("rescan"), "rescan")
 
 
 def main() raises:

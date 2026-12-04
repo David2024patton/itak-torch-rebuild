@@ -58,6 +58,7 @@ from tokenizer.byte_level import (
 )
 from tokenizer.pretokenize import pretokenize
 from tokenizer.spm import encode_segment as spm_encode_segment
+from tokenizer.spm import encode_segment_queued as spm_encode_segment_queued
 from tokenizer.spm import unescape_whitespace
 
 # Token types, mirroring GGUF tokenizer.ggml.token_type
@@ -152,6 +153,67 @@ def _check_role(role: String, id: Int, vocab_size: Int) raises:
         raise Error(_refusal_msg_8)
 
 
+struct _BpePairEntry(Copyable, Movable):
+    """One queued byte-level pair (cycle-2 fix G118):
+    the pair (left, right)'s rank key and its rank at
+    offer time."""
+
+    var rank: Int
+    var left: Int
+    var right: Int
+    var key: String
+
+    def __init__(out self, rank: Int, left: Int, right: Int, var key: String):
+        self.rank = rank
+        self.left = left
+        self.right = right
+        self.key = key^
+
+
+def _bpe_entry_before(a: _BpePairEntry, b: _BpePairEntry) -> Bool:
+    """Heap order: lowest rank first; ties to the
+    smaller left index."""
+    if a.rank != b.rank:
+        return a.rank < b.rank
+    return a.left < b.left
+
+
+def _bpe_heap_push(mut heap: List[_BpePairEntry], var entry: _BpePairEntry):
+    heap.append(entry^)
+    var i = len(heap) - 1
+    while i > 0:
+        var parent = (i - 1) // 2
+        if not _bpe_entry_before(heap[i], heap[parent]):
+            break
+        var tmp = heap[i].copy()
+        heap[i] = heap[parent].copy()
+        heap[parent] = tmp^
+        i = parent
+
+
+def _bpe_heap_pop(mut heap: List[_BpePairEntry]) -> _BpePairEntry:
+    var top = heap[0].copy()
+    var last = heap.pop()
+    if len(heap) > 0:
+        heap[0] = last^
+        var i = 0
+        while True:
+            var l = 2 * i + 1
+            var r = 2 * i + 2
+            var best = i
+            if l < len(heap) and _bpe_entry_before(heap[l], heap[best]):
+                best = l
+            if r < len(heap) and _bpe_entry_before(heap[r], heap[best]):
+                best = r
+            if best == i:
+                break
+            var tmp = heap[i].copy()
+            heap[i] = heap[best].copy()
+            heap[best] = tmp^
+            i = best
+    return top^
+
+
 struct Tokenizer(Movable):
     """A tokenizer over a fixed vocabulary, in one of the two
     families the file's tokenizer.ggml.model selects. Build via
@@ -173,6 +235,14 @@ struct Tokenizer(Movable):
     var eos: Int
     var unk: Int
     var pad: Int
+    # The BPE merge strategy (cycle-2 fix G118):
+    # "rescan" (the standing loops) or "queued" (the
+    # priority-queue loops), from
+    # MOJO_ENGINE_TOKENIZER_MERGE, assigned by the
+    # runner after build; anything else behaves as
+    # "rescan" because the dispatch tests for "queued"
+    # exactly. Bit-identical by the parity proof.
+    var merge_mode: String
 
     def __init__(
         out self,
@@ -191,6 +261,7 @@ struct Tokenizer(Movable):
         eos: Int,
         unk: Int,
         pad: Int,
+        merge_mode: String = "rescan",
     ):
         self.family = family
         self.tokens = tokens^
@@ -207,6 +278,7 @@ struct Tokenizer(Movable):
         self.eos = eos
         self.unk = unk
         self.pad = pad
+        self.merge_mode = merge_mode
 
     @staticmethod
     def build(var data: TokenizerData) raises -> Tokenizer:
@@ -474,7 +546,13 @@ struct Tokenizer(Movable):
             # Rust side: a plain segment only ever occurs at the
             # start or right after a special token, and llama.cpp
             # prefixes in both cases.
-            var ids = spm_encode_segment(self.vocab, self.scores, segment, True)
+            var ids = (
+                spm_encode_segment_queued(
+                    self.vocab, self.scores, segment, True
+                )
+                if self.merge_mode == "queued"
+                else spm_encode_segment(self.vocab, self.scores, segment, True)
+            )
             for id in ids:
                 out.append(id)
             return
@@ -486,6 +564,9 @@ struct Tokenizer(Movable):
         """Byte-maps one pre-tokenizer piece and runs BPE over
         it (lowest merge rank first; every occurrence of the
         best pair merges in each pass)."""
+        if self.merge_mode == "queued":
+            self._encode_piece_queued(piece, out)
+            return
         var piece_bytes = bytes_of_codepoints(piece)
         var symbols = List[String]()
         for b in piece_bytes:
@@ -521,6 +602,103 @@ struct Tokenizer(Movable):
             symbols = merged^
         for symbol in symbols:
             out.append(self._symbol_id(symbol))
+
+    def _encode_piece_queued(
+        self, piece: List[Int], mut out: List[Int]
+    ) raises:
+        """_encode_piece with the queued merge loop
+        (cycle-2 fix G118): bit-identical picks, a heap
+        pop per merge pass instead of a full rescan.
+
+        The standing pass merges EVERY occurrence of the
+        best-ranked pair, so the queued form keeps the
+        symbols in a stable-index chain (indices never
+        shift, which is what makes queue entries
+        checkable): pop the best live entry, then sweep
+        the chain merging every occurrence of that pair
+        in one left-to-right pass - the standing sweep,
+        statement for statement - offering the pairs each
+        merge forms. An entry is stale exactly when its
+        symbols unlinked or its pair text changed; a
+        pair's rank is a pure function of its text, so
+        the pop order (lowest rank, ties to the smallest
+        left index) is the rescan's pick order."""
+        var piece_bytes = bytes_of_codepoints(piece)
+        var texts = List[String]()
+        var sym_next = List[Int]()
+        var sym_prev = List[Int]()
+        var alive = List[Bool]()
+        for b in piece_bytes:
+            var mapped = List[Int]([byte_to_codepoint(Int(b))])
+            texts.append(string_from_codepoints(mapped, 0, 1))
+            sym_next.append(-1)
+            sym_prev.append(len(texts) - 2)
+            alive.append(True)
+        for i in range(len(texts)):
+            sym_next[i] = i + 1 if i + 1 < len(texts) else -1
+        var heap = List[_BpePairEntry]()
+        for i in range(len(texts)):
+            self._bpe_offer(heap, texts, sym_next, i)
+        while len(heap) > 0:
+            var entry = _bpe_heap_pop(heap)
+            var left = entry.left
+            var right = entry.right
+            if not alive[left] or not alive[right]:
+                continue
+            if sym_next[left] != right:
+                continue
+            if texts[left] + self.merge_sep + texts[right] != entry.key:
+                continue
+            var target_left = texts[left]
+            var target_right = texts[right]
+            # The standing sweep: merge every occurrence
+            # of the target pair, left to right, never
+            # re-examining a just-merged symbol as the
+            # next occurrence's left half.
+            var cur = 0 if len(texts) > 0 else -1
+            while cur != -1:
+                var r = sym_next[cur]
+                if (
+                    r != -1
+                    and texts[cur] == target_left
+                    and texts[r] == target_right
+                ):
+                    texts[cur] = target_left + target_right
+                    alive[r] = False
+                    var after = sym_next[r]
+                    sym_next[cur] = after
+                    if after != -1:
+                        sym_prev[after] = cur
+                    var p = sym_prev[cur]
+                    if p != -1:
+                        self._bpe_offer(heap, texts, sym_next, p)
+                    if after != -1:
+                        self._bpe_offer(heap, texts, sym_next, cur)
+                    cur = after
+                else:
+                    cur = r
+        var walk = 0 if len(texts) > 0 else -1
+        while walk != -1:
+            out.append(self._symbol_id(texts[walk]))
+            walk = sym_next[walk]
+
+    def _bpe_offer(
+        self,
+        mut heap: List[_BpePairEntry],
+        texts: List[String],
+        sym_next: List[Int],
+        cur: Int,
+    ) raises:
+        """Queue the pair starting at `cur` when it has a
+        merge rank (the queued loop's offer step)."""
+        var r = sym_next[cur]
+        if r == -1:
+            return
+        var key = texts[cur] + self.merge_sep + texts[r]
+        if key in self.merge_ranks:
+            _bpe_heap_push(
+                heap, _BpePairEntry(self.merge_ranks[key], cur, r, key^)
+            )
 
     def _symbol_id(self, symbol: String) raises -> Int:
         """Resolves one BPE symbol to a token id: vocabulary

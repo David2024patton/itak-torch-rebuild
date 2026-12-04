@@ -160,6 +160,7 @@ def run() raises:
 
     var data = load_tokenizer_data(path)
     var tok = Tokenizer.build(data^)
+    tok.merge_mode = config.tokenizer.merge
     print(
         "TOKENIZER family="
         + tok.family_name()

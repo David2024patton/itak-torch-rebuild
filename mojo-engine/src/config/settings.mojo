@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 93 editable knobs, in module
+    """The registry: all 94 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -309,6 +309,11 @@ def knob_specs() -> List[KnobSpec]:
     # device pick buffers, so it is restart-only like the
     # other paths slots that size or shape allocations.
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_PATH", "paths", True))
+    # tokenizer: the merge strategy is read when the
+    # tokenizer is built at process start; no live
+    # rebind exists, but the value itself is a behavior
+    # choice, so memory=False (live-appliable class).
+    specs.append(KnobSpec("MOJO_ENGINE_TOKENIZER_MERGE", "tokenizer", False))
     return specs^
 
 
@@ -333,6 +338,7 @@ def settings_sections() -> List[String]:
     sections.append("serve")
     sections.append("telemetry")
     sections.append("paths")
+    sections.append("tokenizer")
     return sections^
 
 
@@ -804,6 +810,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return cfg.paths.activation_dtype
     if env_name == "MOJO_ENGINE_SAMPLE_PATH":
         return cfg.paths.sample_path
+    if env_name == "MOJO_ENGINE_TOKENIZER_MERGE":
+        return cfg.tokenizer.merge
     return String("")
 
 

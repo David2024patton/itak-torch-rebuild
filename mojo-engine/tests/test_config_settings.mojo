@@ -181,7 +181,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 94)
+    assert_equal(len(lines), 95)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -195,17 +195,17 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=93") != -1)
+    assert_true(summary.find("knobs=94") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=91") != -1)
+    assert_true(summary.find("from_default=92") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 93)
+    assert_equal(len(specs), 94)
     var sections = settings_sections()
-    assert_equal(len(sections), 14)
+    assert_equal(len(sections), 15)
     var memory = 0
     var behavior = 0
     for i in range(len(specs)):
@@ -250,9 +250,10 @@ def test_registry_completeness() raises:
     # SAMPLE_UPSTREAM_POOL to behavior, G324
     # VERIFY_ROPE_SCALAR_POS to behavior, G178
     # DFLASH_SCRATCH_POOL to behavior, G180
-    # DFLASH_INJECT_BATCHED to behavior, and G121
-    # UPSTREAM_SCRATCH to behavior).
-    assert_equal(behavior, 62)
+    # DFLASH_INJECT_BATCHED to behavior, G121
+    # UPSTREAM_SCRATCH to behavior, and G118
+    # TOKENIZER_MERGE to behavior).
+    assert_equal(behavior, 63)
     assert_equal(memory, 32)
 
 

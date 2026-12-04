@@ -65,6 +65,7 @@ from config.paths import PathsKnobs, load_paths
 from config.settings import emit_effective, load_env_view
 from config.spec import SpecKnobs, load_spec, validate_spec
 from config.telemetry import TelemetryKnobs, load_telemetry
+from config.tokenizer import TokenizerKnobs, load_tokenizer
 
 # Versioning is real SemVer (major.minor.patch). History:
 # the line ran as 1.<release number> up to the standing
@@ -283,6 +284,7 @@ struct EngineConfig(Copyable, Movable):
     var serve: ServeKnobs
     var telemetry: TelemetryKnobs
     var paths: PathsKnobs
+    var tokenizer: TokenizerKnobs
     var build_sha: String
     var settings_file: String
 
@@ -301,6 +303,7 @@ struct EngineConfig(Copyable, Movable):
         var serve: ServeKnobs = ServeKnobs(),
         var telemetry: TelemetryKnobs = TelemetryKnobs(),
         var paths: PathsKnobs = PathsKnobs(),
+        var tokenizer: TokenizerKnobs = TokenizerKnobs(),
         build_sha: String = "",
         settings_file: String = "",
     ):
@@ -317,6 +320,7 @@ struct EngineConfig(Copyable, Movable):
         self.serve = serve^
         self.telemetry = telemetry^
         self.paths = paths^
+        self.tokenizer = tokenizer^
         self.build_sha = build_sha
         self.settings_file = settings_file
 
@@ -376,6 +380,7 @@ struct EngineConfig(Copyable, Movable):
         validate_serve(serve)
         var telemetry = load_telemetry(view)
         var paths = load_paths(view)
+        var tokenizer = load_tokenizer(view)
 
         # Build provenance for the run-record hash chain: a
         # plain stamp, taken as given ("" when unset).
@@ -398,6 +403,7 @@ struct EngineConfig(Copyable, Movable):
             serve=serve^,
             telemetry=telemetry^,
             paths=paths^,
+            tokenizer=tokenizer^,
             build_sha=build_sha,
             settings_file=view.settings_path,
         )

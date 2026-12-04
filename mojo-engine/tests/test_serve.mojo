@@ -818,6 +818,28 @@ def test_ingest_negative_counts() raises:
         assert_equal(ok.model, "m")
 
 
+def test_load_records_skips_malformed_line() raises:
+    # G230: one valid + one malformed line loads as exactly
+    # one record (the skip is emitted on the diag seam; the
+    # seam-off suite asserts the surviving record count).
+    from std.ffi import external_call
+    from std.memory import alloc
+
+    var dir = "/tmp/mo-serve-history-g230"
+    var buf = alloc[UInt8](dir.byte_length() + 1)
+    for i in range(dir.byte_length()):
+        buf[i] = dir.as_bytes()[i]
+    buf[dir.byte_length()] = UInt8(0)
+    _ = external_call["mkdir", Int32](buf, Int(0o755))
+    buf.free()
+    with open(dir + "/runs.jsonl", "w") as f:
+        f.write(_GOOD_RECORD + "}\n")
+        f.write('{"timestamp":"oops"}\n')
+    var records = load_records(dir)
+    assert_equal(len(records), 1)
+    assert_equal(records[0].model, "m")
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())

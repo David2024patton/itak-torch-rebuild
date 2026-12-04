@@ -61,6 +61,7 @@
 
 from std.math import isinf, isnan
 
+from diag import log_debug
 from serve.json import (
     has_json_key,
     json_bool_field,
@@ -943,14 +944,21 @@ def load_records(dir_path: String) -> List[RunRecord]:
     """Parse the JSON-lines history back into records.
     Lines that no longer validate are SKIPPED here (they stay
     in the file; the ingest path is the one that refuses by
-    name) - history display must never take the bench down."""
+    name) - history display must never take the bench down.
+    Cycle-2 fix G230: the skip itself stays, but it is no
+    longer silent: every skipped line emits a diag line with
+    its 1-based line number and the refusal text, and a
+    summary line names the total when any line was skipped."""
     var out = List[RunRecord]()
     var text = read_all_lines(dir_path + "/" + RUNS_FILE_NAME)
     var start = 0
     var bytes = text.as_bytes()
     var i = 0
+    var line_number = 0
+    var skipped = 0
     while i <= len(bytes):
         if i == len(bytes) or bytes[i] == 10:
+            line_number += 1
             if i > start:
                 var line = String(text[byte=start:i])
                 try:
@@ -968,10 +976,21 @@ def load_records(dir_path: String) -> List[RunRecord]:
                         if not rec.imported:
                             rec.origin_backend = String("")
                     out.append(rec^)
-                except:
-                    pass
+                except e:
+                    skipped += 1
+                    _ = log_debug(
+                        "history",
+                        "history.load skipped line="
+                        + String(line_number)
+                        + " reason="
+                        + String(e),
+                    )
             start = i + 1
         i += 1
+    if skipped > 0:
+        _ = log_debug(
+            "history", "history.load skipped_total=" + String(skipped)
+        )
     return out^
 
 

@@ -118,6 +118,12 @@ pub fn distribution(logits: &[f32], temperature: f32, top_p: f32) -> Result<Vec<
             detail: "logit row is empty; a distribution needs at least one token".to_string(),
         });
     }
+    if !temperature.is_finite() {
+        return Err(SpecError::SamplerContract {
+            entry: "distribution",
+            detail: format!("temperature {temperature} is not finite"),
+        });
+    }
     if temperature <= 0.0 {
         let mut out = vec![0.0f32; logits.len()];
         out[argmax(logits) as usize] = 1.0;
@@ -821,6 +827,26 @@ mod tests {
 
     // The four contract violations the panel's probes panicked on,
     // one per probe site: each now refuses by name instead.
+
+    #[test]
+    fn distribution_refuses_non_finite_temperature_by_name() {
+        // G262: an infinite or NaN temperature must refuse, not
+        // silently yield a near-uniform distribution.
+        for temperature in [f32::INFINITY, f32::NAN] {
+            let err = distribution(&[1.0, 2.0], temperature, 1.0)
+                .expect_err("non-finite temperature must refuse");
+            assert!(
+                matches!(
+                    err,
+                    SpecError::SamplerContract {
+                        entry: "distribution",
+                        ..
+                    }
+                ),
+                "got {err:?}"
+            );
+        }
+    }
 
     #[test]
     fn distribution_refuses_empty_logits_by_name() {

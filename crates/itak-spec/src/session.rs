@@ -249,6 +249,18 @@ impl<D: TargetDriver> SpecSession<D> {
                 }
             }
         }
+        for (field, value) in [
+            ("temperature", Some(config.temperature)),
+            ("draft_temperature", config.draft_temperature),
+        ] {
+            if let Some(v) = value {
+                if v < 0.0 {
+                    return Err(refuse(SpecError::SessionState {
+                        detail: format!("{field} must be >= 0, got {v}"),
+                    }));
+                }
+            }
+        }
         if config.mode == SpecMode::Medusa {
             return Err(refuse(SpecError::ModeUnavailable {
                 mode: config.mode.name(),
@@ -1168,6 +1180,47 @@ mod tests {
             matches!(err, SpecError::RoundBoundTooSmall { .. }),
             "got {err}"
         );
+    }
+
+    /// G262: a negative temperature is refused by name at creation
+    /// instead of silently routing the session down the greedy path.
+    #[test]
+    fn negative_temperature_is_refused_at_creation() {
+        let config = SpecConfig {
+            temperature: -0.7,
+            ..SpecConfig::default()
+        };
+        let err = try_new(config, Some(fixture_draft(5)))
+            .err()
+            .expect("negative temperature");
+        match &err {
+            SpecError::SessionState { detail } => {
+                assert!(detail.contains("temperature"), "got {detail}");
+            }
+            other => panic!("expected SessionState, got {other}"),
+        }
+        let config = SpecConfig {
+            draft_temperature: Some(-1.0),
+            ..SpecConfig::default()
+        };
+        let err = try_new(config, Some(fixture_draft(5)))
+            .err()
+            .expect("negative draft temperature");
+        match &err {
+            SpecError::SessionState { detail } => {
+                assert!(detail.contains("draft_temperature"), "got {detail}");
+            }
+            other => panic!("expected SessionState, got {other}"),
+        }
+        // Zero and positive temperatures still create.
+        for temperature in [0.0, 0.7] {
+            let config = SpecConfig {
+                mode: SpecMode::Off,
+                temperature,
+                ..SpecConfig::default()
+            };
+            assert!(try_new(config, None).is_ok(), "temperature {temperature}");
+        }
     }
 
     /// Call-order discipline: rounds need a begin, and begin runs once.

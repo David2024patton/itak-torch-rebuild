@@ -37,6 +37,7 @@
 # so cross-arm output comparison is meaningful. The
 # activation vector is a fixed sawtooth in [-1, 1).
 
+from std.sys import exit
 from std.time import perf_counter_ns
 from max.gpu import block_idx, thread_idx
 from max.gpu.host import DeviceBuffer, DeviceContext
@@ -304,6 +305,14 @@ def main() raises:
             "max_abs_diff",
             max_diff,
         )
+        if mismatches != 0:
+            print(
+                "Q6K_CMP FAIL",
+                cmp_names[ci],
+                "mismatches",
+                mismatches,
+            )
+            exit(1)
 
     bench.price(ARM_STREAM, "stream", TOTAL_BYTES, PER_REP)
     bench.price(ARM_VDR, "vdr", TOTAL_BYTES, PER_REP)

@@ -49,6 +49,29 @@ const ATTEND_WORKGROUP: u32 = 128;
 /// attention kernel refuses a `value_length` above
 /// `ATTEND_WORKGROUP * MAX_VALUE_STRIDES` by name.
 const MAX_VALUE_STRIDES: u32 = 8;
+/// Keys staged per block in the staged attention form
+/// (the K6 FLASH_STAGED block).
+pub const ATTEND_STAGED_BLOCK_KEYS: u32 = 32;
+/// Query rows per staged workgroup (the K6 FLASH_STAGED
+/// block).
+pub const ATTEND_STAGED_ROWS_PER_WORKGROUP: u32 = 8;
+/// Padded tile stride at the staged form's 128 head-dim
+/// bound: head_dim + 1, the FLASH_STAGED stride.
+pub const ATTEND_STAGED_TILE_STRIDE: u32 = 129;
+/// Staged K/V tile size in floats: 32 keys at the padded
+/// stride.
+pub const ATTEND_STAGED_KV_TILE_FLOATS: u32 = 4128;
+/// Staged query tile size in floats: 8 rows at the bound.
+pub const ATTEND_STAGED_Q_TILE_FLOATS: u32 = 1024;
+/// Staged score tile size in floats: 8 rows x 32 keys.
+pub const ATTEND_STAGED_S_TILE_FLOATS: u32 = 256;
+/// Workgroup memory the staged form declares, in bytes:
+/// the three f32 tiles plus the 32-entry positions tile.
+/// (FLASH_STAGED's own total is 21,632; the positions
+/// tile is this kernel's sparse committed set's extra.)
+pub const ATTEND_STAGED_LDS_BYTES: u32 =
+    (ATTEND_STAGED_KV_TILE_FLOATS + ATTEND_STAGED_Q_TILE_FLOATS + ATTEND_STAGED_S_TILE_FLOATS + 32)
+        * 4;
 
 /// One WGSL source carrying both entry points, the K7
 /// module's arrangement.
@@ -74,7 +97,7 @@ struct AttendParams {
     sliding: u32,
     window: u32,
     scale: f32,
-    _pad0: u32,
+    grid_x: u32,
     _pad1: u32,
     _pad2: u32,
 }
@@ -245,7 +268,197 @@ fn attend_main(
         if (d >= value_len) {
             break;
         }
+
         att_out[o_off + d] = acc[j] * inv;
+    }
+}
+
+// The staged form of the draft attention, the K6
+// FLASH_STAGED structure ported to this visible set: one
+// workgroup per (query head, block of 8 query rows), the
+// visible set walked in blocks of 32 keys staged into
+// workgroup tiles at the same 129-float padded stride,
+// scores computed from the tiles, per-row online-softmax
+// state in registers. The visible set, its order
+// (committed positions in array order, then the block's
+// own rows), the mask (att_visible, shared with the serial
+// form), and the per-output-element f32 order follow the
+// serial form as far as the K6 staged form preserves its
+// own: the dot is a sequential sum over the key dimension
+// and the softmax rescales only on a new maximum (the
+// serial form's rescale by exp(0) = 1 is exact). The
+// tiles are sized at the 128 head-dim bound; the staged
+// prepare refuses larger key/value lengths by name and
+// the serial form serves them.
+var<workgroup> st_kv_tile: array<f32, 4128>;
+var<workgroup> st_q_tile: array<f32, 1024>;
+var<workgroup> st_s_tile: array<f32, 256>;
+var<workgroup> st_pos_tile: array<u32, 32>;
+
+@compute @workgroup_size(256)
+fn attend_staged_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let flat_wg = wid.y * att_params.grid_x + wid.x;
+    let qh = flat_wg % att_params.q_heads;
+    let row_block = flat_wg / att_params.q_heads;
+    if (row_block >= (att_params.rows + 7u) / 8u) {
+        return;
+    }
+    let kvh = qh / att_params.group;
+    let tid = lid.x;
+    let row_in_block = tid / 32u;
+    let lane = tid % 32u;
+    let row = row_block * 8u + row_in_block;
+    let qp = att_params.block_start + row;
+    let key_len = att_params.key_len;
+    let value_len = att_params.value_len;
+    let k_width = att_params.kv_heads * key_len;
+    let v_width = att_params.kv_heads * value_len;
+    let k_stride = key_len + 1u;
+    let v_stride = value_len + 1u;
+
+    // Stage the query block once: rows past the call's
+    // row count stage as zeros (they compute and never
+    // write out, keeping every barrier uniform).
+    for (var e = tid; e < 8u * key_len; e += 256u) {
+        let r = e / key_len;
+        let d = e % key_len;
+        let grow = row_block * 8u + r;
+        var v = 0.0;
+        if (grow < att_params.rows) {
+            v = att_q[(grow * att_params.q_heads + qh) * key_len + d];
+        }
+        st_q_tile[r * key_len + d] = v;
+    }
+    workgroupBarrier();
+
+    var m = -1.0e30;
+    var sum = 0.0;
+    var acc0 = 0.0;
+    var acc1 = 0.0;
+    var acc2 = 0.0;
+    var acc3 = 0.0;
+    let total = att_params.committed + att_params.block_rows;
+    for (var t0 = 0u; t0 < total; t0 += 32u) {
+        let block_len = min(32u, total - t0);
+        // Stage this block's positions and K rows: a key
+        // comes from the committed arrays while its index
+        // is under the committed count, from the block
+        // arrays past it, exactly the serial form's order.
+        if (tid < block_len) {
+            let idx = t0 + tid;
+            if (idx < att_params.committed) {
+                st_pos_tile[tid] = att_positions[idx];
+            } else {
+                st_pos_tile[tid] =
+                    att_params.block_start + (idx - att_params.committed);
+            }
+        }
+        for (var e = tid; e < block_len * key_len; e += 256u) {
+            let j = e / key_len;
+            let d = e % key_len;
+            let idx = t0 + j;
+            var kv: f32;
+            if (idx < att_params.committed) {
+                let kp = att_positions[idx];
+                kv = att_committed_k[kp * k_width + kvh * key_len + d];
+            } else {
+                let brow = idx - att_params.committed;
+                kv = att_block_k[brow * k_width + kvh * key_len + d];
+            }
+            st_kv_tile[j * k_stride + d] = kv;
+        }
+        workgroupBarrier();
+        // Score phase: lane j scores key t0 + j for this
+        // thread's row, from the tiles, under the shared
+        // mask over absolute positions.
+        var sc = -1.0e30;
+        if (lane < block_len) {
+            let kp = st_pos_tile[lane];
+            if (att_visible(kp, qp)) {
+                var s = 0.0;
+                for (var d = 0u; d < key_len; d++) {
+                    s += st_q_tile[row_in_block * key_len + d]
+                        * st_kv_tile[lane * k_stride + d];
+                }
+                sc = s * att_params.scale;
+            }
+        }
+        st_s_tile[row_in_block * 32u + lane] = sc;
+        workgroupBarrier();
+        // Stage this block's V rows into the same tile.
+        for (var e = tid; e < block_len * value_len; e += 256u) {
+            let j = e / value_len;
+            let d = e % value_len;
+            let idx = t0 + j;
+            var vv: f32;
+            if (idx < att_params.committed) {
+                let kp = att_positions[idx];
+                vv = att_committed_v[kp * v_width + kvh * value_len + d];
+            } else {
+                let brow = idx - att_params.committed;
+                vv = att_block_v[brow * v_width + kvh * value_len + d];
+            }
+            st_kv_tile[j * v_stride + d] = vv;
+        }
+        workgroupBarrier();
+        // Reduce phase: the online-softmax loop over the
+        // block, ascending, state carried across blocks;
+        // lane l accumulates value channels l, l + 32,
+        // l + 64, l + 96 of its row, reading V from the
+        // tile.
+        for (var j = 0u; j < block_len; j++) {
+            let s2 = st_s_tile[row_in_block * 32u + j];
+            if (s2 <= -1.0e29) {
+                continue;
+            }
+            if (s2 > m) {
+                let corr = exp(m - s2);
+                acc0 *= corr;
+                acc1 *= corr;
+                acc2 *= corr;
+                acc3 *= corr;
+                sum *= corr;
+                m = s2;
+            }
+            let w = exp(s2 - m);
+            let vbase = j * v_stride + lane;
+            acc0 += w * st_kv_tile[vbase];
+            if (lane + 32u < value_len) {
+                acc1 += w * st_kv_tile[vbase + 32u];
+            }
+            if (lane + 64u < value_len) {
+                acc2 += w * st_kv_tile[vbase + 64u];
+            }
+            if (lane + 96u < value_len) {
+                acc3 += w * st_kv_tile[vbase + 96u];
+            }
+            sum += w;
+        }
+        workgroupBarrier();
+    }
+    // The serial form's output guard and formula: a
+    // (hypothetical) empty visible set writes zeros, never
+    // NaN; the block rows make the set non-empty in every
+    // real call.
+    if (row < att_params.rows) {
+        var inv = 0.0;
+        if (sum > 0.0) {
+            inv = 1.0 / sum;
+        }
+        let o_off = (row * att_params.q_heads + qh) * value_len + lane;
+        att_out[o_off] = acc0 * inv;
+        if (lane + 32u < value_len) {
+            att_out[o_off + 32u] = acc1 * inv;
+        }
+        if (lane + 64u < value_len) {
+            att_out[o_off + 64u] = acc2 * inv;
+        }
+        if (lane + 96u < value_len) {
+            att_out[o_off + 96u] = acc3 * inv;
+        }
     }
 }
 "#;
@@ -310,6 +523,36 @@ fn check_attend(
             detail: format!(
                 "value_len {value_len} outside the kernel's supported range 1..={}",
                 ATTEND_WORKGROUP * MAX_VALUE_STRIDES
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Geometry validation for the staged attention form:
+/// the serial form's checks plus the tile bound. The
+/// staged tiles are sized at a head dim of 128 (32 keys
+/// at a 129-float padded stride, the FLASH_STAGED
+/// geometry); larger key or value lengths stay on the
+/// serial form.
+#[allow(clippy::too_many_arguments)]
+fn check_attend_staged(
+    rows: usize,
+    q_heads: usize,
+    kv_heads: usize,
+    key_len: usize,
+    value_len: usize,
+    block_rows: usize,
+) -> Result<()> {
+    check_attend(rows, q_heads, kv_heads, key_len, value_len, block_rows)?;
+    if key_len > 128 || value_len > 128 {
+        return Err(WgpuError::InvalidTensor {
+            name: "k17 attend staged".to_string(),
+            detail: format!(
+                "the staged tiles are sized at the 128 head-dim bound \
+                 ({ATTEND_STAGED_BLOCK_KEYS} keys at a {ATTEND_STAGED_TILE_STRIDE}-float \
+                 padded stride), got key_len {key_len}, value_len {value_len}; \
+                 the serial form serves larger lengths"
             ),
         });
     }
@@ -424,6 +667,7 @@ impl K17AttendCall {
 pub struct K17Pipeline {
     rotate: wgpu::ComputePipeline,
     attend: wgpu::ComputePipeline,
+    attend_staged: wgpu::ComputePipeline,
 }
 
 impl K17Pipeline {
@@ -451,8 +695,13 @@ impl K17Pipeline {
         };
         let rotate = build("rotate_main", "k17 rotate pipeline");
         let attend = build("attend_main", "k17 attend pipeline");
+        let attend_staged = build("attend_staged_main", "k17 attend staged pipeline");
         dbg_log!("k17 pipelines built");
-        Ok(K17Pipeline { rotate, attend })
+        Ok(K17Pipeline {
+            rotate,
+            attend,
+            attend_staged,
+        })
     }
 
     /// Prepare an in-place NEOX rotate over `x`
@@ -666,6 +915,133 @@ impl K17Pipeline {
             }),
         })
     }
+
+    /// Prepare the staged form of the draft-attention
+    /// dispatch: the same visible set, buffers, and params
+    /// as [`K17Pipeline::prepare_attend`], computed by the
+    /// K6 FLASH_STAGED structure (one workgroup per query
+    /// head and block of 8 query rows, the visible set
+    /// walked in 32-key blocks staged into workgroup
+    /// tiles). An added form beside the serial kernel, not
+    /// a routing change: callers pick it explicitly, and
+    /// the tile bound (key and value lengths at most 128)
+    /// is refused by name outside it.
+    ///
+    /// # Errors
+    ///
+    /// [`WgpuError::InvalidTensor`] on the serial form's
+    /// geometry refusals, or a key/value length past the
+    /// staged tiles' 128 bound.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_attend_staged(
+        &self,
+        ctx: &GpuContext,
+        q: &wgpu::Buffer,
+        committed_k: &wgpu::Buffer,
+        committed_v: &wgpu::Buffer,
+        block_k: &wgpu::Buffer,
+        block_v: &wgpu::Buffer,
+        positions: &wgpu::Buffer,
+        out: &wgpu::Buffer,
+        rows: usize,
+        q_heads: usize,
+        kv_heads: usize,
+        key_len: usize,
+        value_len: usize,
+        block_rows: usize,
+        block_start: usize,
+        committed: usize,
+        causal: bool,
+        sliding: Option<u32>,
+        scale: f32,
+    ) -> Result<K17AttendCall> {
+        check_attend_staged(rows, q_heads, kv_heads, key_len, value_len, block_rows)?;
+        let group = q_heads / kv_heads;
+        let (sliding_flag, window) = match sliding {
+            Some(w) => (1u32, w),
+            None => (0u32, 0u32),
+        };
+        let row_blocks = (rows as u32).div_ceil(ATTEND_STAGED_ROWS_PER_WORKGROUP);
+        let grid = grid_dims(u64::from(row_blocks * q_heads as u32));
+        let params: [u32; 16] = [
+            rows as u32,
+            q_heads as u32,
+            kv_heads as u32,
+            group as u32,
+            key_len as u32,
+            value_len as u32,
+            block_rows as u32,
+            block_start as u32,
+            committed as u32,
+            u32::from(causal),
+            sliding_flag,
+            window,
+            scale.to_bits(),
+            grid.0,
+            0,
+            0,
+        ];
+        let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let params_buf = Arc::new(ctx.uniform_buffer("k17 attend staged params", &param_bytes));
+        let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("k17 attend staged bind group"),
+            layout: &self.attend_staged.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: q.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: committed_k.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: committed_v.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: block_k.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: block_v.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: positions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: out.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: params_buf.as_entire_binding(),
+                },
+            ],
+        });
+        dbg_log!(
+            "k17 attend staged prepared rows={rows} q_heads={q_heads} kv_heads={kv_heads} \
+             block_rows={block_rows} committed={committed} causal={causal} sliding={sliding:?}"
+        );
+        Ok(K17AttendCall {
+            pipeline: self.attend_staged.clone(),
+            bind_group,
+            grid,
+            params: params_buf,
+            diag: ctx.diag_stamp(crate::timestamps::DispatchMeta {
+                kernel: "k17_dflash_attend_staged",
+                rows: rows as u64,
+                cols: key_len as u64,
+                quant: "",
+                weight_bytes: 0,
+                shape: format!(
+                    "rows={rows} q_heads={q_heads} kv_heads={kv_heads} key_len={key_len} value_len={value_len} block_rows={block_rows}"
+                ),
+            }),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -676,6 +1052,7 @@ mod tests {
     fn shader_names_its_entry_points_and_masks() {
         assert!(SHADER.contains("fn rotate_main"));
         assert!(SHADER.contains("fn attend_main"));
+        assert!(SHADER.contains("fn attend_staged_main"));
         // The NEOX half-split pairing and the CPU mask's
         // own comparisons are the semantics under test;
         // pin their textual shape so an edit cannot drift
@@ -703,6 +1080,59 @@ mod tests {
         assert!(check_attend(4, 8, 2, 128, 0, 4).is_err());
         assert!(check_attend(4, 8, 2, 128, 2048, 4).is_err());
         assert!(check_attend(4, 8, 2, 128, 128, 0).is_err());
+    }
+
+    #[test]
+    fn staged_tiles_match_the_k6_flash_staged_geometry() {
+        // The port's constants, pinned in the K6 test
+        // style: 32 keys per block at the 129-float
+        // padded stride, 8 query rows per workgroup, the
+        // score tile 8 x 32, plus this kernel's 32-entry
+        // positions tile for the sparse committed set.
+        assert_eq!(ATTEND_STAGED_BLOCK_KEYS, 32);
+        assert_eq!(ATTEND_STAGED_ROWS_PER_WORKGROUP, 8);
+        assert_eq!(ATTEND_STAGED_TILE_STRIDE, 129);
+        assert_eq!(
+            ATTEND_STAGED_KV_TILE_FLOATS,
+            ATTEND_STAGED_BLOCK_KEYS * ATTEND_STAGED_TILE_STRIDE
+        );
+        assert_eq!(ATTEND_STAGED_Q_TILE_FLOATS, 8 * 128);
+        assert_eq!(ATTEND_STAGED_S_TILE_FLOATS, 8 * 32);
+        assert_eq!(ATTEND_STAGED_LDS_BYTES, (4128 + 1024 + 256 + 32) * 4);
+        assert!(SHADER.contains("var<workgroup> st_kv_tile: array<f32, 4128>"));
+        assert!(SHADER.contains("var<workgroup> st_q_tile: array<f32, 1024>"));
+        assert!(SHADER.contains("var<workgroup> st_s_tile: array<f32, 256>"));
+        assert!(SHADER.contains("var<workgroup> st_pos_tile: array<u32, 32>"));
+        // The staged form shares the serial form's mask
+        // function rather than restating it.
+        assert_eq!(SHADER.matches("fn att_visible").count(), 1);
+    }
+
+    #[test]
+    fn check_attend_staged_refuses_past_the_tile_bound() {
+        assert!(check_attend_staged(4, 8, 2, 128, 128, 4).is_ok());
+        assert!(check_attend_staged(4, 8, 2, 64, 96, 4).is_ok());
+        assert!(check_attend_staged(4, 8, 2, 256, 128, 4).is_err());
+        assert!(check_attend_staged(4, 8, 2, 128, 256, 4).is_err());
+        // The serial form's refusals still fire first.
+        assert!(check_attend_staged(0, 8, 2, 128, 128, 4).is_err());
+    }
+
+    #[test]
+    fn shader_validates_under_naga() {
+        // The strongest shader gate a machine with no GPU
+        // adapter can run, in the K6 test style: the whole
+        // K17 source (rotate, serial attend, staged
+        // attend) must parse and validate under Naga.
+        let module = naga::front::wgsl::parse_str(SHADER).unwrap_or_else(|e| {
+            panic!("k17 WGSL parse failed: {}", e.emit_to_string(SHADER))
+        });
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("k17 Naga validation failed: {e:?}"));
     }
 
     #[test]

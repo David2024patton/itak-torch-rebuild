@@ -607,6 +607,22 @@ impl Compute for CpuCompute {
                 ),
             ));
         }
+        // Cycle-2 fix G165 (site 6): the GQA head geometry
+        // is validated here, at the top of the step, before
+        // the append loop: gqa_attention's own divisibility
+        // check runs only after the first row has been
+        // appended, so an invalid request used to poison
+        // the backend's position for the next valid
+        // forward.
+        if cfg.kv_heads == 0 || cfg.q_heads == 0 || cfg.q_heads % cfg.kv_heads != 0 {
+            return Err(step_failed(
+                step,
+                format!(
+                    "q_heads {} is not a whole multiple of kv_heads {}: grouped-query attention needs q_heads % kv_heads == 0 with both counts positive",
+                    cfg.q_heads, cfg.kv_heads
+                ),
+            ));
+        }
 
         let start = cache.position();
         let mut guard = self.kv.borrow_mut();
@@ -792,6 +808,7 @@ impl Compute for CpuCompute {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muse_glimmer::PositionCache;
     use std::sync::Arc;
 
     /// A minimal config for direct trait calls: only the fields the
@@ -887,6 +904,59 @@ mod tests {
                 ..
             }
         ));
+    fn attention_bad_head_geometry_refuses_before_any_append() {
+        // Cycle-2 fix G165 (site 6): q_heads % kv_heads is
+        // validated at the top of the attention step. Before
+        // the fix, gqa_attention's own check ran only after
+        // the first row had been appended, poisoning the
+        // backend's position for the next valid forward.
+        let c = CpuCompute::new();
+        let mut bad_cfg = call_cfg();
+        bad_cfg.q_heads = 3;
+        bad_cfg.kv_heads = 2;
+        let q = vec![0.5f32; 6];
+        let k = vec![0.25f32; 4];
+        let v = vec![0.75f32; 4];
+        let req = AttentionRequest {
+            q: &q,
+            k: &k,
+            v: &v,
+            layer: 0,
+            kind: LayerKind::Global,
+            cfg: &bad_cfg,
+        };
+        let mut cache = PositionCache::new();
+        let err = c
+            .attention(&req, &mut cache)
+            .expect_err("non-divisible heads must refuse");
+        match err {
+            GlimmerError::StepFailed { step, detail } => {
+                assert_eq!(step, "attention");
+                assert!(
+                    detail.contains("q_heads 3 is not a whole multiple of kv_heads 2"),
+                    "{detail}"
+                );
+            }
+            other => panic!("expected StepFailed, got {other:?}"),
+        }
+        assert_eq!(cache.position(), 0, "no row was appended");
+        // The next valid forward runs from the same position.
+        let good_cfg = call_cfg();
+        let q2 = vec![0.5f32; 4];
+        let k2 = vec![0.25f32; 2];
+        let v2 = vec![0.75f32; 2];
+        let req2 = AttentionRequest {
+            q: &q2,
+            k: &k2,
+            v: &v2,
+            layer: 0,
+            kind: LayerKind::Global,
+            cfg: &good_cfg,
+        };
+        let out = c
+            .attention(&req2, &mut cache)
+            .expect("valid forward after the refusal");
+        assert_eq!(out.len(), 4);
     }
 
     #[test]

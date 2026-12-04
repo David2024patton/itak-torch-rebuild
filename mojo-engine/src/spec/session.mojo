@@ -402,6 +402,30 @@ struct SpecSession[S: DraftSource](Movable):
             accepted = walk.accepted
             first_rejection = walk.first_rejection
             walk_token = walk.token
+        # Cycle-2 fix G165 (site 1): the grown-depth verify
+        # check runs BEFORE the rewind and commit below,
+        # not after them (the cycle-1 fix L23 placement ran
+        # it at the tail, after the session had advanced):
+        # a refusal here - reachable when
+        # burst_max == verify_max_t - restores the cache to
+        # the round's base, releases the checkpoint, and
+        # propagates, leaving the draft, the stats, and the
+        # depth exactly as the round found them.
+        var next_depth = burst_next(
+            self.depth,
+            first_rejection < 0,
+            first_rejection,
+            self.burst_min,
+            self.burst_max,
+        )
+        try:
+            _ = verify_check_t(
+                next_depth + 1, self.verify_min_t, self.verify_max_t
+            )
+        except e:
+            self.target.cache.rewind_to(cp, base)
+            self.target.cache.release_checkpoint(cp)
+            raise e
         # 6. Rewind to the accepted end, then commit exactly
         # the accepted tokens into the draft.
         var keep = base + 1 + accepted
@@ -466,16 +490,10 @@ struct SpecSession[S: DraftSource](Movable):
         # never re-checked, so a burst could push the
         # verify width past the priced band mid-session.
         # The same check (verify_check_t, refusing
-        # spec_verify_t_out_of_range) now runs on the
-        # candidate depth before it is committed.
-        var next_depth = burst_next(
-            self.depth,
-            first_rejection < 0,
-            first_rejection,
-            self.burst_min,
-            self.burst_max,
-        )
-        _ = verify_check_t(next_depth + 1, self.verify_min_t, self.verify_max_t)
+        # spec_verify_t_out_of_range) runs on the
+        # candidate depth before it is committed - since
+        # cycle-2 fix G165 (site 1) it runs before the
+        # rewind, above; only the assignment remains here.
         self.depth = next_depth
         _ = log_debug(
             "spec.round.accept",

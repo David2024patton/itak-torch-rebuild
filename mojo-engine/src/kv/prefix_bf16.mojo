@@ -13,6 +13,7 @@ from kv.prefix import (
     check_prefix_cache_dtype,
     prefix_block_hash,
     prefix_content_hash,
+    resolve_prefix_row_move,
 )
 from kv.cache_bf16 import KvCacheBf16, bf16_bits_to_f32
 

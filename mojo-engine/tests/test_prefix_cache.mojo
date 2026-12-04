@@ -450,5 +450,40 @@ def test_materialize_counts_cow_per_matched_block() raises:
     assert_equal(pool.get_stats().cow_copies, 2)
 
 
+def test_store_refusal_midway_leaves_pool_unchanged() raises:
+    # Cycle-2 fix G165 (site 3): store is two-phase. The
+    # second block's stored tokens are tampered with
+    # after the first store, so re-storing the same
+    # prefix plans block 1 as a share and then refuses
+    # on block 2's verification: the pool (blocks,
+    # touches, stats) must be exactly as before the call.
+    var pool = PrefixPool.new(2, ROW_LEN, 4, 64)
+    var cache = _cache_with(8)
+    var tokens = _tokens(0, 8)
+    _ = pool.store(cache, tokens, String("tenant-a"))
+    assert_equal(len(pool.blocks), 2)
+    var touch0 = pool.blocks[0].last_touch
+    var touch1 = pool.blocks[1].last_touch
+    var shared_before = pool.get_stats().blocks_shared
+    var stored_before = pool.get_stats().blocks_stored
+    for i in range(len(pool.blocks)):
+        if pool.blocks[i].tokens[0] == 4:
+            pool.blocks[i].tokens[0] = 999
+    var refused = String("")
+    try:
+        _ = pool.store(cache, tokens, String("tenant-a"))
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("prefix_hash_collision") != -1,
+        "tampered second block refuses as prefix_hash_collision",
+    )
+    assert_equal(len(pool.blocks), 2)
+    assert_equal(pool.blocks[0].last_touch, touch0)
+    assert_equal(pool.blocks[1].last_touch, touch1)
+    assert_equal(pool.get_stats().blocks_shared, shared_before)
+    assert_equal(pool.get_stats().blocks_stored, stored_before)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

@@ -65,6 +65,8 @@
 from std.collections import Dict
 
 from config.paths import parse_cache_dtype
+from std.os import getenv
+
 from diag import log_debug
 from kv.cache import KvCache
 
@@ -665,6 +667,26 @@ struct PrefixPool(Copyable, Movable):
         )
         return True
 
+    def _evict_hash(mut self, hash: UInt64) -> Bool:
+        """Evict the named block (the two-phase store's
+        apply step, cycle-2 fix G165 site 3): _evict_one's
+        removal mechanics aimed at a planned hash instead
+        of the LRU choice. Returns False when absent."""
+        var idx = self._find(hash)
+        if idx < 0:
+            return False
+        var last = self.blocks.pop()
+        if idx < len(self.blocks):
+            self.blocks[idx] = last^
+            self.index[self.blocks[idx].hash] = idx
+        self.index[hash] = -1
+        self.stats.blocks_evicted += 1
+        _ = log_debug(
+            "kv.prefix",
+            "prefix evict blocks=" + String(len(self.blocks)),
+        )
+        return True
+
     def store(
         mut self, cache: KvCache, tokens: List[Int], salt: String
     ) raises -> Int:
@@ -684,6 +706,11 @@ struct PrefixPool(Copyable, Movable):
         capture-at-append is the serving integration's job
         (named in the wave note). Returns the number of NEW
         blocks stored.
+
+        Cycle-2 fix G165 (site 3): the store is two-phase -
+        every block is planned (existence, salt, eviction
+        candidates, row reads) before any mutation, so a
+        refusal mid-store leaves the pool byte-identical.
         """
         check_prefix_cache_dtype(self.cache_dtype, cache.cache_dtype())
         self._check_geometry(cache)
@@ -711,7 +738,33 @@ struct PrefixPool(Copyable, Movable):
             )
             _ = log_debug("kv.prefix", "refusing: " + _refusal_msg_3)
             raise Error(_refusal_msg_3)
-        var added = 0
+        # Cycle-2 fix G165 (site 3): two-phase store.
+        # Phase 1 plans every block against a simulation
+        # of the pool (existence, salt verification,
+        # eviction candidates, and the row reads, which
+        # can refuse through the cache's own
+        # kv_position_evicted) without mutating the pool;
+        # a refusal anywhere in phase 1 - including the
+        # capacity refusal, raised against the simulated
+        # count - leaves the pool byte-identical. Phase 2
+        # applies the recorded actions in order; nothing
+        # in it can refuse.
+        var sim_hashes = List[UInt64]()
+        var sim_refcounts = List[Int]()
+        var sim_touches = List[Int]()
+        var sim_real = List[Int]()
+        var sim_plan = List[Int]()
+        var sim_clock = self.clock
+        for i in range(len(self.blocks)):
+            sim_hashes.append(self.blocks[i].hash)
+            sim_refcounts.append(self.blocks[i].refcount)
+            sim_touches.append(self.blocks[i].last_touch)
+            sim_real.append(i)
+            sim_plan.append(-1)
+        var plan_kind = List[Int]()  # 0 share, 1 evict, 2 insert
+        var plan_hash = List[UInt64]()
+        var plan_no = List[Int]()
+        var plan_blocks = List[PrefixBlock]()
         var parent = PREFIX_ROOT_PARENT
         var content_parent = PREFIX_ROOT_PARENT
         var full_blocks = appended // self.block_tokens
@@ -723,21 +776,55 @@ struct PrefixPool(Copyable, Movable):
             var content = prefix_content_hash(
                 content_parent, tokens, start, self.block_tokens
             )
-            var existing = self._find(hash)
-            if existing >= 0:
-                self._verify_block_tokens(existing, tokens, start, salt)
-                self.blocks[existing].last_touch = self._tick()
-                self.stats.blocks_shared += 1
-                _ = log_debug(
-                    "kv.prefix",
-                    "prefix share block=" + String(b),
-                )
+            var sim_idx = -1
+            for j in range(len(sim_hashes)):
+                if sim_hashes[j] == hash:
+                    sim_idx = j
+                    break
+            if sim_idx >= 0:
+                # Existence + salt verification, read-only:
+                # a real block verifies through the standing
+                # guard; a block planned earlier in this
+                # same call verifies against its own token
+                # list under the same refusal names.
+                if sim_real[sim_idx] >= 0:
+                    self._verify_block_tokens(
+                        sim_real[sim_idx], tokens, start, salt
+                    )
+                else:
+                    ref planned = plan_blocks[sim_plan[sim_idx]]
+                    if planned.salt != salt:
+                        raise Error(
+                            "prefix_hash_collision: block salt disagrees"
+                            " with the lookup salt under one hash;"
+                            " refusing to serve"
+                        )
+                    for i in range(self.block_tokens):
+                        if planned.tokens[i] != tokens[start + i]:
+                            raise Error(
+                                "prefix_hash_collision: block tokens"
+                                " disagree with the lookup tokens under"
+                                " one hash; refusing to serve"
+                            )
+                sim_clock += 1
+                sim_touches[sim_idx] = sim_clock
+                plan_kind.append(0)
+                plan_hash.append(hash)
+                plan_no.append(b)
             else:
-                while len(self.blocks) >= self.max_blocks:
-                    if not self._evict_one():
+                while len(sim_hashes) >= self.max_blocks:
+                    var victim = -1
+                    var victim_touch = 0
+                    for j in range(len(sim_hashes)):
+                        if sim_refcounts[j] > 1:
+                            continue
+                        if victim < 0 or sim_touches[j] < victim_touch:
+                            victim = j
+                            victim_touch = sim_touches[j]
+                    if victim < 0:
                         var _refusal_msg_2 = (
                             "prefix_pool_full: pool holds "
-                            + String(len(self.blocks))
+                            + String(len(sim_hashes))
                             + " blocks (cap "
                             + String(self.max_blocks)
                             + ") and every block is pinned by a"
@@ -746,6 +833,14 @@ struct PrefixPool(Copyable, Movable):
                         )
                         _ = log_debug("kv.prefix", "refusing: " + _refusal_msg_2)
                         raise Error(_refusal_msg_2)
+                    plan_kind.append(1)
+                    plan_hash.append(sim_hashes[victim])
+                    plan_no.append(b)
+                    _ = sim_hashes.pop(victim)
+                    _ = sim_refcounts.pop(victim)
+                    _ = sim_touches.pop(victim)
+                    _ = sim_real.pop(victim)
+                    _ = sim_plan.pop(victim)
                 var block_token_list = List[Int](capacity=self.block_tokens)
                 for i in range(self.block_tokens):
                     block_token_list.append(tokens[start + i])
@@ -777,21 +872,48 @@ struct PrefixPool(Copyable, Movable):
                     block_token_list^,
                     keys^,
                     values^,
-                    self._tick(),
+                    sim_clock,
                 )
-                self.index[hash] = len(self.blocks)
+                plan_blocks.append(block^)
+                plan_kind.append(2)
+                plan_hash.append(hash)
+                plan_no.append(b)
+                sim_hashes.append(hash)
+                sim_refcounts.append(1)
+                sim_touches.append(sim_clock)
+                sim_real.append(-1)
+                sim_plan.append(len(plan_blocks) - 1)
+            parent = hash
+            content_parent = content
+        # Phase 2: apply. No operation below can refuse.
+        var added = 0
+        var insert_at = 0
+        for a in range(len(plan_kind)):
+            if plan_kind[a] == 0:
+                var idx = self._find(plan_hash[a])
+                self.blocks[idx].last_touch = self._tick()
+                self.stats.blocks_shared += 1
+                _ = log_debug(
+                    "kv.prefix",
+                    "prefix share block=" + String(plan_no[a]),
+                )
+            elif plan_kind[a] == 1:
+                _ = self._evict_hash(plan_hash[a])
+            else:
+                var block = plan_blocks[insert_at].copy()
+                insert_at += 1
+                block.last_touch = self._tick()
+                self.index[block.hash] = len(self.blocks)
                 self.blocks.append(block^)
                 self.stats.blocks_stored += 1
                 added += 1
                 _ = log_debug(
                     "kv.prefix",
                     "prefix store block="
-                    + String(b)
+                    + String(plan_no[a])
                     + " pool_blocks="
                     + String(len(self.blocks)),
                 )
-            parent = hash
-            content_parent = content
         return added
 
     # -- materialize ----------------------------------------------------

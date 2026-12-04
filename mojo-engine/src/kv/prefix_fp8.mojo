@@ -13,6 +13,7 @@ from kv.prefix import (
     check_prefix_cache_dtype,
     prefix_block_hash,
     prefix_content_hash,
+    resolve_prefix_row_move,
 )
 from kv.cache_fp8 import KvCacheFp8
 

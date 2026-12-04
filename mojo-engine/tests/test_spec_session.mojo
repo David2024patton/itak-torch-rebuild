@@ -701,5 +701,69 @@ def test_creation_and_staging_refusals() raises:
     assert_equal(spec2.committed_len(), 2)
 
 
+def test_round_depth_refusal_leaves_state_unchanged() raises:
+    # Cycle-2 fix G165 (site 1): the grown-depth verify
+    # check runs before the round's rewind/commit, so
+    # when it refuses, the cache position, the draft's
+    # committed length, the depth, and the stats are
+    # exactly as the round found them - and the live
+    # checkpoint is released (proved below by taking a
+    # fresh one). The band here is verify T in [2, 3]
+    # with burst [1, 3]: creation admits depth 2
+    # (2 + 1 <= 3); the round is called with cap 0, so
+    # the proposal is empty and fully accepted by
+    # construction, the burst rule grows the depth to
+    # burst_max == verify_max_t == 3, and 3 + 1 > 3
+    # refuses.
+    build_target(TARGET_PATH)
+    build_draft(DRAFT_PATH)
+    var target = GlimmerModel.open(TARGET_PATH)
+    var speculator = DflashSpeculator.open(DRAFT_PATH, target)
+    var layers = speculator.model.cfg.target_layers.copy()
+    var session = SpecSession[DflashSpeculator](
+        target^,
+        speculator^,
+        layers,
+        2,
+        1,
+        3,
+        2,
+        3,
+        Float32(0.0),
+        Float32(1.0),
+        UInt64(0),
+    )
+    var prompt = List[Int]()
+    prompt.append(1)
+    prompt.append(2)
+    prompt.append(3)
+    session.begin(prompt)
+    var stops = List[Int]()
+    var pos_before = session.target.cache_position()
+    var depth_before = session.depth
+    var rounds_before = session.stats.rounds
+    var emitted_before = session.stats.tokens_emitted
+    var committed_before = session.source.committed_len()
+    var refused = String("")
+    try:
+        _ = session.round(0, stops)
+    except e:
+        refused = String(e)
+    assert_true(
+        refused.find("spec_verify_t_out_of_range") != -1,
+        "the refusal is the depth check, got: " + refused,
+    )
+    assert_equal(session.target.cache_position(), pos_before)
+    assert_equal(session.depth, depth_before)
+    assert_equal(session.stats.rounds, rounds_before)
+    assert_equal(session.stats.tokens_emitted, emitted_before)
+    assert_equal(session.source.committed_len(), committed_before)
+    # The round's checkpoint was released on the refusal
+    # path: a fresh checkpoint can be taken immediately
+    # (a leaked one would refuse kv_checkpoint_busy).
+    var cp = session.target.cache.checkpoint(1)
+    session.target.cache.release_checkpoint(cp)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

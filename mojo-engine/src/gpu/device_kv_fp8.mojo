@@ -1171,6 +1171,14 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         var row = self.row_len()
         var sp = self.scales_per_row()
         var from_pos = self.layers[0].appended
+        # Cycle-2 fix G165 (site 4): host-side changes are
+        # staged in locals while the copies launch; the
+        # queue synchronizes BEFORE any of them lands, so
+        # a mid-rewind failure cannot leave host state
+        # claiming a completion the device never reached.
+        var stage_layer = List[Int]()
+        var stage_slot = List[Int]()
+        var stage_position = List[Int]()
         for i in range(len(restore)):
             var s = restore[i]
             var layer = cp.plan.snap_layer[s]
@@ -1214,12 +1222,16 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
                 grid_dim=1,
                 block_dim=_KV_FP8_BLOCK,
             )
-            self.layers[layer].slot_position[cp.plan.snap_slot[s]] = (
-                cp.plan.snap_slot_position[s]
+            stage_layer.append(layer)
+            stage_slot.append(cp.plan.snap_slot[s])
+            stage_position.append(cp.plan.snap_slot_position[s])
+        rt.ctx.synchronize()
+        for i in range(len(stage_layer)):
+            self.layers[stage_layer[i]].slot_position[stage_slot[i]] = (
+                stage_position[i]
             )
         for layer in range(len(self.layers)):
             self.layers[layer].appended = to
-        rt.ctx.synchronize()
         _ = log_debug(
             "gpu.kv.checkpoint",
             "rewind route=cache_fp8 from="

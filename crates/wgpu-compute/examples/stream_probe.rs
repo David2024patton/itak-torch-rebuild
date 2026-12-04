@@ -95,6 +95,9 @@ fn main() -> ExitCode {
         .iter()
         .filter(|t| t.ggml_type() == Some(GgmlType::Q4K))
         .filter_map(|t| {
+            if t.dims().len() < 2 {
+                return None;
+            }
             Some((
                 t.name().to_string(),
                 t.byte_len()?,
@@ -104,8 +107,17 @@ fn main() -> ExitCode {
         })
         .collect();
     tensors.sort_by_key(|c| std::cmp::Reverse(c.1));
-    let (name, bytes_len, inn, out) = tensors[0].clone();
-    let bytes = file.tensor_bytes(&name).expect("tensor bytes").to_vec();
+    let Some((name, bytes_len, inn, out)) = tensors.first().cloned() else {
+        eprintln!("no Q4_K tensor in {model} to probe");
+        return ExitCode::from(2);
+    };
+    let bytes = match file.tensor_bytes(&name) {
+        Ok(b) => b.to_vec(),
+        Err(e) => {
+            eprintln!("cannot read bytes of {name} in {model}: {e}");
+            return ExitCode::from(2);
+        }
+    };
 
     let backend = match WgpuCompute::with_policy(&DetectPolicy::default()) {
         Ok(b) => b,

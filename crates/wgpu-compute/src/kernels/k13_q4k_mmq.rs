@@ -127,7 +127,7 @@ impl MmqShape {
 
 /// Workgroup storage K13's staging occupies at `shape`, in
 /// bytes: the packed weight words (`tile_n` x 64 words), the
-/// activation words (batch cap x 64 words), the weight scale
+/// activation words (batch cap x 65 words: 64 data words plus the one-word bank skew, as in K15's X_ROW_STRIDE), the weight scale
 /// pairs (`tile_n` x 8 vec2), and the activation scale pairs
 /// (batch cap x 8 vec2).
 #[must_use]

@@ -892,6 +892,36 @@ def test_load_records_skips_malformed_line() raises:
     assert_equal(records[0].model, "m")
 
 
+def test_load_records_unreadable_file_refuses() raises:
+    # G265: a runs.jsonl that exists but cannot be read (here
+    # it is a directory) refuses serve_history_io by name
+    # instead of silently posing as an empty history; a
+    # missing file still reads as empty (covered in
+    # test_history_filter_and_bundle).
+    from std.ffi import external_call
+    from std.memory import alloc
+
+    var dir = "/tmp/mo-serve-history-g265"
+    var buf = alloc[UInt8](dir.byte_length() + 1)
+    for i in range(dir.byte_length()):
+        buf[i] = dir.as_bytes()[i]
+    buf[dir.byte_length()] = UInt8(0)
+    _ = external_call["mkdir", Int32](buf, Int(0o755))
+    buf.free()
+    var sub = dir + "/runs.jsonl"
+    var sbuf = alloc[UInt8](sub.byte_length() + 1)
+    for i in range(sub.byte_length()):
+        sbuf[i] = sub.as_bytes()[i]
+    sbuf[sub.byte_length()] = UInt8(0)
+    _ = external_call["mkdir", Int32](sbuf, Int(0o755))
+    sbuf.free()
+    try:
+        _ = load_records(dir)
+        assert_true(False)
+    except e:
+        assert_equal(error_code_of(String(e)), "serve_history_io")
+
+
 def test_history_filter_and_bundle() raises:
     var records = List[RunRecord]()
     records.append(_sample_record())
@@ -944,6 +974,23 @@ def test_fact_sheet_tiny_fixture() raises:
     assert_true(j.find('"vision":{') != -1)
     var split = compute_split(gf, "llama", 1)
     assert_equal(split.other_layers, 1)
+
+
+def test_fact_sheet_mistyped_metadata_refuses() raises:
+    # G265: a present metadata key with the wrong stored type
+    # refuses by name (the loader's mismatch), never a silent
+    # zero; absent keys still default (notoken.gguf carries
+    # only the architecture and sheets fine with zeros).
+    try:
+        _ = fact_sheet("tests/fixtures/mistyped.gguf")
+        assert_true(False)
+    except e:
+        assert_equal(
+            error_code_of(String(e)), "gguf_metadata_type_mismatch"
+        )
+    var bare = fact_sheet("tests/fixtures/notoken.gguf")
+    assert_equal(bare.architecture, "llama")
+    assert_equal(bare.block_count, 0)
 
 
 # -- dashboard ------------------------------------------------------------------

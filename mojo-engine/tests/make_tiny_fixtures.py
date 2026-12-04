@@ -144,6 +144,18 @@ def main() -> int:
     notoken = gguf_file([kv_string("general.architecture", "llama")])
     (OUT / "notoken.gguf").write_bytes(notoken)
 
+    # mistyped.gguf: block_count stored as a STRING. The fact
+    # sheet's readers must refuse it by name
+    # (gguf_metadata_type_mismatch), never read it as 0
+    # (cycle-2 fix G265).
+    mistyped = gguf_file(
+        [
+            kv_string("general.architecture", "llama"),
+            kv_string("llama.block_count", "one"),
+        ]
+    )
+    (OUT / "mistyped.gguf").write_bytes(mistyped)
+
     # Hand-computed expectations. Single byte-mapped characters
     # carry id == byte value; th=512, the=513, Ġthe=514, he=515,
     # Ġa=516, <unk>=517, <|end_of_text|>=518.
@@ -177,7 +189,8 @@ def main() -> int:
 
     print(
         f"wrote tiny.gguf ({len(tiny)} bytes), notoken.gguf"
-        f" ({len(notoken)} bytes), tiny.tokref ({len(cases)} cases)"
+        f" ({len(notoken)} bytes), mistyped.gguf"
+        f" ({len(mistyped)} bytes), tiny.tokref ({len(cases)} cases)"
     )
     return 0
 

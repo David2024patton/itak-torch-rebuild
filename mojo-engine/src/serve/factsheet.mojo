@@ -196,31 +196,32 @@ def _layer_index_of(name: String) -> Int:
     return value
 
 
-def _opt_u32(gf: GgufFile, key: String) -> Int:
+def _opt_u32(gf: GgufFile, key: String) raises -> Int:
+    """An absent key reads 0 (the file does not say). A
+    present key whose stored type is not an unsigned int
+    propagates the loader's gguf_metadata_type_mismatch by
+    name (cycle-2 fix G265): the old try/except read it as
+    0, so a mistyped block_count or context_length silently
+    became a fact sheet full of zeros."""
     if not gf.has_metadata(key):
         return 0
-    try:
-        return Int(gf.get_u32(key))
-    except:
-        return 0
+    return Int(gf.get_u32(key))
 
 
-def _opt_i64(gf: GgufFile, key: String) -> Int:
+def _opt_i64(gf: GgufFile, key: String) raises -> Int:
+    """Absent key: 0. Present but mistyped: the loader's
+    named mismatch propagates (cycle-2 fix G265)."""
     if not gf.has_metadata(key):
         return 0
-    try:
-        return Int(gf.get_i64(key))
-    except:
-        return 0
+    return Int(gf.get_i64(key))
 
 
-def _opt_string(gf: GgufFile, key: String) -> String:
+def _opt_string(gf: GgufFile, key: String) raises -> String:
+    """Absent key: "". Present but not a string: the
+    loader's named mismatch propagates (cycle-2 fix G265)."""
     if not gf.has_metadata(key):
         return String("")
-    try:
-        return gf.get_string(key)
-    except:
-        return String("")
+    return gf.get_string(key)
 
 
 def _has_ssm_metadata(gf: GgufFile, arch: String) -> Bool:
@@ -258,7 +259,7 @@ def _per_layer_kv(gf: GgufFile, arch: String) -> String:
         return String("scalar")
 
 
-def compute_split(gf: GgufFile, arch: String, blocks: Int) -> LayerSplit:
+def compute_split(gf: GgufFile, arch: String, blocks: Int) raises -> LayerSplit:
     """The per-layer kind split from tensor signatures, with
     the metadata cross-checks the amendments require. Tensor
     signatures decide the attention/ssm split (they are what
@@ -432,12 +433,12 @@ def fact_sheet(path: String) raises -> FactSheet:
             vision_present = True
             vision_source = String("companion_mmproj")
 
+    # A present tokens key that is not an array propagates
+    # the loader's named mismatch (cycle-2 fix G265); only
+    # an absent key reads as vocab 0.
     var vocab = 0
     if gf.has_metadata("tokenizer.ggml.tokens"):
-        try:
-            vocab = gf.metadata_array_len("tokenizer.ggml.tokens")
-        except:
-            vocab = 0
+        vocab = gf.metadata_array_len("tokenizer.ggml.tokens")
 
     return FactSheet(
         path,

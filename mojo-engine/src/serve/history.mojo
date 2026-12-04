@@ -930,17 +930,49 @@ def bundle_json(runs: List[RunRecord], exported_by: String) -> String:
     return out
 
 
-def read_all_lines(path: String) -> String:
+def _path_exists(path: String) -> Bool:
+    """Existence by stat(2) FFI (the settings_stat idiom from
+    config/settings.mojo, duplicated here so this module
+    keeps its small import surface): read_all_lines must
+    tell a missing file (a fresh bench's empty history)
+    apart from a present file it cannot read."""
+    from std.ffi import external_call
+    from std.memory import alloc
+
+    var buf = alloc[UInt8](256)
+    for i in range(256):
+        buf[i] = UInt8(0)
+    var pbuf = alloc[UInt8](path.byte_length() + 1)
+    var pb = path.as_bytes()
+    for i in range(len(pb)):
+        pbuf[i] = pb[i]
+    pbuf[len(pb)] = UInt8(0)
+    var rc = external_call["stat", Int32](pbuf, buf)
+    buf.free()
+    pbuf.free()
+    return rc == 0
+
+
+def read_all_lines(path: String) raises -> String:
     """A history file's whole text; "" when it does not exist
-    yet (a fresh bench has an empty history, not an error)."""
+    yet (a fresh bench has an empty history, not an error).
+    Cycle-2 fix G265: only the not-exist case maps to empty -
+    a present file that cannot be read propagates
+    serve_history_io by name (append_record's existing
+    read/write error name in this file) instead of silently
+    posing as an empty history."""
+    if not _path_exists(path):
+        return String("")
     try:
         with open(path, "r") as f:
             return f.read()
-    except:
-        return String("")
+    except e:
+        raise Error(
+            "serve_history_io: cannot read " + path + ": " + String(e)
+        )
 
 
-def load_records(dir_path: String) -> List[RunRecord]:
+def load_records(dir_path: String) raises -> List[RunRecord]:
     """Parse the JSON-lines history back into records.
     Lines that no longer validate are SKIPPED here (they stay
     in the file; the ingest path is the one that refuses by

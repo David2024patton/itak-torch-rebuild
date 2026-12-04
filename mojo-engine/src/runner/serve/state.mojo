@@ -101,7 +101,22 @@ struct ServeState(Movable):
         # continues the chain instead of forking it. The
         # zero hash when history is empty or pre-chain.
         self.last_record_sha = String(ZERO_RECORD_HASH)
-        var existing = load_records(config.serve.history_dir)
+        # Cycle-2 fix G265: load_records now propagates a
+        # present-but-unreadable runs file as serve_history_io
+        # instead of silently reading it as empty. Startup
+        # still seeds from what it can: the failure is named
+        # on the diag seam and the in-memory history starts
+        # empty, exactly like the model_file_bytes pattern
+        # above.
+        var existing = List[RunRecord]()
+        try:
+            existing = load_records(config.serve.history_dir)
+        except e:
+            _ = log_debug(
+                "serve.state",
+                "history load failed reason=" + String(e)
+                + "; starting with an empty in-memory history",
+            )
         for i in range(len(existing)):
             if existing[i].record_sha256 != "":
                 self.last_record_sha = existing[i].record_sha256

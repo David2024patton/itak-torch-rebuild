@@ -46,9 +46,12 @@ def _store_stamp(mut st: ServeState):
     st.hist_stamp_mtime_nsec = stamp[2]
 
 
-def history_records(mut st: ServeState) -> List[RunRecord]:
+def history_records(mut st: ServeState) raises -> List[RunRecord]:
     """The records a history-shaped request answers from,
-    under the configured cache mode."""
+    under the configured cache mode. Raises: an unreadable
+    runs file propagates serve_history_io (cycle-2 fix
+    G265) to the dispatch layer's error response instead of
+    answering with a silently empty history."""
     if st.config.serve.history_cache != "resident":
         return load_records(st.config.serve.history_dir)
     if st.hist_cache_valid:
@@ -78,7 +81,7 @@ def history_note_append(mut st: ServeState, rec: RunRecord):
         _store_stamp(st)
 
 
-def history_refresh(mut st: ServeState):
+def history_refresh(mut st: ServeState) raises:
     """Re-seed the resident cache after this process changed
     the file in bulk (the ingest path). No-op in reread
     mode or when the cache was never seeded."""

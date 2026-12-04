@@ -58,10 +58,7 @@
 # tests/server_proof_gpu_kv_wrap.mojo (B1 wraparound sequences
 # replayed element-exact on device, synthetic window + the
 # real 2,048 window past 2,048) - the refusal name
-# gpu_kv_window_wrapped is gone from this cache because that
-# proof passes; it survives only in the legacy host-chained
-# layer path (gpu_layer_step_hostchain), which still launches
-# attention directly on the raw buffers. A global append past
+# gpu_kv_window_wrapped is gone from this cache because that proof passes; the name survives in every layer step that still launches attention directly on the raw buffers or gates positions against the window itself: the legacy host-chained path (gpu_layer/hostchain.mojo), the resident decode step (gpu_layer/step.mojo), the batched steps and resident chain (gpu_layer_batch/step.mojo, gpu_layer_batch/resident.mojo), and the upstream-BF16 attention path (attention/upstream_bf16.mojo). A global append past
 # the configured context capacity refuses
 # gpu_kv_capacity_exceeded (B1's global store grows; a device
 # buffer cannot).
@@ -70,7 +67,7 @@ from max.gpu.host import DeviceBuffer
 
 from std.os import getenv
 
-from diag import log_debug
+from diag import debug_enabled, log_debug
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
@@ -344,11 +341,13 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         gpu_budget_exceeded by name (see DeviceWeights.
         release_reservation for the shape)."""
         if self.reservation_released:
-            raise Error(
-                "gpu_budget_exceeded: kv reservation of "
+            var _diag_msg_21 = (
+"gpu_budget_exceeded: kv reservation of "
                 + String(self.total_bytes)
                 + " B was already released"
             )
+            _ = log_debug("gpu", _diag_msg_21)
+            raise Error(_diag_msg_21)
         rt.unreserve_kv(self.total_bytes)
         self.reservation_released = True
         _ = log_debug(
@@ -359,13 +358,15 @@ struct DeviceKvCache(Movable, DeviceKvStore):
 
     def _check_layer(self, layer: Int) raises:
         if layer < 0 or layer >= len(self.layers):
-            raise Error(
-                "gpu_kv_invalid_layer: layer "
+            var _diag_msg_22 = (
+"gpu_kv_invalid_layer: layer "
                 + String(layer)
                 + " out of range, cache has "
                 + String(len(self.layers))
                 + " layers"
             )
+            _ = log_debug("gpu", _diag_msg_22)
+            raise Error(_diag_msg_22)
 
     def layer_kind(self, layer: Int) raises -> LayerKind:
         self._check_layer(layer)
@@ -415,8 +416,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         appends wrap the ring, B1-exact (Wave D)."""
         var row = self.row_len()
         if k_len != row or v_len != row:
-            raise Error(
-                "gpu_kv_shape_mismatch: k/v rows have "
+            var _diag_msg_23 = (
+"gpu_kv_shape_mismatch: k/v rows have "
                 + String(k_len)
                 + "/"
                 + String(v_len)
@@ -424,6 +425,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 + String(row)
                 + " (num_kv_heads * head_dim)"
             )
+            _ = log_debug("gpu", _diag_msg_23)
+            raise Error(_diag_msg_23)
         self._check_layer(layer)
         var refusal = kv_append_refusal(
             self.layers[layer].kind,
@@ -435,40 +438,50 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             row,
         )
         if refusal == "gpu_kv_out_of_order_position":
-            raise Error(
-                "gpu_kv_out_of_order_position: layer "
+            var _diag_msg_24 = (
+"gpu_kv_out_of_order_position: layer "
                 + String(layer)
                 + " appends must be in order: expected position "
                 + String(self.layers[layer].appended)
                 + ", got "
                 + String(position)
             )
+            _ = log_debug("gpu", _diag_msg_24)
+            raise Error(_diag_msg_24)
         if refusal == "gpu_kv_capacity_exceeded":
-            raise Error(
-                "gpu_kv_capacity_exceeded: layer "
+            var _diag_msg_25 = (
+"gpu_kv_capacity_exceeded: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " is past the configured capacity "
                 + String(self.layers[layer].capacity)
             )
+            _ = log_debug("gpu", _diag_msg_25)
+            raise Error(_diag_msg_25)
         if refusal != "":
-            raise Error(refusal + ": layer " + String(layer))
+            var _diag_msg_26 = refusal + ": layer " + String(layer)
+            _ = log_debug("gpu", _diag_msg_26)
+            raise Error(_diag_msg_26)
         return kv_slot_of(self.layers[layer].kind, position)
 
     def _append_commit(mut self, layer: Int, slot: Int, position: Int):
         if not self.layers[layer].kind.is_global:
             self.layers[layer].slot_position[slot] = position
         self.layers[layer].appended += 1
-        _ = log_debug(
-            "gpu",
-            "kv append layer="
-            + String(layer)
-            + " position="
-            + String(position)
-            + " slot="
-            + String(slot),
-        )
+        # Cycle-2 fix G238(i): this fires per append per
+        # layer on the decode hot path; the message string
+        # is built only when the diag seam is on.
+        if debug_enabled():
+            _ = log_debug(
+                "gpu",
+                "kv append layer="
+                + String(layer)
+                + " position="
+                + String(position)
+                + " slot="
+                + String(slot),
+            )
 
     def append(
         mut self,
@@ -753,12 +766,14 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         same refusal at the seam, so a direct caller
         hears the one name."""
         self._check_layer(layer)
-        raise Error(
-            "path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
+        var _diag_msg_27 = (
+"path_combo_upstream_attn_needs_bf16_or_fp8_cache:"
             " route=attn_upstream_bf16 needs the cache route"
             " cache_bf16 or cache_fp8; this store is the"
             " cache_f32 store"
         )
+        _ = log_debug("gpu", _diag_msg_27)
+        raise Error(_diag_msg_27)
 
     # -- read-back (proof / debug path; attention consumes the
     #    raw buffers through key_buffer / value_buffer) --------------
@@ -767,28 +782,32 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         self._check_layer(layer)
         var first = self.layers[layer].first_visible_position()
         if position < first:
-            raise Error(
-                "gpu_kv_position_evicted: layer "
+            var _diag_msg_28 = (
+"gpu_kv_position_evicted: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " was evicted; first visible position is "
                 + String(first)
             )
+            _ = log_debug("gpu", _diag_msg_28)
+            raise Error(_diag_msg_28)
         if position >= self.layers[layer].appended:
-            raise Error(
-                "gpu_kv_position_not_written: layer "
+            var _diag_msg_29 = (
+"gpu_kv_position_not_written: layer "
                 + String(layer)
                 + " position "
                 + String(position)
                 + " has not been appended yet; next position is "
                 + String(self.layers[layer].appended)
             )
+            _ = log_debug("gpu", _diag_msg_29)
+            raise Error(_diag_msg_29)
         if not self.layers[layer].kind.is_global:
             var slot = position % self.layers[layer].kind.window
             if self.layers[layer].slot_position[slot] != position:
-                raise Error(
-                    "gpu_kv_position_evicted: layer "
+                var _diag_msg_30 = (
+"gpu_kv_position_evicted: layer "
                     + String(layer)
                     + " position "
                     + String(position)
@@ -797,6 +816,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                     + " holds position "
                     + String(self.layers[layer].slot_position[slot])
                 )
+                _ = log_debug("gpu", _diag_msg_30)
+                raise Error(_diag_msg_30)
 
     def read_key_row(
         mut self, mut rt: GpuRuntime, layer: Int, position: Int
@@ -866,16 +887,20 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         plan's gpu_kv_checkpoint_layer_drift /
         gpu_kv_checkpoint_bound_exceeds_window."""
         if rows <= 0:
-            raise Error(
-                "gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
+            var _diag_msg_31 = (
+"gpu_kv_checkpoint_bad_bound: checkpoint bound must be"
                 " positive, got "
                 + String(rows)
             )
+            _ = log_debug("gpu", _diag_msg_31)
+            raise Error(_diag_msg_31)
         if self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_busy: a checkpoint is already live;"
+            var _diag_msg_32 = (
+"gpu_kv_checkpoint_busy: a checkpoint is already live;"
                 " rounds never nest checkpoints"
             )
+            _ = log_debug("gpu", _diag_msg_32)
+            raise Error(_diag_msg_32)
         var kinds = List[LayerKind]()
         var appended = List[Int]()
         var slot_positions = List[List[Int]]()
@@ -941,10 +966,12 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         gpu_kv_checkpoint_not_live,
         gpu_kv_rewind_out_of_range."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_not_live: rewind against a checkpoint"
+            var _diag_msg_33 = (
+"gpu_kv_checkpoint_not_live: rewind against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("gpu", _diag_msg_33)
+            raise Error(_diag_msg_33)
         # Cycle-2 fix G164: the checkpoint must belong to
         # this store's geometry; a foreign handle refuses
         # by name instead of rewriting this cache.
@@ -1027,10 +1054,12 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         round committed, or a rewind already restored the
         state). Refusal: gpu_kv_checkpoint_not_live."""
         if not cp.active or not self.checkpoint_active:
-            raise Error(
-                "gpu_kv_checkpoint_not_live: release against a checkpoint"
+            var _diag_msg_34 = (
+"gpu_kv_checkpoint_not_live: release against a checkpoint"
                 " that is not live"
             )
+            _ = log_debug("gpu", _diag_msg_34)
+            raise Error(_diag_msg_34)
         # Cycle-2 fix G164: the checkpoint must belong to
         # this store's geometry; a foreign handle refuses
         # by name instead of rewriting this cache.

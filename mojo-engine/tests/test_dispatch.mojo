@@ -2412,5 +2412,34 @@ def test_loser_at_other_shape_clears_hit() raises:
     assert_false(eff_loser.prefill_dequant_f16_dbuf)
 
 
+def test_bucketed_resolution_keeps_first_match() raises:
+    # Cycle-2 critic fix G367: resolution walks the
+    # (site, tensor_type) bucket in table order, so
+    # first-match and loser-shadowing semantics are the
+    # standing ones, and rows in other buckets never
+    # leak into a key's answer.
+    var table = parse_dispatch_table(
+        "decode.gemv|Q4_K|row|gfx1100|b1|vdr|1|0\n"
+        "decode.gemv|Q4_K|row|gfx1100|b1|reference|1|1\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|wave32|0|0\n"
+        "decode.gemv|Q5_K|row|gfx1100|b1|vdr|1|0"
+    )
+    var d = table.resolve(
+        DispatchKey(SITE_DECODE_GEMV, "Q4_K", SHAPE_ROW, ARCH_GFX1100, "b1")
+    )
+    assert_true(d.hit)
+    assert_equal(d.variant, VARIANT_VDR)
+    var d2 = table.resolve(
+        DispatchKey(SITE_DECODE_GEMV, "Q5_K", SHAPE_ROW, ARCH_GFX1100, "b1")
+    )
+    assert_false(d2.hit)
+    assert_true(d2.loser)
+    var d3 = table.resolve(
+        DispatchKey(SITE_DECODE_GEMV, "Q6_K", SHAPE_ROW, ARCH_GFX1100, "b1")
+    )
+    assert_false(d3.hit)
+    assert_false(d3.loser)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

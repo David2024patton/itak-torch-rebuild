@@ -150,6 +150,7 @@ pub mod k17_dflash;
 pub mod k18_small_batch;
 pub mod k19_q4k_mmv;
 pub mod k1_q4k_gemv;
+pub mod shared_gemv;
 pub mod k20_q6k_mmv;
 pub mod k21_q5k_mmv;
 pub mod k21_q5k_mmv_finish;

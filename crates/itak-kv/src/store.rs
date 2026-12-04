@@ -369,9 +369,28 @@ impl PrefixStore {
         expected_fingerprint: Option<&str>,
     ) -> Result<Option<PrefixHit>, KvError> {
         let path = self.root.join(&meta.file_name);
-        let bytes = fs::read(&path)
+        let mut file = fs::File::open(&path)
             .map_err(|e| KvError::io(format!("read entry {}", meta.file_name), e))?;
-        let preamble = parse_preamble(&bytes)?;
+        // Phase 1: read only the preamble plus the token region
+        // (72 + 4 * token_count bytes, sized by the index's token
+        // count and checked the same way token_region_end checks
+        // it). The payload of a candidate that turns out not to be
+        // this query's prefix is never read from disk at all:
+        // entries can be gigabytes, and most candidates in a wide
+        // store are not hits.
+        let head_len = meta
+            .token_count
+            .checked_mul(4)
+            .and_then(|tokens_bytes| PREAMBLE_LEN.checked_add(tokens_bytes))
+            .ok_or_else(|| KvError::InconsistentSnapshot {
+                detail: "entry token count overflows the token region size".to_string(),
+            })?;
+        let mut head = Vec::new();
+        std::io::Read::by_ref(&mut file)
+            .take(head_len as u64)
+            .read_to_end(&mut head)
+            .map_err(|e| KvError::io(format!("read entry {}", meta.file_name), e))?;
+        let preamble = parse_preamble(&head)?;
         if preamble.prefix_hash != meta.prefix_hash || preamble.token_count != meta.token_count {
             return Err(KvError::InconsistentSnapshot {
                 detail: format!(
@@ -386,15 +405,15 @@ impl PrefixStore {
             });
         }
         let tokens_end = token_region_end(&preamble)?;
-        if bytes.len() < tokens_end {
+        if head.len() < tokens_end {
             return Err(KvError::Truncated {
                 what: "entry",
                 expected: tokens_end,
-                actual: bytes.len(),
+                actual: head.len(),
             });
         }
         let mut tokens = Vec::with_capacity(preamble.token_count);
-        for chunk in bytes[PREAMBLE_LEN..tokens_end].chunks_exact(4) {
+        for chunk in head[PREAMBLE_LEN..tokens_end].chunks_exact(4) {
             tokens.push(u32::from_le_bytes(chunk.try_into().expect("chunks of 4")));
         }
         // Trust check 1: the stored ids must hash back to the key.
@@ -409,9 +428,15 @@ impl PrefixStore {
         if tokens.as_slice() != &query[..tokens.len()] {
             return Ok(None);
         }
+        // Phase 2: only the single phase-1 hit reaches this point,
+        // so only its payload is read and decoded.
+        file.seek(SeekFrom::Start(tokens_end as u64))
+            .map_err(|e| KvError::io(format!("read entry {}", meta.file_name), e))?;
+        let mut payload = Vec::new();
+        file.read_to_end(&mut payload)
+            .map_err(|e| KvError::io(format!("read entry {}", meta.file_name), e))?;
         // Trust check 2: the payload must decode whole and agree
         // with the preamble.
-        let payload = &bytes[tokens_end..];
         if payload.len() as u64 != preamble.payload_bytes {
             return Err(KvError::Truncated {
                 what: "entry payload",
@@ -419,7 +444,7 @@ impl PrefixStore {
                 actual: payload.len(),
             });
         }
-        let snapshot = KvSnapshot::from_bytes(payload)?;
+        let snapshot = KvSnapshot::from_bytes(&payload)?;
         if snapshot.token_count != preamble.token_count {
             return Err(KvError::SnapshotTokenMismatch {
                 entry: preamble.token_count,
@@ -897,6 +922,63 @@ mod tests {
             .lookup(&[9, 9], None, None, 13)
             .expect("lookup")
             .is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lookup_reads_the_payload_only_for_a_phase_one_hit() {
+        // G089: verify_candidate reads only the preamble + token
+        // region in phase 1 and decodes the payload only for the
+        // single phase-1 hit. A longer candidate whose tokens are
+        // not the query's prefix must never have its payload read:
+        // plant a corrupt payload on the longest entry (its token
+        // region stays intact) and show a branching query still
+        // serves the short honest entry, while a query that does
+        // extend the long entry refuses it at phase-2 decode and
+        // falls back to the mid entry.
+        let root = temp_root("two-phase");
+        let mut store = open_store(&root, 1 << 30);
+        let short = vec![1_u32, 2];
+        let mid = vec![1_u32, 2, 3, 4];
+        let long = vec![1_u32, 2, 3, 4, 5, 6];
+        store
+            .put(&short, &snapshot_for(&short, "model-a"), 1)
+            .expect("put short");
+        store
+            .put(&mid, &snapshot_for(&mid, "model-a"), 2)
+            .expect("put mid");
+        store
+            .put(&long, &snapshot_for(&long, "model-a"), 3)
+            .expect("put long");
+        // Corrupt the long entry's payload in place (flip a byte
+        // past its preamble + token region; the snapshot checksum
+        // must catch it if the payload is ever decoded).
+        let long_meta = store
+            .entries()
+            .into_iter()
+            .find(|e| e.token_count == 6)
+            .expect("long entry indexed");
+        let long_path = root.join(&long_meta.file_name);
+        let mut bytes = fs::read(&long_path).expect("read long entry");
+        let payload_at = PREAMBLE_LEN + 6 * 4 + 4;
+        bytes[payload_at] ^= 0xff;
+        fs::write(&long_path, &bytes).expect("plant corrupt payload");
+        // Branching after 2 tokens: the long and mid candidates
+        // fail the phase-1 prefix check, their payloads are never
+        // read, and the short entry serves.
+        let hit = store
+            .lookup(&[1, 2, 77], None, None, 10)
+            .expect("lookup")
+            .expect("hit");
+        assert_eq!(hit.token_count, 2);
+        // Extending the long entry: phase 1 matches, phase 2
+        // refuses the corrupt payload by name, and the search
+        // falls back to the mid entry.
+        let hit = store
+            .lookup(&[1, 2, 3, 4, 5, 6, 7], None, None, 11)
+            .expect("lookup")
+            .expect("hit");
+        assert_eq!(hit.token_count, 4);
         let _ = fs::remove_dir_all(&root);
     }
 

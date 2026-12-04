@@ -633,24 +633,47 @@ mod tests {
                     let angle = (start + row) as f64
                         * (500_000.0_f64).powf(-2.0 * pair as f64 / head_dim as f64);
                     let reduced = angle % std::f64::consts::TAU;
-                    // Within one f32 ulp of the independently
-                    // reduced evaluation (the two f64 paths may
-                    // differ in their own last ulp).
+                    // Within half an f32 ulp of the
+                    // independently reduced evaluation (the
+                    // two f64 paths may differ in their own
+                    // last ulp, far below this bound).
+                    let want_c = reduced.cos() as f32;
+                    let ulp_c = (f32::from_bits(want_c.to_bits() + 1) - want_c).abs().max(1.2e-7);
                     assert!(
-                        (table[idx] - reduced.cos() as f32).abs() <= 2.4e-7,
-                        "cos at row {row} head {head} pair {pair}: {} vs {}",
-                        table[idx],
-                        reduced.cos() as f32
+                        (table[idx] - want_c).abs() <= 0.5 * ulp_c + 6.0e-17,
+                        "cos at row {row} head {head} pair {pair}: {} vs {want_c} (over half an f32 ulp)",
+                        table[idx]
                     );
+                    let want_s = reduced.sin() as f32;
+                    let ulp_s = (f32::from_bits(want_s.to_bits() + 1) - want_s).abs().max(1.2e-7);
                     assert!(
-                        (table[idx + 1] - reduced.sin() as f32).abs() <= 2.4e-7,
-                        "sin at row {row} head {head} pair {pair}: {} vs {}",
-                        table[idx + 1],
-                        reduced.sin() as f32
+                        (table[idx + 1] - want_s).abs() <= 0.5 * ulp_s + 6.0e-17,
+                        "sin at row {row} head {head} pair {pair}: {} vs {want_s} (over half an f32 ulp)",
+                        table[idx + 1]
                     );
                 }
             }
         }
+        // Cross-check one entry against literals computed
+        // once in f64 by an external tool (a 50-digit mpmath
+        // evaluation of the same angle law), so one reference
+        // in this test is not the same formula recomputed:
+        // position 131069, base 500000, head_dim 8, pair 1
+        // (row 0, head 0: table indices 2 and 3).
+        let want_c = -0.9848992189077195_f64 as f32;
+        let ulp_c = (f32::from_bits(want_c.to_bits() + 1) - want_c).abs().max(1.2e-7);
+        assert!(
+            (table[2] - want_c).abs() <= 0.5 * ulp_c + 6.0e-17,
+            "literal cos at position 131069 pair 1: {} vs {want_c} (over half an f32 ulp)",
+            table[2]
+        );
+        let want_s = 0.17312864752825884_f64 as f32;
+        let ulp_s = (f32::from_bits(want_s.to_bits() + 1) - want_s).abs().max(1.2e-7);
+        assert!(
+            (table[3] - want_s).abs() <= 0.5 * ulp_s + 6.0e-17,
+            "literal sin at position 131069 pair 1: {} vs {want_s} (over half an f32 ulp)",
+            table[3]
+        );
         // And the shader loads the table instead of evaluating
         // angles itself.
         assert!(ROTATE_SHADER.contains("rope_table"));

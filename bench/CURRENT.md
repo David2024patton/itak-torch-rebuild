@@ -37,8 +37,8 @@ Named exceptions the gate carries:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Split-KV attention rounding | worst per-element drift 2.384185791015625e-07 against the 1e-6 gate bound; the gate's first named exception | bench/mojo-engine-wave-batch-invariance-2026-11-30.md |
-| Split-dot summation regrouping | worst per-element drift 5.96e-07 against the 1e-6 gate bound; the gate's second named exception, granted by David 2026-12-02 for the wave-12 attention partials restructure | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Split-KV attention rounding | worst per-element drift 2.384185791015625e-07 against the gate's bit-identity bar, under a named exception allowance of 1e-6; the gate's first named exception | bench/mojo-engine-wave-batch-invariance-2026-11-30.md |
+| Split-dot summation regrouping | worst per-element drift 5.96e-07 against the gate's bit-identity bar, under a named exception allowance of 1e-6; the gate's second named exception, granted by David 2026-12-02 for the wave-12 attention partials restructure | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
 <!-- END tuner:fingerprints -->
 
 <!-- BEGIN tuner:best_known -->
@@ -55,7 +55,7 @@ Named exceptions the gate carries:
 <!-- END tuner:best_known -->
 
 <!-- BEGIN tuner:cache_prices -->
-## Cache price per path
+## Cache price per path. Per-position means per stored layer-position: 13 global layers at 131,072 positions plus 39 windowed layers at 2,048 positions = 1,783,808 stored layer-positions; totals are layer-positions x per-position price.
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |

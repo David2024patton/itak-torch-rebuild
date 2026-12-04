@@ -779,7 +779,7 @@ def current_sections(
     var best = String("## Best-known per shape (all measured combinations)\n\n")
     best += best_known_section(rows, combos, facts)
     sections["best_known"] = best
-    var cache = String("## Cache price per path\n\n")
+    var cache = String("## Cache price per path. Per-position means per stored layer-position: 13 global layers at 131,072 positions plus 39 windowed layers at 2,048 positions = 1,783,808 stored layer-positions; totals are layer-positions x per-position price.\n\n")
     cache += _facts_table(facts, "cache")
     sections["cache_prices"] = cache
     return sections^

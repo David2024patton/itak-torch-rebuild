@@ -9,11 +9,13 @@
 # bandwidth knob rides here: it is an operator fact the
 # serve layer stamps onto every run record.
 
+from std.math import isnan, isinf
+
 from config.core import (
     EnvView,
     _parse_nonnegative,
     _parse_positive,
-    parse_serve_dir,
+    parse_nonempty_text,
 )
 
 # The default port is deliberately NOT 8080: production
@@ -240,6 +242,11 @@ def parse_gpu_peak_bandwidth_gbps(raw: String) raises -> Float64:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS"
             " must be positive"
+        )
+    if isnan(value) or isinf(value):
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS"
+            " must be finite"
         )
     return value
 

@@ -328,6 +328,7 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
     fuse_qkv_vdr: Bool = False,
     attn_reduce_tree: Bool = False,
     fuse_addnorm: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """One token's hidden row through one layer, BUFFER in,
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
@@ -503,6 +504,7 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
         attn_max_splits,
         attn_split_span,
         attn_reduce_tree,
+        attn_ring_direct,
     )
     rt.release_f32(q^, q_w)
     var gate = _proj_layer_buf(
@@ -626,6 +628,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
     fuse_qkv_vdr: Bool = False,
     attn_reduce_tree: Bool = False,
     fuse_addnorm: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> List[Float32]:
     """One token's hidden row through one layer, activations
     RESIDENT on device across the whole layer (Wave D): the
@@ -689,6 +692,7 @@ def gpu_layer_step_cfg[Store: DeviceKvStore](
         fuse_qkv_vdr,
         attn_reduce_tree,
         fuse_addnorm,
+        attn_ring_direct,
     )
     var layer_out = download_f32(rt, result, cfg.hidden)
     rt.release_f32(result^, cfg.hidden)

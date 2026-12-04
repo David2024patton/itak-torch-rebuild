@@ -1054,6 +1054,7 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
     attn_splitdot: Bool = False,
     attn_upstream: Bool = False,
     upstream_scratch_pooled: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Batched tiled split-KV attention over the layer's
     visible rows, Q resident: one tiled launch and one
@@ -1129,8 +1130,23 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
         )
     var splits = attn_split_count(stored_max, split_span, max_splits)
     var y_dev = create_zero_f32(rt, batch * q_heads * head_dim)
-    var k_vis = kv.gather_visible(rt, layer, False)
-    var v_vis = kv.gather_visible(rt, layer, True)
+    var k_vis: DeviceBuffer[DType.float32]
+    var v_vis: DeviceBuffer[DType.float32]
+    if attn_ring_direct:
+        # Cycle-2 fix G128, the batch twin: this body
+        # refuses wrapped layers above (pre-wrap layout
+        # only), where slot order IS visible order, so
+        # the ring route is the raw buffers themselves
+        # through the trait seam - which is also where a
+        # narrowing store refuses
+        # attn_ring_direct_unavailable. No gather
+        # launches; the batch kernels read the buffers
+        # exactly as the gather route handed them over.
+        k_vis = kv.ring_raw_buffer(layer, False)
+        v_vis = kv.ring_raw_buffer(layer, True)
+    else:
+        k_vis = kv.gather_visible(rt, layer, False)
+        v_vis = kv.gather_visible(rt, layer, True)
     var p_out = rt.ctx.enqueue_create_buffer[DType.float32](
         splits * batch * q_heads * head_dim
     )

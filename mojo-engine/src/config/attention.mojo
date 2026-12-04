@@ -7,7 +7,7 @@
 # compiled instantiations by name at use
 # (attention_tiled_bad_tile, attention_split_bad_config).
 
-from config.core import EnvView, _parse_positive
+from config.core import EnvView, _parse_positive, parse_flag
 
 # Attention occupancy knobs (Wave D, Lane D2): the GPU
 # attention path stages K/V in shared-memory tiles of
@@ -49,6 +49,13 @@ comptime DEFAULT_UPSTREAM_SCRATCH = "per_call"
 # twin's bar (measured in the G309 proof). Making tree
 # the default is a gate call, not part of the fix.
 comptime DEFAULT_ATTN_REDUCE = "serial0"
+# MOJO_ENGINE_ATTN_RING_DIRECT (cycle-2 fix G128): the
+# resident attention launches read K/V straight from
+# the f32 store's ring buffers (slot = (first_slot +
+# visible) % capacity computed in-kernel) instead of
+# gathering the visible rows into a scratch copy first.
+# Off is the standing gather route, launch for launch.
+comptime DEFAULT_ATTN_RING_DIRECT = False
 
 
 struct AttentionKnobs(Copyable, Movable):
@@ -59,6 +66,7 @@ struct AttentionKnobs(Copyable, Movable):
     var split_span_positions: Int
     var upstream_scratch: String
     var attn_reduce: String
+    var attn_ring_direct: Bool
 
     def __init__(
         out self,
@@ -67,12 +75,14 @@ struct AttentionKnobs(Copyable, Movable):
         split_span_positions: Int = DEFAULT_ATTN_SPLIT_SPAN_POSITIONS,
         upstream_scratch: String = DEFAULT_UPSTREAM_SCRATCH,
         attn_reduce: String = DEFAULT_ATTN_REDUCE,
+        attn_ring_direct: Bool = DEFAULT_ATTN_RING_DIRECT,
     ):
         self.tile_positions = tile_positions
         self.max_splits = max_splits
         self.split_span_positions = split_span_positions
         self.upstream_scratch = upstream_scratch
         self.attn_reduce = attn_reduce
+        self.attn_ring_direct = attn_ring_direct
 
 
 def parse_attn_tile_positions(raw: String) raises -> Int:
@@ -121,6 +131,12 @@ def parse_attn_reduce(raw: String) raises -> String:
     )
 
 
+def parse_attn_ring_direct(raw: String) raises -> Bool:
+    """MOJO_ENGINE_ATTN_RING_DIRECT: the ring-direct
+    resident attention route (cycle-2 fix G128)."""
+    return parse_flag(raw, "MOJO_ENGINE_ATTN_RING_DIRECT")
+
+
 def load_attention(view: EnvView) raises -> AttentionKnobs:
     """The attention module's values: the recorded
     defaults, each overridden by its env value when the
@@ -141,4 +157,7 @@ def load_attention(view: EnvView) raises -> AttentionKnobs:
     var raw_reduce = view.get("MOJO_ENGINE_ATTN_REDUCE")
     if raw_reduce:
         knobs.attn_reduce = parse_attn_reduce(raw_reduce.value())
+    var raw_ring = view.get("MOJO_ENGINE_ATTN_RING_DIRECT")
+    if raw_ring:
+        knobs.attn_ring_direct = parse_attn_ring_direct(raw_ring.value())
     return knobs^

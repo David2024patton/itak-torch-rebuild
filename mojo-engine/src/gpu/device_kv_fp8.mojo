@@ -373,6 +373,20 @@ struct DeviceKvCacheFp8(Movable, DeviceKvStore):
         """The cache route this store belongs to: "fp8"."""
         return "fp8"
 
+    def ring_raw_buffer(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The G128 ring-direct seam: this store's raw
+        buffers hold fp8 rows, not f32, so the
+        ring route refuses by name (the gather route
+        stays its attention feed)."""
+        raise Error(
+            "attn_ring_direct_unavailable: the "
+            + "fp8"
+            + " store's raw buffers are not f32; the"
+            + " ring-direct route needs the f32 store"
+        )
+
     def resident_bytes(self) -> Int:
         return self.total_bytes
 

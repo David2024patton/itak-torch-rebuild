@@ -329,6 +329,18 @@ struct DeviceKvCache(Movable, DeviceKvStore):
         """The cache route this store belongs to: "f32"."""
         return "f32"
 
+    def ring_raw_buffer(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The G128 ring-direct seam: this store's raw
+        buffers are f32, so the layer's ring buffer is
+        served directly (handle copy; the store owns
+        it)."""
+        self._check_layer(layer)
+        if want_value:
+            return self.layers[layer].v_buf.copy()
+        return self.layers[layer].k_buf.copy()
+
     def resident_bytes(self) -> Int:
         return self.total_bytes
 

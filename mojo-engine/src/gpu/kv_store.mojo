@@ -264,3 +264,19 @@ trait DeviceKvStore:
     ) raises -> List[Float32]:
         """One position's full V row on the host."""
         ...
+
+    def ring_raw_buffer(
+        self, layer: Int, want_value: Bool
+    ) raises -> DeviceBuffer[DType.float32]:
+        """The layer's RAW ring buffer in slot order
+        (capacity_positions x row_len floats), for the
+        ring-direct attention route (cycle-2 fix G128):
+        the kernel computes each visible row's slot as
+        (first_visible + visible index) % capacity, so
+        no gather copy is launched. F32 store only: its
+        raw buffers ARE f32. The narrowing stores'
+        buffers hold stored-dtype rows, so they refuse
+        attn_ring_direct_unavailable by name. The
+        returned handle is a copy; the store owns the
+        buffer (never release)."""
+        ...

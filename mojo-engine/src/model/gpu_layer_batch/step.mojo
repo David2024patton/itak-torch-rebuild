@@ -88,6 +88,7 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
     upstream_scratch_pooled: Bool = False,
     prefill_blockdecode: Bool = False,
     prefill_wmma_hdrcache: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """A batch of prompt rows through one layer, RESIDENT
     at both boundaries (Beat-It Wave 6): the input batch
@@ -262,6 +263,7 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
         prefill_attn_gqa_splitdot,
         prefill_attn_upstream_bf16,
         upstream_scratch_pooled,
+        attn_ring_direct,
     )
     var gate = _proj_layer_buf_batch(
         rt, weights, cpu_model, layer, 7, h, batch, tiled_min_batch, prefill_wmma, prefill_wmma_wide, prefill_dequant_f16, prefill_dequant_f16_big, prefill_dequant_f16_fast, prefill_dequant_f16_dbuf, prefill_dequant_f16_arena, prefill_blockdecode, prefill_wmma_hdrcache
@@ -338,6 +340,7 @@ def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
     upstream_scratch_pooled: Bool = False,
     prefill_blockdecode: Bool = False,
     prefill_wmma_hdrcache: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> List[Float32]:
     """A batch of prompt rows through one layer on device,
     activations RESIDENT across the layer's ops and the
@@ -430,6 +433,7 @@ def gpu_layer_step_batch_cfg[Store: DeviceKvStore](
         upstream_scratch_pooled,
         prefill_blockdecode,
         prefill_wmma_hdrcache,
+        attn_ring_direct,
     )
     return download_f32(rt, result, batch * cfg.hidden)
 

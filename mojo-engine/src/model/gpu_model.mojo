@@ -200,6 +200,9 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
     # Cycle-2 fix G052: the resolved DECODE_FUSE_ADDNORM
     # flag for this model's layer steps.
     var fuse_addnorm: Bool
+    # Cycle-2 fix G128: the resolved ATTN_RING_DIRECT
+    # flag for this model's layer steps.
+    var attn_ring_direct: Bool
     # Wave D prefill GEMM knobs (config seam): the prompt
     # batch size that takes the batched GEMM prefill path and
     # the batch size that takes its register-tiled structure.
@@ -390,6 +393,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         prefill_wmma_hdrcache: Bool = False,
         attn_reduce_tree: Bool = False,
         fuse_addnorm: Bool = False,
+        attn_ring_direct: Bool = False,
     ) raises:
         # Pathways Stage 1 (card stage, item 11): the
         # cache route is validated BEFORE anything is
@@ -580,6 +584,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
         self.prefill_wmma_hdrcache = prefill_wmma_hdrcache
         self.attn_reduce_tree = attn_reduce_tree
         self.fuse_addnorm = fuse_addnorm
+        self.attn_ring_direct = attn_ring_direct
         self.prefill_attn_gqa_splitdot = prefill_attn_gqa_splitdot
         self.prefill_attn_upstream_bf16 = prefill_attn_upstream_bf16
         self.upstream_scratch_pooled = upstream_scratch_pooled
@@ -878,6 +883,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv_vdr,
                     self.attn_reduce_tree,
                     self.fuse_addnorm,
+                    self.attn_ring_direct,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_buf(
@@ -900,6 +906,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv_vdr,
                     self.attn_reduce_tree,
                     self.fuse_addnorm,
+                    self.attn_ring_direct,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_buf(
@@ -922,6 +929,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv_vdr,
                     self.attn_reduce_tree,
                     self.fuse_addnorm,
+                    self.attn_ring_direct,
                 )
             else:
                 x = gpu_layer_step_buf(
@@ -944,6 +952,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.fuse_qkv_vdr,
                     self.attn_reduce_tree,
                     self.fuse_addnorm,
+                    self.attn_ring_direct,
                 )
         _ = log_debug(
             "model",
@@ -1192,6 +1201,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.upstream_scratch_pooled,
                     self.gemm_blockdecode,
                     self.prefill_wmma_hdrcache,
+                    self.attn_ring_direct,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_buf_cfg(
@@ -1217,6 +1227,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    attn_ring_direct=self.attn_ring_direct,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_batch_buf_cfg(
@@ -1242,6 +1253,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    attn_ring_direct=self.attn_ring_direct,
                 )
             else:
                 x = gpu_layer_step_batch_buf_cfg(
@@ -1271,6 +1283,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.upstream_scratch_pooled,
                     self.gemm_blockdecode,
                     self.prefill_wmma_hdrcache,
+                    self.attn_ring_direct,
                 )
         var out = download_f32(self.rt, x, batch * cfg.hidden)
         _ = log_debug(
@@ -1355,6 +1368,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.upstream_scratch_pooled,
                     self.gemm_blockdecode,
                     self.prefill_wmma_hdrcache,
+                    self.attn_ring_direct,
                 )
             elif self.cache_dtype == "f16":
                 x = gpu_layer_step_batch_cfg(
@@ -1380,6 +1394,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    attn_ring_direct=self.attn_ring_direct,
                 )
             elif self.cache_dtype == "fp8":
                 x = gpu_layer_step_batch_cfg(
@@ -1405,6 +1420,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.prefill_kv_append_batch,
                     self.prefill_dequant_f16_arena,
                     self.prefill_attn_gqa_splitdot,
+                    attn_ring_direct=self.attn_ring_direct,
                 )
             else:
                 x = gpu_layer_step_batch_cfg(
@@ -1434,6 +1450,7 @@ struct GpuGlimmerModel(Movable, ResidentForwardModel):
                     self.upstream_scratch_pooled,
                     self.gemm_blockdecode,
                     self.prefill_wmma_hdrcache,
+                    self.attn_ring_direct,
                 )
         _ = log_debug(
             "model",

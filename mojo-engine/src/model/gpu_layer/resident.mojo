@@ -12,7 +12,9 @@ from attention.attention import (
     ATTN_THREADS,
     attention_merge_kernel,
     attention_tiled_direct_kernel,
+    attention_tiled_direct_kernel_ring,
     attention_tiled_kernel,
+    attention_tiled_kernel_ring,
     attn_split_count,
     attn_validate_tile,
 )
@@ -736,6 +738,179 @@ def _launch_tiled_direct(
             + " is not a compiled tile (8/16/32/64)"
         )
 
+def _enqueue_tiled_ring[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_kernel_ring[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        p_out,
+        p_max,
+        p_sum,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(splits),
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads * splits,
+        block_dim=ATTN_THREADS,
+    )
+
+
+def _launch_tiled_ring(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    p_out: DeviceBuffer[DType.float32],
+    p_max: DeviceBuffer[DType.float32],
+    p_sum: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    splits: Int,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_kernel_ring launch at the
+    compiled instantiation for `tile` (cycle-2 fix
+    G128): the ring-direct twin of _launch_tiled."""
+    if tile == 8:
+        _enqueue_tiled_ring[8](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_ring[16](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_ring[32](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_ring[64](
+            rt, q_dev, k_buf, v_buf, p_out, p_max, p_sum, stored,
+            kv_heads, q_heads, head_dim, scale, splits, first_slot,
+            capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+
+def _enqueue_tiled_direct_ring[
+    TILE: Int
+](
+    mut rt: GpuRuntime,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    rt.ctx.enqueue_function[attention_tiled_direct_kernel_ring[TILE]](
+        q_dev,
+        k_buf,
+        v_buf,
+        y_dev,
+        Int32(stored),
+        Int32(kv_heads),
+        Int32(q_heads),
+        Int32(head_dim),
+        Int32(q_heads // kv_heads),
+        scale,
+        Int32(first_slot),
+        Int32(capacity),
+        grid_dim=q_heads,
+        block_dim=ATTN_THREADS,
+    )
+
+
+def _launch_tiled_direct_ring(
+    mut rt: GpuRuntime,
+    tile: Int,
+    q_dev: DeviceBuffer[DType.float32],
+    k_buf: DeviceBuffer[DType.float32],
+    v_buf: DeviceBuffer[DType.float32],
+    y_dev: DeviceBuffer[DType.float32],
+    stored: Int,
+    kv_heads: Int,
+    q_heads: Int,
+    head_dim: Int,
+    scale: Float32,
+    first_slot: Int,
+    capacity: Int,
+) raises:
+    """One attention_tiled_direct_kernel_ring launch at
+    the compiled instantiation for `tile` (cycle-2 fix
+    G128): the ring-direct twin of _launch_tiled_direct."""
+    if tile == 8:
+        _enqueue_tiled_direct_ring[8](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 16:
+        _enqueue_tiled_direct_ring[16](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 32:
+        _enqueue_tiled_direct_ring[32](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    elif tile == 64:
+        _enqueue_tiled_direct_ring[64](
+            rt, q_dev, k_buf, v_buf, y_dev, stored, kv_heads,
+            q_heads, head_dim, scale, first_slot, capacity,
+        )
+    else:
+        raise Error(
+            "gpu_layer_bad_shape: attention tile "
+            + String(tile)
+            + " is not a compiled tile (8/16/32/64)"
+        )
+
+
 def attention_device_resident[Store: DeviceKvStore](
     mut rt: GpuRuntime,
     mut kv: Store,
@@ -773,6 +948,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     max_splits: Int,
     split_span: Int,
     attn_reduce_tree: Bool = False,
+    attn_ring_direct: Bool = False,
 ) raises -> DeviceBuffer[DType.float32]:
     """Tiled split-KV attention over the layer's VISIBLE rows
     in absolute-position order, Q resident (Wave D D2+D4
@@ -816,6 +992,74 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
     attn_validate_tile(tile)
     var splits = attn_split_count(stored, split_span, max_splits)
     var y_dev = _alloc_f32(rt, q_heads * head_dim)
+    if attn_ring_direct:
+        # Cycle-2 fix G128, the ring-direct route: no
+        # gather launches at all; the ring kernels index
+        # the store's raw ring buffers by slot. A store
+        # that cannot expose f32 raw buffers refuses
+        # attn_ring_direct_unavailable here, at the first
+        # layer that tries (the gpu.kv_store seam). The
+        # raw buffers are the store's own (never
+        # released); the partials follow the standing
+        # release law.
+        var capacity = kv.capacity_positions(layer)
+        var first_slot = kv.first_visible_position(layer) % capacity
+        var k_raw = kv.ring_raw_buffer(layer, False)
+        var v_raw = kv.ring_raw_buffer(layer, True)
+        var scale_r = Float32(1.0) / sqrt(Float32(head_dim))
+        if splits == 1:
+            _launch_tiled_direct_ring(
+                rt,
+                tile,
+                q_buf,
+                k_raw,
+                v_raw,
+                y_dev,
+                stored,
+                kv_heads,
+                q_heads,
+                head_dim,
+                scale_r,
+                first_slot,
+                capacity,
+            )
+        else:
+            var p_out = _alloc_f32(rt, splits * q_heads * head_dim)
+            var p_max = _alloc_f32(rt, splits * q_heads)
+            var p_sum = _alloc_f32(rt, splits * q_heads)
+            _launch_tiled_ring(
+                rt,
+                tile,
+                q_buf,
+                k_raw,
+                v_raw,
+                p_out,
+                p_max,
+                p_sum,
+                stored,
+                kv_heads,
+                q_heads,
+                head_dim,
+                scale_r,
+                splits,
+                first_slot,
+                capacity,
+            )
+            rt.ctx.enqueue_function[attention_merge_kernel](
+                p_out,
+                p_max,
+                p_sum,
+                y_dev,
+                Int32(q_heads),
+                Int32(head_dim),
+                Int32(splits),
+                grid_dim=q_heads,
+                block_dim=ATTN_THREADS,
+            )
+            rt.release_f32(p_out^, splits * q_heads * head_dim)
+            rt.release_f32(p_max^, splits * q_heads)
+            rt.release_f32(p_sum^, splits * q_heads)
+        return y_dev^
     # Whether the gather materialized scratch buffers (they
     # are pool buffers, released below once the launches that
     # read them are enqueued) or returned the cache's own raw

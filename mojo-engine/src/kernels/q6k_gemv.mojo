@@ -64,6 +64,7 @@ from max.gpu.primitives.warp import shuffle_xor
 from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
+from kernels.f16conv import f16_to_f32_gpu
 from kernels.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
 from kernels.k1_gemv import vdr_grid
 from kernels.dequant import q6k_element_list, note_loaded
@@ -73,29 +74,6 @@ comptime GROUP_THREADS = 16
 comptime GROUPS = THREADS // GROUP_THREADS
 comptime SB_ELEMS = 256
 comptime SB_BYTES = 210
-
-
-def f16_to_f32_gpu(bits: UInt32) -> Float32:
-    # Bit-trick f16 -> f32 for the GPU path, the same
-    # construction k1_gemv.mojo carries (and the shipped wgpu
-    # kernels use): normals rebias the exponent into f32 bits
-    # directly, subnormals go through frac * 2^-24 (exact),
-    # inf/NaN keep their class.
-    var sign = (bits >> 15) & 1
-    var exp = (bits >> 10) & 31
-    var frac = bits & 1023
-    if exp == 31:
-        return bitcast[DType.float32, 1](
-            SIMD[DType.uint32, 1]((sign << 31) | 0x7F800000 | (frac << 13))
-        )
-    if exp == 0:
-        var v = Float32(frac) * Float32(5.9604644775390625e-08)
-        if sign == 1:
-            return -v
-        return v
-    return bitcast[DType.float32, 1](
-        SIMD[DType.uint32, 1]((sign << 31) | ((exp + 112) << 23) | (frac << 13))
-    )
 
 
 def unpack4_f32(word: UInt32) -> SIMD[DType.float32, 4]:

@@ -19,6 +19,12 @@
 from std.memory import bitcast
 
 from diag import log_debug
+from kernels.f16conv import (
+    f16_to_f32,
+    read_f16_list,
+    read_f16_ptr,
+    signed_byte,
+)
 from kernels.iq.tables import IqTables
 from kernels.iq.decode_iq2 import (
     dequant_iq2_s_row,
@@ -28,58 +34,6 @@ from kernels.iq.decode_iq2 import (
 from kernels.iq.decode_iq3 import dequant_iq3_s_row, dequant_iq3_xxs_row
 from kernels.iq.decode_iq1 import dequant_iq1_m_row, dequant_iq1_s_row
 from kernels.iq.decode_iq4 import dequant_iq4_xs_row
-
-
-def f16_to_f32(bits: UInt16) -> Float32:
-    # Exact f16 -> f32, identical to k1_gemv.mojo / gguf::dequant.
-    # The exp == 31 class follows the GPU bit-trick semantics
-    # (f16_to_f32_gpu): Inf stays Inf (signed), NaN stays NaN
-    # with its payload shifted into the f32 mantissa - so the
-    # host and device decodes agree on all 65,536 patterns
-    # (cycle-1 fix T17; the arithmetic decode here previously
-    # mapped Inf to NaN).
-    var sign: Float32 = -1.0 if (bits >> 15) & 1 == 1 else 1.0
-    var exp = Int((bits >> 10) & 0x1F)
-    var frac = Int(bits & 0x3FF)
-    if exp == 0:
-        return sign * Float32(frac) * 5.9604644775390625e-08
-    if exp == 31:
-        var sign_bit = UInt32((bits >> 15) & 1)
-        return bitcast[DType.float32, 1](
-            SIMD[DType.uint32, 1](
-                (sign_bit << 31) | 0x7F800000 | (UInt32(frac) << 13)
-            )
-        )
-    var v = Float32(1.0) + Float32(frac) / Float32(1024.0)
-    var e = exp - 15
-    var scale = Float32(1.0)
-    if e >= 0:
-        for _ in range(e):
-            scale *= Float32(2.0)
-    else:
-        for _ in range(-e):
-            scale /= Float32(2.0)
-    return sign * v * scale
-
-
-def read_f16_ptr(w: Pointer[UInt8, MutAnyOrigin], off: Int) -> Float32:
-    var bits = UInt16(w[unsafe_offset=off]) | (
-        UInt16(w[unsafe_offset=off + 1]) << 8
-    )
-    return f16_to_f32(bits)
-
-
-def read_f16_list(w: List[UInt8], off: Int) -> Float32:
-    var bits = UInt16(w[off]) | (UInt16(w[off + 1]) << 8)
-    return f16_to_f32(bits)
-
-
-def signed_byte(b: UInt8) -> Int:
-    var v = Int(b)
-    return v - 256 if v >= 128 else v
-
-
-# ---- Q4_K-style scale/min unpacking (Q5_K shares it) ----
 
 
 def scale_min_k4_ptr(

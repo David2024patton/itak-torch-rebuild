@@ -54,6 +54,11 @@ from std.memory import stack_allocation, bitcast
 
 from diag import log_debug
 from kernels.standalone_cli import (arg_int, arg_present, arg_value, read_file_exact, refuse_with)
+from kernels.dequant import (
+    scale_min_k4_list,
+    scale_min_k4_ptr as scale_min_k4,
+)
+from kernels.f16conv import f16_to_f32, f16_to_f32_gpu
 
 comptime THREADS = 128
 comptime ROWS_PER_WG = 2
@@ -62,62 +67,6 @@ comptime GROUPS = THREADS // GROUP_THREADS
 comptime SB_ELEMS = 256
 comptime SB_BYTES = 144
 comptime SB_WORDS = SB_BYTES // 4
-
-
-def f16_to_f32(bits: UInt16) -> Float32:
-    # Exact f16 -> f32: normals via (1 + frac/1024) * 2^(exp-15)
-    # (both factors exact in f32, power-of-two scaling exact);
-    # subnormals via frac * 2^-24 (exact); zero signed. The
-    # exp == 31 class follows the GPU bit-trick semantics
-    # (f16_to_f32_gpu below): Inf stays Inf (signed), NaN
-    # stays NaN - one decode semantics in every copy, so
-    # host and device agree on all 65,536 patterns
-    # (cycle-1 fix T17).
-    var sign: Float32 = -1.0 if (bits >> 15) & 1 == 1 else 1.0
-    var exp = Int((bits >> 10) & 0x1F)
-    var frac = Int(bits & 0x3FF)
-    if exp == 0:
-        return sign * Float32(frac) * 5.9604644775390625e-08
-    if exp == 31:
-        var sign_bit = UInt32((bits >> 15) & 1)
-        return bitcast[DType.float32, 1](
-            SIMD[DType.uint32, 1](
-                (sign_bit << 31) | 0x7F800000 | (UInt32(frac) << 13)
-            )
-        )
-    var v = Float32(1.0) + Float32(frac) / Float32(1024.0)
-    var e = exp - 15
-    var scale = Float32(1.0)
-    if e >= 0:
-        for _ in range(e):
-            scale *= Float32(2.0)
-    else:
-        for _ in range(-e):
-            scale /= Float32(2.0)
-    return sign * v * scale
-
-
-def f16_to_f32_gpu(bits: UInt32) -> Float32:
-    # Bit-trick f16 -> f32 for the GPU path, the same construction
-    # the shipped wgpu K1 uses: normals rebias the exponent into
-    # f32 bits directly, subnormals go through frac * 2^-24 (exact),
-    # inf/NaN keep their class so a bad weight still fails the
-    # comparison instead of silently changing the math.
-    var sign = (bits >> 15) & 1
-    var exp = (bits >> 10) & 31
-    var frac = bits & 1023
-    if exp == 31:
-        return bitcast[DType.float32, 1](
-            SIMD[DType.uint32, 1]((sign << 31) | 0x7F800000 | (frac << 13))
-        )
-    if exp == 0:
-        var v = Float32(frac) * Float32(5.9604644775390625e-08)
-        if sign == 1:
-            return -v
-        return v
-    return bitcast[DType.float32, 1](
-        SIMD[DType.uint32, 1]((sign << 31) | ((exp + 112) << 23) | (frac << 13))
-    )
 
 
 def unpack4_f32(word: UInt32) -> SIMD[DType.float32, 4]:
@@ -139,24 +88,6 @@ def unpack_q_f32(
     var lo = (bytes_ & UInt32(0xF)).cast[DType.float32]()
     var hi = ((bytes_ >> 4) & UInt32(0xF)).cast[DType.float32]()
     return (lo, hi)
-
-
-def scale_min_k4(
-    j: Int, w: Pointer[UInt8, MutAnyOrigin], sb_off: Int
-) -> Tuple[Float32, Float32]:
-    # Mirrors gguf::dequant::scale_min_k4 over the 12 scale bytes
-    # at sb_off + 4: returns (scale, min) as plain counts.
-    if j < 4:
-        var sc = Int(w[unsafe_offset=sb_off + 4 + j]) & 63
-        var m = Int(w[unsafe_offset=sb_off + 8 + j]) & 63
-        return (Float32(sc), Float32(m))
-    else:
-        var hi = Int(w[unsafe_offset=sb_off + 4 + (j + 4)])
-        var sc = (hi & 0xF) | (
-            (Int(w[unsafe_offset=sb_off + 4 + (j - 4)]) >> 6) << 4
-        )
-        var m = (hi >> 4) | ((Int(w[unsafe_offset=sb_off + 4 + j]) >> 6) << 4)
-        return (Float32(sc), Float32(m))
 
 
 def k1_gemv_kernel(
@@ -580,22 +511,6 @@ def k1_gemv_kernel_vdr(
         y[unsafe_offset=row0] = s0
         if row0 + 1 < Int(rows):
             y[unsafe_offset=row0 + 1] = s1
-
-
-def scale_min_k4_list(
-    j: Int, w: List[UInt8], sb_off: Int
-) -> Tuple[Float32, Float32]:
-    # scale_min_k4 over a host List instead of a device pointer;
-    # identical byte math (see gguf::dequant::scale_min_k4).
-    if j < 4:
-        var sc = Int(w[sb_off + 4 + j]) & 63
-        var m = Int(w[sb_off + 8 + j]) & 63
-        return (Float32(sc), Float32(m))
-    else:
-        var hi = Int(w[sb_off + 4 + (j + 4)])
-        var sc = (hi & 0xF) | ((Int(w[sb_off + 4 + (j - 4)]) >> 6) << 4)
-        var m = (hi >> 4) | ((Int(w[sb_off + 4 + j]) >> 6) << 4)
-        return (Float32(sc), Float32(m))
 
 
 def k1_gemv_cpu(

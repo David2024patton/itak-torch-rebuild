@@ -95,7 +95,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 104 editable knobs, in module
+    """The registry: all 105 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -115,6 +115,9 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_HEAD_DIM", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_HIDDEN", "model", True))
     specs.append(KnobSpec("MOJO_ENGINE_VOCAB", "model", True))
+    # GGUF read route (cycle-2 fix G200): a behavior
+    # choice among read strategies, sizes nothing.
+    specs.append(KnobSpec("MOJO_ENGINE_GGUF_READ", "model", False))
     # attention geometry: per-call launch parameters,
     # bounded by the fixed scratch envelope.
     specs.append(

@@ -111,7 +111,7 @@ compiled per target chip. Toolchain pinned: Mojo 1.2.0, MAX 26.7
 
 | ID | Node | Kind | State | Owns | Source |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| SUP-BENCH | bench notes and gate | records | LIVE | 101 dated bench notes (every speed and correctness claim ties to one), the Rust gate script bench/gate.sh, and timing harnesses. | bench/ |
+| SUP-BENCH | bench notes and gate | records | LIVE | 152 dated bench notes (every speed and correctness claim ties to one), the Rust gate script bench/gate.sh, and timing harnesses. | bench/ |
 | SUP-GOLDEN | golden fixtures | records | LIVE | The golden token records and layer diff results both engine lines are checked against, plus the compare tooling. | golden/ |
 | SUP-DOCS | planning docs | docs | LIVE | PLAN.md (the phase plan), TODO.md (the task ledger), mojo-engine/DESIGN.md (the engine and test bench design), DECISIONS.md, STATUS.md, and the dated research notes under docs/research/. | PLAN.md, TODO.md, mojo-engine/DESIGN.md, docs/ |
 | SUP-LICENSES | third-party licenses | records | LIVE | The license texts and the imports ledger for every third-party source the engine tree draws from, landed 2026-12-02 under David's licenses-folder order: README.md states the convention (no import lands without its license text here and its ledger row, in the same commit), IMPORTS.md is the ledger (Modular MAX and Mojo libraries as the one import, Apache 2.0 with LLVM Exceptions; llama.cpp as a reference for the GGUF format and K-quant layouts, MIT, with its IQ codebook tables marked PLANNED), and one license text file per source. | mojo-engine/licenses/ |

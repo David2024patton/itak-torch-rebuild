@@ -91,6 +91,10 @@ it was not stopped or touched). Run3's phase A rates are
 therefore corroborating evidence only; the cleared-card
 plain verdict rests on attempt 1.
 
+## Correction (appended): gated corroboration for the plain verdict
+
+Attempt 1's phase A rates were measured on runs whose prompt was the literal string "--draft=gpu"; those runs carry no GOLDEN verdict, so under the testing law they cannot alone carry the cleared-card plain verdict. The verdict stands on the gated corroboration in bench/spec-gpu-port-2026-11-03.md (server verdict, 2026-11-04): plain resident arm, real Stage 1 prompt, first 8 tokens matching golden, GOLDEN: PASS, 35.66 tok/s decode, inside attempt 1's 35.56-35.68 band. Attempt 1's rates are retained as the per-token-cost measurement; the 35.45 standing is credited to the gated run.
+
 ## Attempt 1: combined verdict runs, verified-clear card
 
 Launched 21:31:34 UTC, script `~/gpu-wave8-run.sh`. VRAM

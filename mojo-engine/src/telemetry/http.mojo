@@ -9,10 +9,12 @@
 # exporter drops the batch and moves on: telemetry must
 # never break, hang, or slow the engine it watches. The
 # connect runs non-blocking against a poll deadline, and
-# the socket carries send/receive timeouts, so a live but
-# silent endpoint costs at most the configured timeout at
-# every stage, and sends use MSG_NOSIGNAL so a collector
-# that hangs up cannot kill the engine with SIGPIPE.
+# the socket carries send/receive timeouts; the receive
+# stage is bounded by a single deadline (cycle-2 fix
+# G291): the whole stage costs at most the configured
+# timeout, not one timeout per recv call. Sends use
+# MSG_NOSIGNAL so a collector that hangs up cannot kill
+# the engine with SIGPIPE.
 #
 # Scope, stated plainly: plain http only (our collector
 # is a loopback/private address on our own servers; an
@@ -24,6 +26,7 @@
 
 from std.ffi import external_call
 from std.memory import alloc
+from std.time import perf_counter_ns
 
 comptime _AF_INET = 2
 comptime _SOCK_STREAM = 1
@@ -327,9 +330,19 @@ def post_json(base_url: String, body: String, timeout_ms: Int) -> PostResult:
     var response = String("")
     var buf = alloc[UInt8](_RECV_CAP)
     var received = 0
+    # Cycle-2 fix G291: SO_RCVTIMEO bounds each recv call,
+    # not the loop - a collector dripping one byte just
+    # under the timeout per call could hold this stage for
+    # ~_RECV_CAP timeouts. Bound the whole stage by one
+    # deadline and ask only for the bytes still wanted.
+    var deadline = perf_counter_ns() + timeout_ms * 1_000_000
     while received < _RECV_CAP:
+        if perf_counter_ns() > deadline:
+            buf.free()
+            _ = external_call["close", Int32](fd)
+            return PostResult(False, 0, "telemetry_http_recv_timeout")
         var n = external_call["recv", Int](
-            fd, buf, Int(_RECV_CAP), Int32(0)
+            fd, buf, Int(_RECV_CAP - received), Int32(0)
         )
         if n <= 0:
             break

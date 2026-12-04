@@ -163,7 +163,7 @@ imported flag plus origin backend for imported runs.
   run count, last timestamp, concatenated quality verdicts;
   ranked by best decode descending. Reference rows are
   appended after measured rows, kind "reference": llama.cpp
-  Vulkan (decode 44.59, 1,022-token prefill 995.99;
+  Vulkan (decode 44.59, 512-token prefill (llama-bench pp512) 995.99; no llama pp1022 figure is on record in this set;
   bench/baseline-session-2026-11-06.md) and the paused Rust
   engine (plain decode about 34.5;
   bench/wave20-session-2026-11-07.md). An earlier draft of

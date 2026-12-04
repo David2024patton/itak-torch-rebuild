@@ -354,6 +354,21 @@ impl KvSnapshot {
         let geometry = &self.geometry;
         let mut cache = KvCache::new(&geometry.layers, geometry.num_kv_heads, geometry.head_dim)?;
         for (index, layer) in self.layers.iter().enumerate() {
+            // The restored layer's appended count is
+            // first_position + rows: refuse by name here too if
+            // that addition has no usize value, instead of
+            // trusting it to the bulk constructor alone.
+            let rows = layer.rows(geometry.row_floats());
+            layer
+                .first_position
+                .checked_add(rows)
+                .ok_or_else(|| {
+                    inconsistent(format!(
+                        "layer {index}: first stored position {} plus {rows} rows \
+                         overflows the restored position count",
+                        layer.first_position
+                    ))
+                })?;
             cache.restore_bulk(index, layer.first_position, &layer.keys, &layer.values)?;
         }
         crate::diag!(

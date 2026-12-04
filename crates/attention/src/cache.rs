@@ -544,6 +544,15 @@ impl KvCache {
             });
         }
         let rows = keys.len() / row;
+        // The new appended count is a checked addition: an extreme
+        // first_position refuses by name instead of panicking
+        // (debug) or wrapping (release) into a small count that
+        // later appends would silently build on.
+        let appended = first_position.checked_add(rows).ok_or(
+            AttentionError::SizeOverflow {
+                what: "bulk restore appended count",
+            },
+        )?;
         check_finite("bulk restore keys", keys)?;
         check_finite("bulk restore values", values)?;
         let lc = self.layer_mut(layer)?;
@@ -592,7 +601,7 @@ impl KvCache {
                 }
             }
         }
-        lc.appended = first_position + rows;
+        lc.appended = appended;
         crate::diag!(
             "bulk restore layer={} first_position={} rows={} appended={}",
             layer,

@@ -320,6 +320,25 @@ fn bulk_restore_matches_append_replay_bitwise() {
 }
 
 #[test]
+fn bulk_restore_extreme_first_position_refuses_checked() {
+    // G333: first_position + rows is a checked addition. A
+    // windowed restore at usize::MAX - 1 with a full window of
+    // rows must refuse by name (SizeOverflow), never panic in
+    // debug or wrap in release.
+    let pattern = [LayerKind::windowed(4).unwrap()];
+    let mut cache = KvCache::new(&pattern, 1, 2).unwrap();
+    let err = cache
+        .restore_bulk(0, usize::MAX - 1, &[0.0; 8], &[0.0; 8])
+        .expect_err("overflowing appended count must refuse");
+    assert!(
+        matches!(err, AttentionError::SizeOverflow { .. }),
+        "{err}"
+    );
+    assert_eq!(cache.stored_len(0).unwrap(), 0);
+    assert_eq!(cache.next_position(0).unwrap(), 0);
+}
+
+#[test]
 fn bulk_restore_refusals_are_named() {
     let pattern = [LayerKind::windowed(4).unwrap(), LayerKind::Global];
     let mut cache = KvCache::new(&pattern, 1, 2).unwrap();

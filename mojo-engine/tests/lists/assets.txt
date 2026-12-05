@@ -37,6 +37,7 @@ probes/probe_config_prefill.sh
 probes/probe_config_prefix.sh
 probes/probe_config_sampler.sh
 probes/probe_config_settings.sh
+probes/probe_config_speedmon.sh
 probes/probe_config_spec.sh
 probes/probe_config_telemetry.sh
 probes/probe_fp8_golden.mojo

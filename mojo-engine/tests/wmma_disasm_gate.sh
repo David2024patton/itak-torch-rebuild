@@ -67,7 +67,16 @@ total=0
 # no name distinguishes them in the artifacts; the
 # trio is attributed as a set: exactly three
 # sidecars, three DISTINCT .name values, each
-# counted on its own instructions.
+# counted on its own instructions. Landing
+# reconciliation (cycle-2 C over B): the G227
+# package move (kernels into kernels/gemm/) changed
+# the emitted .name stems: the plain kernels now
+# carry gemm_wmma_<shape>_ stems, and the three
+# wide kernels share ONE stem (gemm_wmma_wide_q...)
+# modulo the trailing content hash, so the wide
+# trio is attributed as a set exactly like the F16
+# trio. Attribution stays by content (.name),
+# never by filename alone.
 kernel_name() {
     grep -m1 '^[[:space:]]*\.name:' "$1" | sed 's/.*\.name:[[:space:]]*//;s/[[:space:]]*$//'
 }
@@ -101,10 +110,25 @@ attribute() {
     count_sidecar "$found" "$disp"
 }
 for shape in q4k q6k q5k; do
-    attribute "${shape}_gemm_wmma_kernel" "gemm_wmma_${shape}_gemm_wmm"
+    attribute "${shape}_gemm_wmma_kernel" "gemm_wmma_${shape}_"
 done
-for shape in q4k q6k q5k; do
-    attribute "${shape}_gemm_wmma_wide_kernel" "gemm_wmma_wide_${shape}_gem"
+wide_sidecars=""
+wide_count=0
+for f in "$OUT_DIR"/*.amdgcn; do
+    n=$(kernel_name "$f")
+    case "$n" in
+        *gemm_wmma_wide_*) wide_sidecars="$wide_sidecars $f"; wide_count=$((wide_count + 1)) ;;
+    esac
+done
+[ "$wide_count" -eq 3 ] || fail "expected 3 wide WMMA kernel sidecars, found $wide_count"
+wide_names=""
+for sidecar in $wide_sidecars; do
+    n=$(kernel_name "$sidecar")
+    case " $wide_names " in
+        *" $n "*) fail "wide WMMA sidecars carry a duplicate kernel name '$n': the trio is not three distinct kernels" ;;
+    esac
+    wide_names="$wide_names $n"
+    count_sidecar "$sidecar" "gemm_wmma_wide (q4k/q6k/q5k trio member $n)"
 done
 f16_sidecars=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null)
 f16_count=$(printf '%s\n' "$f16_sidecars" | grep -c amdgcn)

@@ -6,7 +6,7 @@
 # and every sampler_* name raised in the file must be
 # named in that paragraph. Exits nonzero on any mismatch.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 f=src/sampler/upstream_gpu.mojo
 fail=0
 # Names named in the header paragraph (the comment block

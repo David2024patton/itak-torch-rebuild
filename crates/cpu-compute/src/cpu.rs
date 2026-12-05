@@ -904,6 +904,9 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
     fn attention_bad_head_geometry_refuses_before_any_append() {
         // Cycle-2 fix G165 (site 6): q_heads % kv_heads is
         // validated at the top of the attention step. Before

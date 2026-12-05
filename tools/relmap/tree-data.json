@@ -408,6 +408,17 @@
    "family": "support"
   },
   {
+   "id": "MJ-REASONS",
+   "name": "reason ledger",
+   "kind": "module",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The reason ledger (Order 2 module 2, built 2026-12-04 on lane/diag-reasons): src/reasons/ in three files (entry.mojo the entry shape and the conservative classifier that reads verdicts off diag seam lines, ledger.mojo the bounded store and its queries, seam.mojo the wiring). Every refusal, cap, gate decision, and slowdown routed through it lands as one structured entry (timestamp, module, kind, the governing limit or switch, its configured value, the observed value, the plain reason text; a field the source does not state is recorded absent, never invented) in one bounded in-memory store, queryable by module, by kind, and by switch, and dumpable as plain lines at the end of a run (the generate runner prints the REASON_LEDGER block as its tail). The runners own the ledger beside the telemetry sink and feed it at the same choke points: dispatch resolution (one gate entry per alarmed decision, from the same EffectiveFlags the dispatch span reads), the serve loop's refusal sites, and a one-shot path for refusals escaping config load; any other verdict-bearing diag emission can land through the ledger's record_diag classifier tap without its call site changing shape. Past the bound the oldest entries are evicted and the drop count rides the dump header, so a truncated ledger never reads as complete. Every entry also mirrors to the diag seam under phase reasons, so nothing exists only in the ledger. Knobs MOJO_ENGINE_REASON_LEDGER and MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (default 1024) in config/reasons.mojo, settings section [reasons], MEMORY class (constructed once at process start, like the telemetry sink); off by default and a pure no-op when off. Host-proven in tests/test_reasons.mojo (11 tests: order and fields, absent marking, eviction accounting, the three queries, the switch-off no-op, the classifier matrix, and real planted refusals from the config loader and the prefix pool plus the dispatch table's real gate decisions landing through the seam).",
+   "source": "mojo-engine/src/reasons/, mojo-engine/src/config/reasons.mojo, mojo-engine/tests/test_reasons.mojo, mojo-engine/tests/test_config_reasons.mojo",
+   "family": "support"
+  },
+  {
    "id": "PL-PATHS",
    "name": "precision path switchboard (paths config and resolution)",
    "kind": "module",
@@ -2488,31 +2499,55 @@
    "kind": "emits",
    "backlink": "The monitor's own diagnostics ride the diag seam under phase speedmon: the begin line (slice width and ring bound as constructed), the device source's discovery line (which sysfs paths resolved, which read absent), and the one-line summary (summary_line: the same figures the span carries, with absent readings spelled \"absent\")",
    "class": "live"
+  },
+  {
+   "id": "W173",
+   "from": "MJ-RUNNER",
+   "to": "MJ-REASONS",
+   "kind": "feeds",
+   "backlink": "The runners own the reason ledger beside the telemetry sink (constructed once from the loaded config) and feed it at the choke points: the generate runner records the dispatch resolution's gate decisions after dispatched_flags and prints the ledger dump as the run's tail on every route, the serve loop records beside its tel.refusal calls at the settings-reload and connection sites, and all three mains record refusals escaping run() through the one-shot path (reasons/seam.mojo report_reason_oneshot)",
+   "class": "live"
+  },
+  {
+   "id": "W174",
+   "from": "MJ-REASONS",
+   "to": "MJ-DIAG",
+   "kind": "emits",
+   "backlink": "Every recorded entry mirrors to the diag seam under phase reasons as it lands (ledger_started / ledger_disabled and one reason line per entry, the entry's plain_line shape), so nothing exists only in the ledger; with the seam off the ledger still holds the entries for the run-end dump",
+   "class": "live"
+  },
+  {
+   "id": "W175",
+   "from": "MJ-CONFIG",
+   "to": "MJ-REASONS",
+   "kind": "configures",
+   "backlink": "MOJO_ENGINE_REASON_LEDGER and MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (config/reasons.mojo, registered in the settings registry under the [reasons] section, MEMORY class) decide whether the ledger exists at all and how many entries it holds; off is the default and a pure no-op, and the bound is enforced by oldest-first eviction with the drop count kept on the record",
+   "class": "live"
   }
  ],
  "counts": {
-  "total": 101,
-  "LIVE": 61,
+  "total": 102,
+  "LIVE": 62,
   "PAUSED": 24,
   "PLANNED": 12,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 172,
-  "live": 155,
+  "total": 175,
+  "live": 158,
   "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 101,
-   "live_incl_paused": 85,
+   "total": 102,
+   "live_incl_paused": 86,
    "planned": 12,
    "absent": 4
   },
   "wires_stated": {
-   "total": 172,
-   "live": 155,
+   "total": 175,
+   "live": 158,
    "planned": 13,
    "absent": 4
   }

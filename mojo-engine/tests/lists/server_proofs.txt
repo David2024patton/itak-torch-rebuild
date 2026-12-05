@@ -17,6 +17,11 @@ server_proof_gpu_plumbing.mojo
 server_proof_gpu_residency.mojo
 server_proof_head_price11.mojo
 server_proof_kv_append_batch.mojo
+server_proof_kv_append_batch_atomic.mojo
+server_proof_kv_checkpoint_foreign.mojo
+server_proof_kv_checkpoint_route.mojo
+server_proof_kv_snapshot_bytes.mojo
+server_proof_kv_widen_envelope.mojo
 server_proof_model.mojo
 server_proof_paths_bf16.mojo
 server_proof_prefill.mojo

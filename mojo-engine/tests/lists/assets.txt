@@ -23,6 +23,9 @@ gpu_spec_gate_probe.mojo
 host_timing_decode_cpu9.mojo
 loader_server_proof.mojo
 wmma_gate_probe.mojo
+bench_kv_append_diag.mojo
+bench_prefix_row_move.mojo
+upstream_refusal_names_check.sh
 # The config probe scripts (run by run_tests.sh's probe legs).
 probes/probe_config_dispatch.sh
 probes/probe_config_kernels.sh

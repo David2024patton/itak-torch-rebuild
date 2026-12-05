@@ -35,6 +35,7 @@ probes/probe_config_model.sh
 probes/probe_config_paths.sh
 probes/probe_config_prefill.sh
 probes/probe_config_prefix.sh
+probes/probe_config_reasons.sh
 probes/probe_config_sampler.sh
 probes/probe_config_settings.sh
 probes/probe_config_speedmon.sh

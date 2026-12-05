@@ -180,6 +180,7 @@ def gpu_layer_step_hostchain[Store: DeviceKvStore](
     x: List[Float32],
     layer: Int,
     position: Int,
+    fuse_addnorm: Bool = False,
 ) raises -> List[Float32]:
     """The Wave C step, kept as the residency A/B baseline:
     one token's hidden row through one layer, every op

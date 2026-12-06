@@ -22,8 +22,7 @@ use super::*;
 /// a forward's logits on the CPU after the readback that
 /// already happened. It is a change detector, not a
 /// cryptographic hash: a collision needs the same 64-bit
-/// state after the same length prefix, and any one-element
-/// change avalanches through every later word.
+/// state after the same length prefix, and any one-element change alters the state at that word and, because the multiply step is a bijection, keeps the final fingerprint different unless a later word happens to collide it back.
 #[derive(Clone, Debug)]
 pub struct Fnv1a64 {
     state: u64,

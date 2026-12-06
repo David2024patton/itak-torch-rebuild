@@ -115,7 +115,7 @@
 //! # Conformance
 //!
 //! The token-for-token proof against the reference tokenizer on
-//! Glimmer's real vocabulary (TODO T-2.3) lives in `CONFORMANCE.md`
+//! Glimmer's real vocabulary (TODO T-2.3), and the scope-limited TinyLlama SentencePiece proof (zeroed scores; leftmost-first merging only) lives in `CONFORMANCE.md`
 //! beside this crate; the harness is `examples/conformance.rs` and
 //! the reference data sits in `conformance/`.
 

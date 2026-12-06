@@ -7,9 +7,7 @@ production Glimmer llama-server. The first run was 14/16 and caught
 a real pre-tokenizer defect, documented below; the fix is part of
 the same landing.
 
-**SentencePiece family result: 15 of 15 golden prompts
-token-identical to llama.cpp on TinyLlama's real vocabulary, and
-decode reproduces all 15 fixture completion texts exactly.** That
+**SentencePiece family result: 15 of 15 golden prompts token-identical to llama.cpp on TinyLlama's token strings, token types, and merges, with the extraction's scores section zeroed (all 32,000 values 0.0), which reduces merging to leftmost-first; decode reproduces all 15 fixture completion texts exactly. Score-ordered merging is NOT proven on this vocabulary: with genuine scores the crate does not reproduce the filed goldens (see the SentencePiece section below).** That
 proof is `tests/spm_golden.rs` against the golden fixture; see the
 SentencePiece section at the end of this file.
 

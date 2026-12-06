@@ -3,8 +3,7 @@
 //! The fixture (`golden/fixtures/tinyllama-1.1b-chat-v1.0.Q4_K_M.golden.jsonl`)
 //! was produced by llama.cpp itself (`llama-tokenize --ids` for the
 //! prompt ids, a greedy `llama-server` run for the completions), so
-//! its `prompt_token_ids` are the reference tokenizer's ground truth
-//! for the 15 golden prompts on this vocabulary. This test rebuilds
+//! its `prompt_token_ids` are the reference tokenizer's ground truth for the 15 golden prompts on this vocabulary's token strings; this test feeds the crate a zeroed scores section, so it proves leftmost-first merging only. This test rebuilds
 //! the tokenizer from the model's own extracted arrays
 //! (`conformance/tinyllama.tokdata`, produced by the gguf crate's
 //! `tokenizer_extract` example from the real GGUF on the server) and
@@ -106,6 +105,7 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
     for _ in 0..n_scores {
         scores.push(frame.line().parse::<f32>().expect("score value"));
     }
+    assert_scores_load_bearing(&scores);
     let data = TokenizerData {
         model: Some(model),
         tokens,
@@ -235,12 +235,7 @@ fn load_records() -> Vec<Record> {
 /// cannot exercise score-ordered SPM merging, so the golden proof
 /// must fail by name instead of passing on leftmost-first merging.
 ///
-/// This guard is deliberately NOT called from `load_tinyllama` yet:
-/// the committed fixture's scores are all zero, and whether the
-/// conformance reference is that file or a regenerated genuine-score
-/// extraction is David's gate call. The guard is proven below
-/// against synthetic arrays; once the reference question is settled
-/// it is wired into the loader unchanged.
+/// It is called from `load_tinyllama`, so the golden tests fail by name on a degenerate scores section.
 fn assert_scores_load_bearing(scores: &[f32]) {
     assert!(
         scores.iter().any(|&s| s != 0.0),

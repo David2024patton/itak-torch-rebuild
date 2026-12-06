@@ -1,20 +1,23 @@
 # Torch Platform (Go)
 
-The Go half of the iTaK Torch rebuild. Go owns the platform: API,
-scheduling, caches, engine supervision, and (later) cluster and
-training orchestration. The Rust engine owns the hot token loop. The
-two meet at one seam, `internal/engine.Client`, over a Unix socket
-with an NDJSON control protocol (six ops: hello, ping, debug,
-generate, embed, chat_template). The shared-memory data plane in
-ARCHITECTURE.md is a later design, not this seam.
+The Go half of the iTaK Torch rebuild, kept as the proven reference
+platform (paused parity line). When it served, Go owned the
+platform: API, scheduling, caches, and engine supervision, and the
+Rust engine owned the hot token loop; the two met at one seam,
+`internal/engine.Client`, over a Unix socket with an NDJSON control
+protocol (six ops: hello, ping, debug, generate, embed,
+chat_template). Since 2026-11-08
+the serving path is the Mojo engine and its own HTTP API (see
+ARCHITECTURE.md); this tree is not the live serving system.
 
 This platform is built clean from the old platform's audit lessons:
 interfaces and wiring are real, the engine sits behind the client
 interface, and nothing fakes success. An unconfigured engine answers
 with a named `engine_unavailable` error. Generation and embeddings
-over the socket are real and proven live on the real model file
-(repo bench/t917-proof-2026-10-30.md). Serving the pair end to end
-is documented in the repo's SERVING.md.
+over the socket were proven live on the real model file on
+2026-10-30/31 (repo bench/t917-proof-2026-10-30.md), at the build
+hashes recorded there. Serving the pair end to end at that time is
+documented in the repo's SERVING.md.
 
 ## Module map (the grid)
 
@@ -38,9 +41,10 @@ go run ./cmd/torchd                      # 127.0.0.1:8091, no engine
 go run ./cmd/torchd -engine-socket /run/torch/engine.sock -models glimmer
 ```
 
-With `-engine-socket`, start the Rust engine first (see the repo's
-SERVING.md), or let torchd supervise it with `-engine-bin` and
-`-engine-model`. The daemon logs whether the engine connected, and
+For a reference run, with `-engine-socket`, start the Rust engine
+first (see the repo's SERVING.md), or let torchd supervise it with
+`-engine-bin` and `-engine-model`. The daemon logs whether the
+engine connected, and
 `/healthz` reports a coarse state either way.
 
 The daemon refuses to start without `TORCH_API_KEY` (minimum 16

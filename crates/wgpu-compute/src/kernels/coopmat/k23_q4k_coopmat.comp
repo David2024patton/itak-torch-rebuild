@@ -56,11 +56,14 @@
 //   extraction form is the named follow-up if the
 //   measured profile convicts the fold.
 //
-// Device assumptions, all gated before this module can
+// Device assumptions gated before this module can
 // exist: the s8 x s8 to s32 16x16x16 subgroup property
-// row (bridge probe), subgroup size 64 (the kernel
-// constructor refuses any other), RADV on RDNA3 (the
-// only stack the lane protocol measures).
+// row (bridge probe), and subgroup size 64 (the kernel
+// constructor refuses any other). RADV on RDNA3 is the
+// only stack the lane protocol measures; it is NOT
+// gated: a device on another stack that passes the two
+// gates above will build this kernel, and its results
+// are unmeasured.
 //
 // Shape contract (the Rust prepare enforces it):
 // in_features % 256 == 0, batch in 1..=64. Rows past

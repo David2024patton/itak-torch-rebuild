@@ -51,7 +51,7 @@ from std.testing import TestSuite, assert_equal, assert_true
 
 from attention.attention import attention_cpu
 from config.core import EnvView
-from kernels.dequant import (
+from kernels.dequant.dequant import (
     dequant_f16_row,
     dequant_iq4_nl_row,
     dequant_q2_k_row,
@@ -59,10 +59,10 @@ from kernels.dequant import (
     dequant_q4_0_row,
     dequant_q8_0_row,
 )
-from kernels.f32_gemv import f32_gemv_cpu
-from kernels.k1_gemv import k1_gemv_cpu
-from kernels.q5k_gemv import q5k_gemv_cpu
-from kernels.q6k_gemv import q6k_gemv_cpu
+from kernels.f32_gemv.f32_gemv import f32_gemv_cpu
+from kernels.k1_gemv.k1_gemv import k1_gemv_cpu
+from kernels.q5k_gemv.q5k_gemv import q5k_gemv_cpu
+from kernels.q6k_gemv.q6k_gemv import q6k_gemv_cpu
 from sampler.sampler import SamplerConfig, sampler_distribution
 
 from microkernels.compare import (

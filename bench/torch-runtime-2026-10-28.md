@@ -21,8 +21,7 @@ on models it supports, including on the ROCm stack?
 
 The engine runs. It loads real GGUF models through its llama.cpp FFI
 path, generates coherent text, and serves its OpenAI-compatible API.
-On matched stacks its speed is close to raw llama.cpp: the Go FFI
-layer costs roughly 0 to 12 percent depending on model and backend.
+On matched stacks its speed is close to raw llama.cpp on some models: the Go FFI layer costs roughly 0 to 12 percent on Qwen2.5-1.5B Vulkan and Devstral-Small-2-24B, about 22 percent on DeepSeek-Coder-V2-Lite Vulkan, and about 60 percent on DeepSeek-Coder-V2-Lite ROCm (Finding 3, undiagnosed).
 
 ## Generation speed (tokens/sec)
 

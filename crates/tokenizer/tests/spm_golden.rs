@@ -68,11 +68,27 @@ impl Frame {
     }
 }
 
-fn load_tinyllama() -> (Tokenizer, Option<u32>) {
-    let mut frame = Frame::open(Path::new(TOKDATA));
-    assert_eq!(frame.line(), "ITAK-TOKDATA-2");
+fn load_tokdata(path: &Path) -> TokenizerData {
+    let mut frame = Frame::open(path);
+    let header = frame.line();
+    let version = match header.as_str() {
+        "ITAK-TOKDATA-1" => 1,
+        "ITAK-TOKDATA-2" => 2,
+        "ITAK-TOKDATA-3" => 3,
+        other => panic!("expected an ITAK-TOKDATA header, found {other:?}"),
+    };
     let model = frame.field("model");
     let pre = frame.field("pre");
+    let add_space_prefix = if version == 3 {
+        match frame.field("space_prefix").as_str() {
+            "-" => None,
+            "1" => Some(true),
+            "0" => Some(false),
+            other => panic!("unknown space_prefix value {other:?} in tokdata"),
+        }
+    } else {
+        None
+    };
     let parse_id = |v: String| {
         if v == "-" {
             None
@@ -100,14 +116,19 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
     for _ in 0..n_merges {
         merges.push(frame.framed_string());
     }
-    let n_scores: usize = frame.field("scores").parse().expect("score count");
-    let mut scores = Vec::with_capacity(n_scores);
-    for _ in 0..n_scores {
-        scores.push(frame.line().parse::<f32>().expect("score value"));
-    }
+    let (n_scores, scores) = if version == 1 {
+        (0, Vec::new())
+    } else {
+        let n_scores: usize = frame.field("scores").parse().expect("score count");
+        let mut scores = Vec::with_capacity(n_scores);
+        for _ in 0..n_scores {
+            scores.push(frame.line().parse::<f32>().expect("score value"));
+        }
+        (n_scores, scores)
+    };
     assert_scores_load_bearing(&scores);
-    let data = TokenizerData {
-        model: Some(model),
+    TokenizerData {
+        model: if model == "-" { None } else { Some(model) },
         tokens,
         token_types,
         merges,
@@ -116,9 +137,14 @@ fn load_tinyllama() -> (Tokenizer, Option<u32>) {
         eos_token_id: eos,
         unknown_token_id: unk,
         padding_token_id: pad,
-        add_space_prefix: None,
+        add_space_prefix,
         pre: if pre == "-" { None } else { Some(pre) },
-    };
+    }
+}
+
+fn load_tinyllama() -> (Tokenizer, Option<u32>) {
+    let data = load_tokdata(Path::new(TOKDATA));
+    let bos = data.bos_token_id;
     let tok = Tokenizer::new(data).expect("tinyllama tokenizer builds");
     (tok, bos)
 }
@@ -356,4 +382,47 @@ fn tinyllama_decode_reproduces_fixture_text() {
         let text = tok.decode(ids).expect("completion decode");
         assert_eq!(text, record.completion_text, "{}", record.id);
     }
+}
+
+#[test]
+fn tokdata_v3_space_prefix_zero_round_trips() {
+    // A synthetic v3 tokdata with `space_prefix 0`: the loader must
+    // pass it through as add_space_prefix Some(false), so encoding
+    // "ab" lands on the bare "ab" piece (8), not the word-initial
+    // "▁ab" piece (7) the default prefix would produce.
+    let tokens: Vec<&str> = vec![
+        "<unk>", "<s>", "</s>", "▁", "a", "b", "▁a", "▁ab", "ab", "<0xC3>", "<0xA9>",
+    ];
+    // GGUF raw types: Unknown 2, Control 3, Normal 1, Byte 6.
+    let types: Vec<i32> = vec![2, 3, 3, 1, 1, 1, 1, 1, 1, 6, 6];
+    let scores: Vec<f32> = vec![0.0, 0.0, 0.0, -4.0, -1.0, -2.0, -0.5, -0.1, -3.0, 0.0, 0.0];
+    let mut text = String::new();
+    text.push_str("ITAK-TOKDATA-3\n");
+    text.push_str("model llama\n");
+    text.push_str("pre -\n");
+    text.push_str("space_prefix 0\n");
+    text.push_str("bos 1\n");
+    text.push_str("eos 2\n");
+    text.push_str("unk 0\n");
+    text.push_str("pad -\n");
+    text.push_str(&format!("tokens {}\n", tokens.len()));
+    for token in &tokens {
+        text.push_str(&format!("{}\n{}\n", token.len(), token));
+    }
+    text.push_str(&format!("token_types {}\n", types.len()));
+    for ty in &types {
+        text.push_str(&format!("{ty}\n"));
+    }
+    text.push_str("merges 0\n");
+    text.push_str(&format!("scores {}\n", scores.len()));
+    for score in &scores {
+        text.push_str(&format!("{score}\n"));
+    }
+    let path = std::env::temp_dir().join("itak-tokdata-v3-space-prefix.tokdata");
+    fs::write(&path, text).expect("synthetic v3 tokdata writes");
+    let data = load_tokdata(&path);
+    let _ = fs::remove_file(&path);
+    assert_eq!(data.add_space_prefix, Some(false));
+    let tok = Tokenizer::new(data).expect("v3 spm tokenizer builds");
+    assert_eq!(tok.encode("ab").unwrap(), vec![8]);
 }

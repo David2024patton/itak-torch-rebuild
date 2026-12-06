@@ -170,13 +170,28 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
         // Version 2 appends a scores section after the merges;
         // version 1 files (the Glimmer extraction) end at the merges.
         let header = frame.line()?;
-        let has_scores = match header.as_str() {
-            "ITAK-TOKDATA-1" => false,
-            "ITAK-TOKDATA-2" => true,
+        let (has_scores, is_v3) = match header.as_str() {
+            "ITAK-TOKDATA-1" => (false, false),
+            "ITAK-TOKDATA-2" => (true, false),
+            "ITAK-TOKDATA-3" => (true, true),
             other => return Err(format!("bad tokdata header {other:?}")),
         };
         let model = frame.field("model")?;
         let pre = frame.field("pre")?;
+        let add_space_prefix = if is_v3 {
+            match frame.field("space_prefix")?.as_str() {
+                "-" => None,
+                "1" => Some(true),
+                "0" => Some(false),
+                other => {
+                    return Err(format!(
+                        "unknown space_prefix value {other:?} in tokdata"
+                    ))
+                }
+            }
+        } else {
+            None
+        };
         let bos = parse_id(&frame.field("bos")?)?;
         let eos = parse_id(&frame.field("eos")?)?;
         let unk = parse_id(&frame.field("unk")?)?;
@@ -248,7 +263,7 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
             eos_token_id: eos,
             unknown_token_id: unk,
             padding_token_id: pad,
-            add_space_prefix: None,
+            add_space_prefix,
             pre: if pre == "-" { None } else { Some(pre) },
         };
         let desc = format!(

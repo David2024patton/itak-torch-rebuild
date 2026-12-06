@@ -10,15 +10,16 @@
 //!
 //! Usage: `cargo run --release --example tokenizer_extract -- <model.gguf> <out.tokdata>`
 //!
-//! # The `.tokdata` format (version 2)
+//! # The `.tokdata` format (version 3)
 //!
 //! Line-oriented ASCII framing; string payloads are length-prefixed raw
 //! UTF-8 bytes so any token text survives verbatim:
 //!
 //! ```text
-//! ITAK-TOKDATA-2
+//! ITAK-TOKDATA-3
 //! model <tokenizer.ggml.model, or ->
 //! pre <tokenizer.ggml.pre, or ->
+//! space_prefix <tokenizer.ggml.add_space_prefix as 1 or 0, or ->
 //! bos <id, or ->
 //! eos <id, or ->
 //! unk <id, or ->
@@ -35,7 +36,9 @@
 //!
 //! Version 1 (written by the first cut of this tool) is identical
 //! except for the header line and the missing scores section;
-//! readers accept both. Scores ride along because SentencePiece
+//! version 2 adds the scores section, and version 3 adds the
+//! `space_prefix` line after `pre`; readers accept all three.
+//! Scores ride along because SentencePiece
 //! family tokenizers merge by per-token score, and the scores live
 //! in `tokenizer.ggml.scores`, a separate array from the merges.
 
@@ -69,12 +72,24 @@ fn run(model_path: &str, out_path: &str) -> Result<(), String> {
     let unk = md
         .opt_u32("tokenizer.ggml.unknown_token_id")
         .map_err(|e| e.to_string())?;
+    let add_space_prefix = md
+        .opt_bool("tokenizer.ggml.add_space_prefix")
+        .map_err(|e| e.to_string())?;
 
     let mut out = BufWriter::new(File::create(out_path).map_err(|e| e.to_string())?);
     let write = |out: &mut BufWriter<File>| -> std::io::Result<()> {
-        writeln!(out, "ITAK-TOKDATA-2")?;
+        writeln!(out, "ITAK-TOKDATA-3")?;
         writeln!(out, "model {}", model.unwrap_or("-"))?;
         writeln!(out, "pre {}", pre.unwrap_or("-"))?;
+        writeln!(
+            out,
+            "space_prefix {}",
+            match add_space_prefix {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "-",
+            }
+        )?;
         writeln!(out, "bos {}", opt_id(info.bos_token_id))?;
         writeln!(out, "eos {}", opt_id(info.eos_token_id))?;
         writeln!(out, "unk {}", opt_id(unk))?;

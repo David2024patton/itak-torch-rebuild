@@ -129,10 +129,10 @@ build 137, commit a7af149):
   `tokenizer.ggml.add_space_prefix` key can override that default
   in llama.cpp; the library honors it through
   `TokenizerData::add_space_prefix` (see `tests/spm_family.rs`),
-  but the `.tokdata` format carries no field for it and the
-  harness loaders do not populate it, so a file-level override
-  cannot reach the library through the conformance path yet.
-  TinyLlama does not carry the key.
+  and the `.tokdata` format (version 3) carries it in its
+  `space_prefix` line and the harness loaders populate it, so a
+  file-level override reaches the library through the
+  conformance path. TinyLlama does not carry the key.
 - Symbols start as single codepoints, lengths from the
   `unicode_len_utf8` high-nibble table (`src/unicode.cpp`).
 - Adjacent pairs merge one at a time from a priority queue keyed by

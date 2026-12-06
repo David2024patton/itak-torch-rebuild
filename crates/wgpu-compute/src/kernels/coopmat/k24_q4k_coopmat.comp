@@ -104,7 +104,7 @@
 // in_features % 256 == 0, batch in 1..=64. Rows past
 // out_rows or batch stage zeros and store nothing.
 //
-// Rebuild: see rebuild.sh in this directory. The .spv
+// Rebuild: see rebuild-k24.sh in this directory. The .spv
 // is a checked-in build artifact; Naga cannot validate
 // it (wgpu 27 has no coopmat IR), so correctness rests
 // on the on-card numeric gate, as the feasibility note

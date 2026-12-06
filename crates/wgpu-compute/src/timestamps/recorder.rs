@@ -68,6 +68,14 @@ pub fn rate_gbps(bytes: u64, duration_ns: u64) -> f64 {
     bytes as f64 / (duration_ns as f64 / 1_000_000_000.0) / 1_000_000_000.0
 }
 
+/// Lock a mutex, recovering the guard from a poisoned lock
+/// instead of panicking: a panic while holding a diag lock
+/// must not take down every later diag call. This matches
+/// the crate pattern in diag.rs.
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Convert a raw timestamp delta (device ticks, wrapping at
 /// 2^64) to nanoseconds with the queue's period. The period is
 /// read from the queue at device open and carried here; it is
@@ -252,6 +260,7 @@ pub struct DiagRecorder {
     index: AtomicU64,
     pending: Mutex<Vec<Pending>>,
     completed: Mutex<Vec<DispatchRecord>>,
+    cycle_lock: Mutex<()>,
 }
 
 impl DiagRecorder {
@@ -288,6 +297,7 @@ impl DiagRecorder {
             index: AtomicU64::new(0),
             pending: Mutex::new(Vec::new()),
             completed: Mutex::new(Vec::new()),
+            cycle_lock: Mutex::new(()),
         }
     }
 
@@ -320,6 +330,7 @@ impl DiagRecorder {
     /// full (the dispatch proceeds unstamped and the drop is
     /// counted).
     fn begin(&self, pass: &mut wgpu::ComputePass<'_>) -> Option<u32> {
+        let _cycle = lock_unpoisoned(&self.cycle_lock);
         let slot = self.slots.alloc()?;
         pass.write_timestamp(&self.query_set, slot * 2);
         Some(slot)
@@ -328,12 +339,10 @@ impl DiagRecorder {
     /// Close a stamp bracket: write the end timestamp and
     /// queue the record for the next drain.
     fn end(&self, pass: &mut wgpu::ComputePass<'_>, slot: u32, meta: DispatchMeta) {
+        let _cycle = lock_unpoisoned(&self.cycle_lock);
         pass.write_timestamp(&self.query_set, slot * 2 + 1);
         let index = self.index.fetch_add(1, Ordering::Relaxed);
-        self.pending
-            .lock()
-            .unwrap()
-            .push(Pending { slot, index, meta });
+        lock_unpoisoned(&self.pending).push(Pending { slot, index, meta });
     }
 
     /// Resolve every pending stamp in one extra submission,
@@ -397,7 +406,8 @@ impl DiagRecorder {
         drop(mapped);
         self.staging.unmap();
 
-        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        let _cycle = lock_unpoisoned(&self.cycle_lock);
+        let pending = std::mem::take(&mut *lock_unpoisoned(&self.pending));
         let mut resolved = Vec::with_capacity(pending.len());
         for p in pending {
             let start = ticks[(p.slot * 2) as usize];
@@ -427,7 +437,7 @@ impl DiagRecorder {
             resolved.push(record);
         }
         let n = resolved.len();
-        self.completed.lock().unwrap().extend(resolved);
+        lock_unpoisoned(&self.completed).extend(resolved);
         self.slots.reset();
         Ok(n)
     }
@@ -438,7 +448,7 @@ impl DiagRecorder {
     /// most one window's worth at a time.
     #[must_use]
     pub fn take_records(&self) -> Vec<DispatchRecord> {
-        std::mem::take(&mut *self.completed.lock().unwrap())
+        std::mem::take(&mut *lock_unpoisoned(&self.completed))
     }
 }
 
@@ -528,6 +538,83 @@ pub(crate) mod tests {
         assert!(DiagMode::Capture.wants_recorder(
             wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES
         ));
+    }
+    #[test]
+    fn lock_unpoisoned_recovers_a_poisoned_lock() {
+        let mutex = std::sync::Arc::new(Mutex::new(41u64));
+        let twin = std::sync::Arc::clone(&mutex);
+        let handle = std::thread::spawn(move || {
+            let _guard = twin.lock().unwrap();
+            panic!("poison probe");
+        });
+        assert!(handle.join().is_err(), "the probe thread must panic");
+        assert!(mutex.lock().is_err(), "the lock must be poisoned");
+        let mut guard = lock_unpoisoned(&mutex);
+        *guard += 1;
+        assert_eq!(*guard, 42);
+    }
+    #[test]
+    fn cycle_lock_stress_conserves_stamps() {
+        // Host mirror of the recorder discipline (a full
+        // DiagRecorder drain needs a GPU device): producers
+        // hold the cycle lock across alloc and pending push,
+        // the drainer holds it across the pending take, the
+        // completed extend, and the slot window reset.
+        let cycle_lock = std::sync::Arc::new(Mutex::new(()));
+        let slots = std::sync::Arc::new(SlotAllocator::new(4096));
+        let pending = std::sync::Arc::new(Mutex::new(Vec::<u64>::new()));
+        let completed = std::sync::Arc::new(Mutex::new(Vec::<u64>::new()));
+        let index = std::sync::Arc::new(AtomicU64::new(0));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drainer = {
+            let cycle_lock = std::sync::Arc::clone(&cycle_lock);
+            let slots = std::sync::Arc::clone(&slots);
+            let pending = std::sync::Arc::clone(&pending);
+            let completed = std::sync::Arc::clone(&completed);
+            let stop = std::sync::Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    {
+                        let _cycle = lock_unpoisoned(&cycle_lock);
+                        let taken = std::mem::take(&mut *lock_unpoisoned(&pending));
+                        lock_unpoisoned(&completed).extend(taken);
+                        slots.reset();
+                    }
+                    std::thread::yield_now();
+                }
+            })
+        };
+        let mut producers = Vec::new();
+        for _ in 0..8 {
+            let cycle_lock = std::sync::Arc::clone(&cycle_lock);
+            let slots = std::sync::Arc::clone(&slots);
+            let pending = std::sync::Arc::clone(&pending);
+            let index = std::sync::Arc::clone(&index);
+            producers.push(std::thread::spawn(move || {
+                for _ in 0..250 {
+                    let _cycle = lock_unpoisoned(&cycle_lock);
+                    if slots.alloc().is_some() {
+                        let stamp = index.fetch_add(1, Ordering::Relaxed);
+                        lock_unpoisoned(&pending).push(stamp);
+                    }
+                }
+            }));
+        }
+        for h in producers { h.join().expect("producer"); }
+        stop.store(true, Ordering::Relaxed);
+        drainer.join().expect("drainer");
+        // Final drain under the same discipline.
+        {
+            let _cycle = lock_unpoisoned(&cycle_lock);
+            let taken = std::mem::take(&mut *lock_unpoisoned(&pending));
+            lock_unpoisoned(&completed).extend(taken);
+            slots.reset();
+        }
+        let mut done = lock_unpoisoned(&completed).clone();
+        assert_eq!(done.len(), 2000, "every stamp is conserved");
+        done.sort_unstable();
+        done.dedup();
+        assert_eq!(done.len(), 2000, "no stamp is resolved twice");
     }
     #[test]
     fn delta_converts_ticks_with_the_given_period() {

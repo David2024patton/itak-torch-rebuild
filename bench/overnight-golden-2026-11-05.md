@@ -8,8 +8,10 @@ string is recorded in every fixture's metadata). All server work ran
 in staging `~/overnight-golden` under
 `flock -w 14400 /tmp/itak-phase.lock`; staged script and prompt
 hashes were verified against the worktree before any proof run
-(gen_golden.py 617aee4aa717..., gen_first_token_probs.py as fixed
-9804bf302aef..., prompts.jsonl 32a103b474db... which also equals
+(gen_golden.py 617aee4aa717..., gen_first_token_probs.py
+38d313aac2a8... as staged for the first run per
+bench/overnight-golden-run.log, prompts.jsonl
+32a103b474db... which also equals
 the prompts_sha256 recorded in the committed fixtures).
 
 ## Inventory

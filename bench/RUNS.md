@@ -162,5 +162,5 @@ Every recorded run of the engine program: what was tried, what the current stats
 | - | CURRENT.md | Current standing stats | see filing | [CURRENT.md](CURRENT.md) |
 | - | RUNS.md | Runs index | see filing | [RUNS.md](RUNS.md) |
 | - | accuracy-prompts.md | Worked key (hand-checked): 84 / 6 = 14 packs; 14 x $4.50 = $63.00; 15% off: $63.00 x 0.85 = $53.55. | see filing | [accuracy-prompts.md](accuracy-prompts.md) |
-| - | sweep first-card | tuner sweep ledger | combinations recorded: 85 enumerated (26 canonical measured / 10 refused / 49 duplicates); default plain decode 37.94357365629284 tok/s; UNVERIFIED against the in-tree executors (window-local harnesses timing15/depth15/spec_time15; re-run owed, sweep filing correction 2026-12-03, L119/T39) | ledger: tools/tuner/runs/first-card/ (not committed; see bench/mojo-engine-tuner-sweep1-2026-12-02.md) |
+| - | sweep first-card | tuner sweep ledger | combinations recorded: 85 enumerated (26 canonical measured / 10 refused / 49 duplicates); default plain decode 37.94 tok/s; UNVERIFIED against the in-tree executors (window-local harnesses timing15/depth15/spec_time15; re-run owed, sweep filing correction 2026-12-03, L119/T39) | ledger: tools/tuner/runs/first-card/ (not committed; see bench/mojo-engine-tuner-sweep1-2026-12-02.md) |
 

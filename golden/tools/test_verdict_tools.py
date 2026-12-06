@@ -300,6 +300,46 @@ def main():
               and "Traceback" not in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()[:100]}")
 
+        # G165 (cycle-3): flags are parsed explicitly. An unknown
+        # flag is a usage error (exit 2), never a silent downgrade
+        # of --strict to a plain run.
+        def run_compare_args(g, c, *flags):
+            return subprocess.run(
+                [sys.executable, str(HERE.parent / "compare.py"),
+                 str(g), str(c), *flags],
+                capture_output=True, text=True)
+
+        r = run_compare_args(golden, cand, "--strictt")
+        check("compare.py: unknown flag --strictt exits 2",
+              r.returncode == 2, f"rc={r.returncode}")
+
+        # --strict fails a text-identical pair that plain mode passes.
+        textc = td / "cand_text.jsonl"
+        trec = dict(rec, completion_token_ids=[3])
+        textc.write_text(json.dumps(trec) + "\n")
+        r = run_compare(golden, textc)
+        check("compare.py: text-identical pair exits 0 without --strict",
+              r.returncode == 0, f"rc={r.returncode}")
+        r = run_compare_args(golden, textc, "--strict")
+        check("compare.py: text-identical pair exits 1 with --strict",
+              r.returncode == 1, f"rc={r.returncode}")
+
+        # Meta is accepted only as the first non-empty line, once.
+        twometa = td / "cand_twometa.jsonl"
+        twometa.write_text(json.dumps(meta) + "\n" + json.dumps(meta)
+                           + "\n" + json.dumps(rec) + "\n")
+        r = run_compare(gmeta, twometa)
+        check("compare.py: two meta lines exit 1",
+              r.returncode == 1 and "second meta record" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:100]}")
+        latemeta = td / "cand_latemeta.jsonl"
+        latemeta.write_text(json.dumps(rec) + "\n" + json.dumps(meta) + "\n")
+        r = run_compare(gmeta, latemeta)
+        check("compare.py: meta after a record exits 1",
+              r.returncode == 1 and "first" in r.stderr
+              and "meta record" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:100]}")
+
     spec = importlib.util.spec_from_file_location("compare_layers", HERE / "compare_layers.py")
     cl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cl)

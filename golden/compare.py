@@ -59,6 +59,7 @@ def load_records(path):
     meta = None
     records = {}
     order = []
+    seen_line = False
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, start=1):
             line = line.strip()
@@ -69,8 +70,21 @@ def load_records(path):
             except json.JSONDecodeError as e:
                 raise ValueError(f"{path}: record on line {n} is not valid JSON: {e}") from e
             if "meta" in obj and "id" not in obj:
+                if meta is not None:
+                    raise ValueError(
+                        f"{path}: second meta record on line {n}; a file "
+                        f"carries exactly one meta record"
+                    )
+                if seen_line:
+                    raise ValueError(
+                        f"{path}: meta record on line {n} is not the first "
+                        f"line; meta is accepted only as the first "
+                        f"non-empty line of the file"
+                    )
                 meta = obj["meta"]
+                seen_line = True
                 continue
+            seen_line = True
             if "id" not in obj:
                 raise ValueError(f"{path}: record on line {n} has no 'id'")
             pid = obj["id"]
@@ -131,8 +145,17 @@ def fmt_tok(t):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    strict = "--strict" in argv
+    strict = False
+    args = []
+    for a in argv[1:]:
+        if a == "--strict":
+            strict = True
+        elif a.startswith("--"):
+            print(f"compare.py: unknown flag {a!r}", file=sys.stderr)
+            print(__doc__)
+            return 2
+        else:
+            args.append(a)
     if len(args) != 2:
         print(__doc__)
         return 2

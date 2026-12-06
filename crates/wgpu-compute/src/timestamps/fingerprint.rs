@@ -69,6 +69,13 @@ impl Fnv1a64 {
                 self.pending_len = 0;
             }
         }
+        if self.pending_len != 0 {
+            // The feed topped a staged word up without
+            // completing it: the staged bytes stay pending
+            // and must not be overwritten or have their
+            // length reset by the empty remainder below.
+            return;
+        }
         let mut words = bytes.chunks_exact(8);
         for w in &mut words {
             self.fold_word(u64::from_le_bytes(w.try_into().expect("8-byte chunk")));
@@ -392,6 +399,31 @@ mod tests {
         split_ids.update_u32_slice(&ids[..100]);
         split_ids.update_u32_slice(&ids[100..]);
         assert_eq!(split_ids.finish(), fingerprint_u32(&ids));
+    }
+    #[test]
+    fn fingerprint_chunking_property_all_small_splits() {
+        let bytes: Vec<u8> = (0..257u32).map(|i| (i * 37 + 11) as u8).collect();
+        let mut whole = Fnv1a64::new();
+        whole.update_bytes(&bytes);
+        let want = whole.finish();
+        for split in [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 13] {
+            let mut h = Fnv1a64::new();
+            for chunk in bytes.chunks(split) {
+                h.update_bytes(chunk);
+            }
+            assert_eq!(h.finish(), want, "split {split}");
+        }
+        // Mixed small feeds, including feeds smaller than
+        // the gap to the next word boundary.
+        let mut h = Fnv1a64::new();
+        let mut rest = &bytes[..];
+        for size in [1usize, 2, 3, 5, 6, 1, 3, 2, 6, 5, 4, 7].iter().cycle() {
+            if rest.is_empty() { break; }
+            let take = (*size).min(rest.len());
+            h.update_bytes(&rest[..take]);
+            rest = &rest[take..];
+        }
+        assert_eq!(h.finish(), want, "mixed small feeds");
     }
     #[test]
     fn argmax_picks_the_max_at_the_lowest_index() {

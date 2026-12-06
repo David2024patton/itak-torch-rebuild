@@ -438,8 +438,12 @@ impl PrefixStore {
         if tokens.as_slice() != &query[..tokens.len()] {
             return Ok(None);
         }
-        // Phase 2: only the single phase-1 hit reaches this point,
-        // so only its payload is read and decoded.
+        // Phase 2: a candidate reaches this point only after its
+        // token region matched the query's prefix in phase 1.
+        // Candidates are tried longest first, so payloads are read
+        // only for prefix-matching candidates, in that order, until
+        // one verifies; a candidate refused here falls through to
+        // the next-longest one, whose payload is then read instead.
         file.seek(SeekFrom::Start(tokens_end as u64))
             .map_err(|e| KvError::io(format!("read entry {}", meta.file_name), e))?;
         let mut payload = Vec::new();

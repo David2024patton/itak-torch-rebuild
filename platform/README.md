@@ -15,9 +15,12 @@ interfaces and wiring are real, the engine sits behind the client
 interface, and nothing fakes success. An unconfigured engine answers
 with a named `engine_unavailable` error. Generation and embeddings
 over the socket were proven live on the real model file on
-2026-10-30/31 (repo bench/t917-proof-2026-10-30.md), at the build
-hashes recorded there. Serving the pair end to end at that time is
-documented in the repo's SERVING.md.
+2026-10-30/31 (repo bench/t917-proof-2026-10-30.md; platform build
+af21f92, engine build 819b1ae). Client changes landed after that
+run (the G339 probe connection, the socket-trust dial,
+poison-on-desync) are covered by unit tests against fake engines,
+not by a new live proof. Serving the pair end to end at that time
+is documented in the repo's SERVING.md.
 
 ## Module map (the grid)
 

@@ -25,8 +25,8 @@
 //!   per-architecture mapping.)
 //! - Pair `i` rotates by `position * base^(-2i / rotary_dim)`.
 //! - `base` is a parameter: the classic value is `10000`, long-context
-//!   models use more (Glimmer and Qwen2.5 use `500000`, Llama 3 uses
-//!   `500000`, Mistral uses `1000000` in some releases). It is read
+//!   models use more (Glimmer uses `500000`, Qwen2.5 uses `1000000`,
+//!   Llama 3 uses `500000`, Mistral uses `1000000` in some releases). It is read
 //!   from each model's config, never assumed.
 //!
 //! Partial rotary (only the first `rotary_dim` channels rotate, as in

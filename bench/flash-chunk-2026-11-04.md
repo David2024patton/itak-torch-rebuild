@@ -68,8 +68,7 @@ What changed is the session wiring:
   where the two-pass form was two, on chunk plans; decode
   plans already counted it). Decode behavior is otherwise
   untouched: a one-row plan prepares the same flash call
-  with the same geometry as before, so the decode path is
-  bit-identical by construction.
+  with the same geometry as before, so the decode path runs the same flash call geometry as chunk plans; equivalence to the two-pass form is measured, not constructed: k6_flash_matches_two_pass passes at max abs diff under 1e-6, and no bit-identity (max diff 0.0) claim is made for the flash form.
 - The two-pass form is NOT deleted: the trait path
   (`compute.rs`, one row per step) still runs the K6
   one-shot scores + reduce, and the K6 module docs now say

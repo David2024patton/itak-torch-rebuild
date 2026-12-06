@@ -144,8 +144,9 @@ pub struct LayerWeights {
     pub ffn_gate: TensorView,
     /// `ffn_up.weight`: SwiGLU up projection.
     pub ffn_up: TensorView,
-    /// `ffn_down.weight`: FFN down projection (75 percent of the model's
-    /// bytes live in the FFN tensors; this is the large one).
+    /// `ffn_down.weight`: FFN down projection (the three FFN tensors
+    /// together hold about 74 percent of the model's parameters,
+    /// 3 x 6656 x 19968 per layer; this is the large one).
     pub ffn_down: TensorView,
     /// `post_ffw_norm.weight`: RMSNorm applied to the FFN branch
     /// output BEFORE the residual add.

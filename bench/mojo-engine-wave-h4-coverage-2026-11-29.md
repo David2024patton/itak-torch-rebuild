@@ -312,7 +312,7 @@ then the two pieces the second reboot interrupted, run
 afterward with the suite's own commands verbatim:
 tests/test_dequant_rows.mojo (26 run / 26 passed) and the
 MOJO_ENGINE_DEBUG=1 pass of tests/test_diag.mojo (3 run /
-3 passed). 285 + 26 + 3 = 314. One failure was found and
+3 passed). 285 + 26 + 3 = 314. Per-file accounting, so the sum is checkable line by line: the 285-test log covered the 46 pre-wave TestSuite files (that subtotal is independently the baseline split the sibling P1 filing states: 285 across the 46 TestSuite files plus the diag file's 3 in the 288 baseline) and did not cover tests/test_dequant_rows.mojo (26) or the diag debug pass (3), both run afterward with the suite's own commands; 285 + 26 + 3 = 314 against the baseline 288, and no file is counted twice. One failure was found and
 fixed along the way: the first attempt failed
 test_loader_full's test_refusal_unsupported_dtype because
 its Q8_1 example is sized by this wave; the fix is in C2

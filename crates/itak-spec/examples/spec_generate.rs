@@ -29,8 +29,9 @@
 //! the deliverable; speed belongs to the GPU path), and the numbers are
 //! reported as measured either way.
 //!
-//! This is a correctness runner, not a benchmark: the CPU reference
-//! dequantizes as it goes, so both phases are minutes-to-hours class.
+//! This is a correctness runner, not a benchmark: the CPU reference's
+//! f32 math (weights dequantized once and cached; see cpu-compute)
+//! makes both phases minutes-to-hours class.
 
 use std::io::Write;
 use std::path::Path;

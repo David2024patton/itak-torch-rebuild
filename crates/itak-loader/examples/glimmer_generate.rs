@@ -33,8 +33,9 @@
 //! the greedy pick and its wall time.
 //!
 //! This is a correctness runner, not a benchmark: `cpu-compute`
-//! dequantizes weights on every projection, so a 30B token is
-//! minutes-class. Timings are reported honestly, per token.
+//! dequantizes each tensor once into its weight cache, but its
+//! f32 matvec math and one-row-at-a-time attention make a 30B
+//! token minutes-class. Timings are reported honestly, per token.
 
 use std::io::Write;
 use std::path::Path;

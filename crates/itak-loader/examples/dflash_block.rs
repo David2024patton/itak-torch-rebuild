@@ -17,9 +17,10 @@
 //!    target's embedding table and output head, reporting
 //!    per-position top-1 tokens and checking every logit is finite.
 //!
-//! This is a correctness runner, not a benchmark: the CPU reference
-//! dequantizes as it goes, so the target forward is minutes-class.
-//! Timings are reported honestly, per phase.
+//! This is a correctness runner, not a benchmark: the CPU reference's
+//! f32 math makes the target forward minutes-class (weights are
+//! dequantized once and cached; see cpu-compute). Timings are
+//! reported honestly, per phase.
 
 use std::io::Write;
 use std::path::Path;

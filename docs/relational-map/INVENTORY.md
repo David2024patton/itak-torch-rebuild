@@ -43,7 +43,7 @@ Companion files in this folder:
 
 | ID | Node | Kind | State | Owns | Source |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| RS-ROOT | Cargo workspace root | workspace | LIVE, paused | The 13 crate members, shared package settings, workspace lint gates (warnings and clippy denied). | Cargo.toml |
+| RS-ROOT | Cargo workspace root | workspace | LIVE, paused | The 15 crate members, shared package settings, workspace lint gates (warnings and clippy denied). | Cargo.toml |
 | RS-ENGINE | itak-engine | binary crate | LIVE, paused | The Rust engine binary: one loaded model on worker threads, generation slots, a bounded queue, and the socket server. Submodules: engine (load and workers), protocol, json, sampler, streamer, diag. | crates/itak-engine/src/ |
 | RS-SEAM | The seam | module | LIVE, paused | The NDJSON over unix socket protocol, defined once: six ops (hello, ping, debug, generate, embed, chat_template), streamed token frames, named errors. Socket is owner only (0600) with a peer uid check. | crates/itak-engine/src/protocol.rs, platform/internal/engine/ |
 | RS-GGUF | gguf | library crate | LIVE, paused | Strict GGUF v3 loader: header, metadata, tensor directory, mmap file image, f32 dequantization, fail loud named errors. | crates/gguf/src/ |

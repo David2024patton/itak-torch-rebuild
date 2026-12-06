@@ -1032,16 +1032,14 @@ mod tests {
     }
 
     #[test]
-    fn lookup_reads_the_payload_only_for_a_phase_one_hit() {
-        // G089: verify_candidate reads only the preamble + token
-        // region in phase 1 and decodes the payload only for the
-        // single phase-1 hit. A longer candidate whose tokens are
-        // not the query's prefix must never have its payload read:
-        // plant a corrupt payload on the longest entry (its token
-        // region stays intact) and show a branching query still
-        // serves the short honest entry, while a query that does
-        // extend the long entry refuses it at phase-2 decode and
-        // falls back to the mid entry.
+    fn corrupt_payload_on_a_longer_entry_never_blocks_a_shorter_honest_prefix() {
+        // G089 (outcome half): a corrupt payload on the longest
+        // entry must never block a shorter honest prefix: a branching
+        // query serves the short entry, and a query extending the
+        // long entry refuses it at phase-2 decode and falls back to
+        // the mid entry. This test asserts lookup outcomes only; it
+        // does not by itself prove the payload of a non-prefix
+        // candidate was never read from disk.
         let root = temp_root("two-phase");
         let mut store = open_store(&root, 1 << 30);
         let short = vec![1_u32, 2];

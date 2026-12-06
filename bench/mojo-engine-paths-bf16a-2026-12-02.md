@@ -465,10 +465,11 @@ What window 1 proved before it hurt itself:
 - Item 3, drift: worst logit diff 0.016389608 (at
   index 9588), worst hidden-element diff 0.08312988,
   argmax identical (301 on both arms) at the 512-token
-  prefill. FROZEN BOUND for the route, from this
-  measurement: worst logit diff at the filed shape
-  <= 0.02 with argmax identity and the golden gate at
-  8/8; a future window past the bound has moved.
+  prefill. PROVISIONAL THRESHOLD for the route
+  (single-shape observation), from this measurement:
+  worst logit diff at the filed shape <= 0.02 with
+  argmax identity and the golden gate at 8/8; a future
+  window past the threshold has moved.
 - Item 10, codec agreement: PASS, 0 mismatches on all
   four checks (append + append_device, K and V;
   append_batch_device, K and V), over adversarial rows
@@ -648,8 +649,8 @@ streams are token-identical to the reference at both
 wrap histories, the drift leg's argmax is identical,
 and the route's own record is frozen: fingerprint pair
 370.1548028867692 at 512 / 100.05427617952228 at
-1,022, drift bound worst-logit-diff <= 0.02 at the
-filed shape. Bound basis, stated plainly: the 0.02 bound is frozen from a single distinct measurement (worst logit diff 0.016389608 at index 9588, 512-token prefill, window 1); window 2 reproduced that measurement bit-identically, which proves determinism, not variance, the bound carries 1.22x headroom over one point and no prompt-to-prompt spread stands behind it. Per design Part 3.3 the bf16_cache preset
+1,022, drift threshold worst-logit-diff <= 0.02 at the
+filed shape. Threshold basis, stated plainly: Provisional threshold: worst-logit-diff <= 0.02 at the filed shape (one 512-token prefill, one prompt); this is a single-point observation with 1.22x headroom, not a measured bound; it becomes a bound only after the drift harness runs at least 8 distinct prompts at 512 and 1,022 and the threshold is set at or above the observed maximum across prompts. The 0.02 threshold is frozen from a single distinct measurement (worst logit diff 0.016389608 at index 9588, 512-token prefill, window 1); window 2 reproduced that measurement bit-identically, which proves determinism, not variance, the threshold carries 1.22x headroom over one point and no prompt-to-prompt spread stands behind it. Per design Part 3.3 the bf16_cache preset
 is therefore EARNED AS DATA and seeded in the preset
 table (C10: cache_dtype bf16, every other slot on its
 standing route; resolution-as-base-layer and the slot
@@ -676,7 +677,7 @@ refusal at the compiled SPEC_VERIFY_MIN_T default
 2's DFlash legs at the default and is recorded there,
 not fixed here.
 
-Reference note (added by reconciliation): the distances in items 2 of both windows are measured from the then-standing pair 369.1010090652853 / 99.85849310085177. Against the current standing pair 368.83943708986044 / 99.86595419794321, this route's frozen pair stands at +1.3153657969087 (rel 3.57e-3) at 512 and +0.18832198157907 (rel 1.89e-3) at 1,022. The route's own pair and its drift bound are unchanged.
+Reference note (added by reconciliation): the distances in items 2 of both windows are measured from the then-standing pair 369.1010090652853 / 99.85849310085177. Against the current standing pair 368.83943708986044 / 99.86595419794321, this route's frozen pair stands at +1.3153657969087 (rel 3.57e-3) at 512 and +0.18832198157907 (rel 1.89e-3) at 1,022. The route's own pair and its drift threshold are unchanged.
 
 ## Landing note: rebased onto the Wave 12 head (2026-12-03)
 

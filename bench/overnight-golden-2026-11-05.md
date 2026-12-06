@@ -174,3 +174,19 @@ the top-5 rerun followed after the generator fix. Production
 Glimmer was never started; the 8091/8092 embedding tenants were
 never touched; every throwaway server bound only 127.0.0.1:18923,
 CPU only, and was terminated by its generator script.
+
+## Correction (cycle 3): the rerun receipt was never filed
+
+The status section above declares the Glimmer top-5 fixture
+LANDED via a rerun. No contemporaneous rerun receipt (command,
+timestamps, generator and fixture hashes as printed by the
+rerun) was ever filed, and none is fabricated here.
+bench/overnight-golden-run.log is scoped to the failed first
+attempt and the determinism legs; it does not cover the rerun.
+What verifies from the tree today: the fixture
+golden/fixtures/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.top5.jsonl
+hashes to sha256
+0e36c10d8178666a9892051747a76cec4cdadc15ede842002fe355a1472407a6,
+matching the hash this filing claims for the landed fixture
+(checked in this round). Receipt-backed provenance for the
+rerun itself would require repeating the rerun.

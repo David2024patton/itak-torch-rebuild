@@ -14,6 +14,10 @@ Validation performed (every failure is reported, never hidden):
   - wire class counts (live / planned / absent) recomputed under
     the map's own convention: a wire with a PLANNED or ABSENT
     endpoint, or a PLANNED-marked relation, counts as that class
+  - every INVENTORY source path stats on disk (cycle-3 Batch A,
+    G196): a source citation that names no file or directory in
+    the tree is a validation finding, so a LIVE row can no longer
+    point at a file that does not exist
 
 Usage:
   python3 relmap.py <map_dir> <out.json>
@@ -22,6 +26,7 @@ in the JSON under "validation" either way.
 """
 
 import json
+import os
 import re
 import sys
 
@@ -265,6 +270,34 @@ def parse_inventory(text):
     return inv, problems
 
 
+SOURCE_EXTS = (".md", ".toml", ".rs", ".mojo", ".go", ".py", ".sh",
+               ".json", ".txt")
+
+
+def source_paths(source, repo_root):
+    """Yield the path citations in an INVENTORY source cell.
+
+    The cell is a comma list; each item's first token is the path
+    when the item leads with one. A token counts as a path when it
+    ends in a source-file extension, or when it contains a slash
+    and its first segment is a directory at the repo root. Prose
+    tokens, section references, "n/a", and absolute paths outside
+    the repo are not citations and are skipped.
+    """
+    out = []
+    for part in source.split(","):
+        tok = part.strip().split(" ")[0].rstrip(".") if part.strip() else ""
+        if not tok or tok == "n/a" or tok.startswith("/") \
+                or tok.startswith("http"):
+            continue
+        if tok.endswith(SOURCE_EXTS):
+            out.append(tok)
+        elif "/" in tok and os.path.isdir(
+                os.path.join(repo_root, tok.split("/")[0])):
+            out.append(tok)
+    return out
+
+
 def wire_class(wire, node_state):
     frm = node_state.get(wire["from"], "")
     to = node_state.get(wire["to"], "")
@@ -352,6 +385,15 @@ def main():
     for nid in inv:
         if nid not in node_state:
             findings.append("INVENTORY row %s has no NODES row" % nid)
+
+    repo_root = os.path.dirname(os.path.dirname(
+        os.path.abspath(map_dir)))
+    for nid in sorted(inv):
+        for path in source_paths(inv[nid]["source"], repo_root):
+            if not os.path.exists(os.path.join(repo_root, path)):
+                findings.append(
+                    "INVENTORY row %s source path %s does not exist"
+                    % (nid, path))
 
     counts = {"total": len(nodes), "LIVE": 0, "PAUSED": 0,
               "PLANNED": 0, "ABSENT": 0}

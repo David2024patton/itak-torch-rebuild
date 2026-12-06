@@ -354,7 +354,10 @@ forms faster than plain on the wide shapes too (no
 unsplit-shape regression in the kernel lines), the
 split GPU legs executed with reassociation-class
 drift, identity + golden held at `auto` and at
-`=8`, and the family autopsy showed no new spills
+`=8` (the identity+golden arm at the shipped fixed
+factor 4 itself is owed; see the 2026-12-04 note in
+bench/splitk-default-flip-2026-11-07.md), and the
+family autopsy showed no new spills
 (per-form attribution by name was not isolated;
 the session scoped that leg partial). Fixed 8 is
 disqualified by its own numbers (+50% / +88%

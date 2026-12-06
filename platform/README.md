@@ -68,7 +68,7 @@ packages, and not operator-tunable.
 | `GET /healthz` | no | Coarse state only: `ok`, `unavailable`, or `down`. Engine error detail stays behind the authenticated `/debug` |
 | `GET /v1/models` | yes | Configured model list |
 | `POST /v1/chat/completions` | yes | Validated; scheduler-gated; cached when not streaming; SSE with `stream: true`. A silent mid-stream engine death ends with a named error frame, never a clean `[DONE]` |
-| `POST /v1/embeddings` | yes | String or string-array input; mean-pooled token embeddings from the engine, L2-normalized |
+| `POST /v1/embeddings` | yes | String or string-array input; mean-pooled token embeddings from the engine, L2-normalized by the engine and served verbatim by the platform (the platform validates vector count, dimension, and finiteness only) |
 | `GET /debug` | yes | Diag counters, scheduler depths, cache stats, engine self-report when the client offers one |
 
 ## Gates

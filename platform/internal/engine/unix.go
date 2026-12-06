@@ -600,8 +600,9 @@ type embedFrame struct {
 // Embed runs the protocol's embed operation on the control
 // connection: the engine tokenizes each input and answers with
 // mean-pooled, L2-normalized vectors from the model's own embedding
-// table. An engine error frame maps onto the named vocabulary like
-// a generate refusal does.
+// table (normalization is the engine's contract; this client passes
+// the vectors through unchecked). An engine error frame maps onto
+// the named vocabulary like a generate refusal does.
 func (c *UnixClient) Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error) {
 	raw, err := c.exchangeAnyLocked(ctx, embedFrame{Op: "embed", Model: req.Model, Input: req.Input})
 	if err != nil {

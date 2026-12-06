@@ -72,6 +72,12 @@ def load_llama(d, stem, manifest):
 
 
 def stats(a, b):
+    if not (np.isfinite(a).all() and np.isfinite(b).all()):
+        # Fail closed: a non-finite activation on either side is a
+        # divergence, never a match. NaN defeats both divergence
+        # tests in main (every NaN comparison is False), so return
+        # the divergent sentinel explicitly.
+        return float("inf"), float("inf"), 0.0
     d = np.abs(a - b)
     na = np.linalg.norm(a)
     nb = np.linalg.norm(b)
@@ -83,7 +89,10 @@ def stats(a, b):
         cos = 1.0 if na == nb else 0.0
     else:
         cos = float(np.dot(a.ravel(), b.ravel()) / (na * nb))
-    return float(d.max()), float(d.mean()), cos
+    mx, mean = float(d.max()), float(d.mean())
+    if not (math.isfinite(mx) and math.isfinite(mean) and math.isfinite(cos)):
+        return float("inf"), float("inf"), 0.0
+    return mx, mean, cos
 
 
 def rope(x, positions, base, mode):
@@ -142,7 +151,7 @@ def main():
         assert a.shape == b.shape, f"{stem}: llama {a.shape} vs rust {b.shape}"
         mx, mean, cos = stats(a, b)
         flag = ""
-        if cos < 0.999 or mx > 0.1:
+        if cos < 0.999 or mx > 0.1 or not math.isfinite(mx) or not math.isfinite(cos):
             flag = "  <-- DIVERGENT"
             if first_div is None:
                 first_div = stem

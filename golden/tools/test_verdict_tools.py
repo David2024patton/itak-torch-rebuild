@@ -315,6 +315,20 @@ def main():
           abs(cl.stats(live, live)[2] - 1.0) < 1e-12,
           f"cos={cl.stats(live, live)[2]}")
 
+    # G003 (cycle-3): non-finite values fail closed. NaN or Inf on
+    # either side must yield the divergent sentinel, never a match.
+    nan_t = np.array([[np.nan, 1.0]], dtype=np.float64)
+    inf_t = np.array([[np.inf, 1.0]], dtype=np.float64)
+    plain = np.array([[0.0, 1.0]], dtype=np.float64)
+    for nm, x, y in (("NaN vs live", nan_t, plain),
+                     ("live vs NaN", plain, nan_t),
+                     ("NaN vs NaN", nan_t, nan_t),
+                     ("Inf vs live", inf_t, plain)):
+        mx, mean, cos = cl.stats(x, y)
+        check(f"compare_layers stats: {nm} is divergent",
+              mx == float("inf") and cos == 0.0,
+              f"mx={mx} cos={cos}")
+
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall cases passed")
     return 1 if FAILURES else 0
 

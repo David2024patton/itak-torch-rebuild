@@ -205,6 +205,25 @@ def test_gemm_refuses_bad_shapes_by_name() raises:
         refused = String(e).find("gemm_bad_shape") != -1
     assert_true(refused, "negative rows must refuse by name")
     assert_equal(len(w), 16)
+    # Cycle-3 fix G012: the F32 twins refuse the tail
+    # shapes the device kernels cannot compute in full,
+    # instead of silently dropping remainder columns.
+    var wf = List[Float32](capacity=8 * 400)
+    wf.resize(8 * 400, Float32(0.0))
+    var xf = List[Float32](capacity=400)
+    xf.resize(400, Float32(0.0))
+    refused = False
+    try:
+        _ = f32_gemv_cpu(wf, xf, 8, 400)
+    except e:
+        refused = String(e).find("f32_gemv_cpu_bad_shape") != -1
+    assert_true(refused, "f32 gemv cols=400 must refuse by name")
+    refused = False
+    try:
+        _ = f32_gemm_cpu(wf, xf, 1, 8, 400)
+    except e:
+        refused = String(e).find("gemm_bad_shape") != -1
+    assert_true(refused, "f32 gemm cols=400 must refuse by name")
 
 
 def main() raises:

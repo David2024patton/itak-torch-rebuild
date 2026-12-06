@@ -674,6 +674,12 @@ def _gemm_f32_buf_batch(
     gpu_layer_check_proj_batch(
         view.name, view.type_id, view.rows, view.cols, batch, batch * view.cols
     )
+    if view.cols % F_THREADS != 0:
+        raise Error(
+            "gemm_bad_shape: f32 cols must be a multiple of"
+            " the 128-thread kernel stride, got "
+            + String(view.cols)
+        )
     var y_dev = create_zero_f32(rt, batch * view.rows)
     if batch >= tiled_min_batch:
         rt.ctx.enqueue_function[f32_gemm_tiled_kernel](

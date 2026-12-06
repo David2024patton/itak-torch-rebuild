@@ -737,6 +737,8 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.kernels.gemv_wave32)
     if env_name == "MOJO_ENGINE_FUSE_QKV":
         return String(cfg.kernels.fuse_qkv)
+    if env_name == "MOJO_ENGINE_FUSE_QKV_VDR":
+        return String(cfg.kernels.fuse_qkv_vdr)
     if env_name == "MOJO_ENGINE_DECODE_FUSE_ADDNORM":
         return String(cfg.kernels.decode_fuse_addnorm)
     if env_name == "MOJO_ENGINE_FUSE_GATE_UP":
@@ -756,12 +758,16 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
     # prefill
     if env_name == "MOJO_ENGINE_PREFILL_GEMM_MIN_BATCH":
         return String(cfg.prefill.gemm_min_batch)
+    if env_name == "MOJO_ENGINE_GEMM_BLOCKDECODE":
+        return String(cfg.prefill.gemm_blockdecode)
     if env_name == "MOJO_ENGINE_GEMM_TILED_MIN_BATCH":
         return String(cfg.prefill.gemm_tiled_min_batch)
     if env_name == "MOJO_ENGINE_PREFILL_BATCH_MIN_TOKENS":
         return String(cfg.prefill.batch_min_tokens)
     if env_name == "MOJO_ENGINE_PREFILL_WMMA":
         return String(cfg.prefill.wmma)
+    if env_name == "MOJO_ENGINE_PREFILL_WMMA_HDRCACHE":
+        return String(cfg.prefill.wmma_hdrcache)
     if env_name == "MOJO_ENGINE_PREFILL_WMMA_WIDE":
         return String(cfg.prefill.wmma_wide)
     if env_name == "MOJO_ENGINE_PREFILL_DEQUANT_F16":
@@ -889,9 +895,21 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.serve.attach_warn_tokens)
     if env_name == "MOJO_ENGINE_GPU_PEAK_BANDWIDTH_GBPS":
         return String(cfg.serve.gpu_peak_bandwidth_gbps)
+    if env_name == "MOJO_ENGINE_SERVE_READ_MODE":
+        return cfg.serve.read_mode
+    if env_name == "MOJO_ENGINE_SERVE_HISTORY_CACHE":
+        return cfg.serve.history_cache
+    if env_name == "MOJO_ENGINE_SERVE_REGISTRY_CACHE":
+        return cfg.serve.registry_cache
+    if env_name == "MOJO_ENGINE_SERVE_MODEL_LIFETIME":
+        return cfg.serve.model_lifetime
     # telemetry
     if env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
         return cfg.telemetry.endpoint
+    if env_name == "MOJO_ENGINE_TELEMETRY":
+        return cfg.telemetry.mode
+    if env_name == "MOJO_ENGINE_OTEL_FLUSH_MODE":
+        return cfg.telemetry.flush_mode
     # speedmon
     if env_name == "MOJO_ENGINE_SPEED_MONITOR":
         return String(cfg.speedmon.enabled)

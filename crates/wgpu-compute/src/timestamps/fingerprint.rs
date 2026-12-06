@@ -10,8 +10,7 @@ use super::*;
 /// folds byte by byte the classic way. Word folding is what
 /// makes the hash affordable on a forward's logits: it costs
 /// one multiply per eight bytes (measured in the bench
-/// note), where the naive per-byte loop measured 35 times
-/// slower and would have taxed every decode step. The
+/// note), where the naive per-byte loop measured about 6 times slower on this VM (9.56 ms vs 1.60 ms per forward at Glimmer's vocab, bench/diag-capture-2026-11-06.md) and would have taxed every decode step. The
 /// result is a function of the exact byte sequence only,
 /// never of how the feeds were chunked: a staging buffer
 /// holds any partial word until it completes or the stream

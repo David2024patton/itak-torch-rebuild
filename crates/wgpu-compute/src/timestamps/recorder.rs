@@ -76,13 +76,17 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, 
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Timestamp pairs delta_ns refused as anomalies: a tick
+/// delta above 2^63, counted by [`delta_anomaly_count`].
+static DELTA_ANOMALY_COUNT: AtomicU64 = AtomicU64::new(0);
+
 /// Convert a raw timestamp delta (device ticks, wrapping at
 /// 2^64) to nanoseconds with the queue's period. The period is
 /// read from the queue at device open and carried here; it is
 /// never assumed (the often-quoted 10.0 ns is one device's
-/// value, not a constant of the API).
-static DELTA_ANOMALY_COUNT: AtomicU64 = AtomicU64::new(0);
-
+/// value, not a constant of the API). A tick delta above
+/// 2^63 is not a genuine duration: it is treated as zero
+/// and counted in [`delta_anomaly_count`].
 #[must_use]
 pub fn delta_ns(start: u64, end: u64, period_ns: f32) -> u64 {
     let ticks = end.wrapping_sub(start);

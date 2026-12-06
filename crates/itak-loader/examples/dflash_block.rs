@@ -1,4 +1,4 @@
-//! E3 real-file proof: the DFlash draft module end to end against
+//! E3 real-file runner: the DFlash draft module end to end against
 //! the real files on the server.
 //!
 //! Usage: `dflash_block <draft.gguf> <target.gguf> [prompt] [block_len]`
@@ -173,7 +173,7 @@ fn run(draft_path: &str, target_path: &str, prompt: &str, block_len: usize) -> R
         dweights.output.is_some()
     );
     // The draft runs with its diagnostic sink attached, so its
-    // refusals and passes are observable in this proof's output.
+    // refusals and passes are observable in this runner's output.
     let draft = DflashModel::with_diag(dcfg.clone(), dweights, Arc::new(StderrDiag { prefix: "dflash" }));
     phase("draft load", t);
 
@@ -294,7 +294,7 @@ fn run(draft_path: &str, target_path: &str, prompt: &str, block_len: usize) -> R
     }
     phase("draft block forward", t);
 
-    println!("PASS: E3 real-file draft block forward complete");
+    println!("COMPLETE: E3 real-file draft block forward ran end to end (shape and finiteness checked only; no reference comparison)");
     phase("total", total);
     Ok(())
 }

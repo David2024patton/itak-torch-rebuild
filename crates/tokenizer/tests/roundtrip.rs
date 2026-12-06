@@ -232,3 +232,16 @@ fn unencodable_symbol_without_unk_is_an_error() {
     .unwrap();
     assert!(matches!(tok.encode("b"), Err(Error::UnencodableSymbol(_))));
 }
+
+#[test]
+fn duplicate_merge_pair_is_refused_by_name() {
+    let data = TokenizerData {
+        tokens: vec!["a".into(), "b".into(), "ab".into()],
+        merges: vec!["a b".into(), "a b".into()],
+        ..TokenizerData::default()
+    };
+    assert!(matches!(
+        Tokenizer::new(data),
+        Err(Error::InvalidMerge { index: 1, .. })
+    ));
+}

@@ -213,6 +213,13 @@ impl Tokenizer {
                 let left = intern(&a, &mut symbol_texts, &mut symbol_ids);
                 let right = intern(&b, &mut symbol_texts, &mut symbol_ids);
                 let combined = intern(&combined_text, &mut symbol_texts, &mut symbol_ids);
+                if merge_ranks.contains_key(&(left, right)) {
+                    dbglog!("refusing duplicate merge entry {index}: {merge:?}");
+                    return Err(Error::InvalidMerge {
+                        index,
+                        value: merge.clone(),
+                    });
+                }
                 merge_ranks.insert((left, right), index as u32);
                 merge_combined.insert((left, right), combined);
             }

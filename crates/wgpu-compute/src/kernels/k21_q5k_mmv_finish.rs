@@ -48,10 +48,12 @@
 //!   on (card-measured 2.0e-3 to 2.9e-3 absolute on
 //!   fixture scales of 1.8e4 to 3.3e4). The map then
 //!   SHRINKS any disagreement: it is Lipschitz with
-//!   constant `scale` in both modes (scale mode
-//!   exactly; softcap because the derivative of
+//!   constant `|scale|` in both modes (scale mode
+//!   exactly, with factor `|scale|`; softcap because
+//!   the derivative of
 //!   `cap * tanh(scale * v / cap)` is
-//!   `scale * sech^2(..)`, at most `scale`). At
+//!   `scale * sech^2(..)`, whose absolute value is at
+//!   most `|scale|`). At
 //!   Glimmer's logit scale (0.19611613) the finished
 //!   outputs therefore agree to at most about a fifth
 //!   of the raw bound. The one evaluation that could

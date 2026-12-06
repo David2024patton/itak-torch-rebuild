@@ -275,13 +275,13 @@ fn run() -> Result<(), String> {
             ));
         }
         let group_q = q_w / kv_groups;
-        let stride = group_q + 2 * k_w;
+        let stride = group_q + 2 * head_dim;
         let mut wq_i = vec![0.0f32; q_w * hidden];
         let mut wk_i = vec![0.0f32; k_w * hidden];
         for g in 0..kv_groups {
             let src = g * stride * hidden;
             let q_end = src + group_q * hidden;
-            let k_end = q_end + k_w * hidden;
+            let k_end = q_end + head_dim * hidden;
             if k_end > wqkv.len() {
                 return Err(format!(
                     "interleaved group {g} reads fused rows up to value {k_end}, past the {} values attn_qkv.weight holds",
@@ -290,9 +290,27 @@ fn run() -> Result<(), String> {
             }
             wq_i[g * group_q * hidden..(g + 1) * group_q * hidden]
                 .copy_from_slice(&wqkv[src..q_end]);
-            wk_i[g * k_w * hidden..(g + 1) * k_w * hidden]
+            wk_i[g * head_dim * hidden..(g + 1) * head_dim * hidden]
                 .copy_from_slice(&wqkv[q_end..k_end]);
         }
+        // The K bias for the interleaved candidate is gathered in
+        // the same per-group layout: from the fused bias, per-head
+        // slices of head_dim, one per group, not reused whole. A
+        // split K bias is reused as is, since it is already in
+        // per-head order.
+        let bias_k_i: Option<Vec<f32>> = match (&bqkv, &bk) {
+            (Some(b), _) => {
+                let mut gathered = vec![0.0f32; k_w];
+                for g in 0..kv_groups {
+                    let src = g * stride + group_q;
+                    gathered[g * head_dim..(g + 1) * head_dim]
+                        .copy_from_slice(&b[src..src + head_dim]);
+                }
+                Some(gathered)
+            }
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
+        };
         write_bin(
             &out_dir,
             "q_fused_interleaved",
@@ -301,7 +319,7 @@ fn run() -> Result<(), String> {
         write_bin(
             &out_dir,
             "k_fused_interleaved",
-            &proj(&h, rows, &wk_i, hidden, k_w, bias_k)?,
+            &proj(&h, rows, &wk_i, hidden, k_w, bias_k_i.as_deref())?,
         )?;
     }
     eprintln!("qkv_probe: wrote candidates to {}", out_dir.display());

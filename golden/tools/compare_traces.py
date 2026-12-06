@@ -59,9 +59,13 @@ def parse_ours(path):
             unparsed += 1
             continue
         d = m.groupdict()
+        if d["stage"] in stages:
+            raise ValueError(
+                f"trace_parse_error: duplicate stage {d['stage']}")
         rec = {
             "rows": int(d["rows"]),
             "cols": int(d["cols"]),
+            "n": int(d["n"]),
             "mean": float(d["mean"]),
             "var": float(d["var"]),
             "max_abs": float(d["max_abs"]),
@@ -76,6 +80,28 @@ def parse_ours(path):
     if unparsed:
         raise ValueError(f"trace_parse_error: {unparsed} unparsed line(s) in {path}")
     return stages, order
+
+
+LAYER_STEM_RE = re.compile(r"^L(\d+)_out$")
+
+
+def ref_layer_count(manifest):
+    """The expected layer count comes from the reference manifest,
+    never from the candidate trace: a trace that stops early must
+    not shrink the expected set it is graded against. The layer
+    stems present must be contiguous 0..max; a gap refuses by name
+    instead of silently reducing the reference."""
+    idx = sorted(
+        int(m.group(1)) for k in manifest if (m := LAYER_STEM_RE.match(k))
+    )
+    if not idx:
+        return 0
+    if idx != list(range(idx[-1] + 1)):
+        raise ValueError(
+            "trace_parse_error: reference layer indices not contiguous "
+            f"0..{idx[-1]}: {idx}"
+        )
+    return idx[-1] + 1
 
 
 def stats_of(a, first_n=FIRST_N):
@@ -184,8 +210,26 @@ def judge(our, ref):
         default=0.0,
     )
     first_rel = first_d / max(std, 1e-12)
+    w_first_d = max(
+        (abs(x - y) for x, y in zip(our["first"], ref["first"])),
+        default=0.0,
+    )
+    w_first_rel = w_first_d / max(wstd, 1e-12)
+    max_abs_rel = rel(our["max_abs"], ref["max_abs"])
+    last_max_abs_rel = rel(our["last_max_abs"], ref["last_max_abs"])
+    # Shape is a hard precondition, and the first-values lists must
+    # carry the full expected count: a short or empty list fails
+    # the gate instead of passing it on an empty max.
+    shape_ok = our["rows"] == ref["rows"] and our["cols"] == ref["cols"]
+    expect_first = min(FIRST_N, ref["rows"] * ref["cols"])
+    first_len_ok = (
+        len(our["first"]) == len(ref["first"]) == expect_first
+        and len(our["last_first"]) == len(ref["last_first"]) == expect_first
+    )
     ok = (
-        mean_shift <= 1e-2
+        shape_ok
+        and first_len_ok
+        and mean_shift <= 1e-2
         and var_rel <= 1e-2
         and w_mean_shift <= 1e-2
         and w_var_rel <= 1e-2
@@ -194,6 +238,11 @@ def judge(our, ref):
         # is the only per-element check the comparator has; without
         # it a permutation passes as a match.
         and first_rel <= 1e-2
+        and w_first_rel <= 1e-2
+        # max_abs is the field that catches a single-element
+        # blow-up the mean/variance cannot see; it gates too.
+        and max_abs_rel <= 1e-2
+        and last_max_abs_rel <= 1e-2
     )
     return ok, {
         "mean_shift_std": mean_shift,
@@ -202,6 +251,10 @@ def judge(our, ref):
         "w_var_rel": w_var_rel,
         "first_max_diff": first_d,
         "first_rel_std": first_rel,
+        "w_first_max_diff": w_first_d,
+        "w_first_rel_std": w_first_rel,
+        "max_abs_rel": max_abs_rel,
+        "last_max_abs_rel": last_max_abs_rel,
     }
 
 
@@ -220,11 +273,16 @@ def main():
             file=sys.stderr,
         )
         return 1
-    n_layers = sum(1 for s in ours if s.endswith(".out"))
+    try:
+        n_layers = ref_layer_count(manifest)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
     ref, extra, logits_info = reduce_ref(ref_dir, manifest, n_layers)
 
     print(f"{'stage':16s} {'verdict':9s} {'last mean shift (std)':>22s} "
-          f"{'last var rel':>13s} {'whole var rel':>14s} {'first diff':>11s}")
+          f"{'last var rel':>13s} {'whole var rel':>14s} {'first diff':>11s} "
+          f"{'max_abs rel':>12s} {'last max rel':>13s}")
     first_div = None
     no_ref = False
     prev_ok = True
@@ -241,7 +299,8 @@ def main():
             mark = "  <-- FIRST DIVERGENT (input stage matched: %s)" % prev_ok
         print(f"{stage:16s} {verdict:9s} {mt['mean_shift_std']:22.3e} "
               f"{mt['var_rel']:13.3e} {mt['w_var_rel']:14.3e} "
-              f"{mt['first_max_diff']:11.3e}{mark}")
+              f"{mt['first_max_diff']:11.3e} {mt['max_abs_rel']:12.3e} "
+              f"{mt['last_max_abs_rel']:13.3e}{mark}")
         prev_ok = ok
 
     missing = [stage for stage in ref if stage not in ours]

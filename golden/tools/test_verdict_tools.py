@@ -47,6 +47,17 @@ def trace_line(stage, first):
             f"first=[{f}] last_first=[{f}]")
 
 
+def trace_line2(stage, first, last_first, rows=1, cols=4, n=4,
+                mean=2.5, var=1.25, max_abs=4.0,
+                last_mean=2.5, last_var=1.25, last_max_abs=4.0):
+    f = ",".join(repr(float(v)) for v in first)
+    lf = ",".join(repr(float(v)) for v in last_first)
+    return (f"stage={stage} rows={rows} cols={cols} n={n} mean={mean} "
+            f"var={var} max_abs={max_abs} last_mean={last_mean} "
+            f"last_var={last_var} last_max_abs={last_max_abs} "
+            f"first=[{f}] last_first=[{lf}]")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
@@ -110,6 +121,98 @@ def main():
         r = run_traces(clean, ref2)
         check("compare_traces: missing reference stage exits 1",
               r.returncode == 1 and "MISSING" in r.stdout,
+              f"rc={r.returncode}")
+
+        # --- G001 (cycle-3): the expected layer set comes from the
+        # reference manifest; max_abs, whole-tensor first values and
+        # shape gate the verdict; first lists must be full length;
+        # duplicate stage lines refuse by name. ---
+        def layer_ref(name, stems):
+            d = td / name
+            d.mkdir()
+            man = {}
+            for s in stems:
+                np.array([1, 2, 3, 4], dtype="<f4").tofile(d / f"{s}.bin")
+                man[s] = [4, 1]
+            (d / "manifest.json").write_text(json.dumps(man))
+            return d
+
+        refL = layer_ref("refL", ["embed", "L00_out", "L01_out"])
+        trunc = td / "trunc.txt"
+        trunc.write_text(trace_line("embed", [1, 2, 3, 4]) + "\n"
+                         + trace_line("layer.0.out", [1, 2, 3, 4]) + "\n")
+        r = run_traces(trunc, refL)
+        check("compare_traces: truncated layer set exits 1 naming MISSING layer.1.out",
+              r.returncode == 1 and "MISSING" in r.stdout
+              and "layer.1.out" in r.stdout, f"rc={r.returncode}")
+
+        refM = layer_ref("refM", ["embed", "L00_out", "L01_out", "L02_out"])
+        mid = td / "mid.txt"
+        mid.write_text(trace_line("embed", [1, 2, 3, 4]) + "\n"
+                       + trace_line("layer.0.out", [1, 2, 3, 4]) + "\n"
+                       + trace_line("layer.2.out", [1, 2, 3, 4]) + "\n")
+        r = run_traces(mid, refM)
+        check("compare_traces: missing middle layer exits 1",
+              r.returncode == 1 and "layer.1.out" in r.stdout,
+              f"rc={r.returncode}")
+
+        refNC = layer_ref("refNC", ["embed", "L00_out", "L02_out"])
+        r = run_traces(clean, refNC)
+        check("compare_traces: non-contiguous reference exits 1 with trace_parse_error",
+              r.returncode == 1 and "trace_parse_error" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
+        dup = td / "dup.txt"
+        dup.write_text(trace_line("embed", [1, 2, 3, 4]) + "\n"
+                       + trace_line("embed", [1, 2, 3, 4]) + "\n")
+        r = run_traces(dup, ref)
+        check("compare_traces: duplicate stage exits 1 naming the duplicate",
+              r.returncode == 1 and "trace_parse_error" in r.stderr
+              and "duplicate" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()[:80]}")
+
+        emptyf = td / "emptyf.txt"
+        emptyf.write_text(trace_line2("embed", [], []) + "\n")
+        r = run_traces(emptyf, ref)
+        check("compare_traces: empty first lists are DIVERGENT and exit 1",
+              r.returncode == 1 and "DIVERGENT" in r.stdout,
+              f"rc={r.returncode}")
+
+        ref8 = td / "ref8"
+        ref8.mkdir()
+        np.array([1, 2, 3, 4, 5, 6, 7, 8], dtype="<f4").tofile(ref8 / "embed.bin")
+        (ref8 / "manifest.json").write_text(json.dumps({"embed": [8, 1]}))
+        short = td / "short.txt"
+        short.write_text(trace_line2(
+            "embed", [1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 3],
+            rows=1, cols=8, n=8, mean=4.5, var=5.25, max_abs=8.0,
+            last_mean=4.5, last_var=5.25, last_max_abs=8.0) + "\n")
+        r = run_traces(short, ref8)
+        check("compare_traces: 3-of-8 last_first exits 1",
+              r.returncode == 1 and "DIVERGENT" in r.stdout,
+              f"rc={r.returncode}")
+
+        mxo = td / "mxo.txt"
+        mxo.write_text(trace_line2("embed", [1, 2, 3, 4], [1, 2, 3, 4],
+                                   max_abs=999.0) + "\n")
+        r = run_traces(mxo, ref)
+        check("compare_traces: max_abs-only divergence exits 1",
+              r.returncode == 1 and "DIVERGENT" in r.stdout,
+              f"rc={r.returncode}")
+
+        wfo = td / "wfo.txt"
+        wfo.write_text(trace_line2("embed", [999, 2, 3, 4], [1, 2, 3, 4]) + "\n")
+        r = run_traces(wfo, ref)
+        check("compare_traces: whole-first-only divergence exits 1",
+              r.returncode == 1 and "DIVERGENT" in r.stdout,
+              f"rc={r.returncode}")
+
+        shp = td / "shp.txt"
+        shp.write_text(trace_line2("embed", [1, 2, 3, 4], [1, 2, 3, 4],
+                                   rows=2, cols=2) + "\n")
+        r = run_traces(shp, ref)
+        check("compare_traces: rows/cols mismatch exits 1",
+              r.returncode == 1 and "DIVERGENT" in r.stdout,
               f"rc={r.returncode}")
 
     with tempfile.TemporaryDirectory() as td:

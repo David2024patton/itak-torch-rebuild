@@ -13,7 +13,54 @@ use super::*;
 /// fully-masked query row reduces to 0/0). The mask window
 /// stays the config's window; only the storage ring grows.
 pub(crate) fn ring_capacity(cfg: &GlimmerConfig, chunk_cap: usize) -> usize {
+    debug_assert!(
+        chunk_cap > 0,
+        "ring_capacity: a zero chunk cap underflows the ring headroom"
+    );
     cfg.sliding_window as usize + chunk_cap - 1
+}
+
+/// The session-build geometry refusal: the named check the
+/// slot and ring helpers' arithmetic stands on, run once at
+/// session construction before any upload or helper call. A
+/// zero chunk cap underflows the ring headroom, a zero
+/// sliding window on a windowed layer makes every slot a
+/// divide by zero, and a zero resolved ring leaves a windowed
+/// layer nowhere to store a row; each refuses by name here
+/// through [`GlimmerError::StepFailed`] instead of panicking
+/// (or wrapping, in release) inside `slot_of`,
+/// `prefix_slot_runs`, or `ring_capacity`, which keep
+/// `debug_assert` backstops for callers that bypass this
+/// entry point. Returns `None` for usable geometry.
+pub(crate) fn geometry_refusal(cfg: &GlimmerConfig, chunk_cap: usize) -> Option<GlimmerError> {
+    if chunk_cap == 0 {
+        return Some(GlimmerError::StepFailed {
+            step: "session",
+            detail: "the resolved chunk cap is zero; a session needs a chunk cap of at least one row".to_string(),
+        });
+    }
+    let windowed = cfg
+        .layers
+        .iter()
+        .any(|kind| matches!(kind, LayerKind::SlidingWindow));
+    if windowed && cfg.sliding_window == 0 {
+        return Some(GlimmerError::StepFailed {
+            step: "session",
+            detail: "the config carries a windowed layer but its sliding window is zero; \
+                     windowed slots divide by the window"
+                .to_string(),
+        });
+    }
+    if windowed && ring_capacity(cfg, chunk_cap) == 0 {
+        return Some(GlimmerError::StepFailed {
+            step: "session",
+            detail: format!(
+                "the windowed layers' resolved ring capacity is zero (sliding window {} plus chunk cap {chunk_cap} minus one)",
+                cfg.sliding_window
+            ),
+        });
+    }
+    None
 }
 
 /// The itak-kv snapshot geometry a session with `cfg` captures
@@ -91,6 +138,10 @@ pub(crate) fn prefix_slot_runs(
     rows: usize,
     ring: usize,
 ) -> Vec<SlotRun> {
+    debug_assert!(
+        !matches!(kind, LayerKind::SlidingWindow) || ring > 0,
+        "prefix_slot_runs: a windowed layer needs a nonzero ring (session build refuses it by name)"
+    );
     let mut runs: Vec<SlotRun> = Vec::new();
     for r in 0..rows {
         let position = first_position + r;

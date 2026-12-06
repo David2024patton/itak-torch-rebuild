@@ -310,6 +310,20 @@ impl<'a> ResidentSession<'a> {
     /// not cover, each refused by name before any upload of
     /// that tensor.
     pub fn new(backend: &'a WgpuCompute, cfg: &GlimmerConfig, weights: &Weights) -> Result<Self> {
+        // The chunk cap resolves first, and the geometry it
+        // feeds is refused by name before any upload or
+        // helper call: a zero cap, a zero sliding window on
+        // a windowed layer, or a zero resolved ring would
+        // otherwise panic (or wrap) inside the slot and ring
+        // helpers mid-build.
+        let chunk_cap = resolve_chunk_rows(std::env::var(CHUNK_ROWS_ENV).ok().as_deref());
+        dbg_log!(
+            "session chunk config: cap={chunk_cap} rows (env {CHUNK_ROWS_ENV}, \
+             default {DEFAULT_CHUNK_ROWS}, ceiling {MAX_CHUNK_ROWS})"
+        );
+        if let Some(refusal) = geometry_refusal(cfg, chunk_cap) {
+            return Err(refusal);
+        }
         if weights.layers.len() != cfg.layers.len() {
             return Err(GlimmerError::StepFailed {
                 step: "session",
@@ -372,11 +386,6 @@ impl<'a> ResidentSession<'a> {
                 },
             })
             .collect();
-        let chunk_cap = resolve_chunk_rows(std::env::var(CHUNK_ROWS_ENV).ok().as_deref());
-        dbg_log!(
-            "session chunk config: cap={chunk_cap} rows (env {CHUNK_ROWS_ENV}, \
-             default {DEFAULT_CHUNK_ROWS}, ceiling {MAX_CHUNK_ROWS})"
-        );
         // The KV storage format is the backend's
         // resolved switch (WGPU_COMPUTE_KV_F16, see
         // crate::compute): f32 unless the exact value

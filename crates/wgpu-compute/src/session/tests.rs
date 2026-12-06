@@ -125,6 +125,33 @@
         assert_eq!(ring_capacity(&cfg, 64), 67);
     }
 
+    #[test]
+    fn geometry_refusal_names_zero_window_ring_and_chunk_cap() {
+        // Usable geometry passes: the recorded Glimmer
+        // window at the default cap, and a global-only
+        // config at any window value.
+        let mut cfg = prefix_cfg();
+        assert!(geometry_refusal(&cfg, 64).is_none());
+        // A zero chunk cap refuses by name.
+        let refusal = geometry_refusal(&cfg, 0).expect("a zero chunk cap must refuse");
+        assert!(
+            format!("{refusal}").contains("chunk cap is zero"),
+            "refusal must name the chunk cap: {refusal}"
+        );
+        // A zero sliding window on a windowed layer refuses
+        // by name.
+        cfg.sliding_window = 0;
+        let refusal = geometry_refusal(&cfg, 64).expect("a zero window must refuse");
+        assert!(
+            format!("{refusal}").contains("sliding window is zero"),
+            "refusal must name the window: {refusal}"
+        );
+        // The same zero window on a global-only config is
+        // not geometry any helper divides by, so it passes.
+        cfg.layers = vec![LayerKind::Global, LayerKind::Global];
+        assert!(geometry_refusal(&cfg, 64).is_none());
+    }
+
     /// A small config for the prefix seam's pure tests: two
     /// layers (one sliding at window 4, one global), KV width
     /// 2 heads x 3 = 6 floats, context 256.

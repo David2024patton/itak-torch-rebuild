@@ -587,7 +587,13 @@ impl K5Pipeline {
 pub fn slot_of(position: usize, window: Option<usize>) -> usize {
     match window {
         None => position,
-        Some(w) => position % w,
+        Some(w) => {
+            debug_assert!(
+                w > 0,
+                "slot_of: a zero window divides by zero (session build refuses it by name)"
+            );
+            position % w
+        }
     }
 }
 

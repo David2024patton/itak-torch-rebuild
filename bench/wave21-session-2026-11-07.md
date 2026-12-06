@@ -236,7 +236,7 @@ residual: at long context, the shipped defaults' greedy winner
 on a periodic prompt differs from the pre-flip winner, cause
 attributed to accumulation-order sensitivity on a near-tie,
 with a direct logit-gap measurement at 8,202 tokens still owed
-if a stronger verdict is wanted. No default was changed on the
+if a stronger verdict is wanted. Until the logit-gap measurement is filed, the shipped defaults are unverified against the pre-flip control at contexts beyond the gated shapes. No default was changed on the
 strength of this; the flips' evidence at every gated shape
 stands.
 

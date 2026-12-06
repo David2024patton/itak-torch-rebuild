@@ -275,6 +275,21 @@ def test_registry_completeness() raises:
     assert_equal(memory, 39)
 
 
+def test_knob_value_covers_every_registered_knob() raises:
+    # Cycle-3 fix G006/G007/G011: knob_value must spell
+    # every registered knob; a missing branch returns ""
+    # and blinds the effective record and plan_reload.
+    # The one legitimate empty spelling is
+    # MOJO_ENGINE_DISPATCH_TABLE, whose documented
+    # default is the empty table spec.
+    var cfg = EngineConfig()
+    var specs = knob_specs()
+    for i in range(len(specs)):
+        if specs[i].env_name == "MOJO_ENGINE_DISPATCH_TABLE":
+            continue
+        assert_true(knob_value(cfg, specs[i].env_name) != "")
+
+
 def test_sample_min_p_registered() raises:
     # Cycle-1 fix M2: MOJO_ENGINE_SAMPLE_MIN_P was
     # parsed by config/sampler.mojo but missing from

@@ -1120,6 +1120,20 @@ def _copy_memory_knob(
         dst.serve.backend_target = src.serve.backend_target
     elif env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
         dst.telemetry.endpoint = src.telemetry.endpoint
+    elif env_name == "MOJO_ENGINE_TELEMETRY":
+        dst.telemetry.mode = src.telemetry.mode
+    elif env_name == "MOJO_ENGINE_OTEL_FLUSH_MODE":
+        dst.telemetry.flush_mode = src.telemetry.flush_mode
+    elif env_name == "MOJO_ENGINE_REASON_LEDGER":
+        dst.reasons.enabled = src.reasons.enabled
+    elif env_name == "MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES":
+        dst.reasons.max_entries = src.reasons.max_entries
+    elif env_name == "MOJO_ENGINE_SERVE_HISTORY_CACHE":
+        dst.serve.history_cache = src.serve.history_cache
+    elif env_name == "MOJO_ENGINE_SERVE_REGISTRY_CACHE":
+        dst.serve.registry_cache = src.serve.registry_cache
+    elif env_name == "MOJO_ENGINE_SERVE_MODEL_LIFETIME":
+        dst.serve.model_lifetime = src.serve.model_lifetime
     elif env_name == "MOJO_ENGINE_PATH_PRESET":
         dst.paths.preset = src.paths.preset
     elif env_name == "MOJO_ENGINE_CACHE_DTYPE":

@@ -24,6 +24,8 @@ from config import (
     SamplerKnobs,
     ServeKnobs,
     SpecKnobs,
+    ReasonsKnobs,
+    TelemetryKnobs,
     plan_reload,
 )
 
@@ -176,6 +178,42 @@ def test_merged_exclusivity_refuses_whole() raises:
     except e:
         refused = String(e)
     assert_true(refused.find("each select a draft source") != -1)
+
+
+def test_cycle3_memory_completions_refuse_by_name() raises:
+    # Cycle-3 fix G007: _copy_memory_knob had no branch
+    # for seven memory knobs (TELEMETRY, OTEL_FLUSH_MODE,
+    # REASON_LEDGER, REASON_LEDGER_MAX_ENTRIES,
+    # SERVE_HISTORY_CACHE, SERVE_REGISTRY_CACHE,
+    # SERVE_MODEL_LIFETIME), so a live reload silently
+    # adopted their candidate values. A candidate
+    # changing three of them must refuse all three by
+    # name and keep the running values in the merged
+    # config.
+    var running = EngineConfig()
+    var candidate = EngineConfig(
+        serve=ServeKnobs(model_lifetime=String("resident")),
+        telemetry=TelemetryKnobs(flush_mode=String("deferred")),
+        reasons=ReasonsKnobs(enabled=True),
+    )
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 0)
+    assert_equal(plan.refused, 3)
+    assert_equal(
+        plan.config.serve.model_lifetime,
+        running.serve.model_lifetime,
+    )
+    assert_equal(
+        plan.config.telemetry.flush_mode,
+        running.telemetry.flush_mode,
+    )
+    assert_equal(plan.config.reasons.enabled, running.reasons.enabled)
+    assert_true(
+        _line_with(plan.lines, "settings_reload_restart_required")
+    )
+    assert_true(_line_with(plan.lines, "SERVE_MODEL_LIFETIME"))
+    assert_true(_line_with(plan.lines, "OTEL_FLUSH_MODE"))
+    assert_true(_line_with(plan.lines, "REASON_LEDGER"))
 
 
 def main() raises:

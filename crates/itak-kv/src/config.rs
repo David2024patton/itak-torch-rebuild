@@ -1,7 +1,8 @@
 //! Store configuration: where the prefix store lives and how big
 //! it may grow, resolved from the environment in the codebase's
 //! fail-closed style (named env vars, exact spellings, malformed
-//! values logged and fallen back, never silently widened).
+//! values fallen back (and named in the debug log when debug
+//! logging is on, see `crate::diag`), never silently widened).
 //!
 //! - `ITAK_KV_PREFIX_STORE`: the master switch for the session
 //!   seam. Only the exact value `1` enables; unset or anything else
@@ -48,9 +49,11 @@ pub fn prefix_store_enabled() -> bool {
 
 /// Resolve the byte cap from a raw env value: a parsable positive
 /// integer wins; unset means the default; a present but malformed
-/// or zero value falls back to the default and is logged by name
-/// (a cap is a bound, not a gate, so the fallback is the named
-/// default rather than the closed position a switch would take).
+/// or zero value falls back to the default and, when debug
+/// logging is enabled (see `crate::diag`), logs the offending
+/// value by name (a cap is a bound, not a gate, so the fallback
+/// is the named default rather than the closed position a switch
+/// would take).
 #[must_use]
 pub fn max_bytes_from(raw: Option<&str>) -> u64 {
     match raw.map(str::trim) {

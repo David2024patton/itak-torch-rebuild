@@ -106,6 +106,12 @@ trait DraftSource(Movable, Deinitable):
         captures."""
         pass
 
+    def discard_staged(mut self) raises:
+        """Drop any staged captures without committing them
+        (round aborted after note_captures). Default: no-op -
+        sources that stage nothing need nothing."""
+        pass
+
     def commit(mut self, tokens: List[Int]) raises:
         """Tell the source exactly these tokens were
         committed, in order."""

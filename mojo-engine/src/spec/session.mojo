@@ -380,32 +380,38 @@ struct SpecSession[S: DraftSource](Movable):
             self.target.cache.release_checkpoint(cp)
             raise Error("spec_verify_refused: " + String(e))
         # 5. Correct the proposal against the target rows.
-        var vocab = self.target.cfg.vocab
         var walk_token: Int
         var accepted: Int
         var first_rejection: Int
-        if self._greedy():
-            var targets = List[Int]()
-            for i in range(len(verify_tokens)):
-                targets.append(spec_argmax_row(logits, i * vocab, vocab))
-            var walk = correct_greedy(targets, proposal)
-            accepted = walk.accepted
-            first_rejection = walk.first_rejection
-            walk_token = walk.token
-        else:
-            var target_dists = List[Float32]()
-            for i in range(len(verify_tokens)):
-                var row = spec_distribution(
-                    logits, i * vocab, vocab, self.temperature, self.top_p
+        try:
+            var vocab = self.target.cfg.vocab
+            if self._greedy():
+                var targets = List[Int]()
+                for i in range(len(verify_tokens)):
+                    targets.append(spec_argmax_row(logits, i * vocab, vocab))
+                var walk = correct_greedy(targets, proposal)
+                accepted = walk.accepted
+                first_rejection = walk.first_rejection
+                walk_token = walk.token
+            else:
+                var target_dists = List[Float32]()
+                for i in range(len(verify_tokens)):
+                    var row = spec_distribution(
+                        logits, i * vocab, vocab, self.temperature, self.top_p
+                    )
+                    for j in range(len(row)):
+                        target_dists.append(row[j])
+                var walk = correct_sampled(
+                    target_dists, proposal_dists, vocab, proposal, self.rng
                 )
-                for j in range(len(row)):
-                    target_dists.append(row[j])
-            var walk = correct_sampled(
-                target_dists, proposal_dists, vocab, proposal, self.rng
-            )
-            accepted = walk.accepted
-            first_rejection = walk.first_rejection
-            walk_token = walk.token
+                accepted = walk.accepted
+                first_rejection = walk.first_rejection
+                walk_token = walk.token
+        except e:
+            self.target.cache.rewind_to(cp, base)
+            self.target.cache.release_checkpoint(cp)
+            self.source.discard_staged()
+            raise e
         # Cycle-2 fix G165 (site 1): the grown-depth verify
         # check runs BEFORE the rewind and commit below,
         # not after them (the cycle-1 fix L23 placement ran
@@ -429,6 +435,7 @@ struct SpecSession[S: DraftSource](Movable):
         except e:
             self.target.cache.rewind_to(cp, base)
             self.target.cache.release_checkpoint(cp)
+            self.source.discard_staged()
             raise e
         # 6. Rewind to the accepted end, then commit exactly
         # the accepted tokens into the draft.

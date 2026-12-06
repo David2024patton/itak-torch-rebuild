@@ -238,6 +238,11 @@ struct DflashSpeculator(DraftSource, Movable):
             + String(width),
         )
 
+    def discard_staged(mut self) raises:
+        self.staged = List[Float32]()
+        self.staged_from = -1
+        self.staged_rows = 0
+
     def commit(mut self, tokens: List[Int]) raises:
         """Inject the staged rows for exactly the newly
         committed tokens (see the module header)."""

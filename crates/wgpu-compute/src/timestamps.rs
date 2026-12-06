@@ -181,7 +181,8 @@ pub use manifest::{
     manifest_sidecar_path, RunManifest,
 };
 pub use recorder::{
-    delta_ns, rate_gbps, render_summaries, render_summary, summarize, DiagRecorder, DiagStamp,
+    delta_anomaly_count, delta_ns, rate_gbps, render_summaries, render_summary, summarize,
+    DiagRecorder, DiagStamp,
     DispatchMeta, DispatchRecord, KernelSummary, SlotAllocator,
 };
 pub use report::DiagAccumulator;

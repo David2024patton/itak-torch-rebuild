@@ -81,10 +81,24 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, 
 /// read from the queue at device open and carried here; it is
 /// never assumed (the often-quoted 10.0 ns is one device's
 /// value, not a constant of the API).
+static DELTA_ANOMALY_COUNT: AtomicU64 = AtomicU64::new(0);
+
 #[must_use]
 pub fn delta_ns(start: u64, end: u64, period_ns: f32) -> u64 {
     let ticks = end.wrapping_sub(start);
+    if ticks > (1u64 << 63) {
+        DELTA_ANOMALY_COUNT.fetch_add(1, Ordering::Relaxed);
+        return 0;
+    }
     (ticks as f64 * f64::from(period_ns)).round() as u64
+}
+
+/// How many timestamp pairs delta_ns has refused as
+/// anomalies (a tick delta above 2^63, which no genuine
+/// dispatch duration reaches and a backwards pair fabricates).
+#[must_use]
+pub fn delta_anomaly_count() -> u64 {
+    DELTA_ANOMALY_COUNT.load(Ordering::Relaxed)
 }
 
 /// Per-kernel aggregation of a record set: the smoke report's
@@ -123,16 +137,16 @@ pub fn summarize(records: &[DispatchRecord]) -> (Vec<KernelSummary>, u64) {
     let mut by_kernel: BTreeMap<&'static str, KernelSummary> = BTreeMap::new();
     let mut total_ns = 0u64;
     for r in records {
-        total_ns += r.duration_ns;
+        total_ns = total_ns.saturating_add(r.duration_ns);
         let entry = by_kernel.entry(r.kernel).or_insert_with(|| KernelSummary {
             kernel: r.kernel.to_string(),
             count: 0,
             total_ns: 0,
             total_bytes: 0,
         });
-        entry.count += 1;
-        entry.total_ns += r.duration_ns;
-        entry.total_bytes += r.weight_bytes;
+        entry.count = entry.count.saturating_add(1);
+        entry.total_ns = entry.total_ns.saturating_add(r.duration_ns);
+        entry.total_bytes = entry.total_bytes.saturating_add(r.weight_bytes);
     }
     let mut rows: Vec<KernelSummary> = by_kernel.into_values().collect();
     rows.sort_by(|a, b| b.total_ns.cmp(&a.total_ns).then(a.kernel.cmp(&b.kernel)));
@@ -615,6 +629,23 @@ pub(crate) mod tests {
         done.sort_unstable();
         done.dedup();
         assert_eq!(done.len(), 2000, "no stamp is resolved twice");
+    }
+    #[test]
+    fn delta_backwards_pair_is_zero_and_counted() {
+        let before = delta_anomaly_count();
+        assert_eq!(delta_ns(100, 50, 10.0), 0);
+        assert_eq!(delta_anomaly_count(), before + 1);
+    }
+    #[test]
+    fn summarize_saturates_instead_of_overflowing() {
+        let records = vec![
+            record("k1_q4k_gemv", u64::MAX, u64::MAX),
+            record("k1_q4k_gemv", u64::MAX, u64::MAX),
+        ];
+        let (rows, total) = summarize(&records);
+        assert_eq!(total, u64::MAX);
+        assert_eq!(rows[0].total_ns, u64::MAX);
+        assert_eq!(rows[0].total_bytes, u64::MAX);
     }
     #[test]
     fn delta_converts_ticks_with_the_given_period() {

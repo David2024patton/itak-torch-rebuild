@@ -252,10 +252,21 @@ impl Weights {
         // multiple of the target layer count, and its quotient is
         // the target hidden size every conditioning row must match.
         let fc = source.tensor("fc.weight")?;
-        if fc.shape.len() != 2 || fc.shape[1] != hidden {
+        if fc.shape.len() != 2 {
+            return Err(DflashError::InvalidMetadata {
+                key: "fc.weight".to_string(),
+                detail: format!(
+                    "fc.weight must be a rank-2 tensor of shape [in, {}], the file carries rank {} with shape {:?}",
+                    cfg.hidden,
+                    fc.shape.len(),
+                    fc.shape
+                ),
+            });
+        }
+        if fc.shape[1] != hidden {
             return Err(DflashError::ShapeMismatch {
                 name: fc.name.clone(),
-                expected: vec![0, hidden],
+                expected: vec![fc.shape[0], hidden],
                 actual: fc.shape.clone(),
             });
         }

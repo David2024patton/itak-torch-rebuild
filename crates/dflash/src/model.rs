@@ -590,11 +590,11 @@ fn reported_width(total: usize, rows: usize) -> usize {
 /// `weight`, whose stored shape is `[in, out]`.
 fn proj_rows(weight: &TensorData, x: &[f32], rows: usize) -> Result<Vec<f32>> {
     if weight.shape.len() != 2 {
-        return Err(DflashError::ShapeMismatch {
-            name: weight.name.clone(),
-            expected: vec![0, 0],
-            actual: weight.shape.clone(),
-        });
+        return Err(DflashError::Math(torch_math::MathError::LengthMismatch {
+            op: "dflash projection rank",
+            expected: 2,
+            actual: weight.shape.len(),
+        }));
     }
     let (inn, out) = (weight.shape[0] as usize, weight.shape[1] as usize);
     if x.len() != rows * inn {

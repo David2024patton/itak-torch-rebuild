@@ -72,21 +72,26 @@ pub fn stats_of(data: &[f32], first_n: usize) -> VecStats {
         };
     }
     let mut sum = 0.0f64;
-    let mut sumsq = 0.0f64;
     let mut max_abs = 0.0f64;
     for &v in data {
         let v = f64::from(v);
         sum += v;
-        sumsq += v * v;
         if v.abs() > max_abs {
             max_abs = v.abs();
         }
     }
     let n = data.len() as f64;
     let mean = sum / n;
-    // E[x^2] - mean^2 can go negligibly negative on constant input;
-    // clamp at zero rather than emit a negative variance.
-    let var = (sumsq / n - mean * mean).max(0.0);
+    // Two-pass variance: E[x^2] - mean^2 cancels catastrophically when
+    // the mean is large relative to the spread, which is exactly the
+    // activation shape this tool localizes divergence in; the second
+    // pass over (v - mean) keeps the reduction honest.
+    let mut var_sum = 0.0f64;
+    for &v in data {
+        let d = f64::from(v) - mean;
+        var_sum += d * d;
+    }
+    let var = var_sum / n;
     VecStats {
         n: data.len(),
         mean,
@@ -243,6 +248,22 @@ mod tests {
         // clamp artifact leaking through).
         let flat = stats_of(&[2.0, 2.0, 2.0], 1);
         assert_eq!(flat.var, 0.0);
+    }
+
+    #[test]
+    fn stats_of_large_mean_small_spread_keeps_variance() {
+        // 4096 values at 1000.0 +/- 0.01: true population variance is
+        // 1e-4 with a mean of 1000.0, the shape where the one-pass
+        // E[x^2] - mean^2 formula cancels catastrophically.
+        let data: Vec<f32> = (0..4096)
+            .map(|i| 1000.0 + if i % 2 == 0 { 0.01 } else { -0.01 })
+            .collect();
+        let s = stats_of(&data, 0);
+        assert!(
+            (s.var - 1e-4).abs() < 1e-6,
+            "variance {} not within 1 percent of 1e-4",
+            s.var
+        );
     }
 
     #[test]

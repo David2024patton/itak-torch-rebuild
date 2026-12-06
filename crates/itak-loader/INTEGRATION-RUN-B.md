@@ -118,8 +118,10 @@ engine's behavior, not as per-position diffs.
 - Prefill, 6 tokens, multi-row path: 1,532,787 ms (about 25.5
   minutes).
 - Decode steps 2 to 8: 45,174; 45,641; 44,637; 43,906; 43,988;
-  42,844; 43,720 ms. About 44 to 46 s per token, roughly 34x
-  cheaper per token than the prefill path.
+  42,844; 43,720 ms. About 44 to 46 s per token, roughly 5.7x
+  cheaper per token than the prefill path (255,465 ms per prefill
+  token against about 44,000 ms per decode token; the whole
+  6-token prefill costs about 34x one decode step).
 - Peak RSS: 38,190,400 KiB (about 36.4 GiB): the file image, the
   served tensor copies, and transient f32 dequantization buffers.
   There is no resident f32 weight copy; weights dequantize per

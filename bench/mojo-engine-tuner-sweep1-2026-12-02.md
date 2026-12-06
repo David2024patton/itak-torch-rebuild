@@ -135,9 +135,7 @@ distance 0). Six moved:
   measurement of its own: flagged NUMERICS-REVIEW.
 - path-cache_dtype-bf16 and preset-bf16_cache read
   370.49284974485636 / 99.63919018954039 (distances
-  1.6534 / 0.2268): flagged. Both PASS golden (Tier 1
-  token identity holds for bf16 storage on this tree
-  too). The pair differs from the pathways-era bf16
+  1.6534 / 0.2268): flagged. Both PASS the sweep's self-referential golden (each combination's warm phase under its own config; see the gate note above). This is not an independent Tier 1 confirmation: Tier 1 for cache_bf16 rests on bench/mojo-engine-paths-bf16a-2026-12-02.md, and on this tree it stands unverified until the owed in-tree re-run re-gates the bf16 combinations against the in-tree executors. The pair differs from the pathways-era bf16
   pair (370.1548028867692 / 100.05427617952228) because
   the split-dot attention now sits on top of the bf16
   cache; the combination's own drift was not measured

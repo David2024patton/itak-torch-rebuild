@@ -305,20 +305,44 @@ fn model_file_registry() -> &'static Mutex<Option<ModelFileInfo>> {
 /// process's model file, replacing any earlier registration.
 /// Returns the recorded info.
 ///
+/// Single-model assumption: the registry is one
+/// process-global slot, not a per-path map. It assumes a
+/// process serves one model file. Registration is
+/// last-wins by name: registering a different path replaces
+/// the earlier registration, and a diag line names the
+/// replacement, so a later session manifest stamps the
+/// last registered file, never an earlier one.
+///
 /// # Errors
 ///
 /// The `io` error from [`fingerprint_model_file`]; a failed
 /// fingerprint registers nothing.
 pub fn register_model_file(path: &Path) -> std::io::Result<ModelFileInfo> {
     let info = fingerprint_model_file(path)?;
-    *model_file_registry().lock().unwrap() = Some(info.clone());
+    let previous = {
+        let mut slot = model_file_registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        std::mem::replace(&mut *slot, Some(info.clone()))
+    };
+    if let Some(previous) = previous {
+        if previous.path != info.path {
+            eprintln!(
+                "[wgpu-compute-diag] model file registration replaced: {} -> {} (single-model registry, last registration wins)",
+                previous.path, info.path
+            );
+        }
+    }
     Ok(info)
 }
 
 /// The registered model file, when a binary registered one.
 #[must_use]
 pub fn registered_model_file() -> Option<ModelFileInfo> {
-    model_file_registry().lock().unwrap().clone()
+    model_file_registry()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
 }
 
 #[cfg(test)]
@@ -473,6 +497,25 @@ mod tests {
         std::fs::write(&big, &bytes).expect("rewrite big tail");
         let tail = fingerprint_model_file(&big).expect("fingerprint big tail");
         assert_ne!(base.fingerprint, tail.fingerprint);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn model_file_registry_is_last_wins_single_model() {
+        let dir =
+            std::env::temp_dir().join(format!("wgpu-compute-diag-registry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let first = dir.join("first.gguf");
+        let second = dir.join("second.gguf");
+        std::fs::write(&first, b"first model file contents").expect("write first");
+        std::fs::write(&second, b"second model file contents, different").expect("write second");
+        let first_info = register_model_file(&first).expect("register first");
+        assert_eq!(registered_model_file(), Some(first_info));
+        let second_info = register_model_file(&second).expect("register second");
+        assert_eq!(
+            registered_model_file(),
+            Some(second_info),
+            "the single-model registry is last-wins: the second registration replaces the first"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

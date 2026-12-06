@@ -1447,6 +1447,66 @@ fn k8_gather_norm_matches_gather_then_plain_norm() {
     }
 }
 
+#[test]
+fn k8_gather_norm_poisons_an_out_of_vocab_row_with_nan() {
+    let Some(gpu) = backend_or_skip() else {
+        return;
+    };
+    let ctx = gpu.context();
+    let k8 = K8Pipeline::new(&ctx.device).expect("k8 pipeline");
+    let k4 = K4Pipeline::new(&ctx.device).expect("k4 pipeline");
+    // The F32 family: a 4-row table, two rows gathered, the
+    // second id exactly `vocab` (one past the last row). The
+    // fused gather+norm must poison that row with NaN, bit
+    // for bit the plain gather + plain norm composition's
+    // behavior, instead of reading outside the table and
+    // norming whatever comes back.
+    let (vocab, width, rows) = (4usize, 300usize, 2usize);
+    let table_data = lcg(73, vocab * width);
+    let table = ctx.upload_f32("gather norm poison table", &table_data);
+    let tokens = ctx.scratch_buffer("gather norm poison tokens", 8);
+    ctx.queue
+        .write_buffer(&tokens, 0, &[1, 0, 0, 0, 4, 0, 0, 0]);
+    let tmp = ctx.scratch_buffer("gather norm poison tmp", (rows * width * 4) as u64);
+    let ref_buf = ctx.scratch_buffer("gather norm poison ref", (rows * width * 4) as u64);
+    let new_buf = ctx.scratch_buffer("gather norm poison new", (rows * width * 4) as u64);
+    let gather = k8
+        .prepare_gather_rows(ctx, &table, &tokens, &tmp, rows, width, Dtype::F32)
+        .expect("prepare gather");
+    let norm = k4.prepare_rms_norm_plain(ctx, &tmp, &ref_buf, rows, width, 1e-5);
+    let fused = k8
+        .prepare_gather_rows_norm(ctx, &table, &tokens, &new_buf, rows, width, 1e-5, Dtype::F32)
+        .expect("prepare gather+norm");
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes: None,
+        });
+        gather.encode_into(&mut pass);
+        norm.encode_into(&mut pass);
+        fused.encode_into(&mut pass);
+    }
+    ctx.queue.submit([encoder.finish()]);
+    let want = ctx.read_f32(&ref_buf, rows * width).expect("read ref");
+    let got = ctx.read_f32(&new_buf, rows * width).expect("read new");
+    // The in-vocab row matches the composition at the usual
+    // bound, and the out-of-vocab row is all NaN in both.
+    let d = max_abs(&got[..width], &want[..width]);
+    eprintln!("k8 gather+norm poison (in-vocab row): max abs diff {d:.3e}");
+    assert!(d < 1e-6, "gather+norm in-vocab row drifted: {d}");
+    assert!(
+        got[width..].iter().all(|v| v.is_nan()),
+        "the fused gather+norm must poison the out-of-vocab row with NaN"
+    );
+    assert!(
+        want[width..].iter().all(|v| v.is_nan()),
+        "the plain composition must poison the out-of-vocab row with NaN"
+    );
+}
+
 /// K7's branch-stable sigmoid, on the host.
 fn sigmoid(x: f32) -> f32 {
     if x >= 0.0 {

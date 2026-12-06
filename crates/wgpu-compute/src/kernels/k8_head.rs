@@ -548,6 +548,7 @@ struct GatherNormParams {
     dtype: u32,
     grid_x: u32,
     eps: f32,
+    vocab: u32,
 }
 
 @group(0) @binding(1) var<storage, read> tokens: array<u32>;
@@ -573,13 +574,15 @@ fn gather_norm_main(@builtin(workgroup_id) wid: vec3<u32>,
         return;
     }}
     let lane = lid.x;
-    let base = tokens[row] * params.width;
+    let token = tokens[row];
+    let bad = token >= params.vocab;
+    let base = select(0u, token * params.width, !bad);
     var vals: array<f32, 32>;
     var ss = 0.0;
     var n = 0u;
     for (var i = lane; i < params.width; i += 256u) {{
         let g = base + i;
-        let x = {load};
+        let x = select({load}, bitcast<f32>(0x7fc00000u), bad);
         vals[n] = x;
         ss += x * x;
         n += 1u;
@@ -1127,8 +1130,44 @@ impl K8Pipeline {
                 ))
             }
         };
+        // The vocab the shader guards against, computed
+        // exactly as in `prepare_gather_rows`: the table's
+        // own row count, from its byte size and the dtype's
+        // row byte size. The ids arrive from a device
+        // buffer, so the bound travels into the shader,
+        // which poisons an out-of-vocab row with NaN rather
+        // than reading outside the table.
+        let ty = match dtype {
+            Dtype::F32 => gguf::GgmlType::F32,
+            Dtype::F16 => gguf::GgmlType::F16,
+            Dtype::Bf16 => gguf::GgmlType::Bf16,
+            Dtype::Q4K => gguf::GgmlType::Q4K,
+            Dtype::Q5K => gguf::GgmlType::Q5K,
+            Dtype::Q6K => gguf::GgmlType::Q6K,
+            Dtype::Q8_0 => gguf::GgmlType::Q8_0,
+            other => {
+                return Err(step_failed(
+                    step,
+                    format!(
+                        "embedding dtype {} (ggml type id {}) has no gather family in this backend",
+                        gguf::ggml::type_name(dtype_id(other)),
+                        dtype_id(other)
+                    ),
+                ));
+            }
+        };
+        let row_bytes = ty.byte_len(width as u64).filter(|b| *b > 0).ok_or_else(|| {
+            step_failed(
+                step,
+                format!(
+                    "gather+norm width {width} is not a whole number of {} blocks",
+                    gguf::ggml::type_name(ty.id())
+                ),
+            )
+        })?;
+        let vocab = u32::try_from(table.size() / row_bytes).unwrap_or(u32::MAX);
         let grid = grid_dims(rows as u64);
-        let params: [u32; 5] = [width as u32, rows as u32, code, grid.0, eps.to_bits()];
+        let params: [u32; 6] = [width as u32, rows as u32, code, grid.0, eps.to_bits(), vocab];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
         let params_buf = ctx.uniform_buffer("k8 gather norm params", &param_bytes);
         let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -185,8 +185,7 @@ impl CaptureDiff {
 /// fingerprint, argmax, or accepted count differs is the
 /// divergence, and a length mismatch diverges at the first
 /// record only one run has. This is the mechanical answer to
-/// "where did the wrong run go wrong": everything before the
-/// named step provably computed the same values.
+/// "where did the wrong run go wrong": every record before the named step agrees in sequence, kind, value count, fingerprint, argmax, and accepted count; fingerprint agreement is change-detector evidence, not proof the values were identical.
 #[must_use]
 pub fn diff_capture_records(a: &[CaptureRecord], b: &[CaptureRecord]) -> CaptureDiff {
     let shared = a.len().min(b.len());

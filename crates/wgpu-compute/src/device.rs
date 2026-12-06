@@ -318,7 +318,8 @@ impl GpuContext {
     ///
     /// # Errors
     ///
-    /// [`WgpuError::Readback`] when the map fails or never fires.
+    /// [`WgpuError::Readback`] when the requested window passes
+    /// the end of `buffer`, or when the map fails or never fires.
     pub fn read_f32_at(
         &self,
         buffer: &wgpu::Buffer,
@@ -328,7 +329,7 @@ impl GpuContext {
         if count == 0 {
             return Ok(Vec::new());
         }
-        let bytes = (count * 4) as u64;
+        let (offset, bytes) = readback_range(buffer.size(), first_float, count)?;
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback staging"),
             size: bytes.max(4),
@@ -340,7 +341,7 @@ impl GpuContext {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("readback copy"),
             });
-        encoder.copy_buffer_to_buffer(buffer, (first_float * 4) as u64, &staging, 0, bytes);
+        encoder.copy_buffer_to_buffer(buffer, offset, &staging, 0, bytes);
         self.queue.submit([encoder.finish()]);
         self.map_staging(&staging, count)
     }
@@ -417,5 +418,64 @@ impl GpuContext {
             });
         }
         Ok(())
+    }
+}
+
+/// The byte window a ranged f32 readback copies: the offset of
+/// element `first_float` and the byte length of `count`
+/// elements, checked against the source buffer's size. Both
+/// products use checked multiplication and the end uses a
+/// checked addition, so a caller size near the type's limit
+/// refuses by name instead of wrapping; a window whose end
+/// passes `buffer_size` refuses with [`WgpuError::Readback`]
+/// before any staging buffer exists or any copy is encoded.
+fn readback_range(buffer_size: u64, first_float: usize, count: usize) -> Result<(u64, u64)> {
+    let overflow = || WgpuError::Readback {
+        detail: format!(
+            "readback window first_float={first_float} count={count} overflows the byte range"
+        ),
+    };
+    let offset = (first_float as u64).checked_mul(4).ok_or_else(overflow)?;
+    let bytes = (count as u64).checked_mul(4).ok_or_else(overflow)?;
+    let end = offset.checked_add(bytes).ok_or_else(overflow)?;
+    if end > buffer_size {
+        return Err(WgpuError::Readback {
+            detail: format!(
+                "readback window ends at byte {end}, past the buffer's {buffer_size} bytes"
+            ),
+        });
+    }
+    Ok((offset, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readback_range;
+
+    #[test]
+    fn readback_range_accepts_a_window_ending_exactly_at_the_buffer_end() {
+        // 16 f32 elements in a 64-byte buffer: the window
+        // [8, 16) ends exactly at the buffer's end and is
+        // in range.
+        assert_eq!(readback_range(64, 8, 8).unwrap(), (32, 32));
+        assert_eq!(readback_range(64, 0, 16).unwrap(), (0, 64));
+    }
+
+    #[test]
+    fn readback_range_refuses_windows_past_the_buffer_end() {
+        // One element past the end refuses, and so does a
+        // window far past it.
+        assert!(readback_range(64, 8, 9).is_err());
+        assert!(readback_range(64, 0, 17).is_err());
+        assert!(readback_range(64, 1_000_000, 16).is_err());
+    }
+
+    #[test]
+    fn readback_range_refuses_overflowing_sizes() {
+        // Sizes whose byte products or end overflow refuse
+        // by name instead of wrapping into a small window.
+        assert!(readback_range(u64::MAX, usize::MAX, 1).is_err());
+        assert!(readback_range(u64::MAX, 1, usize::MAX).is_err());
+        assert!(readback_range(u64::MAX, usize::MAX, usize::MAX).is_err());
     }
 }

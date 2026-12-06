@@ -61,10 +61,13 @@
 //!   against every batch row's activation quads in
 //!   turn. The activations are re-read per output row
 //!   from the input buffer (they are the small side:
-//!   the whole batch's activations are hundreds of KB
-//!   against the weight stream's GBs, and they ride
-//!   the cache); the weights are loaded and
-//!   dequantized exactly once per workgroup.
+//!   at batch 16 the whole batch's activations are
+//!   416 KiB for a 6,656-wide input and 1,248 KiB for
+//!   the 19,968-wide FFN-down input, against that
+//!   dispatch's roughly 109 MB weight stream on the
+//!   FFN-down shape, and they ride the cache); the
+//!   weights are loaded and dequantized exactly once
+//!   per workgroup.
 //! - The reduction is K2's (and the MMV family's): a
 //!   segmented subgroup butterfly inside each
 //!   sixteen-thread group plus a workgroup-memory

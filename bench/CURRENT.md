@@ -24,8 +24,8 @@ Speeds of the standing default combination:
 | Prefill @512 | 503.94 tok/s (wave 12 confirmation at the promoted default; reps 503.94/502.45); the first card sweep later read the same default at 508.95 tok/s (bench/mojo-engine-tuner-sweep1-2026-12-02.md, window-harness measurement, re-run owed per the L119 note above) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 | Prefill @1,022 | 456.05 tok/s (wave 12 confirmation at the promoted default; reps 456.05/453.82) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 | Plain decode | 37.48 tok/s (wave 9 promoted figure, campaign harness); wave 11 A/B end-to-end 37.71/37.81 vs base 37.42/37.38, inside the demonstrated ~2.4% run spread, not claimed (bench/mojo-engine-beat-it-head11-2026-12-01.md); the wave-11 claim is the head GEMV instrument figure 666.21 to 786.74 GB/s | bench/mojo-engine-beat-it-head11-2026-12-01.md |
-| Draft effective @history 20 | 77.32 tok/s (resident verify session A/B; base 73.18) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
-| Draft effective @history 2,100 | 30.53 tok/s (resident verify session A/B; base 29.97) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
+| Draft effective @history 20 | 77.32 tok/s at history 20 on the resident-proof cycle prompt, proposed=accepted 53/64 on every rep (acceptance 1.0 of proposed); not a free-text figure; neutral-text acceptance on this model is 0.32-0.41 per bench/mojo-engine-head-to-head-2026-12-01.md (resident verify session A/B; base 73.18) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
+| Draft effective @history 2,100 | 30.53 tok/s at history 2,100 on the resident-proof cycle prompt, proposed=accepted 53/64 on every rep (acceptance 1.0 of proposed); not a free-text figure; neutral-text acceptance on this model is 0.32-0.41 per bench/mojo-engine-head-to-head-2026-12-01.md (resident verify session A/B; base 29.97) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
 <!-- END tuner:defaults -->
 
 <!-- BEGIN tuner:fingerprints -->
@@ -53,8 +53,8 @@ Named exceptions the gate carries:
 | Prefill @1,022 | default | 456.05 | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md | the promoted default |
 | Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | NOT the default; promotion is David's call, never the harness's; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
 | Decode at 512 stored | default | 26.515262397157905 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
-| Draft at history 20 | default | 77.32 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
-| Draft at history 2,100 | default | 30.53 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |
+| Draft at history 20 | default | 77.32 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default; measured on the resident-proof cycle prompt, proposed=accepted 53/64 on every rep (acceptance 1.0 of proposed); not a free-text figure; neutral-text acceptance on this model is 0.32-0.41 per bench/mojo-engine-head-to-head-2026-12-01.md |
+| Draft at history 2,100 | default | 30.53 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default; measured on the resident-proof cycle prompt, proposed=accepted 53/64 on every rep (acceptance 1.0 of proposed); not a free-text figure; neutral-text acceptance on this model is 0.32-0.41 per bench/mojo-engine-head-to-head-2026-12-01.md |
 <!-- END tuner:best_known -->
 
 <!-- BEGIN tuner:cache_prices -->

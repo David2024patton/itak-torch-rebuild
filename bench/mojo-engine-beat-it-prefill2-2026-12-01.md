@@ -224,14 +224,17 @@ base commit, not in any code this wave touched.
 
 llama.cpp prefill on this card and model, head-to-head
 harness (llama-server /completion, production Vulkan):
-839.67 tok/s at 512
+839.67 tok/s at the 433-token prompt (server timings)
 (bench/mojo-engine-head-to-head-2026-12-01.md;
 llama-bench pp512 for reference: 995.99 Vulkan /
 1150.89 HIP, bench/baseline-session-2026-11-06.md leg
 1(a)). The engine now reads 209.58 at 512 and
 188.01 at 1,022: a 4.0x gap at 512 and 4.5x at 1,022,
-both stated against the 512-token bar (no llama
-1,022-token prefill figure is on record in this set);
+both stated against the 433-token bar (unmatched shape:
+the engine figures are at 512 and 1,022, the llama figure
+at a 433-token prompt; no llama 1,022-token prefill
+figure is on record in this set); against llama-bench
+pp512 (995.99, matched shape) the gap at 512 is 4.8x;
 the gap at 512 was 6.2x after wave 1. Next suspects,
 in the order the evidence now ranks them:
 

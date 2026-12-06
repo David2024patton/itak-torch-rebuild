@@ -188,3 +188,21 @@ fn spm_decode_unescapes_and_renders_specials() {
     // Control tokens render literally, as with the byte-level family.
     assert_eq!(tok.decode(&[1, 6]).unwrap(), "<s> a");
 }
+
+#[test]
+fn byte_level_family_ignores_a_junk_scores_array() {
+    // The byte-level family never reads scores, so a junk scores
+    // array (NaN entries the reference never consults for this
+    // family) must not refuse construction (seat 2, F4).
+    let data = TokenizerData {
+        model: Some("gpt2".to_string()),
+        tokens: vec!["a".into(), "b".into(), "ab".into()],
+        merges: vec!["a b".into()],
+        scores: Some(vec![f32::NAN; 3]),
+        ..TokenizerData::default()
+    };
+    let tok = Tokenizer::new(data).expect("gpt2 builds with junk scores");
+    assert_eq!(tok.family(), TokenizerFamily::ByteLevelBpe);
+    let ids = tok.encode("ab").unwrap();
+    assert_eq!(tok.decode(&ids).unwrap(), "ab");
+}

@@ -99,24 +99,36 @@ impl Tokenizer {
             dbglog!("refusing empty vocabulary");
             return Err(Error::EmptyVocab);
         }
+        let scores_ignored = family == TokenizerFamily::ByteLevelBpe;
         let scores: Vec<f32> = match &data.scores {
             Some(scores) => {
-                if scores.len() != data.tokens.len() {
-                    dbglog!(
-                        "refusing scores length {} != tokens length {}",
-                        scores.len(),
-                        data.tokens.len()
-                    );
-                    return Err(Error::ScoresLengthMismatch {
-                        scores: scores.len(),
-                        tokens: data.tokens.len(),
-                    });
+                if family == TokenizerFamily::SentencePiece {
+                    if scores.len() != data.tokens.len() {
+                        dbglog!(
+                            "refusing scores length {} != tokens length {}",
+                            scores.len(),
+                            data.tokens.len()
+                        );
+                        return Err(Error::ScoresLengthMismatch {
+                            scores: scores.len(),
+                            tokens: data.tokens.len(),
+                        });
+                    }
+                    if let Some(index) = scores.iter().position(|s| !s.is_finite()) {
+                        dbglog!("refusing non-finite score at index {index}");
+                        return Err(Error::NonFiniteScore { index });
+                    }
+                    scores.clone()
+                } else if scores.len() == data.tokens.len() {
+                    // The byte-level family never reads scores; a
+                    // length-correct array is kept as recorded.
+                    scores.clone()
+                } else {
+                    // Length normalization only for the byte-level
+                    // family: a mismatched array it would never read
+                    // is normalized to the zero-filled form.
+                    vec![0.0; data.tokens.len()]
                 }
-                if let Some(index) = scores.iter().position(|s| !s.is_finite()) {
-                    dbglog!("refusing non-finite score at index {index}");
-                    return Err(Error::NonFiniteScore { index });
-                }
-                scores.clone()
             }
             // llama.cpp's vocab load: no scores array means every
             // token scores 0.0.
@@ -254,7 +266,7 @@ impl Tokenizer {
         specials.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
         dbglog!(
-            "loaded family={family:?} vocab={} merges={} specials={}",
+            "loaded family={family:?} vocab={} merges={} specials={} scores_ignored={scores_ignored}",
             vocab_size,
             data.merges.len(),
             specials.len()

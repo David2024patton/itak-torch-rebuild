@@ -203,6 +203,7 @@ mod tests {
         std::env::remove_var("TOKENIZER_DEBUG");
         set_debug(true);
         let data = crate::TokenizerData {
+            model: Some("llama".to_string()),
             tokens: vec!["a".to_string(), "b".to_string()],
             scores: Some(vec![0.0]),
             ..Default::default()

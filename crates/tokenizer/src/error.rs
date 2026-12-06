@@ -67,7 +67,8 @@ pub enum Error {
     },
     /// A `scores` entry was NaN or infinite: SentencePiece merging
     /// is ordered by score, so a non-finite score has no defined
-    /// merge order and is refused at construction.
+    /// merge order and is refused at construction. This refusal is
+    /// SentencePiece-only; the byte-level family ignores scores.
     NonFiniteScore {
         /// Index (token id) of the offending score.
         index: usize,

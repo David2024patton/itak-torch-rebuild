@@ -210,3 +210,5 @@ under David's standing keep-down order, was never started, and was
 left down. The translator CPU probe was never touched. No noisy or
 dead reps: every rep in both windows produced its fingerprint and is
 reported above.
+
+CORRECTION (cycle 3): the bit-identical claim in this filing is superseded at the sweep head; see the arena flag in bench/mojo-engine-tuner-sweep1-2026-12-02.md. The claim stands only for the wave-8 shape and landing tree.

@@ -34,6 +34,7 @@ Speeds of the standing default combination:
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
 | Standing pair | 368.83943708986044 @512 / 99.86595419794321 @1,022 (moved from the split-dot OFF pair 369.1010090652853 / 99.85849310085177: distance -0.26157197542486 at @512, relative 7.09e-4; +0.00746109709144 at @1,022; fingerprint = sum over the prefill logits read, per the wave-12 filing) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
+| Arena fingerprint flag (OPEN, unresolved) | site-prefill.gemm-dequant_f16_arena forced alone reads 369.13033294305205 / 99.84975146129727 (distance 0.2909 / 0.0162 from the standing pair); wave 8 promoted the arena as bit-identical; no mechanism is on file; the arena route must not be cited as bit-identical until a bisect or a same-head A/B (arena on/off, all other flags at the promoted default, 512 and 1,022) files the mechanism or restores distance 0 | bench/mojo-engine-tuner-sweep1-2026-12-02.md |
 
 Named exceptions the gate carries:
 

@@ -187,6 +187,7 @@ struct ReduceParams {
     window: u32,
     grid_x: u32,
     ring: u32,
+    rows: u32,
 }
 
 @group(0) @binding(0) var<storage, read> scores: array<f32>;
@@ -1460,6 +1461,7 @@ pub struct K6ReduceCall {
     head_dim: usize,
     window: Option<usize>,
     ring: Option<usize>,
+    rows: usize,
     /// Diag timestamp stamp (see `crate::timestamps`); `None`
     /// unless the context carries a recorder.
     diag: Option<crate::timestamps::DiagStamp>,
@@ -1494,7 +1496,7 @@ impl K6ReduceCall {
     /// entries, the oldest at absolute position `first_pos`.
     /// Same queue-ordering contract as the scores call's setter.
     pub fn set_geometry(&mut self, ctx: &GpuContext, stored: usize, first_pos: usize) {
-        let params: [u32; 8] = [
+        let params: [u32; 9] = [
             self.q_heads as u32,
             self.kv_heads as u32,
             self.head_dim as u32,
@@ -1503,6 +1505,7 @@ impl K6ReduceCall {
             self.window.map_or(0, |w| w as u32),
             self.grid.0,
             self.ring.map_or(0, |r| r as u32),
+            self.rows as u32,
         ];
         let param_bytes: Vec<u8> = params.iter().flat_map(|v| v.to_le_bytes()).collect();
         ctx.queue.write_buffer(&self.params, 0, &param_bytes);
@@ -1918,7 +1921,7 @@ impl K6Pipeline {
         Self::check_two_pass_storage(kv, "reduce")?;
         let total_wg = (geom.rows * geom.q_heads) as u64;
         let grid = crate::kernels::k1_q4k_gemv::grid_dims(total_wg);
-        let params_buf = ctx.uniform_buffer("k6 reduce params", &[0u8; 32]);
+        let params_buf = ctx.uniform_buffer("k6 reduce params", &[0u8; 36]);
         let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("k6 reduce bind group"),
             layout: &self.reduce.get_bind_group_layout(0),
@@ -1951,6 +1954,7 @@ impl K6Pipeline {
             head_dim: geom.head_dim,
             window: geom.window,
             ring: geom.ring,
+            rows: geom.rows,
             diag: ctx.diag_stamp(crate::timestamps::DispatchMeta {
                 kernel: "k6_attn_reduce",
                 rows: geom.rows as u64,
@@ -2249,6 +2253,31 @@ mod tests {
         assert!(staged_f16.contains("var<workgroup> kv_tile: array<f32, 4128>;"));
         assert!(staged_f16.contains("var<workgroup> q_tile: array<f32, 1024>;"));
         assert!(staged_f16.contains("var<workgroup> s_tile: array<f32, 256>;"));
+    }
+
+    #[test]
+    fn plain_shaders_validate_under_naga() {
+        // The adapterless-machine shader gate, extended to
+        // every plain K6 shader source the pipeline build
+        // consumes: the scores, reduce, and flash shaders
+        // validate alongside the staged and f16 entries
+        // (see staged_shader_validates_under_naga for what
+        // this does and does not prove).
+        for (label, src) in [
+            ("scores", SCORES_SHADER),
+            ("reduce", REDUCE_SHADER),
+            ("flash", FLASH_SHADER),
+        ] {
+            let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
+                panic!("{label} WGSL parse failed: {}", e.emit_to_string(src))
+            });
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{label} Naga validation failed: {e:?}"));
+        }
     }
 
     #[test]

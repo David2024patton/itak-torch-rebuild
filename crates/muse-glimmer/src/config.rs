@@ -220,15 +220,18 @@ impl GlimmerConfig {
             ));
         }
         let logit_softcap = required_f32(meta, KEY_LOGIT_SOFTCAP)?;
-        if !logit_softcap.is_finite() {
+        if !logit_softcap.is_finite() || logit_softcap < 0.0 {
             return Err(invalid(
                 KEY_LOGIT_SOFTCAP,
-                "final logit softcap must be finite",
+                "final logit softcap must be finite and non-negative",
             ));
         }
         let logit_scale = required_f32(meta, KEY_LOGIT_SCALE)?;
-        if !logit_scale.is_finite() {
-            return Err(invalid(KEY_LOGIT_SCALE, "logit scale must be finite"));
+        if !logit_scale.is_finite() || logit_scale <= 0.0 {
+            return Err(invalid(
+                KEY_LOGIT_SCALE,
+                "logit scale must be finite and greater than 0",
+            ));
         }
 
         let hidden = required_u32(meta, KEY_HIDDEN)?;
@@ -443,6 +446,30 @@ mod tests {
         match err {
             GlimmerError::WrongArchitecture { found } => assert_eq!(found, "llama"),
             other => panic!("expected WrongArchitecture, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn negative_logit_softcap_is_refused_by_name() {
+        let mut meta = tiny_metadata();
+        meta.insert_f32(KEY_LOGIT_SOFTCAP, -1.0);
+        let err = GlimmerConfig::from_metadata(&meta).expect_err("negative softcap must fail");
+        match err {
+            GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_LOGIT_SOFTCAP),
+            other => panic!("expected InvalidMetadata, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_positive_logit_scale_is_refused_by_name() {
+        for scale in [0.0, -0.5] {
+            let mut meta = tiny_metadata();
+            meta.insert_f32(KEY_LOGIT_SCALE, scale);
+            let err = GlimmerConfig::from_metadata(&meta).expect_err("bad scale must fail");
+            match err {
+                GlimmerError::InvalidMetadata { key, .. } => assert_eq!(key, KEY_LOGIT_SCALE),
+                other => panic!("expected InvalidMetadata, got {other:?}"),
+            }
         }
     }
 

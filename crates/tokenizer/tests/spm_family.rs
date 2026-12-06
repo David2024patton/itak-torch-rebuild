@@ -206,3 +206,14 @@ fn byte_level_family_ignores_a_junk_scores_array() {
     let ids = tok.encode("ab").unwrap();
     assert_eq!(tok.decode(&ids).unwrap(), "ab");
 }
+
+#[test]
+fn spm_decode_treats_undefined_typed_pieces_as_normal() {
+    // A piece typed Undefined (no type recorded for it) in a
+    // vocabulary that does supply a type array decodes as a Normal
+    // piece: its text is unescaped, not dropped (seat 2, F6).
+    let mut data = spm_data();
+    data.token_types[7] = TokenType::Undefined;
+    let tok = Tokenizer::new(data).expect("spm builds");
+    assert_eq!(tok.decode(&[7]).unwrap(), " ab");
+}

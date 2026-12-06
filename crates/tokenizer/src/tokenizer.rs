@@ -559,7 +559,8 @@ impl Tokenizer {
     /// llama.cpp's `token_to_piece`: byte tokens contribute their
     /// byte, control / user-defined / unknown tokens render
     /// literally, normal tokens are unescaped (`▁` becomes a space),
-    /// and tokens typed unused or undefined contribute nothing. With
+    /// Undefined is treated as Normal and only `Unused` contributes
+    /// nothing. With
     /// no type array, llama.cpp treats every token as normal, so a
     /// `<0xXX>`-shaped token is the only byte signal available; that
     /// is the one case handled by shape here.
@@ -578,13 +579,11 @@ impl Tokenizer {
             }
             TokenType::Unused => {}
             TokenType::Undefined => {
-                if !self.types_supplied {
-                    if let Some(byte) = parse_byte_token(text) {
-                        out.push(byte);
-                        return Ok(());
-                    }
-                    out.extend_from_slice(spm::unescape_whitespace(text).as_bytes());
+                if let Some(byte) = parse_byte_token(text) {
+                    out.push(byte);
+                    return Ok(());
                 }
+                out.extend_from_slice(spm::unescape_whitespace(text).as_bytes());
             }
         }
         Ok(())

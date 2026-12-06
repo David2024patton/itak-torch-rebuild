@@ -193,11 +193,23 @@ mod tests {
     }
 
     #[test]
-    fn partial_with_full_rotary_dim_equals_the_full_form() {
-        let input = [0.3, -1.2, 2.5, 0.7, 1.1, -0.4, 0.9, 2.2];
-        let partial = rope_interleaved_partial(&input, 5, 500_000.0, 8, 8).unwrap();
-        let full = rope_interleaved(&input, 5, 500_000.0, 8).unwrap();
-        assert_eq!(partial, full);
+    fn partial_with_full_rotary_dim_matches_the_hand_computed_full_form() {
+        // The partial form at rotary_dim == head_dim must reproduce
+        // the full form's values, checked against the hand-computed
+        // rotations pinned by known_rotations (not against the full
+        // function's own output): head_dim 4, base 10000, position 1,
+        // input [1, 0, 1, 0] gives (cos 1, sin 1, cos 0.01, sin 0.01).
+        let out = rope_interleaved_partial(&[1.0, 0.0, 1.0, 0.0], 1, 10_000.0, 4, 4).unwrap();
+        assert_vec_close(
+            &out,
+            &[
+                0.540_302_305_868_139_8,   // cos(1), channel 0
+                0.841_470_984_807_896_5,   // sin(1), channel 1
+                0.999_950_000_416_665_3,   // cos(0.01), channel 2
+                0.009_999_833_334_166_664, // sin(0.01), channel 3
+            ],
+            1e-5,
+        );
     }
 
     #[test]

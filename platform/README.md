@@ -53,9 +53,13 @@ engine connected, and
 The daemon refuses to start without `TORCH_API_KEY` (minimum 16
 characters) unless `TORCH_ALLOW_NO_AUTH=1` is set deliberately. The
 bind is loopback by default; widening it is an explicit `-addr`
-decision. Every serving limit (generation cap, deadline, body size,
-timeouts, queue and cache caps) is a flag with the default recorded
-in `torchd -h`.
+decision. The operator serving limits (generation cap, deadline,
+body size, timeouts, queue and cache caps) are flags with the
+defaults recorded in `torchd -h`. Three safety limits are not
+flags: the engine frame cap and aggregate generation cap
+(`internal/engine`) and the chattemplate render budgets
+(`internal/chattemplate`) are compiled-in, named in their
+packages, and not operator-tunable.
 
 ## Routes
 

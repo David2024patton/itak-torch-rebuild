@@ -46,6 +46,12 @@ runs today.
 | W29 | RS-GGUF | EXT-MODELS | reads (mmap of the model file) | EXT-MODELS are opened by RS-GGUF |
 | W30 | RS-WGPU | EXT-SERVER | runs on (Vulkan via wgpu) | EXT-SERVER hosts RS-WGPU |
 | W31 | RS-ENGINE | EXT-LLAMA | compared against (benchmarks and goldens) | none |
+| W182 | RS-ENGINE | RS-TYPES | depends on (contract types; re-exports its diag seam) | RS-TYPES is re-exported by RS-ENGINE |
+| W183 | RS-SPEC | RS-TYPES | depends on (contract types: the seeded RNG and the sampler core) | RS-TYPES supplies the RNG and sampler core to RS-SPEC |
+| W184 | RS-ARCH | RS-DIAG | depends on (shared diagnostic channel) | RS-DIAG carries diagnostics for RS-ARCH |
+| W185 | RS-ATTN | RS-DIAG | depends on (shared diagnostic channel) | RS-DIAG carries diagnostics for RS-ATTN |
+| W186 | RS-DFLASH | RS-DIAG | depends on (shared diagnostic channel) | RS-DIAG carries diagnostics for RS-DFLASH |
+| W187 | RS-KV | RS-DIAG | depends on (shared diagnostic channel) | RS-DIAG carries diagnostics for RS-KV |
 
 ## Go platform wires
 
@@ -222,9 +228,13 @@ runs today.
 
 ## Totals
 
-181 wires: 164 live wires between LIVE nodes, 13 planned wires,
-4 absent wires. (Recounted from the rows at the microkernels
-landing (cycle-2 landing 10), 2026-12-05, under the standing
+187 wires: 170 live wires between LIVE nodes, 13 planned wires,
+4 absent wires. (Recounted from the rows at the cycle-3 critic
+fix round, Batch A (G009), 2026-12-06, under the standing
+convention that a wire with a PLANNED endpoint or a PLANNED-marked
+relation counts as planned: the fix added wires W182 to W187 for
+nodes RS-TYPES and RS-DIAG, all live; the microkernels
+landing before it (cycle-2 landing 10), 2026-12-05, under the standing
 convention that a wire with a PLANNED endpoint or a PLANNED-marked
 relation counts as planned: the landing added wires W176 to W181
 for node MJ-MICROKERNELS, all live (renumbered from the lane's

@@ -254,6 +254,28 @@
    "family": "rust-workspace"
   },
   {
+   "id": "RS-TYPES",
+   "name": "itak-types",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The shared Rust contract types: the diag sink seam, the seeded xorshift64* RNG, and the sampler core (argmax and nucleus ordering), re-exported by the crates that used to define them privately.",
+   "source": "crates/itak-types/src/",
+   "family": "rust-workspace"
+  },
+  {
+   "id": "RS-DIAG",
+   "name": "engine-diag",
+   "kind": "library crate",
+   "state": "PAUSED",
+   "state_raw": "LIVE, paused",
+   "section": "Rust workspace (paused)",
+   "owns": "The shared diagnostic channel for the Rust crates: the Diag trait shape and the flag-gated channel shape in one crate; depended on by arch-llama, attention, dflash, and itak-kv.",
+   "source": "crates/engine-diag/src/",
+   "family": "rust-workspace"
+  },
+  {
    "id": "GO-TORCHD",
    "name": "torchd",
    "kind": "binary",
@@ -1002,17 +1024,6 @@
    "family": "planned-platform"
   },
   {
-   "id": "PL-TYPES",
-   "name": "itak-types (Rust contracts)",
-   "kind": "module",
-   "state": "PLANNED",
-   "state_raw": "PLANNED",
-   "section": "Planned and landed waves (state per row)",
-   "owns": "The shared Rust contract types, versioned, named as the contracts home in docs/RULES.md. No crate exists yet.",
-   "source": "TODO T-1.4, docs/RULES.md",
-   "family": "planned-platform"
-  },
-  {
    "id": "PL-SSM",
    "name": "itak-ssm",
    "kind": "module",
@@ -1381,6 +1392,54 @@
    "to": "EXT-LLAMA",
    "kind": "compared against (benchmarks and goldens)",
    "backlink": "none",
+   "class": "live"
+  },
+  {
+   "id": "W182",
+   "from": "RS-ENGINE",
+   "to": "RS-TYPES",
+   "kind": "depends on (contract types; re-exports its diag seam)",
+   "backlink": "RS-TYPES is re-exported by RS-ENGINE",
+   "class": "live"
+  },
+  {
+   "id": "W183",
+   "from": "RS-SPEC",
+   "to": "RS-TYPES",
+   "kind": "depends on (contract types: the seeded RNG and the sampler core)",
+   "backlink": "RS-TYPES supplies the RNG and sampler core to RS-SPEC",
+   "class": "live"
+  },
+  {
+   "id": "W184",
+   "from": "RS-ARCH",
+   "to": "RS-DIAG",
+   "kind": "depends on (shared diagnostic channel)",
+   "backlink": "RS-DIAG carries diagnostics for RS-ARCH",
+   "class": "live"
+  },
+  {
+   "id": "W185",
+   "from": "RS-ATTN",
+   "to": "RS-DIAG",
+   "kind": "depends on (shared diagnostic channel)",
+   "backlink": "RS-DIAG carries diagnostics for RS-ATTN",
+   "class": "live"
+  },
+  {
+   "id": "W186",
+   "from": "RS-DFLASH",
+   "to": "RS-DIAG",
+   "kind": "depends on (shared diagnostic channel)",
+   "backlink": "RS-DIAG carries diagnostics for RS-DFLASH",
+   "class": "live"
+  },
+  {
+   "id": "W187",
+   "from": "RS-KV",
+   "to": "RS-DIAG",
+   "kind": "depends on (shared diagnostic channel)",
+   "backlink": "RS-DIAG carries diagnostics for RS-KV",
    "class": "live"
   },
   {
@@ -2585,28 +2644,28 @@
   }
  ],
  "counts": {
-  "total": 103,
+  "total": 104,
   "LIVE": 63,
-  "PAUSED": 24,
-  "PLANNED": 12,
+  "PAUSED": 26,
+  "PLANNED": 11,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 181,
-  "live": 164,
+  "total": 187,
+  "live": 170,
   "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 103,
-   "live_incl_paused": 87,
-   "planned": 12,
+   "total": 104,
+   "live_incl_paused": 89,
+   "planned": 11,
    "absent": 4
   },
   "wires_stated": {
-   "total": 181,
-   "live": 164,
+   "total": 187,
+   "live": 170,
    "planned": 13,
    "absent": 4
   }

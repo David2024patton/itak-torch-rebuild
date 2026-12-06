@@ -46,6 +46,8 @@ of it as if present and it is not in the tree.
 | RS-DFLASH | dflash | library crate | LIVE, paused |
 | RS-KV | itak-kv | library crate | LIVE, paused |
 | RS-SPEC | itak-spec | library crate | LIVE, paused |
+| RS-TYPES | itak-types | library crate | LIVE, paused |
+| RS-DIAG | engine-diag | library crate | LIVE, paused |
 
 ## Go platform (paused)
 
@@ -134,7 +136,6 @@ of it as if present and it is not in the tree.
 | PL-PREFIX | Mojo prefix caching wave (H5) | module | LIVE |
 | PL-H3 | Tuned dispatch with named-miss alarm (Mojo) | module | LIVE |
 | PL-CORE | itak-core (Go contracts) | module | PLANNED |
-| PL-TYPES | itak-types (Rust contracts) | module | PLANNED |
 | PL-SSM | itak-ssm | module | PLANNED |
 | PL-MOE | itak-moe | module | PLANNED |
 | PL-TRAIN | itak-train | module | PLANNED |
@@ -154,9 +155,12 @@ of it as if present and it is not in the tree.
 
 ## Totals
 
-103 nodes: 87 LIVE (63 on the live Mojo, support, and external lines, 24 on
-the paused Rust and Go lines), 12 PLANNED, 4 ABSENT. (Recounted from the
-rows at the microkernels landing (cycle-2 landing 10),
+104 nodes: 89 LIVE (63 on the live Mojo, support, and external lines, 26 on
+the paused Rust and Go lines), 11 PLANNED, 4 ABSENT. (Recounted from the
+rows at the cycle-3 critic fix round, Batch A (G009), 2026-12-06:
+RS-TYPES and RS-DIAG joined LIVE, paused (the shipped itak-types and
+engine-diag crates; the PL-TYPES row retired into RS-TYPES), one node
+added net; the microkernels landing before it (cycle-2 landing 10),
 2026-12-05: MJ-MICROKERNELS joined LIVE, one node
 added; the reason ledger landing before it (cycle-2 landing 9), 2026-12-05: MJ-REASONS joined LIVE, one node
 added; the speedmon lane before it, 2026-12-04: MJ-SPEEDMON joined LIVE, one node

@@ -112,9 +112,10 @@ Patton and apply to every module, every language, every time.
   TODO T-2.4 is its gate.
 - **Contracts are published and versioned.** Shared types will live in
   itak-core (Go) and itak-types (Rust), both versioned artifacts with
-  version fields in the data; neither exists yet (PLANNED nodes
-  PL-CORE and PL-TYPES in docs/relational-map/), so until they land,
-  shared types live with the module that owns them. Relative-path module references are
+  version fields in the data; itak-types has landed (node RS-TYPES
+  in docs/relational-map/); itak-core does not exist yet (PLANNED
+  node PL-CORE), so until it lands, shared Go types live with the
+  module that owns them, and shared Rust types live in itak-types. Relative-path module references are
   forbidden; that is the failure that killed the original engine.
 - **Benchmarks are claimed only from real hardware.** Emulation, other
   people's cards, and vendor numbers are labelled as such wherever they

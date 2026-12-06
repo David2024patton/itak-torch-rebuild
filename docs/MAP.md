@@ -40,14 +40,19 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 104 nodes and 187 wires at the
-cycle-3 critic fix round, Batch A (G009), 2026-12-06:
+exists yet. The full map counts 104 nodes and 211 wires at the
+cycle-3 critic fix round, Batch A (G313), 2026-12-06:
+wires W188 to W211 wire MJ-TESTS into the wire table (the
+suite verifies the Mojo engine's module nodes); three nodes
+are deliberately wire-less and named as such in WIRES.md
+(RS-ROOT, PL-SSM, PL-MOE). The prior fix was Batch A (G009),
+2026-12-06:
 nodes RS-TYPES and RS-DIAG LIVE, paused (the shipped
 itak-types and engine-diag crates; the PL-TYPES row retired
 into RS-TYPES), wires W182 to W187 carry the crate
-dependencies the Cargo manifests show; the counts stand at
+dependencies the Cargo manifests show; the counts stood at
 104 nodes and 187 wires (89 LIVE nodes counting the paused
-lines, 170 live wires). The prior landing was the
+lines, 170 live wires) after that fix. The prior landing was the
 2026-12-05 microkernels landing (cycle-2 landing 10,
 lane/diag-microkernels, built on the critic cycle-2 freeze
 head): node MJ-MICROKERNELS LIVE (the per-module micro test

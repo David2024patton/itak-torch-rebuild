@@ -95,7 +95,7 @@
    "state": "PAUSED",
    "state_raw": "LIVE, paused",
    "section": "Rust workspace (paused)",
-   "owns": "The 13 crate members, shared package settings, workspace lint gates (warnings and clippy denied).",
+   "owns": "The 15 crate members, shared package settings, workspace lint gates (warnings and clippy denied).",
    "source": "Cargo.toml",
    "family": "rust-workspace"
   },
@@ -1787,6 +1787,198 @@
    "class": "live"
   },
   {
+   "id": "W188",
+   "from": "MJ-TESTS",
+   "to": "MJ-MAIN",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the entry point's config and loader-state behavior)",
+   "backlink": "MJ-MAIN is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W189",
+   "from": "MJ-TESTS",
+   "to": "MJ-CONFIG",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the config package and its probes)",
+   "backlink": "MJ-CONFIG is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W190",
+   "from": "MJ-TESTS",
+   "to": "MJ-DIAG",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the diag seam)",
+   "backlink": "MJ-DIAG is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W191",
+   "from": "MJ-TESTS",
+   "to": "MJ-TELEM",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the telemetry exporter)",
+   "backlink": "MJ-TELEM is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W192",
+   "from": "MJ-TESTS",
+   "to": "MJ-SPEEDMON",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the effective speed monitor)",
+   "backlink": "MJ-SPEEDMON is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W193",
+   "from": "MJ-TESTS",
+   "to": "MJ-REASONS",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the reason ledger)",
+   "backlink": "MJ-REASONS is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W194",
+   "from": "MJ-TESTS",
+   "to": "PL-PATHS",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the precision path switchboard)",
+   "backlink": "PL-PATHS is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W195",
+   "from": "MJ-TESTS",
+   "to": "PL-CACHE-BF16",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the BF16 cache route)",
+   "backlink": "PL-CACHE-BF16 is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W196",
+   "from": "MJ-TESTS",
+   "to": "PL-CACHE-F16",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the FP16 cache route)",
+   "backlink": "PL-CACHE-F16 is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W197",
+   "from": "MJ-TESTS",
+   "to": "PL-CACHE-FP8",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the FP8 cache route)",
+   "backlink": "PL-CACHE-FP8 is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W198",
+   "from": "MJ-TESTS",
+   "to": "MJ-GGUF",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the GGUF loader)",
+   "backlink": "MJ-GGUF is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W199",
+   "from": "MJ-TESTS",
+   "to": "MJ-TOK",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the tokenizer)",
+   "backlink": "MJ-TOK is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W200",
+   "from": "MJ-TESTS",
+   "to": "MJ-KV",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the KV cache)",
+   "backlink": "MJ-KV is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W201",
+   "from": "MJ-TESTS",
+   "to": "MJ-ATTN",
+   "kind": "verifies (the suite's TestSuite files and probes exercise attention)",
+   "backlink": "MJ-ATTN is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W202",
+   "from": "MJ-TESTS",
+   "to": "MJ-OPS",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the ops)",
+   "backlink": "MJ-OPS is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W203",
+   "from": "MJ-TESTS",
+   "to": "MJ-KERNELS",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the kernels)",
+   "backlink": "MJ-KERNELS is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W204",
+   "from": "MJ-TESTS",
+   "to": "MJ-GPU",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the GPU runtime)",
+   "backlink": "MJ-GPU is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W205",
+   "from": "MJ-TESTS",
+   "to": "MJ-MODEL",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the model forward)",
+   "backlink": "MJ-MODEL is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W206",
+   "from": "MJ-TESTS",
+   "to": "PL-F1B",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the F1-B striping and fusions)",
+   "backlink": "PL-F1B is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W207",
+   "from": "MJ-TESTS",
+   "to": "MJ-GEN",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the generation loop and sampler)",
+   "backlink": "MJ-GEN is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W208",
+   "from": "MJ-TESTS",
+   "to": "MJ-RUNNER",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the runner entry points)",
+   "backlink": "MJ-RUNNER is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W209",
+   "from": "MJ-TESTS",
+   "to": "MJ-SERVE",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the serve API)",
+   "backlink": "MJ-SERVE is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W210",
+   "from": "MJ-TESTS",
+   "to": "MJ-FACT",
+   "kind": "verifies (the suite's TestSuite files and probes exercise the fact sheets)",
+   "backlink": "MJ-FACT is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
+   "id": "W211",
+   "from": "MJ-TESTS",
+   "to": "MJ-HIST",
+   "kind": "verifies (the suite's TestSuite files and probes exercise history and stats)",
+   "backlink": "MJ-HIST is verified by MJ-TESTS",
+   "class": "live"
+  },
+  {
    "id": "W75",
    "from": "SUP-GOLDEN",
    "to": "RS-GLIMMER",
@@ -2651,8 +2843,8 @@
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 187,
-  "live": 170,
+  "total": 211,
+  "live": 194,
   "planned": 13,
   "absent": 4
  },
@@ -2664,8 +2856,8 @@
    "absent": 4
   },
   "wires_stated": {
-   "total": 187,
-   "live": 170,
+   "total": 211,
+   "live": 194,
    "planned": 13,
    "absent": 4
   }

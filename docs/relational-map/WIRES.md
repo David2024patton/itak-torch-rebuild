@@ -11,6 +11,13 @@ Wires to or from PLANNED and ABSENT nodes are marked in the Kind
 column. They describe the shape the plan promises, not code that
 runs today.
 
+Three nodes are deliberately wire-less, named here so the absence
+is a decision and not a gap: RS-ROOT (the workspace root; it
+contains the crates, it is not a party to their wires), PL-SSM
+and PL-MOE (no code exists until they land; their wires arrive
+with their nodes' first landing). Every other node in NODES.md
+appears in this table.
+
 ## Rust workspace wires
 
 | ID | From | To | Kind | Backlink |
@@ -105,6 +112,30 @@ runs today.
 | W72 | MJ-GGUF | EXT-MODELS | reads (staged tensor reads from the model file) | EXT-MODELS are opened by MJ-GGUF |
 | W73 | MJ-MODEL | MJ-DIAG | emits (phase lines through the diag seam; most modules do the same) | MJ-DIAG carries MJ-MODEL diagnostics out |
 | W74 | MJ-RUNNER | EXT-LLAMA | compared against (dated bench notes, same card, same file) | none |
+| W188 | MJ-TESTS | MJ-MAIN | verifies (the suite's TestSuite files and probes exercise the entry point's config and loader-state behavior) | MJ-MAIN is verified by MJ-TESTS |
+| W189 | MJ-TESTS | MJ-CONFIG | verifies (the suite's TestSuite files and probes exercise the config package and its probes) | MJ-CONFIG is verified by MJ-TESTS |
+| W190 | MJ-TESTS | MJ-DIAG | verifies (the suite's TestSuite files and probes exercise the diag seam) | MJ-DIAG is verified by MJ-TESTS |
+| W191 | MJ-TESTS | MJ-TELEM | verifies (the suite's TestSuite files and probes exercise the telemetry exporter) | MJ-TELEM is verified by MJ-TESTS |
+| W192 | MJ-TESTS | MJ-SPEEDMON | verifies (the suite's TestSuite files and probes exercise the effective speed monitor) | MJ-SPEEDMON is verified by MJ-TESTS |
+| W193 | MJ-TESTS | MJ-REASONS | verifies (the suite's TestSuite files and probes exercise the reason ledger) | MJ-REASONS is verified by MJ-TESTS |
+| W194 | MJ-TESTS | PL-PATHS | verifies (the suite's TestSuite files and probes exercise the precision path switchboard) | PL-PATHS is verified by MJ-TESTS |
+| W195 | MJ-TESTS | PL-CACHE-BF16 | verifies (the suite's TestSuite files and probes exercise the BF16 cache route) | PL-CACHE-BF16 is verified by MJ-TESTS |
+| W196 | MJ-TESTS | PL-CACHE-F16 | verifies (the suite's TestSuite files and probes exercise the FP16 cache route) | PL-CACHE-F16 is verified by MJ-TESTS |
+| W197 | MJ-TESTS | PL-CACHE-FP8 | verifies (the suite's TestSuite files and probes exercise the FP8 cache route) | PL-CACHE-FP8 is verified by MJ-TESTS |
+| W198 | MJ-TESTS | MJ-GGUF | verifies (the suite's TestSuite files and probes exercise the GGUF loader) | MJ-GGUF is verified by MJ-TESTS |
+| W199 | MJ-TESTS | MJ-TOK | verifies (the suite's TestSuite files and probes exercise the tokenizer) | MJ-TOK is verified by MJ-TESTS |
+| W200 | MJ-TESTS | MJ-KV | verifies (the suite's TestSuite files and probes exercise the KV cache) | MJ-KV is verified by MJ-TESTS |
+| W201 | MJ-TESTS | MJ-ATTN | verifies (the suite's TestSuite files and probes exercise attention) | MJ-ATTN is verified by MJ-TESTS |
+| W202 | MJ-TESTS | MJ-OPS | verifies (the suite's TestSuite files and probes exercise the ops) | MJ-OPS is verified by MJ-TESTS |
+| W203 | MJ-TESTS | MJ-KERNELS | verifies (the suite's TestSuite files and probes exercise the kernels) | MJ-KERNELS is verified by MJ-TESTS |
+| W204 | MJ-TESTS | MJ-GPU | verifies (the suite's TestSuite files and probes exercise the GPU runtime) | MJ-GPU is verified by MJ-TESTS |
+| W205 | MJ-TESTS | MJ-MODEL | verifies (the suite's TestSuite files and probes exercise the model forward) | MJ-MODEL is verified by MJ-TESTS |
+| W206 | MJ-TESTS | PL-F1B | verifies (the suite's TestSuite files and probes exercise the F1-B striping and fusions) | PL-F1B is verified by MJ-TESTS |
+| W207 | MJ-TESTS | MJ-GEN | verifies (the suite's TestSuite files and probes exercise the generation loop and sampler) | MJ-GEN is verified by MJ-TESTS |
+| W208 | MJ-TESTS | MJ-RUNNER | verifies (the suite's TestSuite files and probes exercise the runner entry points) | MJ-RUNNER is verified by MJ-TESTS |
+| W209 | MJ-TESTS | MJ-SERVE | verifies (the suite's TestSuite files and probes exercise the serve API) | MJ-SERVE is verified by MJ-TESTS |
+| W210 | MJ-TESTS | MJ-FACT | verifies (the suite's TestSuite files and probes exercise the fact sheets) | MJ-FACT is verified by MJ-TESTS |
+| W211 | MJ-TESTS | MJ-HIST | verifies (the suite's TestSuite files and probes exercise history and stats) | MJ-HIST is verified by MJ-TESTS |
 
 ## Support wires
 
@@ -228,9 +259,13 @@ runs today.
 
 ## Totals
 
-187 wires: 170 live wires between LIVE nodes, 13 planned wires,
+211 wires: 194 live wires between LIVE nodes, 13 planned wires,
 4 absent wires. (Recounted from the rows at the cycle-3 critic
-fix round, Batch A (G009), 2026-12-06, under the standing
+fix round, Batch A (G313), 2026-12-06, under the standing
+convention that a wire with a PLANNED endpoint or a PLANNED-marked
+relation counts as planned: the fix added wires W188 to W211
+for node MJ-TESTS (the suite verifies the Mojo engine's module
+nodes), all live; the Batch A (G009) fix before it, 2026-12-06, under the standing
 convention that a wire with a PLANNED endpoint or a PLANNED-marked
 relation counts as planned: the fix added wires W182 to W187 for
 nodes RS-TYPES and RS-DIAG, all live; the microkernels

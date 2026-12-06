@@ -474,6 +474,17 @@
    "family": "tuner"
   },
   {
+   "id": "MJ-MICROKERNELS",
+   "name": "per-module micro test kernels (tools/microkernels)",
+   "kind": "tool",
+   "state": "LIVE",
+   "state_raw": "LIVE",
+   "section": "Mojo engine (live line)",
+   "owns": "The micro test kernel harness in mojo-engine/tools/microkernels/ (built 2026-12-04 on lane/diag-microkernels, David's order the same day): one tiny hammer per suspect module, each timing only that module's own CPU twin over planted inputs at named shapes (unit and bench sets, all data in mkconfig.mojo), so a slowdown is proven to a single module instead of guessed at the whole engine. Fifteen host hammers: GEMV (f32_gemv_cpu, k1_gemv_cpu for Q4_K, q5k_gemv_cpu, q6k_gemv_cpu; GB/s), GEMM (f32_gemm_cpu, q4k_gemm_cpu; Gop/s), dequant (the f16, Q8_0, Q4_0, Q2_K, Q3_K and IQ4_NL row decoders; GB/s; the K families' decode is exercised inside their GEMV twins), attention_step (attention_cpu; steps/s), kv_append (KvCache.append; ops/s) and sampler_step (sampler_distribution over planted logits, bench vocab Glimmer's real 202,048; ops/s). Rates come from the median timed rep over perf_counter_ns, warmup first, and every filed line carries the planted output's checksum so the record shows the math ran. Four device rows are registered against the server proofs that already isolate their modules (server_proof_head_price11, server_proof_gemm, server_proof_attention_gqa, server_proof_kv_append_batch) and are reported CARD-OWED on host runs, never assigned a host number. Modes: list (never gated), run, baseline (files rates in the baseline.txt format, machine-class label in the header), compare (flags any kernel regressed past the tolerance, missing, or shape-changed, naming its module, and exits nonzero). The harness measures and names only: it never promotes, never changes a default, and never grants a gate exception. Its switch MOJO_ENGINE_MICRO_KERNELS (default off) gates the run modes by named refusal (microkernels_not_enabled) and is read through the engine's EnvView seam and parse_flag parser, but lives in the tool's own config: the settings registry stays at 86 knobs because no engine code consumes the switch. Fifteen self-tests in tools/microkernels/test_microkernels.mojo (hand-computed expectations for the F32 and Q4_K GEMV plants and the Q8_0 and Q4_0 dequant plants, a planted-regression comparison proof, the switch's states); the engine suite is untouched by its presence. The filed baseline.txt holds authoring-VM host rates (CPU only, no GPU) and is labeled as such.",
+   "source": "mojo-engine/tools/microkernels/, mojo-engine/tools/microkernels/baseline.txt",
+   "family": "support"
+  },
+  {
    "id": "MJ-GGUF",
    "name": "gguf loader (Mojo)",
    "kind": "module",
@@ -2523,31 +2534,79 @@
    "kind": "configures",
    "backlink": "MOJO_ENGINE_REASON_LEDGER and MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (config/reasons.mojo, registered in the settings registry under the [reasons] section, MEMORY class) decide whether the ledger exists at all and how many entries it holds; off is the default and a pure no-op, and the bound is enforced by oldest-first eviction with the drop count kept on the record",
    "class": "live"
+  },
+  {
+   "id": "W176",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-DIAG",
+   "kind": "emits",
+   "backlink": "Every harness verdict rides the diag seam under phase \"microkernels\" (microkernels_list, microkernels_result, microkernels_owed, microkernels_compare, microkernels_refusal), the same record the engine's own verdicts travel",
+   "class": "live"
+  },
+  {
+   "id": "W177",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-KERNELS",
+   "kind": "calls (CPU twins)",
+   "backlink": "The GEMV, GEMM and dequant hammers time the kernels module's own CPU twins over planted inputs (f32_gemv_cpu, k1_gemv_cpu, q5k_gemv_cpu, q6k_gemv_cpu, f32_gemm_cpu, q4k_gemm_cpu, and the dequant_*_row decoders), one hammer per stored format, so a slowdown is proven to the kernels module instead of guessed at the whole engine",
+   "class": "live"
+  },
+  {
+   "id": "W178",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-ATTN",
+   "kind": "calls (CPU twin)",
+   "backlink": "The attention hammer times attention_cpu for one decode step over planted K/V rows at a named stored depth",
+   "class": "live"
+  },
+  {
+   "id": "W179",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-KV",
+   "kind": "calls",
+   "backlink": "The KV hammer times KvCache.append into one global layer over planted rows, timing the appends only (each rep's fresh cache is built outside the timed span)",
+   "class": "live"
+  },
+  {
+   "id": "W180",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-GEN",
+   "kind": "calls",
+   "backlink": "The sampler hammer times sampler_distribution (src/sampler) over planted logits under a planted sampling configuration; the bench shape's vocab is Glimmer's real 202,048",
+   "class": "live"
+  },
+  {
+   "id": "W181",
+   "from": "MJ-MICROKERNELS",
+   "to": "MJ-CONFIG",
+   "kind": "reads",
+   "backlink": "The harness's own switch, MOJO_ENGINE_MICRO_KERNELS (default off), is read through the config lookup seam (config.settings' production EnvView: settings file under environment) and parsed by config.core.parse_flag, so its spelling, layering and refusals are the engine's own; the switch lives in the tool's config (tools/microkernels/mkconfig.mojo), NOT in the settings registry, which stays at 86 knobs: no engine code consumes the switch, and a registry entry nothing reads would misstate the registry",
+   "class": "live"
   }
  ],
  "counts": {
-  "total": 102,
-  "LIVE": 62,
+  "total": 103,
+  "LIVE": 63,
   "PAUSED": 24,
   "PLANNED": 12,
   "ABSENT": 4
  },
  "wire_counts": {
-  "total": 175,
-  "live": 158,
+  "total": 181,
+  "live": 164,
   "planned": 13,
   "absent": 4
  },
  "stated": {
   "nodes_stated": {
-   "total": 102,
-   "live_incl_paused": 86,
+   "total": 103,
+   "live_incl_paused": 87,
    "planned": 12,
    "absent": 4
   },
   "wires_stated": {
-   "total": 175,
-   "live": 158,
+   "total": 181,
+   "live": 164,
    "planned": 13,
    "absent": 4
   }

@@ -169,9 +169,7 @@ GGUF on the server (`conformance/tinyllama.tokdata`, format version
 prompts (`[bos] + encode(prompt)`), decode of the prompt ids
 reproduces each prompt with exactly the one leading space, and
 decode of the fixture completion ids reproduces all 15 completion
-texts. The `examples/conformance.rs` harness, fed the same tokdata
-and a fixture-derived `.tokref`, also reports 15/15 prompts
-token-identical and 15/15 decode round-trips exact: the harness's
+texts. The `examples/conformance.rs` harness was also run once against the same tokdata with a `.tokref` derived from the same golden fixture (prompt ids with the leading BOS removed); it reported 15/15 prompts token-identical and 15/15 decode round-trips exact. That `.tokref` is not committed and the run is not reproducible from this repo; it is the same fixture data as the golden test above, not an independent proof. The harness's
 round-trip expectation is family-aware (it strips at most the one
 SPM prefix space; the byte-level family keeps the strict identity
 expectation).

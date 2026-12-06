@@ -54,6 +54,7 @@
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::StoreConfig;
@@ -73,6 +74,10 @@ const LAST_USED_OFFSET: u64 = 24;
 const ENTRY_SUFFIX: &str = ".kv";
 /// Temp filename prefix; temp files are never indexed.
 const TEMP_PREFIX: &str = ".tmp-";
+/// Process-wide counter making temp file names unique per call,
+/// not just per process: two store instances in one process must
+/// never share a temp path.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// One indexed entry: everything the store knows without opening
 /// the payload.
@@ -256,7 +261,11 @@ impl PrefixStore {
         let path = self.root.join(&file_name);
         // Atomic write: temp file in the same directory, sync,
         // rename over the final name.
-        let temp_name = format!("{TEMP_PREFIX}{file_name}-{}", std::process::id());
+        let temp_name = format!(
+            "{TEMP_PREFIX}{file_name}-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
         let temp_path = self.root.join(&temp_name);
         let preamble = encode_preamble(&Preamble {
             created_unix: now,
@@ -967,6 +976,58 @@ mod tests {
             .lookup(&[9, 9], None, None, 13)
             .expect("lookup")
             .is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn concurrent_instances_on_one_root_never_tear_an_entry() {
+        // S1-60: two PrefixStore instances on one root in one
+        // process race puts of the same prefix with different
+        // snapshots. With per-call unique temp names, afterwards a
+        // reopened store serves one complete snapshot or the other
+        // (never a decode refusal), and stats().total_bytes equals
+        // the on-disk entry size.
+        let root = temp_root("concurrent-instances");
+        let tokens = vec![7_u32, 8, 9];
+        let snap_a = snapshot_for(&tokens, "model-a");
+        let snap_b = snapshot_for(&tokens, "model-b");
+        std::thread::scope(|scope| {
+            for snap in [&snap_a, &snap_b] {
+                let root_ref = &root;
+                let tokens_ref = &tokens;
+                scope.spawn(move || {
+                    let mut store = open_store(root_ref, 1 << 30);
+                    for i in 0..25 {
+                        store.put(tokens_ref, snap, i).expect("put");
+                    }
+                });
+            }
+        });
+        let mut reopened = open_store(&root, 1 << 30);
+        let hit = reopened
+            .lookup(&tokens, None, None, 100)
+            .expect("lookup")
+            .expect("one complete snapshot serves");
+        assert!(
+            hit.snapshot.model_fingerprint == "model-a"
+                || hit.snapshot.model_fingerprint == "model-b",
+            "served snapshot is one of the two writers': {}",
+            hit.snapshot.model_fingerprint
+        );
+        assert_eq!(hit.snapshot.token_count, tokens.len());
+        let on_disk: u64 = fs::read_dir(&root)
+            .expect("list root")
+            .filter_map(|item| {
+                let item = item.expect("entry");
+                let name = item.file_name().to_string_lossy().into_owned();
+                if name.ends_with(ENTRY_SUFFIX) {
+                    Some(item.metadata().expect("metadata").len())
+                } else {
+                    None
+                }
+            })
+            .sum();
+        assert_eq!(reopened.stats().total_bytes, on_disk);
         let _ = fs::remove_dir_all(&root);
     }
 

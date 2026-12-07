@@ -425,7 +425,10 @@ fn validate_prob_row(entry: &'static str, row: &[f32], position: Option<usize>) 
 ///
 /// Missing rows refuse by name: `p_rows` must cover the proposal plus
 /// the bonus row and `q_rows` the proposal, and every proposal token
-/// must index inside the rows it is judged against.
+/// must index inside the rows it is judged against. The acceptance
+/// draw is validated exactly as in [`sample_from`] and refused by
+/// name outside `[0, 1)`: an unvalidated draw of 1.0, a negative, or
+/// NaN would silently skew or invert the acceptance test.
 pub fn correct_sampled(
     p_rows: &[&[f32]],
     q_rows: &[&[f32]],
@@ -491,6 +494,14 @@ pub fn correct_sampled(
             0.0
         };
         let r = rng();
+        if !r.is_finite() || !(0.0..1.0).contains(&r) {
+            return Err(SpecError::SamplerContract {
+                entry: "correct_sampled",
+                detail: format!(
+                    "acceptance draw {r} is not a finite value in [0, 1); it cannot be judged against the acceptance ratio"
+                ),
+            });
+        }
         if r < ratio.min(1.0) {
             continue;
         }
@@ -823,6 +834,36 @@ mod tests {
         let out = correct_sampled(&[p0, p1], &[q0], &[1], &mut rng).expect("walk");
         assert_eq!(out.accepted, 1);
         assert_eq!(out.token, 0);
+    }
+
+    #[test]
+    fn sampled_walk_refuses_acceptance_draws_outside_the_unit_interval() {
+        // G050: the acceptance draw is validated like sample_from's.
+        // 1.0, a negative, NaN, and infinity each refuse by name
+        // instead of silently skewing the acceptance test.
+        let p0: &[f32] = &[0.5, 0.5];
+        let p1: &[f32] = &[0.1, 0.9];
+        let q0: &[f32] = &[0.25, 0.75];
+        for bad in [1.0, -0.1, f64::NAN, f64::INFINITY] {
+            let (draws, mut used) = scripted(&[bad]);
+            let mut rng = || {
+                let d = draws[used];
+                used += 1;
+                d
+            };
+            let err = correct_sampled(&[p0, p1], &[q0], &[1], &mut rng)
+                .expect_err("an out-of-interval acceptance draw must refuse");
+            assert!(
+                matches!(
+                    err,
+                    SpecError::SamplerContract {
+                        entry: "correct_sampled",
+                        ..
+                    }
+                ),
+                "draw {bad}: got {err}"
+            );
+        }
     }
 
     // The four contract violations the panel's probes panicked on,

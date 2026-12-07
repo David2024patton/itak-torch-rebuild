@@ -19,8 +19,12 @@
 #      TEACHER_FORCED_NOT_FULL_PASS.
 #   4. PASS_EQ: a TEACHER line carrying pass=8/8 (the other
 #      accepted verdict shape) extracts that line.
+#   5. COUNT: a generate log whose TOKENS_COUNT is not
+#      DECODE_STEPS + 1 must fail with TOKENS_COUNT_MISMATCH
+#      (cycle-2 fix G013; the case was added with that fix and
+#      is documented here by cycle-3 fix G247).
 #
-# Exits 0 only if all four cases behave.
+# Exits 0 only if all five cases behave.
 # ShellCheck: clean at -S warning (run in the run_tests.sh gate)
 set -u
 

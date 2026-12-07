@@ -383,8 +383,9 @@ while the verified output stays lossless-identical on
 every leg. Verdict: P2's restructure is correct and
 lossless on the card, and with the WMMA draft route
 the spec path is now about 2.6x slower than plain
-(1,988 ms vs 777 ms for 16 tokens), inside the
-wave's estimated 3-6x band's optimistic edge; the
+(1,988 ms vs 777 ms for 16 tokens), better than the
+wave's estimated 3-6x band (2.6x against a 3x
+optimistic edge); the
 scalar route at about 7x slower sits outside it.
 Speculation is still NOT net-positive on this fixture;
 the remaining cost is the verify forward's per-layer

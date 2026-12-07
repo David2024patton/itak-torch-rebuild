@@ -530,7 +530,11 @@ def runs_index(
         " filings themselves (date and title from the"
         " filing; headline from the filing's Result: line"
         " or the tuner's run headlines table). Sweep rows"
-        " are generated from the tuner ledgers.\n\n"
+        " are generated from the tuner ledgers. Rows whose"
+        " filing carries no Result: line and no"
+        " run-headlines entry show \"see filing\" and carry"
+        " no headline result in this index (135 of 156"
+        " filing rows).\n\n"
     )
     out += "| Date | Run | What was tried | Headline result | Filing |\n"
     out += "| :--- | :--- | :--- | :--- | :--- |\n"

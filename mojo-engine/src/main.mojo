@@ -10,6 +10,7 @@ from std.sys import exit
 
 from config import ENGINE_NAME, ENGINE_VERSION, EngineConfig
 from config import emit_effective, knob_specs, load_env_view
+from config import telemetry_export_endpoint
 from diag import log_debug
 from gguf.loader import loader_state
 from reasons import report_reason_oneshot
@@ -34,7 +35,7 @@ def run() raises:
     # before exiting. Disabled (the default) this holds
     # nothing and prints nothing extra.
     var tel = Telemetry(
-        config.telemetry.endpoint,
+        telemetry_export_endpoint(config.telemetry),
         ENGINE_NAME,
         ENGINE_VERSION,
         config.build_sha,

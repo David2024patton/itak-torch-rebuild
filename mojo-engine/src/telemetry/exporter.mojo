@@ -512,7 +512,14 @@ def report_refusal_oneshot(
     raises. Endpoint from the settings file cannot be
     honored on this path (the file layer is part of
     what may have refused); that gap is named in the
-    lane's filing."""
+    lane's filing. Cycle-3 critic fix G016: the mode
+    gates this path too - export requires
+    MOJO_ENGINE_TELEMETRY=otel in the environment (the
+    only layer this path can read); off, diag, and the
+    unset default (diag) return early and post nothing,
+    per the knob's filed contract."""
+    if getenv("MOJO_ENGINE_TELEMETRY") != "otel":
+        return
     var tel = Telemetry(endpoint, service, version, "")
     if not tel.enabled:
         return

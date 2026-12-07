@@ -95,6 +95,7 @@ from config import (
     load_env_view,
     parse_ipv4,
     plan_reload,
+    telemetry_export_endpoint,
 )
 from telemetry import Telemetry, fnv1a64_hex, report_refusal_oneshot
 from reasons import ledger_from_knobs, report_reason_oneshot
@@ -189,7 +190,7 @@ def run() raises:
     # default) it holds nothing and every call in the
     # accept loop below is a no-op.
     var tel = Telemetry(
-        st.config.telemetry.endpoint,
+        telemetry_export_endpoint(st.config.telemetry),
         "mojo-engine",
         ENGINE_VERSION,
         st.config.build_sha,

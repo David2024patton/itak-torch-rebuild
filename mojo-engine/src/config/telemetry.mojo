@@ -130,6 +130,21 @@ def parse_otel_endpoint(raw: String) raises -> String:
     return raw
 
 
+def telemetry_export_endpoint(knobs: TelemetryKnobs) -> String:
+    """The endpoint a Telemetry sink may be constructed
+    with (cycle-3 critic fix G016, S1-15 / S2E-F1): the
+    configured endpoint only when the mode is otel;
+    off and diag construct the sink disabled (empty
+    endpoint), so MOJO_ENGINE_TELEMETRY=off or =diag
+    with an endpoint set exports nothing. The default
+    mode is diag, so an unset knob keeps today's
+    no-export-unless-otel behavior at every construction
+    site."""
+    if knobs.mode == "otel":
+        return knobs.endpoint
+    return String("")
+
+
 def load_telemetry(view: EnvView) raises -> TelemetryKnobs:
     """The telemetry module's values: the recorded
     default (disabled), overridden by the endpoint value

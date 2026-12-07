@@ -275,6 +275,7 @@ from config.telemetry import (
     DEFAULT_TELEMETRY_MODE,
     TelemetryKnobs,
     load_telemetry,
+    telemetry_export_endpoint,
     parse_otel_endpoint,
     parse_otel_flush_mode,
     parse_telemetry_mode,

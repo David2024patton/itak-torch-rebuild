@@ -14,9 +14,11 @@ from config import (
     DEFAULT_OTEL_ENDPOINT,
     EngineConfig,
     EnvView,
+    TelemetryKnobs,
     knob_value,
     parse_otel_endpoint,
     parse_settings_text,
+    telemetry_export_endpoint,
 )
 
 
@@ -79,6 +81,37 @@ def test_parse_otel_endpoint_refuses_by_name() raises:
         assert_true(
             refused.find("MOJO_ENGINE_OTEL_ENDPOINT") != -1
         )
+
+
+def test_telemetry_mode_gates_the_export_endpoint() raises:
+    # Cycle-3 critic fix G016 (S1-15 / S2E-F1): the
+    # mode gates the endpoint at the sink construction
+    # sites. off and diag (the default) construct the
+    # sink disabled even with an endpoint set; otel
+    # passes the configured endpoint through.
+    var endpoint = String("http://127.0.0.1:4318")
+    assert_equal(
+        telemetry_export_endpoint(
+            TelemetryKnobs(endpoint=endpoint, mode=String("off"))
+        ),
+        String(""),
+    )
+    assert_equal(
+        telemetry_export_endpoint(
+            TelemetryKnobs(endpoint=endpoint, mode=String("diag"))
+        ),
+        String(""),
+    )
+    assert_equal(
+        telemetry_export_endpoint(
+            TelemetryKnobs(endpoint=endpoint, mode=String("otel"))
+        ),
+        endpoint,
+    )
+    assert_equal(
+        telemetry_export_endpoint(TelemetryKnobs(endpoint=endpoint)),
+        String(""),
+    )
 
 
 def main() raises:

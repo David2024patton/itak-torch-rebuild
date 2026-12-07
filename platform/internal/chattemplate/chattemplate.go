@@ -11,8 +11,9 @@
 //     loop.last), concatenation and numeric addition with +,
 //     comparisons (==, !=, in, not in), boolean logic (and, or,
 //     not) with Jinja's value-returning short-circuit, the postfix
-//     tests (is defined / none / string / boolean / mapping /
-//     iterable), inline conditionals (a if cond else b), method
+//     tests (is defined / undefined / none / string / boolean /
+//     number / mapping / iterable), inline conditionals (a if
+//     cond else b), method
 //     calls dict.get / str.split / dict.items, macro calls, the
 //     namespace() builtin, the strftime_now(format) builtin the
 //     reference template environment provides from the host clock

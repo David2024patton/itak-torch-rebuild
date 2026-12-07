@@ -48,6 +48,7 @@ from dispatch.keys import (
     VARIANT_WMMA_WIDE,
     DispatchEntry,
     DispatchKey,
+    is_dispatch_type_name,
 )
 from dispatch.resolution import DispatchTable
 
@@ -106,6 +107,16 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
             )
             _ = log_debug("dispatch", "refusing: " + _refusal_msg_11)
             raise Error(_refusal_msg_11)
+        if f[1] == "":
+            var _refusal_msg_13 = (
+                "dispatch_table_empty_type: line "
+                + String(li + 1)
+                + " has an empty tensor type field: '"
+                + line
+                + "'"
+            )
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_13)
+            raise Error(_refusal_msg_13)
         if f[3] == "":
             var _refusal_msg_10 = (
                 "dispatch_table_empty_arch: line "
@@ -164,6 +175,10 @@ def parse_dispatch_table(spec: String) raises -> DispatchTable:
             var _refusal_msg_4 = "dispatch_table_unknown_shape: line " + String(li + 1) + " names shape class '" + f[2] + "': '" + line + "'"
             _ = log_debug("dispatch", "refusing: " + _refusal_msg_4)
             raise Error(_refusal_msg_4)
+        if not is_dispatch_type_name(f[1]):
+            var _refusal_msg_14 = "dispatch_table_unknown_type: line " + String(li + 1) + " names tensor type '" + f[1] + "', which is not a dispatch tensor type: '" + line + "'"
+            _ = log_debug("dispatch", "refusing: " + _refusal_msg_14)
+            raise Error(_refusal_msg_14)
         if f[4] not in ["b1", "b2_11", "b12p"]:
             var _refusal_msg_3 = "dispatch_table_unknown_batch: line " + String(li + 1) + " names batch class '" + f[4] + "': '" + line + "'"
             _ = log_debug("dispatch", "refusing: " + _refusal_msg_3)

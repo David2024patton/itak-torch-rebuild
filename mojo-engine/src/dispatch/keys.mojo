@@ -140,6 +140,23 @@ def type_name_of(type_id: Int) -> String:
     return "type_" + String(type_id)
 
 
+def is_dispatch_type_name(name: String) -> Bool:
+    """Whether name is a tensor type a dispatch key can
+    carry: the type_name_of vocabulary (F32, F16, Q4_K,
+    Q5_K, Q6_K) plus "any", the wildcard the seeded
+    table's type-agnostic rows carry. Any other name can
+    never match a resolution key, so the operator-table
+    parser refuses it by name (cycle-3 fix G226)."""
+    return (
+        name == "any"
+        or name == "F32"
+        or name == "F16"
+        or name == "Q4_K"
+        or name == "Q5_K"
+        or name == "Q6_K"
+    )
+
+
 struct DispatchKey(Copyable, Movable):
     """One dispatch key: (site, tensor type, shape class,
     arch, batch class). All fields are text on purpose: the

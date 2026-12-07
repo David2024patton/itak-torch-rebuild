@@ -240,6 +240,32 @@ def test_bad_spec_refuses_by_name() raises:
     assert_true(refused2)
 
 
+def test_bad_type_refuses_by_name() raises:
+    # Cycle-3 fix G226 (S1-72 + S2E-F8): the parser
+    # validates the tensor_type field like every other
+    # enumerated field - an empty type refuses
+    # dispatch_table_empty_type and a name outside the
+    # keys vocabulary refuses dispatch_table_unknown_type,
+    # both naming the line, instead of filing a dead row
+    # that can never match a resolution key.
+    var refused = False
+    try:
+        _ = parse_dispatch_table(
+            "decode.gemv||row|gfx1100|b1|vdr|1|0"
+        )
+    except e:
+        refused = String(e).startswith("dispatch_table_empty_type")
+    assert_true(refused)
+    var refused2 = False
+    try:
+        _ = parse_dispatch_table(
+            "decode.gemv|Q6k|row|gfx1100|b1|vdr|1|0"
+        )
+    except e:
+        refused2 = String(e).startswith("dispatch_table_unknown_type")
+    assert_true(refused2)
+
+
 def test_apply_dispatch_seeded() raises:
     var table = seeded_table()
     var eff = apply_dispatch(

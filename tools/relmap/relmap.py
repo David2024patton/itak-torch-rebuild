@@ -422,6 +422,71 @@ def main():
                 "WIRES totals line disagrees with rows: stated %s, "
                 "counted %s" % (s, wcounts))
 
+    # Present-tense count statements (cycle-3 fix G063): the
+    # summary copies of the map's own numbers (MAP.md's newest
+    # totals line and its Links wire count) and the present-tense
+    # registry figures in INVENTORY.md and MAP.md must equal the
+    # counted truth, so the numbers cannot drift silently again.
+    # Dated landing records (a count scoped to its landing tree,
+    # fix lane, or merge) are history and are not matched by the
+    # present-tense patterns below.
+    map_md_path = os.path.join(repo_root, "docs", "MAP.md")
+    map_md_text = ""
+    if os.path.exists(map_md_path):
+        with open(map_md_path, encoding="utf-8") as f:
+            map_md_text = f.read()
+        m = re.search(r"(\d+) nodes and (\d+) wires", map_md_text)
+        if m and (int(m.group(1)) != counts["total"]
+                  or int(m.group(2)) != wcounts["total"]):
+            findings.append(
+                "MAP.md newest totals line states %s nodes and %s "
+                "wires, counted %d nodes and %d wires"
+                % (m.group(1), m.group(2), counts["total"],
+                   wcounts["total"]))
+        m = re.search(r"The full wire table \((\d+) wires", map_md_text)
+        if m and int(m.group(1)) != wcounts["total"]:
+            findings.append(
+                "MAP.md Links summary states %s wires, counted %d"
+                % (m.group(1), wcounts["total"]))
+    settings_path = os.path.join(
+        repo_root, "mojo-engine", "src", "config", "settings.mojo")
+    if os.path.exists(settings_path):
+        with open(settings_path, encoding="utf-8") as f:
+            registry_count = f.read().count("specs.append(")
+        claim_patterns = [
+            r"(\d+) knobs at the current tree",
+            r"registry stays at (\d+) knobs",
+            r"registry's (\d+) knobs",
+            r"registry is (\d+) knobs",
+        ]
+        scope_markers = ("on the landed tree", "on the combined tree",
+                         "on the merged tree", "on the fix lane",
+                         "on its landing tree", "at that merge",
+                         "at that landing")
+        for label, text in (("INVENTORY.md", inv_text),
+                            ("MAP.md", map_md_text)):
+            for pat in claim_patterns:
+                for m in re.finditer(pat, text):
+                    window = text[m.end():m.end() + 60]
+                    if any(s in window for s in scope_markers):
+                        continue
+                    if int(m.group(1)) != registry_count:
+                        findings.append(
+                            "%s present-tense registry claim %r states "
+                            "%s knobs, registry counts %d"
+                            % (label, m.group(0), m.group(1),
+                               registry_count))
+            for line in text.splitlines():
+                if "registr" in line or "knob" in line:
+                    for m in re.finditer(r"(\d+) at the current tree",
+                                         line):
+                        if int(m.group(1)) != registry_count:
+                            findings.append(
+                                "%s present-tense registry claim %r "
+                                "states %s, registry counts %d"
+                                % (label, m.group(0), m.group(1),
+                                   registry_count))
+
     doc = {
         "nodes": nodes,
         "wires": wires,

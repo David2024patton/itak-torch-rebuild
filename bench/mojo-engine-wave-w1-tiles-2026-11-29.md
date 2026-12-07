@@ -78,8 +78,7 @@ by this wave.
 | 3 | 311e4bd | Wiring: gpu_layer_check_prefill_wmma_wide validator (the F2 checks plus batch >= WMMA_WIDE_MIN_BATCH = 32, refusing gpu_layer_prefill_wmma_unsupported by name); wide dispatch branch in _gemm_u8_buf_batch ahead of the F2 branch; prefill_wmma_wide threaded through _proj_layer_buf_batch, gpu_layer_step_batch_cfg, GpuGlimmerModel (plus a gpu_model_bad_shape guard: wide requires wmma), generate_main (all phases and the spec construction), serve_main | gpu_prefill_vm 5/5 (was 4, +1 validator test: coverage at batch 32/33/64/1022, refusals for F32, off-step cols, zero batch, and batches 16 and 31); generate_main and serve_main build clean for gfx1100 |
 | 4 | (see git log) | Card proof file: tests/server_proof_wmma_wide.mojo, the F2 proof's two-gate structure at wide-tile batches 32/33/64 | builds clean for gfx1100; runs only in the card window (below) |
 
-FINAL SUITE LINE: PENDING at this writing; the count
-lands here before the filing commit closes.
+FINAL SUITE LINE: NO full-suite run was taken on this lane tree; the per-landing lines above are the only host evidence, and the integrated-tree suite at 3e796ab (host suite 464/464) is recorded in bench/mojo-engine-wave-p2-draftspeed-2026-11-29.md.
 
 Correctness bar, stated once for the whole wave (the
 F2 qualification, unchanged): the wide WMMA path

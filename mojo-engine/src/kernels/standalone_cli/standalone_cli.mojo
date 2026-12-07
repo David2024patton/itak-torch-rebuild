@@ -45,16 +45,16 @@ def read_file_exact(
     with open(path, "r") as f:
         var data = f.read_bytes(expected + 1)
         if len(data) != expected:
-            print(
-                "REFUSAL " + module_tag + "_mojo: fixture size mismatch: ",
-                path,
-                " has ",
-                len(data),
-                " readable bytes, expected ",
-                expected,
-                sep="",
+            refuse_with(
+                module_tag,
+                "fixture size mismatch",
+                path
+                + " has "
+                + String(len(data))
+                + " readable bytes, expected "
+                + String(expected),
             )
-            exit(2)
+            return data^
         return data^
 
 

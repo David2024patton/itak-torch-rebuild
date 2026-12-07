@@ -58,10 +58,15 @@ def test_parse_otel_endpoint_accepts_collector_urls() raises:
         parse_otel_endpoint("http://127.0.0.1:4318"),
         String("http://127.0.0.1:4318"),
     )
-    assert_equal(
-        parse_otel_endpoint("https://collector.example:4318/base"),
-        String("https://collector.example:4318/base"),
-    )
+    # Cycle-3 fix G177 (S2E-F5): https refuses at load by
+    # name (the exporter has no TLS); it used to be
+    # accepted here and could never deliver a span.
+    var refused = String("")
+    try:
+        _ = parse_otel_endpoint("https://collector.example:4318/base")
+    except e:
+        refused = String(e)
+    assert_true(refused.find("uses https") != -1)
 
 
 def test_parse_otel_endpoint_refuses_by_name() raises:

@@ -94,7 +94,7 @@ def parse_telemetry_mode(raw: String) raises -> String:
 def parse_otel_endpoint(raw: String) raises -> String:
     """MOJO_ENGINE_OTEL_ENDPOINT: the OTLP/HTTP base URL
     spans are posted to (the exporter appends /v1/traces).
-    Must be an http:// or https:// URL with a non-empty
+    Must be an http:// URL with a non-empty
     host part and no whitespace; anything else refuses by
     name at load rather than failing obscurely at the
     first flush. The empty string never reaches here (the
@@ -104,11 +104,21 @@ def parse_otel_endpoint(raw: String) raises -> String:
     if raw.startswith("http://"):
         rest = String(raw[byte=7 : raw.byte_length()])
     elif raw.startswith("https://"):
-        rest = String(raw[byte=8 : raw.byte_length()])
+        # Cycle-3 fix G177 (S2E-F5): https refuses at load
+        # by name; the telemetry HTTP client cannot speak
+        # TLS, so an https endpoint could never deliver a
+        # span and would only be learned from drop spam.
+        raise Error(
+            "mojo_engine_config: MOJO_ENGINE_OTEL_ENDPOINT '"
+            + raw
+            + "' uses https, which the telemetry HTTP client"
+            + " cannot speak (no TLS in the exporter); use the"
+            + " collector's http:// OTLP endpoint"
+        )
     else:
         raise Error(
             "mojo_engine_config: MOJO_ENGINE_OTEL_ENDPOINT must"
-            " start with http:// or https://, got '"
+            " start with http://, got '"
             + raw
             + "'"
         )

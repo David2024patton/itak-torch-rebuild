@@ -61,6 +61,69 @@ flags: the engine frame cap and aggregate generation cap
 (`internal/chattemplate`) are compiled-in, named in their
 packages, and not operator-tunable.
 
+## Configuration
+
+Every knob the platform has lives here: the flags `cmd/torchd`
+defines, the environment variables the platform itself reads,
+the variables it forwards to the engine child, and the
+compiled-in caps that are deliberately not knobs.
+
+Flags (defaults as recorded in `torchd -h`):
+
+| Flag | Default | What it sets |
+| --- | --- | --- |
+| `-addr` | `127.0.0.1:8091` | Listen address (default loopback only) |
+| `-engine-socket` | none | Path to the Rust engine unix socket; empty = no engine configured |
+| `-engine-bin` | none | Path to the itak-engine binary to supervise; set with `-engine-model` |
+| `-engine-model` | none | GGUF file the supervised engine loads |
+| `-engine-name` | none | Model name the supervised engine serves; empty = the file's own name |
+| `-engine-max-restarts` | 5 | Supervised engine: restarts allowed inside the restart window before the engine stays down |
+| `-engine-restart-window` | 5m | Supervised engine: restart budget window |
+| `-engine-slots` | 1 | Supervised engine: concurrent generations |
+| `-engine-max-queued` | 8 | Supervised engine: generations that may wait for a slot before refusing as `engine_busy` |
+| `-models` | `glimmer` | Comma-separated model ids advertised on `/v1/models` |
+| `-max-concurrent` | 4 | Maximum simultaneous engine jobs |
+| `-cache-ttl` | 5m | Response cache TTL; 0 disables caching |
+| `-max-tokens` | 8192 | Maximum `max_tokens` one chat request may ask for; requests past the cap are refused by name |
+| `-generation-timeout` | 1h | Per-generation wall-clock deadline |
+| `-max-body-bytes` | 1 MiB | Maximum request body size in bytes |
+| `-read-header-timeout` | 10s | How long a client may take to send request headers |
+| `-idle-timeout` | 90s | How long an idle keep-alive connection is held open |
+| `-max-waiters-per-lane` | 128 | Maximum requests queued in each scheduler lane; past the cap a request is refused as `engine_busy` |
+| `-cache-max-entries` | 1024 | Maximum response cache entries; past the cap the soonest to expire are evicted |
+| `-cache-purge-interval` | 1m | How often the response cache janitor purges expired entries |
+
+Environment variables the platform reads:
+
+| Variable | Read by | Effect |
+| --- | --- | --- |
+| `TORCH_API_KEY` | `cmd/torchd` | The API key clients must present (minimum 16 characters) |
+| `TORCH_ALLOW_NO_AUTH` | `cmd/torchd` | Set to `1` to start deliberately without an API key |
+| `TORCH_LOG_LEVEL` | `cmd/torchd` | Log level for the platform's structured logs |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `internal/diag` | Where the telemetry mirror exports; unset = telemetry off |
+
+Forwarded, not read: the supervisor builds the engine child's
+environment from an allowlist of `PATH` plus every
+`ITAK_ENGINE_*` variable, so engine-side settings (for example
+`ITAK_ENGINE_MAX_FRAME_BYTES`) reach the engine without the
+platform reading their values, and platform secrets such as
+`TORCH_API_KEY` never enter the child's environment.
+
+Compiled-in caps (named exceptions, not operator-tunable):
+
+| Cap | Value | Where |
+| --- | --- | --- |
+| Frame body cap | 4 MiB | `internal/engine` (`maxFrameBytes`) |
+| Aggregate generation cap | 16 MiB | `internal/engine` (`maxGenerationBytes`) |
+| Macro call depth | 64 | `internal/chattemplate` (`maxMacroDepth`) |
+| Expression depth | 512 | `internal/chattemplate` (`maxExprDepth`) |
+| Render steps | 1,048,576 | `internal/chattemplate` (`maxRenderSteps`) |
+| Render output | 16 MiB | `internal/chattemplate` (`maxRenderOutput`) |
+| tojson nesting depth | 512 | `internal/chattemplate` (`maxJSONDepth`) |
+| tojson indent | 8 | `internal/chattemplate` (`maxToJSONIndent`) |
+| Auth throttle | 3 failures, then 200 ms per failure up to 2 s; sources expire after 10 idle minutes; at most 1024 sources tracked | `internal/auth` |
+| Supervisor stderr line cap | 1 MiB per line | `internal/supervisor` (`stderrLineCap`) |
+
 ## Routes
 
 | Route | Auth | Notes |

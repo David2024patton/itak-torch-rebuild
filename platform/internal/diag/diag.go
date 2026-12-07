@@ -1,10 +1,15 @@
 // Package diag is the platform's built-in diagnostics registry.
 //
-// Every module reports into a Registry: request counts per route, error
-// counts, engine call outcomes. The /debug endpoint serves a Snapshot of
-// the registry, so a running torchd can always answer "what have you done
-// and what went wrong" without log archaeology. Counters are atomic and
-// the registry is safe for concurrent use.
+// The server handlers and the auth middleware (through its
+// FailureRecorder interface) report into a Registry: request
+// counts per route, error counts, auth failures, and engine call
+// outcomes. The scheduler and cache do not report here; they
+// expose their own Stats snapshots, which the /debug endpoint
+// serves alongside the registry. The /debug endpoint serves a
+// Snapshot of the registry, so a running torchd can always answer
+// "what have you done and what went wrong" without log
+// archaeology. Counters are atomic and the registry is safe for
+// concurrent use.
 package diag
 
 import (

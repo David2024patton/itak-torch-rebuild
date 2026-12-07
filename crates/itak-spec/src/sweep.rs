@@ -228,13 +228,19 @@ impl SweepReport {
     /// `winner_band` of the best depth's. The speed curve is flat near
     /// its peak, so the band keeps clock jitter from crowning a deep,
     /// expensive round over a shallow one that measured the same.
-    /// `None` when no depth was measured.
+    /// `None` when no depth was measured, and also when every
+    /// measured speed is 0: a sweep where nothing moved has no
+    /// measured winner, and crowning the smallest depth anyway
+    /// would record a winner no run ever earned.
     pub fn winner(&self) -> Option<&DepthRow> {
         let best = self
             .rows
             .iter()
             .map(|row| row.tok_per_sec)
             .fold(0.0_f64, f64::max);
+        if best == 0.0 {
+            return None;
+        }
         let floor = best * (1.0 - self.winner_band);
         self.rows
             .iter()
@@ -279,7 +285,11 @@ impl SweepReport {
                 w.depth, w.acceptance_rate, w.tok_per_sec
             )),
             None => {
-                out.push_str("\nChosen default depth: none (no depths measured).\n");
+                if self.rows.is_empty() {
+                    out.push_str("\nChosen default depth: none (no depths measured).\n");
+                } else {
+                    out.push_str("\nChosen default depth: none (no measured winner).\n");
+                }
             }
         }
         out
@@ -652,6 +662,20 @@ mod tests {
         assert_eq!(report.chosen_depth(), Some(8), "outside the band, no steal");
 
         assert_eq!(SweepReport::default().chosen_depth(), None);
+    }
+
+    #[test]
+    fn winner_crowns_nothing_when_every_speed_is_zero() {
+        let report = SweepReport {
+            rows: vec![fabricated_row(1, 0.0, 0.0), fabricated_row(4, 0.0, 0.0)],
+            winner_band: DEFAULT_WINNER_BAND,
+        };
+        assert!(report.winner().is_none());
+        assert_eq!(report.chosen_depth(), None);
+        assert!(
+            report.render_table().contains("no measured winner"),
+            "the table names the empty win for what it is"
+        );
     }
 
     #[test]

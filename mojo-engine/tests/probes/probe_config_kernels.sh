@@ -28,3 +28,13 @@ echo "$out" | grep -qx "fuse_qkv False" || fail "probe default fuse qkv flag"
 echo "$out" | grep -qx "fuse_gate_up False" || fail "probe default fuse gate/up flag"
 echo "$out" | grep -qx "fuse_qkv_mixed_v False" || fail "probe default fuse qkv mixed-v flag"
 echo "$out" | grep -qx "gemv_vdr False" || fail "probe default gemv vdr flag"
+
+echo "== config probe: bad kernels value refuses by name =="
+if out=$(env MOJO_ENGINE_GEMV_WAVE32=maybe \
+    mojo run -I src tests/config_probe.mojo 2>&1); then
+    fail "probe bad gemv_wave32 value exited 0"
+fi
+echo "$out" | grep -q "REFUSAL mojo_engine_config" \
+    || fail "probe bad gemv_wave32 refusal unnamed"
+echo "$out" | grep -q "MOJO_ENGINE_GEMV_WAVE32" \
+    || fail "probe bad gemv_wave32 refusal must name the env var"

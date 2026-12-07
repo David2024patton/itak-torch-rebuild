@@ -155,6 +155,17 @@ bash tests/probes/probe_config_telemetry.sh || fail "config probe sections: tele
 bash tests/probes/probe_config_speedmon.sh || fail "config probe sections: speedmon"
 bash tests/probes/probe_config_paths.sh || fail "config probe sections: paths"
 bash tests/probes/probe_config_reasons.sh || fail "config probe sections: reasons"
+bash tests/probes/probe_config_tokenizer.sh || fail "config probe sections: tokenizer"
+
+# Tool harness suites (cycle-3 fix G312): the tuner's and
+# the microkernels' own test runners are gates too, so a
+# harness regression cannot hide behind the engine suite.
+# The microkernel runner's final compare leg is
+# rate-sensitive by design (see G215): on a contended
+# host it reports swings as regressions.
+echo "== tool harness suites =="
+bash tools/tuner/run_tuner_tests.sh || fail "tuner harness suite"
+bash tools/microkernels/run_microkernel_tests.sh || fail "microkernel harness suite"
 
 # Tokenizer conformance (tiny fixture): the parity harness is
 # not a TestSuite file and is claimed in no module list; this

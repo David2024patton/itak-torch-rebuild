@@ -44,6 +44,7 @@ probes/probe_config_settings.sh
 probes/probe_config_speedmon.sh
 probes/probe_config_spec.sh
 probes/probe_config_telemetry.sh
+probes/probe_config_tokenizer.sh
 probes/probe_fp8_golden.mojo
 # The fixture generators (tests/*.py is in the completeness
 # domain since cycle-3 fix G068) and the golden cache record

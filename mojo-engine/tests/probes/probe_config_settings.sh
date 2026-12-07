@@ -144,4 +144,12 @@ run_probe MOJO_ENGINE_SETTINGS_FILE="$TMP/no-such-file.txt" \
 cmp -s "$TMP/clean.txt" "$TMP/absent.txt" \
     || fail "leg G: absent-file output differs from the clean run"
 
+# H (cycle-3 fix G312): the probe prints every registered
+# knob and the registry count; the count must match the
+# registry's proven size (123, held by
+# test_config_settings), so a knob added to a module but
+# never registered cannot slip past the process probes.
+grep -qx "knob_count 123" "$TMP/clean.txt" \
+    || fail "leg H: probe knob_count is not the registry's 123"
+
 echo "probe_config_settings: PASS (file layer, sources, precedence, refusals, absent-file identity)"

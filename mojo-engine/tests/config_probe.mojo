@@ -7,7 +7,7 @@
 
 from std.sys import exit
 
-from config import EngineConfig
+from config import EngineConfig, knob_specs, knob_value
 
 
 def main():
@@ -94,6 +94,25 @@ def main():
         print("cache_layout", cfg.paths.cache_layout)
         print("matmul_operand", cfg.paths.matmul_operand)
         print("activation_dtype", cfg.paths.activation_dtype)
+        # Tokenizer knob (cycle-2 G118; probe coverage
+        # added in cycle-3 fix G312).
+        print("tokenizer_merge", cfg.tokenizer.merge)
+        # Cycle-3 fix G312: every registered knob printed
+        # with its value through the registry's own
+        # spelling (knob_value), and the count printed
+        # beside it; the settings probe greps knob_count
+        # against the registry's proven count (123, held
+        # by test_config_settings), so a knob added to a
+        # module but never registered cannot slip past
+        # the process-level probes.
+        var specs = knob_specs()
+        for i in range(len(specs)):
+            print(
+                "knob",
+                specs[i].env_name,
+                knob_value(cfg, specs[i].env_name),
+            )
+        print("knob_count", len(specs))
     except e:
         print("REFUSAL", e)
         exit(2)

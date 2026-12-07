@@ -223,7 +223,15 @@ def main() raises:
             )
             if round == 0:
                 var hcmp = _compare(host_out, cpu_out)
-                var hok = hcmp[0] >= 0.999999 and hcmp[1] <= 1.0e-4
+                var host_sum = _sum(host_out)
+                var host_sum_rel = (host_sum - counted) / counted
+                if host_sum_rel < 0:
+                    host_sum_rel = -host_sum_rel
+                var hok = (
+                    hcmp[0] >= 0.999999
+                    and hcmp[1] <= 1.0e-4
+                    and host_sum_rel <= 1.0e-4
+                )
                 ok = ok and hok
                 print(
                     "RESIDENCY layer="
@@ -232,6 +240,8 @@ def main() raises:
                     + String(hcmp[0])
                     + " hostchain_max_rel="
                     + String(hcmp[1])
+                    + " hostchain_sum_rel="
+                    + String(host_sum_rel)
                     + " ok="
                     + String(1 if hok else 0)
                 )

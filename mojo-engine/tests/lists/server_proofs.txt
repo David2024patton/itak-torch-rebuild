@@ -6,8 +6,6 @@ server_proof_attention_gqa.mojo
 server_proof_attention_splitdot.mojo
 server_proof_attention_splitdot_stage.mojo
 server_proof_attention_upstream.mojo
-server_proof_decode_price9.mojo
-server_proof_decode_profile.mojo
 server_proof_gemm.mojo
 server_proof_gpu_generate.mojo
 server_proof_gpu_kv_wrap.mojo

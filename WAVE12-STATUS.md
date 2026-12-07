@@ -29,7 +29,7 @@ same day in the established wave pattern:
   markers 0; decode spot token-identical (golden_first8_match 1).
   Restore verified (8091 / 18098 / 8095 health 200, 8080 down as
   found, lock free at the post-window read).
-- Filing: bench/mojo-engine-beat-it-attn12-2026-12-01.md carries
+- Filing: mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md carries
   the measurement package and the landing section. Map:
   PL-BEAT12 LIVE, wires W137 / W138 (91 nodes / 138 wires).
 
@@ -116,7 +116,7 @@ kept as filed.
     down as found, final VRAM 25,702,846,464, phase
     lock FREE.
   - All numbers filed in
-    bench/mojo-engine-beat-it-attn12-2026-12-01.md.
+    mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md.
 
 ## What is missing
 

@@ -112,7 +112,8 @@ fn main() -> ExitCode {
     let (Some(target_path), Some(draft_path)) = (args.get(1), args.get(2)) else {
         eprintln!(
             "usage: spec_generate_gpu <target.gguf> <draft.gguf> [n_tokens] [depth] [prompt] \
-             [mode] [stream_file] [--bar=<tok/s>] [--drafter=<dflash|ngram>]"
+             [mode] [stream_file] [--bar=<tok/s>] [--draft=<gpu|cpu>] \
+             [--drafter=<dflash|ngram>] [--kv-capacity=<positions>]"
         );
         return ExitCode::from(2);
     };

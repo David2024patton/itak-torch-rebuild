@@ -219,7 +219,8 @@ def _forward_block_capturing_device_core_resident_impl(
     instead of the per-token host loop, the plain
     embedding norm on device, one
     gpu_layer_step_verify_buf per layer instead of
-    the host-chained step (52 upload/download pairs),
+    the host-chained step (one upload/download pair
+    per layer),
     the captures staged into a device buffer with row
     copies at each captured layer's input point and
     downloaded ONCE at the end, and the final hidden

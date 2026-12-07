@@ -151,8 +151,8 @@ def prefill_batch_resident_impl(
     layer instead of the host-chained step, and ONE
     download of the finished batch, where
     prefill_batch's chain crosses to the host at
-    every stage boundary (52 synchronizing downloads
-    in the layer loop alone). Every stage is the
+    every stage boundary (one synchronizing download
+    per layer in the layer loop alone). Every stage is the
     host route's own kernel over the same values, and
     Float32 copies are exact, so the returned last
     row is bit-identical to prefill_batch's; the

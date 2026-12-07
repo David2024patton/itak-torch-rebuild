@@ -336,7 +336,7 @@ def gpu_layer_step_buf[Store: DeviceKvStore](
     BUFFER out (Wave F, Lane F1-A item 1): the Wave D resident
     chain with the layer boundary itself removed - the input
     arrives as a device buffer and the output leaves as one,
-    so a whole decode step (embedding, all 52 layers, the
+    so a whole decode step (embedding, all cfg.layers layers, the
     head) crosses the host exactly once, at the final logits
     download. Takes ownership of the input buffer (the
     residual stream's first buffer: dead at the first residual

@@ -54,7 +54,7 @@
 # plainly: (1) the layer boundary itself, one upload + one
 # download of the hidden row per layer - the contract's
 # boundary shape, and the seam the model-level chain crosses
-# 52 times per step; (2) inside attention past a KV wrap,
+# cfg.layers times per step; (2) inside attention past a KV wrap,
 # the visible-order gather is a device-to-device copy, not a
 # host crossing. No other activation leaves the card inside
 # RECONCILIATION (Wave D, D2+D4): the resident chain's

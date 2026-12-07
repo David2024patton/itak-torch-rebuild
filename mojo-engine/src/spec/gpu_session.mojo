@@ -375,6 +375,13 @@ struct GpuSpecSession[S: DraftSource](Movable):
                 )
                 last_logits = got[0].copy()
                 part_captures = got[1].copy()
+            if len(part_captures) != n_layers * chunks[ci] * hidden:
+                raise Error(
+                    "spec_dflash_conditioning_width: begin chunk captures have "
+                    + String(len(part_captures))
+                    + " floats, expected layers * chunk * hidden = "
+                    + String(n_layers * chunks[ci] * hidden)
+                )
             for li in range(n_layers):
                 var dst = (li * len(prompt) + off) * hidden
                 var src = li * chunks[ci] * hidden
@@ -387,6 +394,13 @@ struct GpuSpecSession[S: DraftSource](Movable):
         if self._greedy():
             # The pending draw is the last chunk's last-row
             # argmax, computed on device (Wave P2).
+            if len(last_argmax) != last_len:
+                raise Error(
+                    "spec_argmax_bad_shape: begin argmax finish returned "
+                    + String(len(last_argmax))
+                    + " rows for a final chunk of "
+                    + String(last_len)
+                )
             self.pending = last_argmax[last_len - 1]
         else:
             var vocab = self.target.cpu.cfg.vocab

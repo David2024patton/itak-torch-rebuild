@@ -15,6 +15,7 @@ from std.testing import TestSuite, assert_true, assert_equal
 from ops.gpu_embedding import (
     embedding_sb_bytes,
     embedding_row_bytes,
+    embedding_element,
     embed_batch_launch,
     EMB_THREADS,
     DT_Q4_K,
@@ -85,6 +86,28 @@ def test_embed_batch_launch_refusals() raises:
         except e:
             refused = String(e).find("gpu_embedding_bad_shape") != -1
         assert_true(refused, "non-positive batch/hidden must refuse by name")
+
+
+def test_embedding_element_unknown_dtype_is_zero() raises:
+    # Cycle-3 fix G148 (S1-30): embedding_element's Q5_K
+    # arm is explicit; an F32 id (accepted by
+    # embedding_row_bytes) or any unknown id falls
+    # through to zero, never to a Q5_K decode of the
+    # row's bytes. The host launchers refuse those
+    # dtypes by name (gpu_embedding_unsupported_dtype);
+    # this pins the two helpers' served sets together.
+    var buf = List[UInt8](length=4096, fill=UInt8(0xFF))
+    var ptr = buf.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+    assert_equal(
+        embedding_element(ptr, 0, 0, 256, DT_F32),
+        Float32(0.0),
+        "F32 id must not decode as Q5_K",
+    )
+    assert_equal(
+        embedding_element(ptr, 0, 0, 256, 99),
+        Float32(0.0),
+        "unknown id must not decode as Q5_K",
+    )
 
 
 def main() raises:

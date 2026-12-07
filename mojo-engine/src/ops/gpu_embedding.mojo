@@ -130,7 +130,10 @@ def embedding_element(
     of embedding_dequant_kernel so the single-row launch
     and the batched gather launch share it term for
     term). Host validates dtype and shape before launch
-    (the named refusals live host-side)."""
+    (the named refusals live host-side): the served
+    dtype whitelist is Q4_K, Q6_K, Q5_K, and F16, and
+    the launchers refuse every other dtype by name
+    before this decode runs."""
     if type_id == DT_F16:
         return read_f16_ptr(w, (token * hidden + idx) * 2)
     var within = idx & 255
@@ -143,9 +146,14 @@ def embedding_element(
     if type_id == DT_Q6_K:
         var sb6 = token * (hidden // SB_ELEMS) * 210 + blk * 210
         return q6k_element_ptr(w, sb6, within)
-    # DT_Q5_K (the only remaining validated dtype).
-    var sb5 = token * (hidden // SB_ELEMS) * 176 + blk * 176
-    return q5k_element_ptr(w, sb5, within)
+    if type_id == DT_Q5_K:
+        var sb5 = token * (hidden // SB_ELEMS) * 176 + blk * 176
+        return q5k_element_ptr(w, sb5, within)
+    # Cycle-3 fix G148 (S1-30): an unrecognised dtype is
+    # not Q5_K. A kernel cannot raise, so the fallthrough
+    # is zero; the host launchers refuse non-whitelist
+    # dtypes by name before launch.
+    return Float32(0.0)
 
 
 def embedding_dequant_kernel(

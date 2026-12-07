@@ -17,6 +17,14 @@ STAGE="${2:?stage dir}"
 OUT="${3:?out dir}"
 mkdir -p "$OUT"
 
+# The bf16 route's frozen drift bound, from its own filing
+# (bench/mojo-engine-paths-bf16a-2026-12-02.md: "drift bound
+# worst-logit-diff <= 0.02 at the filed shape", frozen from
+# the Stage 1 measurement 0.016389608). The driver gates the
+# drift leg against this constant itself (cycle-3 fix G049);
+# it does not invent the bound.
+BF16_DRIFT_BAR=0.02
+
 fail() { echo "window_driver: FAIL: $*" | tee "$OUT/DRIVER_FAIL.txt"; exit 1; }
 
 [ -f "$STAGE/STAGED_COMMIT" ] || fail "STAGED_COMMIT missing in $STAGE"
@@ -82,8 +90,12 @@ run_leg() {
 
 # VRAM headroom gate (the header's promise): refuse
 # before the first leg when the card is not drained,
-# mirroring bench/mojo/run_k1_race.sh.
-used=$(cat /sys/class/drm/card2/device/mem_info_vram_used 2>/dev/null || echo 0)
+# mirroring bench/mojo/run_k1_race.sh. An unreadable
+# value refuses as "VRAM read failed" (cycle-3 fix
+# G265), exactly like the first gate above; it never
+# defaults to 0 and passes.
+used=$(cat /sys/class/drm/card2/device/mem_info_vram_used 2>/dev/null || echo unknown)
+[ "$used" != "unknown" ] || fail "VRAM read failed"
 if [ "${used:-0}" -gt 2147483648 ]; then
     fail "VRAM not drained (used=$used)"
 fi
@@ -96,7 +108,45 @@ run_leg golden_f32  "$OUT/proof" golden f32
 run_leg golden_bf16 "$OUT/proof" golden bf16
 run_leg fingerprint_f32  "$OUT/proof" fingerprint f32
 run_leg fingerprint_bf16 "$OUT/proof" fingerprint bf16
+
+# Driver-side fingerprint evidence (cycle-3 fix G049): the
+# driver extracts both routes' printed fingerprint values
+# into $OUT/fingerprints.txt and records their distance in
+# driver.log, so the window's verdict never rests on exit
+# codes alone. A missing value fails by name.
+extract_fp() { # LOGFILE DTYPE TOKENS -> hidden_sum or empty
+    grep "PATHS_BF16 fingerprint dtype=$2 tokens=$3" "$1" 2>/dev/null \
+        | tail -n 1 | sed -n 's/.*hidden_sum=\([^ ]*\).*/\1/p'
+}
+: > "$OUT/fingerprints.txt"
+for dt in f32 bf16; do
+    for n in 512 1022; do
+        v=$(extract_fp "$OUT/fingerprint_$dt.log" "$dt" "$n")
+        [ -n "$v" ] || fail "bf16 fingerprint missing"
+        echo "fingerprint dtype=$dt tokens=$n hidden_sum=$v" >> "$OUT/fingerprints.txt"
+    done
+done
+for n in 512 1022; do
+    a=$(grep "dtype=f32 tokens=$n" "$OUT/fingerprints.txt" | sed 's/.*hidden_sum=//')
+    b=$(grep "dtype=bf16 tokens=$n" "$OUT/fingerprints.txt" | sed 's/.*hidden_sum=//')
+    dist=$(awk -v a="$a" -v b="$b" 'BEGIN{ d=a-b; if (d<0) d=-d; r=(a!=0)? d/((a<0)?-a:a) : 0; printf "abs=%.17g rel=%.6g", d, r }')
+    echo "fingerprint distance tokens=$n f32=$a bf16=$b $dist" \
+        | tee -a "$OUT/driver.log" >> "$OUT/fingerprints.txt"
+done
+
 run_leg drift   "$OUT/proof" drift
+
+# Driver-side drift gate (cycle-3 fix G049): the drift
+# leg's printed worst-logit-diff is gated here against
+# BF16_DRIFT_BAR, the filing's frozen bound, not only
+# inside the proof binary.
+drift_v=$(grep "PATHS_BF16 drift worst_logit_diff=" "$OUT/drift.log" 2>/dev/null \
+    | tail -n 1 | sed -n 's/.*worst_logit_diff=\([^ ]*\).*/\1/p')
+[ -n "$drift_v" ] || fail "bf16 drift value missing"
+if ! awk -v v="$drift_v" -v bar="$BF16_DRIFT_BAR" 'BEGIN{ exit (v > bar) ? 1 : 0 }'; then
+    fail "bf16 drift $drift_v exceeds BF16_DRIFT_BAR $BF16_DRIFT_BAR"
+fi
+echo "window_driver: bf16 drift $drift_v within BF16_DRIFT_BAR $BF16_DRIFT_BAR" >> "$OUT/driver.log"
 run_leg codec   "$OUT/proof" codec
 run_leg wrap    "$OUT/proof" wrap
 run_leg decode_f32_18   "$OUT/proof" decode f32 18
@@ -130,6 +180,7 @@ DRAFT=/mnt/models/Muse-Glimmer-30B/dflash-Muse-Glimmer-30B-Q4_K_M.gguf
 # no default is changed by setting it here.
 run_leg dflash_f32  env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
     MOJO_ENGINE_CONTEXT_LEN=8192 MOJO_ENGINE_SPEC_VERIFY_MIN_T=1 \
+    MOJO_ENGINE_CACHE_DTYPE=f32 \
     MOJO_ENGINE_SPEC_DRAFT_PATH="$DRAFT" "$OUT/runner"
 run_leg dflash_bf16 env MOJO_ENGINE_GPU=1 MOJO_ENGINE_SPEC_DFLASH=1 \
     MOJO_ENGINE_CONTEXT_LEN=8192 MOJO_ENGINE_SPEC_VERIFY_MIN_T=1 \

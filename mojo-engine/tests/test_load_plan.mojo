@@ -22,7 +22,8 @@ from std.testing import TestSuite, assert_true, assert_equal
 
 from gpu.device_kv import kv_total_bytes
 from gpu.load_plan import LoadLedger, LoadPlan, emit_plan, plan_load
-from kv.cache import LayerKind, glimmer_layer_pattern
+from kv.cache import LayerKind, glimmer_layer_pattern, kv_size_accounting
+from kv.cache_fp8 import kv_fp8_scale_bytes
 
 
 def _refuses(name: String, err: String) -> Bool:
@@ -41,11 +42,14 @@ def test_kv_pricing_matches_hand_arithmetic() raises:
     assert_equal(kv_total_bytes(pattern, 4, 128, 8192), 41943040)
     assert_equal(kv_total_bytes(pattern, 4, 128, 4096), 25165824)
     assert_equal(kv_total_bytes(pattern, 4, 128, 2048), 16777216)
-    # Context 1024: the windowed layer charges
-    # min(2048, 1024) = 1024 positions (cycle-1 fix
-    # L93), so 2048 positions * 4096 B, not the old
-    # full-window 3072-position figure.
-    assert_equal(kv_total_bytes(pattern, 4, 128, 1024), 8388608)
+    # Context 1024: the windowed layer charges its
+    # full window (2048 positions), not the cycle-1
+    # L93 cap: the device stores allocate the full
+    # window even when it exceeds the context, and
+    # cycle-3 fix G014 (part (b)) makes the accounting
+    # charge what is allocated - 3072 positions *
+    # 4096 B.
+    assert_equal(kv_total_bytes(pattern, 4, 128, 1024), 12582912)
 
 
 def test_fp8_plan_prices_elements_plus_scales() raises:
@@ -572,6 +576,18 @@ def test_emit_plan_seam_contract() raises:
     assert_true(line.find("kv=41943040") != -1, "summary names kv")
     assert_true(line.find("total=55543040") != -1, "summary names total")
     assert_true(line.find("budget=100000000") != -1, "summary names budget")
+
+
+def test_accounting_charges_full_window_over_context() raises:
+    # Cycle-3 fix G014 (part (b)): when the window
+    # exceeds the context, the host accounting charges
+    # the full window - what the device stores
+    # allocate - not the cycle-1 L93 capped count.
+    var pattern = _small_pattern()
+    var acct = kv_size_accounting(pattern, 4, 128, 1024)
+    assert_equal(acct.windowed_bytes, 2048 * 4096)
+    assert_equal(acct.total_bytes, 12582912)
+    assert_equal(kv_fp8_scale_bytes(pattern, 4, 128, 1024), 3072 * 32)
 
 
 def main() raises:

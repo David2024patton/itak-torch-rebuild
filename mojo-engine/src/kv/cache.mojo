@@ -270,10 +270,14 @@ def glimmer_layer_pattern() raises -> List[LayerKind]:
 struct KvSizeAccounting(Copyable, Movable):
     """Full-context size figures for a layer pattern.
 
-    total_bytes is the real capped figure: global layers cost
-    context_len rows each, windowed layers cost window rows
-    each (windowed layers store window rows, not context
-    rows). all_global_bytes is the all-global upper bound:
+    total_bytes charges what the stores actually
+    allocate: global layers cost context_len rows each,
+    windowed layers cost the full window rows each (the
+    device stores allocate capacity = window rows even
+    when the window exceeds the context; cycle-3 fix
+    G014, part (b): the accounting charges the uncapped
+    window so the reservation never undercounts the
+    allocation). all_global_bytes is the all-global upper bound:
     every layer charged context_len rows, as if no layer were
     windowed. global_bytes / windowed_bytes are the two parts
     of total_bytes. bytes_per_position is one position's cost
@@ -377,16 +381,21 @@ def kv_size_accounting(
                 )
                 _ = log_debug("kv.cache", "refusing: " + _refusal_msg_23)
                 raise Error(_refusal_msg_23)
-            # Cycle-1 fix L93: a window wider than the
-            # context can never hold more positions than
-            # the context has; charge the capped count.
-            var capped = checked_mul(
-                min(kind.window, context_len),
+            # Cycle-3 fix G014 (part (b)): charge the
+            # full window, not the cycle-1 L93 cap: the
+            # device stores allocate capacity = window
+            # rows (kv_capacity_positions is uncapped),
+            # so the reservation must charge what is
+            # allocated. (Charging the capped count, the
+            # L93 rule, undercounted the allocation
+            # whenever window > context_len.)
+            var full_window = checked_mul(
+                kind.window,
                 per_position,
                 "windowed layer byte length",
             )
             windowed_bytes = checked_add(
-                windowed_bytes, capped, "windowed cache byte total"
+                windowed_bytes, full_window, "windowed cache byte total"
             )
     var total = checked_add(global_bytes, windowed_bytes, "cache byte total")
     return KvSizeAccounting(

@@ -397,10 +397,11 @@ def kv_fp8_scale_bytes(
     context_len: Int,
 ) raises -> Int:
     """The F32 scale side-data total for a pattern at a
-    context, over the same capped position count
+    context, over the same position count
     kv_size_accounting charges (global layers price at
     context_len positions, windowed layers at their
-    window): positions x heads x 4 B x 2 (K and V).
+    full window, uncapped since cycle-3 fix G014):
+    positions x heads x 4 B x 2 (K and V).
     Checked arithmetic; overflow refuses kv_size_overflow
     (the B1 accounting's name, shared). At Glimmer
     geometry: 28,540,928 B."""
@@ -446,10 +447,12 @@ def kv_fp8_scale_bytes(
                 )
                 _ = log_debug("kv.cache", "refusing: " + _refusal_msg_40)
                 raise Error(_refusal_msg_40)
-            # Cycle-1 fix L93: cap at the context, as
-            # kv_size_accounting does - a wider window
-            # holds at most context_len positions.
-            positions = min(kind.window, context_len)
+            # Cycle-3 fix G014 (part (b)): the full
+            # window, as kv_size_accounting charges -
+            # the stores allocate capacity = window
+            # rows, so the scales are priced on the
+            # same uncapped count.
+            positions = kind.window
         var layer_bytes = checked_mul(
             positions, per_position, "fp8 layer scale bytes"
         )

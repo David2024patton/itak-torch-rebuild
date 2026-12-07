@@ -158,17 +158,19 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
 
 def _with_serve_fields(body: String, st: ServeState) -> String:
     """Health carries the bench's published knobs the
-    dashboard needs (attach warn threshold, context cap,
-    backend target, sampler object form)."""
+    dashboard needs (context cap, backend target, sampler
+    object form; the attach warn threshold is health_json's
+    own field, not spliced here)."""
     var extra = String("")
     extra += (
         ',"backend_target":"'
         + json_escape(st.config.serve.backend_target)
         + '"'
     )
-    extra += ',"attach_warn_tokens":' + String(
-        st.config.serve.attach_warn_tokens
-    )
+    # Cycle-3 fix G156 (S1-42): attach_warn_tokens is NOT
+    # spliced here; health_json is its single emitter, and
+    # the splice used to append a second copy, putting a
+    # duplicate key in the /health body.
     extra += ',"max_context_bytes":' + String(st.config.serve.max_context_bytes)
     extra += ',"history_dir":"' + json_escape(st.config.serve.history_dir) + '"'
     # Splice before the closing brace of the health body.

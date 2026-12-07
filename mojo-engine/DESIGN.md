@@ -95,8 +95,10 @@ Each step lands as its own lane on this branch, proves parity
    flash-style decoding kernel (online softmax, no
    materialized score row). **OCCUPANCY DONE (Wave D, Lane
    D2):** shared-memory K/V tile staging (tile 32) and
-   split-KV parallelism (exact logsumexp merge, splits by
-   stored count, span 512, cap 8) are the production GPU
+   split-KV parallelism (logsumexp merge, mathematically
+   exact, executed in f32 with reassociation drift up to
+   2.38e-07 per element, the batch-invariance gate's first
+   named exception; splits by stored count, span 512, cap 8) are the production GPU
    path; at stored 4,096 the tiled split launch measured
    486.9 us against the Wave B kernel's 3,138.4 us
    interleaved (6.45x), correctness inside the Wave B bars

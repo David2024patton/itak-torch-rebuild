@@ -546,7 +546,7 @@
    "state": "LIVE",
    "state_raw": "LIVE",
    "section": "Mojo engine (live line)",
-   "owns": "Grouped query attention: single position CPU twin and GPU kernel, prefill loop, tiled and split-KV GPU path with exact merge.",
+   "owns": "Grouped query attention: single position CPU twin and GPU kernel, prefill loop, tiled and split-KV GPU path with a logsumexp merge (formula-exact; Float32 rounding bounded at 1e-6 by the batch-invariance gate, measured worst 2.38e-07).",
    "source": "mojo-engine/src/attention/attention.mojo",
    "family": "attention"
   },

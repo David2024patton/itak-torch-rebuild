@@ -36,14 +36,24 @@
 #     tree spells its refusals refuse / refused /
 #     refusal / refusing, and named tokens like
 #     prefix_isolation_refused contain it);
-#   - every emission under the dispatch phase is a
-#     gate decision (that module's seam traffic is its
-#     resolution decisions and their alarms, nothing
-#     else);
 #   - a message naming a cap ("cap=" or " cap ") is a
 #     cap record;
 #   - a message naming a fallback ("fallback", "fell
-#     back") is a slowdown: a slower path stood in.
+#     back") is a slowdown: a slower path stood in;
+#   - every non-refusal, non-cap, non-fallback
+#     emission under the dispatch phase is a gate
+#     decision (that module's seam traffic is its
+#     resolution decisions and their alarms);
+#     dispatch-phase refusals classify as refusal,
+#     because the refusal test runs first.
+# The content tests run on a lowercase-normalized
+# copy of the message (and the phase test on a
+# lowercase-normalized phase), so a capitalized
+# spelling ("Refused:", "REFUSAL") classifies the
+# same as its lowercase form, and they run ahead of
+# the dispatch phase fallback, so a dispatch line
+# whose content carries a more specific verdict
+# classifies by that verdict.
 # Anything else is not a verdict and is not recorded.
 # The structured record() path on the ledger is the
 # precise instrument; the classifier is the tap that
@@ -134,14 +144,16 @@ def classify_diag(phase: String, msg: String) -> String:
     """The kind a diag seam emission carries, or ""
     when it carries no verdict. See the header for the
     rule and its rationale."""
-    if msg.find("refus") != -1:
+    var m = msg.lower()
+    var ph = phase.lower()
+    if m.find("refus") != -1:
         return KIND_REFUSAL
-    if phase == "dispatch":
-        return KIND_GATE
-    if msg.find("cap=") != -1 or msg.find(" cap ") != -1:
+    if m.find("cap=") != -1 or m.find(" cap ") != -1:
         return KIND_CAP
-    if msg.find("fallback") != -1 or msg.find("fell back") != -1:
+    if m.find("fallback") != -1 or m.find("fell back") != -1:
         return KIND_SLOWDOWN
+    if ph == "dispatch":
+        return KIND_GATE
     return String("")
 
 

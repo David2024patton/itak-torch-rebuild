@@ -205,6 +205,37 @@ def test_classifier_matrix() raises:
     )
 
 
+def test_classifier_case_and_precedence() raises:
+    # Cycle-3 critic fix G067 (S1-39 + R44-1): the
+    # classifier lowercase-normalizes before its
+    # content tests, and the content tests run ahead
+    # of the dispatch phase fallback.
+    assert_equal(
+        classify_diag("dispatch", "Refused at cap=3 fallback taken"),
+        KIND_REFUSAL,
+    )
+    assert_equal(
+        classify_diag("dispatch", "REFUSAL: route closed"),
+        KIND_REFUSAL,
+    )
+    assert_equal(
+        classify_diag("dispatch", "cap=1024 reached"),
+        KIND_CAP,
+    )
+    assert_equal(
+        classify_diag("dispatch", "fell back to per-row"),
+        KIND_SLOWDOWN,
+    )
+    assert_equal(
+        classify_diag("dispatch", "dispatch_miss: key has no row"),
+        KIND_GATE,
+    )
+    assert_equal(
+        classify_diag("Dispatch", "route resolved, alarm raised"),
+        KIND_GATE,
+    )
+
+
 def test_diag_fields_extraction() raises:
     var capped = diag_fields("runtime created cap=4096 observed=8192")
     assert_true(capped.has_limit)

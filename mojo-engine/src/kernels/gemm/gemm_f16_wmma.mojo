@@ -3,7 +3,7 @@
 # mojo-engine/src/kernels/).
 #
 # The consumer half of kernels/dequant_f16.mojo: where
-# the Wave W1 kernels (kernels/gemm_wmma_wide.mojo)
+# the Wave W1 kernels (kernels/gemm/gemm_wmma_wide.mojo)
 # dequantize every weight element inside the GEMM, once
 # per 32-row batch tile, this kernel reads the slot's
 # weights from a plain row-major F16 buffer that the

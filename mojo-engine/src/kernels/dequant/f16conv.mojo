@@ -27,7 +27,7 @@ from std.memory import bitcast
 
 
 def f16_to_f32(bits: UInt16) -> Float32:
-    # Exact f16 -> f32, identical to k1_gemv.mojo / gguf::dequant.
+    # Exact f16 -> f32, the single definition every kernel imports (formerly k1_gemv.mojo's copy) / gguf::dequant.
     # The exp == 31 class follows the GPU bit-trick semantics
     # (f16_to_f32_gpu): Inf stays Inf (signed), NaN stays NaN
     # with its payload shifted into the f32 mantissa - so the

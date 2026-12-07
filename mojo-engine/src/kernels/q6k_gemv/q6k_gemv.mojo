@@ -8,7 +8,7 @@
 #   blk.*.ffn_down.weight  [19968 in, 6656 out] Q6_K
 #   blk.*.attn_v.weight    [6656 in, 1024 out]  Q6_K
 # The math mirrors crates/gguf/src/dequant.rs dequant_q6_k term
-# for term via kernels/dequant.mojo (the CPU twin below is
+# for term via kernels/dequant/dequant.mojo (the CPU twin below is
 # byte-behaved and unchanged by the tuning). The kernel reads
 # the RAW 210-byte file layout directly, so no repack is
 # needed at load.

@@ -11,11 +11,11 @@
 # the batched prefill projections, behind the config flag
 # MOJO_ENGINE_PREFILL_WMMA (default off; see
 # src/config/prefill.mojo
-# and the dispatch in src/model/gpu_layer_batch.mojo). Decode
+# and the dispatch in src/model/gpu_layer_batch/). Decode
 # is untouched (GEMV family), and with the flag off the
 # prefill launches are launch-for-launch the Wave D tree.
 #
-# Layouts: identical to kernels/gemm.mojo. X is flat
+# Layouts: identical to kernels/gemm/gemm.mojo. X is flat
 # row-major [batch][cols], W is the slot's raw quantized
 # storage ([rows][cols], super-blocks inline), Y is flat
 # row-major [batch][rows]. One workgroup is ONE wavefront

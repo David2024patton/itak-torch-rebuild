@@ -12,7 +12,7 @@
 # kernels are checked against), plus the F16 storage variant:
 # F16 appears in the file family the gguf loader serves
 # (crates/gguf/src/dequant.rs F16 arm) and dequantizes exactly
-# via kernels/dequant.f16_to_f32.
+# via kernels/dequant/f16conv.mojo's f16_to_f32.
 #
 # F32 weights arrive as a Float32 list (host) / pointer (device);
 # F16 weights arrive as raw bytes, two per element, little

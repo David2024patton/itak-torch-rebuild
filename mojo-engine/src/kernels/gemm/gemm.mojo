@@ -25,7 +25,7 @@
 # Dequant is IN-KERNEL and identical to the GEMVs': Q4_K uses
 # k1_gemv.mojo's own unpack/scale helpers and the
 # d*sc*dot(q,x) - dmin*m*sum(x) form; Q6_K / Q5_K use
-# kernels/dequant.mojo's per-element helpers, the same ones
+# kernels/dequant/dequant.mojo's per-element helpers, the same ones
 # q6k_gemv / q5k_gemv call; F32 is the plain product.
 #
 # Structures, in the order the lane evaluated them (the bench

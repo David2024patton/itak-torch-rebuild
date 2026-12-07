@@ -8,7 +8,7 @@
 # crates/wgpu-compute/examples/k3_check.rs):
 #   output.weight  [6656 in, 202048 out] Q5_K
 # The math mirrors crates/gguf/src/dequant.rs dequant_q5_k term
-# for term via kernels/dequant.mojo (176-byte super-block:
+# for term via kernels/dequant/dequant.mojo (176-byte super-block:
 # d, dmin, 12 scale bytes, qh[16..48], ql[48..176]). The CPU
 # twin below is byte-behaved and unchanged by the tuning.
 #

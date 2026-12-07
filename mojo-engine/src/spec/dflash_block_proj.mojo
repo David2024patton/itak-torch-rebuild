@@ -170,6 +170,15 @@ def dflash_block_proj_cpu(
             y = q5k_gemm_cpu(slot.bytes, x, batch, slot.rows, slot.cols)
         else:
             y = f32_gemm_cpu(slot.values, x, batch, slot.rows, slot.cols)
+        if len(y) != batch * slot.rows:
+            raise Error(
+                "spec_dflash_bad_shape: block projection twin for "
+                + slot.name
+                + " returned "
+                + String(len(y))
+                + " elements, expected batch * rows = "
+                + String(batch * slot.rows)
+            )
         for i in range(len(y)):
             out[i] = y[i]
     else:
@@ -191,6 +200,15 @@ def dflash_block_proj_cpu(
                 1,
                 VERIFY_T_CAP,
             )
+            if len(y) != cn * slot.rows:
+                raise Error(
+                    "spec_dflash_bad_shape: block projection chunk twin for "
+                    + slot.name
+                    + " returned "
+                    + String(len(y))
+                    + " elements, expected chunk * rows = "
+                    + String(cn * slot.rows)
+                )
             for i in range(cn * slot.rows):
                 out[c0 * slot.rows + i] = y[i]
             c0 += cn

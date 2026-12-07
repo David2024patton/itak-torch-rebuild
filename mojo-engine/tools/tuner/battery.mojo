@@ -109,9 +109,15 @@ def stage_executor(stage: String) -> String:
     if stage == STAGE_GOLDEN:
         return "tests/server_proof_gpu_generate.mojo (teacher-forced gate)"
     if stage == STAGE_FINGERPRINT:
-        return "tests/server_proof_prefill.mojo (hidden fingerprint legs)"
+        # Cycle-3 fix G060 (interim branch): the 1,022-only
+        # proof produces none of the fingerprint stage's
+        # metrics, so the stage is named unwired until a
+        # shapes executor exists; run_record refuses the
+        # metrics by name rather than filing numbers no
+        # in-tree executor could have produced.
+        return "unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
     if stage == STAGE_PREFILL:
-        return "tests/server_proof_prefill.mojo (timed prefill legs)"
+        return "unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
     if stage == STAGE_DECODE:
         return "tests/server_proof_decode_price9.mojo (plain decode legs)"
     if stage == STAGE_DECODE_ATTN:
@@ -119,7 +125,7 @@ def stage_executor(stage: String) -> String:
     if stage == STAGE_DRAFT:
         return "tests/server_proof_verify_resident.mojo (session legs)"
     if stage == STAGE_LONG_CONTEXT:
-        return "tests/server_proof_prefill.mojo (4,096 legs) + tests/server_proof_decode_price9.mojo (wrap-depth leg)"
+        return "unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
     return "unknown stage"
 
 
@@ -361,6 +367,107 @@ def golden_verdict(
         + "; no frozen record for signature "
         + signature
         + "; flagged for David's call, never auto-passed",
+    )
+
+
+def reference_records() -> List[GoldenRecord]:
+    """The battery's three fixed golden records
+    (cycle-3 fix G185): the Glimmer subset fixture's
+    three prompts, each with its frozen teacher-forced
+    first-8. The golden stage requires every record to
+    match before PASS; the single standing record
+    (reference_first8) is the factual_capital record,
+    kept as the per-prompt core's reference."""
+    var out = List[GoldenRecord]()
+    var capital = List[Int]()
+    for v in [13796, 26, 1573, 373, 290, 2167, 26899, 1212]:
+        capital.append(v)
+    out.append(
+        GoldenRecord(
+            "factual_capital",
+            capital^,
+            "golden/fixtures/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.subset.golden.jsonl",
+        )
+    )
+    var science = List[Int]()
+    for v in [465, 30, 59, 26, 2473, 2406, 290, 220]:
+        science.append(v)
+    out.append(
+        GoldenRecord(
+            "factual_science",
+            science^,
+            "golden/fixtures/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.subset.golden.jsonl",
+        )
+    )
+    var history = List[Int]()
+    for v in [71559, 90930, 26, 2055, 812, 290, 89311, 323]:
+        history.append(v)
+    out.append(
+        GoldenRecord(
+            "factual_history",
+            history^,
+            "golden/fixtures/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.subset.golden.jsonl",
+        )
+    )
+    return out^
+
+
+def golden_verdict_multi(
+    records: List[GoldenRecord],
+    signature: String,
+    observed: List[GoldenRecord],
+) -> Tuple[String, String]:
+    """The golden stage's verdict over the battery's
+    three records (cycle-3 fix G185). `observed` carries
+    one (prompt-id, first-8) entry per reference record,
+    keyed by prompt id. Every record must match before
+    PASS; the first mismatch decides, follows the
+    single-record GOLDEN_FAIL / NUMERICS-REVIEW split
+    for that record, and names the record. The
+    factual_capital record goes through golden_verdict
+    itself, so a combination's own frozen record keeps
+    its standing meaning."""
+    var refs = reference_records()
+    for r in range(len(refs)):
+        var ref_rec = refs[r].copy()
+        var obs: Optional[List[Int]] = None
+        for o in range(len(observed)):
+            if observed[o].key == ref_rec.key:
+                obs = Optional[List[Int]](observed[o].first8.copy())
+                break
+        if not obs:
+            return (
+                String("NUMERICS-REVIEW"),
+                String("no observed first-8 recorded for prompt ")
+                + ref_rec.key
+                + "; flagged for David's call, never auto-passed",
+            )
+        if ref_rec.key == "factual_capital":
+            var verdict = golden_verdict(records, signature, obs.value())
+            if verdict[0] != "PASS":
+                return verdict^
+            continue
+        if _first8_equal(ref_rec.first8, obs.value()):
+            continue
+        var idx = _first_divergence(ref_rec.first8, obs.value())
+        return (
+            String("NUMERICS-REVIEW"),
+            String("diverges from the reference record for prompt ")
+            + ref_rec.key
+            + " at index "
+            + String(idx)
+            + ": reference="
+            + _first8_text(ref_rec.first8)
+            + " observed="
+            + _first8_text(obs.value())
+            + "; flagged for David's call, never auto-passed",
+        )
+    return (
+        String("PASS"),
+        String(
+            "matches all three reference records"
+            " (factual_capital, factual_science, factual_history)"
+        ),
     )
 
 

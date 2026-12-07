@@ -398,6 +398,50 @@ def main():
           abs(rep["margin"] - 0.5) < 1e-9 and rep["golden_gap"] is None,
           f"margin={rep['margin']}")
 
+    # G184 (cycle-3): compare_probs.py checks the Glimmer top-5
+    # fixture shape: top-5 ids exact and in order, sampled_token_id
+    # exact, probabilities within PROB_TOL.
+    top5_fixture = (HERE.parent / "fixtures"
+                    / "Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.top5.jsonl")
+    top5_lines = top5_fixture.read_text().splitlines()
+
+    def run_probs(g, c):
+        return subprocess.run(
+            [sys.executable, str(HERE.parent / "compare_probs.py"),
+             str(g), str(c)],
+            capture_output=True, text=True)
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        same = td / "same.top5.jsonl"
+        same.write_text("\n".join(top5_lines) + "\n")
+        r = run_probs(top5_fixture, same)
+        check("compare_probs: fixture against itself exits 0",
+              r.returncode == 0, f"rc={r.returncode} out={r.stdout[-120:]}")
+
+        shifted = [json.loads(l) for l in top5_lines]
+        for obj in shifted:
+            if obj.get("id") == "factual_capital":
+                obj["top5"][0]["prob"] += 0.05
+        sh = td / "shifted.top5.jsonl"
+        sh.write_text("\n".join(json.dumps(o) for o in shifted) + "\n")
+        r = run_probs(top5_fixture, sh)
+        check("compare_probs: top-1 prob shifted +0.05 exits 1 naming factual_capital",
+              r.returncode == 1 and "factual_capital" in r.stdout
+              and "top5[0].prob" in r.stdout,
+              f"rc={r.returncode} out={r.stdout.strip()[:160]}")
+
+        swapped = [json.loads(l) for l in top5_lines]
+        for obj in swapped:
+            if obj.get("id") == "factual_capital":
+                obj["top5"][0], obj["top5"][1] = obj["top5"][1], obj["top5"][0]
+        sw = td / "swapped.top5.jsonl"
+        sw.write_text("\n".join(json.dumps(o) for o in swapped) + "\n")
+        r = run_probs(top5_fixture, sw)
+        check("compare_probs: two top-5 ids swapped exits 1",
+              r.returncode == 1 and "factual_capital" in r.stdout,
+              f"rc={r.returncode} out={r.stdout.strip()[:160]}")
+
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall cases passed")
     return 1 if FAILURES else 0
 

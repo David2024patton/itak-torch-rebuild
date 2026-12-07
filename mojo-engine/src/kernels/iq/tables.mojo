@@ -180,6 +180,7 @@ def _manifest_sizes(
             + String(e)
         )
     var rows = List[Tuple[String, String, String, Int, Int, String]]()
+    var seen_names = List[String]()
     var lines = text.split("\n")
     # Cycle-2 fix G214: the first data row is the format
     # version (format_version<TAB>1), written by
@@ -266,9 +267,22 @@ def _manifest_sizes(
                 + " sha256 is not 64 lowercase hex characters: "
                 + digest
             )
+        # Cycle-3 fix G301: a duplicated table name
+        # refuses by name; _load_one takes the first
+        # matching row, so a duplicate would otherwise
+        # make which digest governs depend on row order.
+        var table_name = String(fields[0])
+        for si in range(len(seen_names)):
+            if seen_names[si] == table_name:
+                raise Error(
+                    "iq_tables_manifest_malformed: manifest"
+                    " has a duplicate row for IQ table "
+                    + table_name
+                )
+        seen_names.append(table_name.copy())
         rows.append(
             (
-                String(fields[0]),
+                table_name,
                 String(fields[1]),
                 String(fields[2]),
                 entries,
@@ -392,6 +406,15 @@ def load_iq_tables(dir: String) raises -> IqTables:
     var kvalues = _load_one(
         dir, sizes, "kvalues_iq4nl", "kvalues_iq4nl.bin", "int8_t", 16, IQ_TABLE_KVALUES_BYTES
     )
+    # Cycle-3 fix G301: leftover rows (a table name the
+    # format does not know) refuse by name; the format
+    # fixes exactly nine table rows.
+    if len(sizes) != 9:
+        raise Error(
+            "iq_tables_manifest_malformed: manifest has "
+            + String(len(sizes))
+            + " table rows, the format fixes 9"
+        )
     _ = log_debug(
         "iq",
         "tables_loaded dir="

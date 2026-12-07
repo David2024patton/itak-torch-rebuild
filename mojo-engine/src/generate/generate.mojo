@@ -242,6 +242,7 @@ def generate_device[
     var out = List[Int]()
     var hidden_dev = model.hidden_device(hidden)
     var sampler = Sampler(SamplerConfig())
+    var dbg_decode = log_debug_enabled("generate.decode")
     while True:
         # The pick consumes the buffer on both routes;
         # step_device replaces it when generation continues.
@@ -252,7 +253,7 @@ def generate_device[
             var row = model.logits_device(hidden_dev^)
             next_id = greedy_argmax(row)
         if next_id == eos_id:
-            if log_debug_enabled("generate.decode"):
+            if dbg_decode:
                 _ = log_debug(
                     "generate.decode",
                     "eos id "
@@ -263,7 +264,7 @@ def generate_device[
                 )
             break
         out.append(next_id)
-        if log_debug_enabled("generate.decode"):
+        if dbg_decode:
             _ = log_debug(
                 "generate.decode",
                 "token id "
@@ -306,11 +307,12 @@ def generate[
         "prompt ids " + String(n) + " positions 0.." + String(n - 1),
     )
     var out = List[Int]()
+    var dbg_decode = log_debug_enabled("generate.decode")
     while True:
         var row = model.logits(hidden)
         var next_id = greedy_argmax(row)
         if next_id == eos_id:
-            if log_debug_enabled("generate.decode"):
+            if dbg_decode:
                 _ = log_debug(
                     "generate.decode",
                     "eos id "
@@ -321,7 +323,7 @@ def generate[
                 )
             break
         out.append(next_id)
-        if log_debug_enabled("generate.decode"):
+        if dbg_decode:
             _ = log_debug(
                 "generate.decode",
                 "token id "
@@ -369,11 +371,12 @@ def generate_sampled[
         "prompt ids " + String(n) + " positions 0.." + String(n - 1),
     )
     var out = List[Int]()
+    var dbg_decode = log_debug_enabled("generate.decode")
     while True:
         var row = model.logits(hidden)
         var next_id = sampler.pick(row)
         if next_id == eos_id:
-            if log_debug_enabled("generate.decode"):
+            if dbg_decode:
                 _ = log_debug(
                     "generate.decode",
                     "eos id "
@@ -433,6 +436,7 @@ def generate_device_sampled[
     )
     var out = List[Int]()
     var hidden_dev = model.hidden_device(hidden)
+    var dbg_decode = log_debug_enabled("generate.decode")
     while True:
         var next_id: Int
         if sample_path == "device":
@@ -441,7 +445,7 @@ def generate_device_sampled[
             var row = model.logits_device(hidden_dev^)
             next_id = sampler.pick(row)
         if next_id == eos_id:
-            if log_debug_enabled("generate.decode"):
+            if dbg_decode:
                 _ = log_debug(
                     "generate.decode",
                     "eos id "

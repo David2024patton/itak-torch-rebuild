@@ -741,19 +741,20 @@ struct GpuRuntime(Movable):
                 src_buf=self.rope_span_ring_host[slot],
                 dst_buf=self.rope_span_ring_dev[slot],
             )
-            _ = log_debug(
-                "gpu",
-                "rope span ring4 slot="
-                + String(slot)
-                + " start="
-                + String(start_position)
-                + " vectors="
-                + String(vectors)
-                + " per="
-                + String(vectors_per_batch)
-                + " calls="
-                + String(self.rope_span_ring_calls),
-            )
+            if log_debug_enabled("gpu"):
+                _ = log_debug(
+                    "gpu",
+                    "rope span ring4 slot="
+                    + String(slot)
+                    + " start="
+                    + String(start_position)
+                    + " vectors="
+                    + String(vectors)
+                    + " per="
+                    + String(vectors_per_batch)
+                    + " calls="
+                    + String(self.rope_span_ring_calls),
+                )
             return self.rope_span_ring_dev[slot].copy()
         var pos_dev = self.ctx.enqueue_create_buffer[DType.int32](vectors)
         var pos_host = self.ctx.enqueue_create_host_buffer[DType.int32](
@@ -764,15 +765,16 @@ struct GpuRuntime(Movable):
                 rope_span_position(start_position, v, vectors_per_batch)
             )
         self.ctx.enqueue_copy(src_buf=pos_host, dst_buf=pos_dev)
-        _ = log_debug(
-            "gpu",
-            "rope span private start="
-            + String(start_position)
-            + " vectors="
-            + String(vectors)
-            + " per="
-            + String(vectors_per_batch),
-        )
+        if log_debug_enabled("gpu"):
+            _ = log_debug(
+                "gpu",
+                "rope span private start="
+                + String(start_position)
+                + " vectors="
+                + String(vectors)
+                + " per="
+                + String(vectors_per_batch),
+            )
         return pos_dev^
 
     def dequant_f16_scratch(

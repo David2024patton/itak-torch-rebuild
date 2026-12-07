@@ -24,8 +24,12 @@
 # weight VALUES are bit-identical to W1's (the dequant
 # pass writes exactly the f16 operands W1's staging
 # computes; kernels/dequant_f16.mojo states the
-# identity), so the product is the W1 product; only the
-# staging source differs.
+# identity), so the operands are the W1 operands; the
+# device product is the W1 product only up to the WMMA
+# reduction order, under the same fp16-class bar
+# (rel <= 5e-3) and the same PENDING card proof
+# (tests/server_proof_wmma_f16.mojo) stated in
+# gemm_wmma.mojo; only the staging source differs.
 #
 # ONE deliberate staging difference from W1: the weight
 # staging assigns consecutive threads to consecutive K

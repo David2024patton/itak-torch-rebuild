@@ -23,7 +23,11 @@
 # tiling and K order therefore consumes bit-identical
 # operands to the WMMA path it replaces; only WHERE the
 # dequant runs changes (once, streaming, coalesced)
-# never WHAT it produces. The CPU mirrors below are the
+# never WHAT it produces. Operand identity is a
+# statement about the staged f16 values only; it does
+# not by itself prove the consuming GEMM's device
+# product, whose proof is the card window named in
+# gemm_f16_wmma.mojo. The CPU mirrors below are the
 # host statement of that identity: each returns the
 # f16-rounded element values as Float32, element for
 # element what the device kernel writes (read back

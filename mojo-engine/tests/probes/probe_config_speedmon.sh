@@ -5,7 +5,7 @@
 # other modules' probe scripts: defaults, overrides,
 # and the bad-value refusals naming the env vars.
 set -u
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 
 fail() { echo "run_tests: FAIL: $*"; exit 1; }
 

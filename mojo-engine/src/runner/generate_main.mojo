@@ -30,8 +30,9 @@
 # the verdict), exit 2 with a REFUSAL line on any refusal.
 #
 # Wave C (Lane C3): when the environment variable
-# MOJO_ENGINE_GPU is set to a value other than "" and "0"
-# (the diag seam's convention, diag.debug_value_enabled), the
+# MOJO_ENGINE_GPU is set to "1" (the strict flag parser,
+# config.model.parse_gpu; any other non-empty spelling
+# refuses by name at load, cycle-3 critic fix G015), the
 # run drives GpuGlimmerModel instead of the CPU model, the
 # same prints, and the same prefill-measurement construction
 # (a second fresh model stepping the prompt ids). Wave F:

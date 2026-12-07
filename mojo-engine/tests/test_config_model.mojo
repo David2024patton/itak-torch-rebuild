@@ -13,7 +13,7 @@
 # refusals are covered here directly through the same
 # code path load() uses.
 
-from std.testing import TestSuite, assert_true, assert_equal
+from std.testing import TestSuite, assert_true, assert_equal, assert_false
 
 from config import (
     DEFAULT_GPU_BUDGET_BYTES,
@@ -28,6 +28,7 @@ from config import (
     GPU_CARD_TOTAL_BYTES,
     GPU_RESERVE_BYTES,
     parse_context_len,
+    parse_gpu,
     parse_gpu_budget_bytes,
     parse_head_dim,
     parse_model_path,
@@ -212,6 +213,40 @@ def test_parse_model_path_refuses_empty_by_name() raises:
         parse_model_path("/models/qwen.gguf"),
         String("/models/qwen.gguf"),
     )
+
+
+def test_parse_gpu_strict_flag_banana_refuses() raises:
+    # Cycle-3 critic fix G015 (S1-12 / R05-3):
+    # MOJO_ENGINE_GPU parses through the strict flag
+    # parser; only "1" and "0" are legal spellings, and
+    # "banana" (and every other loose-predicate spelling)
+    # refuses by name instead of silently selecting the
+    # GPU.
+    assert_true(parse_gpu("1"))
+    assert_false(parse_gpu("0"))
+    var saw = 0
+    for raw in [
+        String("banana"),
+        String("false"),
+        String("no"),
+        String("2"),
+        String("ture"),
+        String("on"),
+    ]:
+        try:
+            _ = parse_gpu(raw)
+            assert_true(False, "bad GPU flag must refuse: " + raw)
+        except e:
+            assert_true(
+                String(e).find("MOJO_ENGINE_GPU") != -1,
+                "refusal must name MOJO_ENGINE_GPU",
+            )
+            assert_true(
+                String(e).find("must be 0 or 1") != -1,
+                "refusal must state the 0/1 rule",
+            )
+            saw += 1
+    assert_equal(saw, 6)
 
 
 def main() raises:

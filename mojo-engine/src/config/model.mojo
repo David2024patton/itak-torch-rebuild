@@ -8,8 +8,13 @@
 # this module's context_len; it lives in load_plan.mojo,
 # which owns the floors.
 
-from config.core import EnvView, _parse_float, _parse_positive, parse_nonempty_text
-from diag import debug_value_enabled
+from config.core import (
+    EnvView,
+    _parse_float,
+    _parse_positive,
+    parse_flag,
+    parse_nonempty_text,
+)
 
 comptime DEFAULT_MODEL_PATH = (
     "/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf"
@@ -146,6 +151,15 @@ def parse_model_path(raw: String) raises -> String:
     return parse_nonempty_text(raw, "MOJO_ENGINE_MODEL_PATH")
 
 
+def parse_gpu(raw: String) raises -> Bool:
+    """MOJO_ENGINE_GPU: the strict 0/1 flag parser
+    (cycle-3 critic fix G015, S1-12 / R05-3). Any other
+    spelling, banana included, refuses by name at load
+    instead of silently selecting the GPU through the
+    loose diag predicate."""
+    return parse_flag(raw, "MOJO_ENGINE_GPU")
+
+
 def parse_gpu_budget_bytes(raw: String) raises -> Int:
     """Parse and validate a GPU budget byte count.
 
@@ -275,7 +289,7 @@ def load_model(view: EnvView) raises -> ModelKnobs:
         knobs.gpu_budget_bytes = parse_gpu_budget_bytes(raw_budget.value())
     var raw_gpu = view.get("MOJO_ENGINE_GPU")
     if raw_gpu:
-        knobs.use_gpu = debug_value_enabled(raw_gpu.value())
+        knobs.use_gpu = parse_gpu(raw_gpu.value())
     var raw_eps = view.get("MOJO_ENGINE_RMS_EPS")
     if raw_eps:
         knobs.rms_eps = parse_rms_eps(raw_eps.value())

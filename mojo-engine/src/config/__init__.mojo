@@ -132,6 +132,7 @@ from config.model import (
     ModelKnobs,
     load_model,
     parse_context_len,
+    parse_gpu,
     parse_gpu_budget_bytes,
     parse_head_dim,
     parse_hidden,

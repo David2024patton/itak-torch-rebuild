@@ -1123,7 +1123,7 @@ def reference_rows() -> List[LeaderRow]:
             "",
             "llama.cpp baseline record,"
             " bench/baseline-session-2026-11-06.md (llama-bench,"
-            " 1,022-token prefill 995.99 tok/s, decode 44.59 tok/s)",
+            " 512-token prefill (llama-bench pp512) 995.99 tok/s, decode 44.59 tok/s)",
         )
     )
     rows.append(

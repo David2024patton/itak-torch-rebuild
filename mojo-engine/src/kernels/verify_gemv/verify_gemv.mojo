@@ -142,7 +142,18 @@ def verify_check_t(t: Int, min_t: Int, max_t: Int) raises -> Int:
     range and the compiled register capacity. Returns t.
     Refuses BY NAME (spec_verify_t_out_of_range) - a verify
     forward outside the small-T band is a different kernel
-    class's job, never a silent reroute."""
+    class's job, never a silent reroute. The configured
+    range's own sanity is checked first (cycle-3 fix
+    G300), so a broken range refuses as not-a-range
+    instead of blaming every T against it."""
+    if min_t <= 0 or max_t < min_t:
+        raise Error(
+            "spec_verify_t_out_of_range: configured verify range ["
+            + String(min_t)
+            + ", "
+            + String(max_t)
+            + "] is not a range"
+        )
     if t < min_t or t > max_t:
         raise Error(
             "spec_verify_t_out_of_range: verify T "
@@ -162,14 +173,6 @@ def verify_check_t(t: Int, min_t: Int, max_t: Int) raises -> Int:
             + String(VERIFY_T_CAP)
             + "; widening the band past the capacity is a"
             + " recompile, not a config change"
-        )
-    if min_t <= 0 or max_t < min_t:
-        raise Error(
-            "spec_verify_t_out_of_range: configured verify range ["
-            + String(min_t)
-            + ", "
-            + String(max_t)
-            + "] is not a range"
         )
     return t
 

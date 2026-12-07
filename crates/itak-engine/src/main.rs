@@ -21,9 +21,7 @@
 //!   generation cap when a request omits max_tokens (default 128).
 //! - `--slots N` / `ITAK_ENGINE_SLOTS`: concurrent generations
 //!   (default 1).
-//! - `--max-queued N` / `ITAK_ENGINE_MAX_QUEUED`: generations that
-//!   may wait for a slot before submissions refuse as engine_busy
-//!   (default 8).
+//! - `--max-queued N` / `ITAK_ENGINE_MAX_QUEUED`: extra waiting room in the job channel beyond one waiting job per slot; the channel holds `slots + max_queued` jobs in total before submissions refuse as engine_busy (default 8).
 //! - `--max-frame-bytes N` / `ITAK_ENGINE_MAX_FRAME_BYTES`: the
 //!   largest protocol frame, in bytes, a connection will read
 //!   before refusing it as bad_frame and closing (default
@@ -108,9 +106,7 @@ fn run() -> i32 {
     );
 
     let stats = Arc::new(Mutex::new(Stats::default()));
-    // The queue capacity is the concurrency contract (TODO T-9.14):
-    // `slots` jobs run at once, up to `max_queued` more wait, and a
-    // submission past that is refused with the engine_busy code.
+    // The queue capacity is the concurrency contract (TODO T-9.14): the channel buffers `slots + max_queued` jobs, so with every slot busy up to `slots + max_queued` submissions can be waiting; a submission past that is refused with the engine_busy code.
     let capacity = config.slots + config.max_queued;
     let (job_tx, job_rx) = sync_channel::<Work>(capacity);
     let job_rx = Arc::new(Mutex::new(job_rx));
@@ -614,8 +610,8 @@ fn handle_generate(
             st.queued = st.queued.saturating_sub(1);
             drop(st);
             let msg = format!(
-                "engine busy: {} slot(s) running and the queue is full (max_queued {})",
-                limits.slots, limits.max_queued
+                "engine busy: {} slot(s) running and the job channel is full (capacity {}, max_queued {})",
+                limits.slots, limits.slots + limits.max_queued, limits.max_queued
             );
             return refuse(writer, "engine_busy", &msg);
         }
@@ -714,8 +710,8 @@ fn handle_embed(
             st.queued = st.queued.saturating_sub(1);
             drop(st);
             let msg = format!(
-                "engine busy: {} slot(s) running and the queue is full (max_queued {})",
-                limits.slots, limits.max_queued
+                "engine busy: {} slot(s) running and the job channel is full (capacity {}, max_queued {})",
+                limits.slots, limits.slots + limits.max_queued, limits.max_queued
             );
             return refuse(writer, "engine_busy", &msg);
         }

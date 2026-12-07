@@ -87,10 +87,21 @@ def main() raises:
     var s_dev = ctx.enqueue_create_buffer[DType.float32](ROWS * W)
     ctx.enqueue_copy(src_buf=x_host, dst_buf=s_dev)
     var o_dev = ctx.enqueue_create_buffer[DType.float32](ROWS * W)
+    # Cycle-3 fix G013: the kernel's non-finite error flag;
+    # the finite fixture rows must leave it clear.
+    var err_dev = ctx.enqueue_create_buffer[DType.int32](1)
+    var err_host = ctx.enqueue_create_host_buffer[DType.int32](1)
+    err_host[0] = Int32(0)
+    ctx.enqueue_copy(src_buf=err_host, dst_buf=err_dev)
     ctx.enqueue_function[softmax_kernel](
-        s_dev, o_dev, Int32(W), grid_dim=ROWS, block_dim=256
+        s_dev, o_dev, Int32(W), err_dev, grid_dim=ROWS, block_dim=256
     )
     ctx.synchronize()
+    ctx.enqueue_copy(src_buf=err_dev, dst_buf=err_host)
+    ctx.synchronize()
+    if err_host[0] != 0:
+        print("GPU_PROOF softmax err flag set on finite rows")
+        ok = False
     var o_host = ctx.enqueue_create_host_buffer[DType.float32](ROWS * W)
     ctx.enqueue_copy(src_buf=o_dev, dst_buf=o_host)
     ctx.synchronize()

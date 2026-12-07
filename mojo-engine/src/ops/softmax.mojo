@@ -19,7 +19,9 @@
 #
 # Named refusals: softmax_cpu_bad_shape, softmax_cpu_non_finite
 # (a row whose maximum is NaN or infinite has no finite softmax;
-# cycle-2 fix G275).
+# cycle-2 fix G275), softmax_gpu_non_finite (the device kernel
+# reports the same case through its error flag and the host
+# refuses by name; cycle-3 fix G013).
 
 from std.math import exp, isinf, isnan
 from max.gpu import thread_idx, block_idx, block_dim, barrier
@@ -100,12 +102,16 @@ def softmax_kernel(
     x: Pointer[Float32, MutAnyOrigin],
     y: Pointer[Float32, MutAnyOrigin],
     width: Int32,
+    err: Pointer[Int32, MutAnyOrigin],
 ):
     """GPU softmax: one block per row, shared-memory reductions.
 
     Pass 1 reduces the row max, pass 2 the exp sum (recomputing
     exp per element rather than staging the row), pass 3 writes
-    exp(x-max)/sum. Host validates shapes before launch.
+    exp(x-max)/sum. Host validates shapes before launch. A row
+    whose max or exp sum is not finite sets err[0] (the host
+    downloads the flag and refuses softmax_gpu_non_finite,
+    mirroring the CPU twin's refusal; cycle-3 fix G013).
     """
     var row = Int(block_idx.x)
     var tid = Int(thread_idx.x)
@@ -132,6 +138,8 @@ def softmax_kernel(
         barrier()
         stride //= 2
     var mx = shared[unsafe_offset=0]
+    if tid == 0 and (isnan(mx) or isinf(mx)):
+        err[unsafe_offset=0] = 1
     var local_sum = Float32(0.0)
     i = tid
     while i < n:
@@ -148,6 +156,8 @@ def softmax_kernel(
         barrier()
         stride //= 2
     var inv_sum = Float32(1.0) / shared[unsafe_offset=0]
+    if tid == 0 and (isnan(inv_sum) or isinf(inv_sum)):
+        err[unsafe_offset=0] = 1
     i = tid
     while i < n:
         y[unsafe_offset=base + i] = (

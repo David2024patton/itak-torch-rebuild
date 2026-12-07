@@ -18,6 +18,8 @@ from diag import log_debug
 from gpu.context import (
     GpuRuntime,
     create_zero_f32,
+    create_zero_i32,
+    download_i32,
 )
 from gpu.device_kv import kv_append_batch_plan
 from gpu.kv_store import DeviceKvStore
@@ -1242,6 +1244,7 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
             splits,
             batch,
         )
+    var merge_err = create_zero_i32(rt, 1)
     rt.ctx.enqueue_function[attention_batch_merge_kernel](
         p_out,
         p_max,
@@ -1250,9 +1253,15 @@ def _attention_batch_tiled_buf[Store: DeviceKvStore](
         Int32(q_heads),
         Int32(head_dim),
         Int32(splits),
+        merge_err,
         grid_dim=batch * q_heads,
         block_dim=ATTN_THREADS,
     )
+    if download_i32(rt, merge_err, 1)[0] != 0:
+        raise Error(
+            "attention_split_empty_partials: every split"
+            " partial for head is empty (device merge)"
+        )
     _ = log_debug(
         "gpu.layer",
         "attention batch tiled stored_max="

@@ -255,6 +255,12 @@ def zero_u8_kernel(buf: Pointer[UInt8, MutAnyOrigin], n: Int32):
         buf[unsafe_offset=idx] = UInt8(0)
 
 
+def zero_i32_kernel(buf: Pointer[Int32, MutAnyOrigin], n: Int32):
+    var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if idx < Int(n):
+        buf[unsafe_offset=idx] = Int32(0)
+
+
 # ---------------------------------------------------------------------------
 # The runtime
 # ---------------------------------------------------------------------------
@@ -1017,6 +1023,53 @@ def download_f32(
     rt.ctx.enqueue_copy(src_buf=buf, dst_buf=host)
     rt.ctx.synchronize()
     out.resize(n, Float32(0.0))
+    for i in range(n):
+        out[i] = host[i]
+    return out^
+
+
+def create_zero_i32(
+    mut rt: GpuRuntime, n: Int
+) raises -> DeviceBuffer[DType.int32]:
+    """A zero-filled device int32 buffer of n elements.
+
+    Cycle-3 fix G013: the error-flag home for the device
+    kernels whose CPU twins refuse by name (softmax,
+    split merge); the host allocates the flag zeroed,
+    the kernel sets it, the host downloads and refuses.
+    """
+    if n <= 0:
+        raise Error(
+            "gpu_copy_shape: zero int32 buffer length must be"
+            " positive, got "
+            + String(n)
+        )
+    var dev = rt.ctx.enqueue_create_buffer[DType.int32](n)
+    var grid = (n + _ZERO_BLOCK - 1) // _ZERO_BLOCK
+    rt.ctx.enqueue_function[zero_i32_kernel](
+        dev, Int32(n), grid_dim=grid, block_dim=_ZERO_BLOCK
+    )
+    _ = log_debug("gpu", "zero_i32 elems=" + String(n))
+    return dev^
+
+
+def download_i32(
+    mut rt: GpuRuntime, buf: DeviceBuffer[DType.int32], n: Int
+) raises -> List[Int32]:
+    """The first n elements of a device int32 buffer, host-side."""
+    if n < 0:
+        raise Error(
+            "gpu_copy_shape: download_i32 length must not be"
+            " negative, got "
+            + String(n)
+        )
+    var out = List[Int32](capacity=n)
+    if n == 0:
+        return out^
+    var host = rt.ctx.enqueue_create_host_buffer[DType.int32](n)
+    rt.ctx.enqueue_copy(src_buf=buf, dst_buf=host)
+    rt.ctx.synchronize()
+    out.resize(n, Int32(0))
     for i in range(n):
         out[i] = host[i]
     return out^

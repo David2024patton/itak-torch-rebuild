@@ -1535,6 +1535,7 @@ def attention_merge_kernel(
     num_q_heads: Int32,
     head_dim: Int32,
     splits: Int32,
+    err: Pointer[Int32, MutAnyOrigin],
 ):
     """GPU split-KV merge: one block per Q head, one thread
     per channel, splits combined in order with exact
@@ -1542,8 +1543,11 @@ def attention_merge_kernel(
     attention_merge_partials_cpu statement for statement,
     including the empty-partial (sum == 0) skip and the
     first-non-empty adoption. Output y[head][d] = acc / sum.
-    Host guarantees at least one non-empty partial per head
-    (stored >= 1 upstream)."""
+    The all-empty case (every split partial empty for a
+    head) is reported through the error flag: thread 0 of
+    the head's block sets err[0], and the host downloads
+    the flag and refuses attention_split_empty_partials,
+    the CPU twin's name (cycle-3 fix G013)."""
     var head = Int(block_idx.x)
     var tid = Int(thread_idx.x)
     var hd = Int(head_dim)
@@ -1570,6 +1574,8 @@ def attention_merge_kernel(
                     acc = acc * a1 + p_out[unsafe_offset=base + d] * a2
                 run_sum = run_sum * a1 + ps * a2
                 run_max = new_max
+    if tid == 0 and run_sum == Float32(0.0):
+        err[unsafe_offset=0] = 1
     if d < hd:
         y[unsafe_offset=head * hd + d] = acc / run_sum
 

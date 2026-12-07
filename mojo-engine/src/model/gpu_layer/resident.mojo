@@ -30,7 +30,7 @@ from config import (
     DEFAULT_ATTN_TILE_POSITIONS,
 )
 from diag import log_debug
-from gpu.context import GpuRuntime
+from gpu.context import GpuRuntime, create_zero_i32, download_i32
 from gpu.kv_store import DeviceKvStore
 from gpu.weights import (
     DeviceSlotF32,
@@ -1608,6 +1608,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
                     kv.widen_scales_fp8(layer, True),
                     kv_heads,
                 )
+            var merge_err = create_zero_i32(rt, 1)
             rt.ctx.enqueue_function[attention_merge_kernel](
                 p_out_w,
                 p_max_w,
@@ -1616,9 +1617,15 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
                 Int32(q_heads),
                 Int32(head_dim),
                 Int32(splits),
+                merge_err,
                 grid_dim=q_heads,
                 block_dim=ATTN_THREADS,
             )
+            if download_i32(rt, merge_err, 1)[0] != 0:
+                raise Error(
+                    "attention_split_empty_partials: every split"
+                    " partial for head is empty (device merge)"
+                )
             rt.release_f32(p_out_w^, splits * q_heads * head_dim)
             rt.release_f32(p_max_w^, splits * q_heads)
             rt.release_f32(p_sum_w^, splits * q_heads)
@@ -1676,6 +1683,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
                 first_slot,
                 capacity,
             )
+            var merge_err = create_zero_i32(rt, 1)
             rt.ctx.enqueue_function[attention_merge_kernel](
                 p_out,
                 p_max,
@@ -1684,9 +1692,15 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
                 Int32(q_heads),
                 Int32(head_dim),
                 Int32(splits),
+                merge_err,
                 grid_dim=q_heads,
                 block_dim=ATTN_THREADS,
             )
+            if download_i32(rt, merge_err, 1)[0] != 0:
+                raise Error(
+                    "attention_split_empty_partials: every split"
+                    " partial for head is empty (device merge)"
+                )
             rt.release_f32(p_out^, splits * q_heads * head_dim)
             rt.release_f32(p_max^, splits * q_heads)
             rt.release_f32(p_sum^, splits * q_heads)
@@ -1744,6 +1758,7 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             splits,
             attn_reduce_tree,
         )
+        var merge_err = create_zero_i32(rt, 1)
         rt.ctx.enqueue_function[attention_merge_kernel](
             p_out,
             p_max,
@@ -1752,9 +1767,15 @@ def attention_device_resident_cfg[Store: DeviceKvStore](
             Int32(q_heads),
             Int32(head_dim),
             Int32(splits),
+            merge_err,
             grid_dim=q_heads,
             block_dim=ATTN_THREADS,
         )
+        if download_i32(rt, merge_err, 1)[0] != 0:
+            raise Error(
+                "attention_split_empty_partials: every split"
+                " partial for head is empty (device merge)"
+            )
         # The partials are dead once the merge is enqueued
         # (single in-order queue: the merge reads them before
         # any later launch can rewrite them). Return them to

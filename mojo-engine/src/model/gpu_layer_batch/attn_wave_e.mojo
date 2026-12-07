@@ -181,12 +181,15 @@ def attention_batch_merge_kernel(
     num_q_heads: Int32,
     head_dim: Int32,
     splits: Int32,
+    err: Pointer[Int32, MutAnyOrigin],
 ):
     """Batched split-KV merge: one block per (batch
     element, Q head); splits combined in order with the
     exact logsumexp rescaling of attention_merge_kernel,
     including the empty-partial skip and the first-non-
-    empty adoption."""
+    empty adoption. The all-empty case is reported
+    through the error flag exactly as in
+    attention_merge_kernel (cycle-3 fix G013)."""
     var qh = Int(num_q_heads)
     var idx = Int(block_idx.x)
     var head = idx % qh
@@ -216,6 +219,8 @@ def attention_batch_merge_kernel(
                     acc = acc * a1 + p_out[unsafe_offset=base + d] * a2
                 run_sum = run_sum * a1 + ps * a2
                 run_max = new_max
+    if tid == 0 and run_sum == Float32(0.0):
+        err[unsafe_offset=0] = 1
     if d < hd:
         y[unsafe_offset=b * qh * hd + head * hd + d] = acc / run_sum
 

@@ -88,32 +88,49 @@ def header_content_length(raw: String) raises -> Int:
     # match as if it were the header.
     var hend = find_header_end(raw)
     var head = raw if hend == -1 else String(raw[byte=0:hend])
-    var lower = head.lower()
-    var needle = String("content-length:")
-    var at = _find_substring(lower, needle, 0)
-    if at == -1:
-        return 0
-    var i = at + needle.byte_length()
-    var bytes = head.as_bytes()
-    while i < len(bytes) and bytes[i] == 32:
-        i += 1
-    var value = 0
-    var digits = 0
-    while i < len(bytes) and 48 <= Int(bytes[i]) and Int(bytes[i]) <= 57:
-        # Cycle-1 fix L28: checked accumulation (see
-        # json_int_field) - a wrapping Content-Length
-        # would defeat the body cap it feeds.
-        if value > (9223372036854775807 - 9) // 10:
+    # Cycle-3 fix G160 (S1-46): scan header LINES, not the
+    # whole block: a line whose name, trimmed and
+    # lowercased, equals "content-length" exactly (so
+    # X-Content-Length cannot spoof it), the value must be
+    # all digits after trimming, and two such lines that
+    # disagree refuse instead of resolving first-wins.
+    var found = -1
+    var lines = head.split("\n")
+    for li in range(1, len(lines)):
+        var line = String(lines[li].strip())
+        var colon = line.find(":")
+        if colon < 0:
+            continue
+        var name = String(line[byte=0:colon].strip()).lower()
+        if name != "content-length":
+            continue
+        var vtext = String(line[byte = colon + 1 : line.byte_length()].strip())
+        if vtext == "":
+            raise Error("serve_http_bad_request: bad Content-Length header")
+        var value = 0
+        var vbytes = vtext.as_bytes()
+        for vi in range(len(vbytes)):
+            if not (48 <= Int(vbytes[vi]) and Int(vbytes[vi]) <= 57):
+                raise Error(
+                    "serve_http_bad_request: bad Content-Length header"
+                )
+            # Cycle-1 fix L28: checked accumulation (see
+            # json_int_field) - a wrapping Content-Length
+            # would defeat the body cap it feeds.
+            if value > (9223372036854775807 - 9) // 10:
+                raise Error(
+                    "serve_number_out_of_range: Content-Length exceeds"
+                    " the representable range"
+                )
+            value = value * 10 + (Int(vbytes[vi]) - 48)
+        if found != -1 and value != found:
             raise Error(
-                "serve_number_out_of_range: Content-Length exceeds"
-                " the representable range"
+                "serve_http_bad_request: conflicting Content-Length headers"
             )
-        value = value * 10 + (Int(bytes[i]) - 48)
-        digits += 1
-        i += 1
-    if digits == 0:
-        raise Error("serve_http_bad_request: bad Content-Length header")
-    return value
+        found = value
+    if found == -1:
+        return 0
+    return found
 
 
 def parse_http_request(raw: String) raises -> HttpRequest:

@@ -138,8 +138,10 @@ def is_numeric_cp(cp: Int) -> Bool:
 def is_letter_cp(cp: Int) -> Bool:
     """Approximation of the Alphabetic property: Rust's
     char::is_alphabetic. Curated ranges; see the module header
-    for the deviation note. Digits are checked before this in
-    classify(), so broad script blocks may span digit subranges.
+    for the deviation note. Digits are checked before the
+    ranges below, inside this function itself (the
+    is_numeric_cp guard at the top of is_letter_cp), so
+    broad script blocks may span digit subranges.
     """
     # Cycle-1 fix L35: the digits-first classification
     # the header and this docstring promise - a codepoint

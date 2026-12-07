@@ -267,6 +267,13 @@ def run() raises:
                         + String(plan.refused),
                     )
                 st.config = plan.config.copy()
+                # Cycle-3 fix G161 (S1-47): the tokenizer's
+                # merge_mode is a field on the already-built
+                # Tokenizer, assigned once at boot; a reload
+                # that reports TOKENIZER_MERGE applied must
+                # re-assign it or the running tokenizer
+                # keeps the old loop.
+                st.tok.merge_mode = st.config.tokenizer.merge
             except e:
                 st.note(
                     "settings.reload",

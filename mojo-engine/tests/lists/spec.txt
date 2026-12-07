@@ -8,6 +8,7 @@ test_verify_wrap.mojo
 test_verify_gemv_typed.mojo
 test_gpu_verify_vm.mojo
 test_gpu_dflash_vm.mojo
+test_gpu_dflash_model_vm.mojo
 test_gpu_spec_session_vm.mojo
 test_dflash_block_proj.mojo
 test_gpu_argmax_vm.mojo

@@ -1,4 +1,4 @@
-# device_kv_kernels.mojo - The seven device kernels of the
+# device_kv_kernels.mojo - The six device kernels of the
 # device KV cache (split from device_kv.mojo, cycle-2 fix
 # G061: one feature per module, no behavior change): the
 # scatter / gather / visible-gather / row-copy / batch

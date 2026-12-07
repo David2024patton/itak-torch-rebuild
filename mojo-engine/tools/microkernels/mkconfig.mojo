@@ -14,7 +14,7 @@
 # and refusals are the engine's, not a reimplementation.
 #
 # WHY THE SWITCH LIVES HERE AND NOT IN THE ENGINE
-# REGISTRY. The settings registry (86 knobs at the
+# REGISTRY. The settings registry (123 knobs at the
 # freeze) is the inventory of values the ENGINE reads
 # while it runs; every entry has an owning engine
 # module whose behavior it steers. Nothing in the

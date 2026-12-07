@@ -88,6 +88,24 @@ def error_json(code: String, message: String) -> String:
     return out
 
 
+def status_for_error_code(code: String, default_status: Int) -> Int:
+    """The HTTP status a named refusal maps to (cycle-3
+    fix G163, S1-49): the one shared mapping for the
+    dispatch layer and the serve accept loop, so a
+    refusal raised before dispatch (an oversized body in
+    read_request) keeps its named status (413) instead of
+    being flattened to the connection path's 400."""
+    if code == "serve_body_too_large":
+        return 413
+    if code == "serve_http_bad_request":
+        return 400
+    if code == "serve_model_not_found":
+        return 404
+    if code == "serve_ingest_bad_bundle":
+        return 400
+    return default_status
+
+
 def error_code_of(err: String) -> String:
     """The refusal name at the start of an error string, up to
     the first ':' or space - how a named refusal becomes the

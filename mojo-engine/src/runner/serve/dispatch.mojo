@@ -49,6 +49,7 @@ from serve.server import (
     ingest_result_json,
     mcp_tools_json,
     parse_attachment_request,
+    status_for_error_code,
 )
 from runner.serve.chat import _do_chat
 from runner.serve.mcp import _jsonrpc, _mcp_call
@@ -142,15 +143,9 @@ def _dispatch(mut st: ServeState, raw: String) -> String:
     except e:
         var msg = String(e)
         var code = error_code_of(msg)
-        status = 422
-        if code == "serve_body_too_large":
-            status = 413
-        elif code == "serve_http_bad_request":
-            status = 400
-        elif code == "serve_model_not_found":
-            status = 404
-        elif code == "serve_ingest_bad_bundle":
-            status = 400
+        # Cycle-3 fix G163 (S1-49): the shared mapping in
+        # serve/server.mojo, also used by the accept loop.
+        status = status_for_error_code(code, 422)
         st.stats.note_error()
         st.note("serve.refusal", code + ": " + msg)
         body = error_json(code, msg)

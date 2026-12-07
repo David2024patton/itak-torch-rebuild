@@ -111,6 +111,7 @@ from serve.http import (
 from serve.server import (
     error_code_of,
     error_json,
+    status_for_error_code,
 )
 from serve.socket import TcpListener, close_conn, read_request, send_all
 from tokenizer.gguf_vocab import load_tokenizer_data
@@ -315,10 +316,14 @@ def run() raises:
             tel.flush()
             ledger.record_refusal("serve.connection", String(e))
             try:
+                # Cycle-3 fix G163 (S1-49): the shared
+                # mapping, so an oversized body raised by
+                # read_request answers 413 here too, not a
+                # flattened 400.
                 send_all(
                     cfd,
                     build_http_response(
-                        400,
+                        status_for_error_code(error_code_of(String(e)), 400),
                         "application/json",
                         error_json(error_code_of(String(e)), String(e)),
                     ),

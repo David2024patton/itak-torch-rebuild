@@ -496,9 +496,11 @@ impl KvCache {
     /// This is the constructor a snapshot restore uses instead of
     /// replaying [`KvCache::append`] once per position: a replay
     /// must first append zero rows for every position a windowed
-    /// layer has already evicted (129,024 positions for a
-    /// full-context Glimmer snapshot, roughly 160 MB of host-side
-    /// zero traffic at a 4k-token prefix), while the bulk form
+    /// layer has already evicted (2,048 evicted positions per
+    /// windowed layer at a 4k-token prefix, roughly 160 MB of
+    /// host-side zero traffic across the 39 windowed layers;
+    /// 129,024 evicted positions per windowed layer for a
+    /// full-context snapshot), while the bulk form
     /// writes only the rows the snapshot actually carries.
     ///
     /// The installed state is exactly the replay's state. A

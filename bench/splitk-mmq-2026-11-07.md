@@ -163,9 +163,13 @@ The new traffic is the partials round trip:
 `splits x batch x out_rows` f32 written and re-read,
 plus one reduction dispatch per projection. At the KV
 shape, factor 8, batch 64: about 1 MB of extra traffic
-against 13.7 MB of weight bytes the dispatch streams -
-worth paying only if the occupancy win is real, which
-is the card's question, not this note's claim.
+(8 x 64 x 256 x 4 B x 2 = 1.05 MB written and re-read)
+against the per-dispatch weight stream the cited profile
+derives, 1.41 MB (3.2 GB/s x 446 us,
+bench/prefill-profile-2026-11-05.md): a ~70% overhead
+against that stream, not ~7% - worth paying only if the
+occupancy win is real, which is the card's question, not
+this note's claim.
 
 ## Drift analysis
 

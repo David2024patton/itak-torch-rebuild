@@ -124,6 +124,7 @@ practical purposes). Per-token logit differences are small and
 signed both ways (13796: +0.0245; 262: -0.0088; 290: -0.0404;
 1085: +0.0133), so this is neither a uniform shift nor a scale
 error. Top-1 probability: ours 0.403462, reference 0.396118.
+Instrument note: this reference value comes from the cb_dump llama_decode dump (compare.txt prints it truncated as 0.3961); the llama-server top5 fixture for the same prompt and token records 0.396216. The two llama.cpp paths differ by 9.8e-5 on this probability; the residue quoted here is measured against the cb_dump value.
 
 One observation from our run's diagnostic stream, recorded for
 completeness: the loader logged two metadata events

@@ -1101,7 +1101,7 @@ def test_record_provenance_required() raises:
         "MEASURED",
         "decode=40.5;commit="
         + PROV_COMMIT
-        + ";executor=tests/server_proof_decode_price9.mojo (plain decode legs)",
+        + ";executor=the in-tree timing executor (decode leg; the executor the first-card correction folded timing15's threading into)",
     )
     var err = _record_error(missing)
     assert_true(
@@ -1114,7 +1114,7 @@ def test_record_provenance_required() raises:
         "MEASURED",
         "decode=40.5;commit="
         + PROV_COMMIT
-        + ";executor=tests/server_proof_decode_price9.mojo (plain decode legs)"
+        + ";executor=the in-tree timing executor (decode leg; the executor the first-card correction folded timing15's threading into)"
         + ";log_sha256="
         + PROV_SHA,
     )
@@ -1294,8 +1294,12 @@ def test_stage_executor_unwired_strings() raises:
         "fingerprint must read unwired",
     )
     assert_true(
-        find_sub(stage_executor("decode"), "server_proof_decode_price9") >= 0,
+        find_sub(stage_executor("decode"), "in-tree timing executor") >= 0,
         "decode keeps its wired executor",
+    )
+    assert_true(
+        find_sub(stage_executor("decode_attn"), "server_proof_decode_price9") >= 0,
+        "decode_attn keeps its wired executor",
     )
 
 

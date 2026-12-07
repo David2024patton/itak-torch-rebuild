@@ -205,25 +205,21 @@ def test_gemm_refuses_bad_shapes_by_name() raises:
         refused = String(e).find("gemm_bad_shape") != -1
     assert_true(refused, "negative rows must refuse by name")
     assert_equal(len(w), 16)
-    # Cycle-3 fix G012: the F32 twins refuse the tail
-    # shapes the device kernels cannot compute in full,
-    # instead of silently dropping remainder columns.
+    # Cycle-3 G012, as dispositioned PARTIAL by the parent:
+    # seat 1 (S1-08) forbade changing the CPU twins, so the
+    # twin-side tail refusals landed under seat 2's route were
+    # reverted; the F32 twins compute tail shapes in full,
+    # exactly as at the cycle-3 freeze. The refusal lives only
+    # in the device launch wrapper (resident F32 GEMM), and
+    # seat 1's remainder pass stays open under S1-08.
     var wf = List[Float32](capacity=8 * 400)
     wf.resize(8 * 400, Float32(0.0))
     var xf = List[Float32](capacity=400)
     xf.resize(400, Float32(0.0))
-    refused = False
-    try:
-        _ = f32_gemv_cpu(wf, xf, 8, 400)
-    except e:
-        refused = String(e).find("f32_gemv_cpu_bad_shape") != -1
-    assert_true(refused, "f32 gemv cols=400 must refuse by name")
-    refused = False
-    try:
-        _ = f32_gemm_cpu(wf, xf, 1, 8, 400)
-    except e:
-        refused = String(e).find("gemm_bad_shape") != -1
-    assert_true(refused, "f32 gemm cols=400 must refuse by name")
+    var yv = f32_gemv_cpu(wf, xf, 8, 400)
+    assert_equal(len(yv), 8)
+    var yg = f32_gemm_cpu(wf, xf, 1, 8, 400)
+    assert_equal(len(yg), 8)
 
 
 def main() raises:

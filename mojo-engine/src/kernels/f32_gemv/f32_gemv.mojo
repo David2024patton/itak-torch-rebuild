@@ -236,13 +236,6 @@ def check_shape(
             + " x "
             + String(cols)
         )
-    if cols % F32_THREADS != 0:
-        raise Error(
-            kind
-            + "_bad_shape: cols must be a multiple of 256"
-            + " (the F32 kernel stride), got "
-            + String(cols)
-        )
     if w_len != rows * cols * elem_bytes:
         raise Error(
             kind

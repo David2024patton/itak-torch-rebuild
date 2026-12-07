@@ -294,12 +294,6 @@ def f32_gemm_cpu(
 ) raises -> List[Float32]:
     """F32 GEMM on the host: f32_gemv_cpu per batch row."""
     check_gemm_dims("f32_gemm", batch, rows, cols)
-    if cols % F_THREADS != 0:
-        raise Error(
-            "gemm_bad_shape: f32 cols must be a multiple of"
-            " the 128-thread kernel stride, got "
-            + String(cols)
-        )
     if len(w) != rows * cols:
         raise Error(
             "gemm_bad_shape: f32 weights have "

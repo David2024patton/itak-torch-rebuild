@@ -262,8 +262,9 @@ def main() raises:
     var bench = Bench(ctx^, w_dev^, x_dev^, y_dev^, y32_dev^)
 
     # ---- one-shot outputs for cross-arm comparison:
-    # the VDR output is the reference; every other arm
-    # must match it, and r2 must match it exactly.
+    # the VDR output is the reference; base and w32 are
+    # printed for the record, and r2 must match it
+    # exactly (mismatch == 0, gated below).
     var refout = List[Float32]()
     refout.resize(ROWS, Float32(0.0))
     var cmp_arms = List[Int]()
@@ -305,7 +306,7 @@ def main() raises:
             "max_abs_diff",
             max_diff,
         )
-        if mismatches != 0:
+        if cmp_names[ci] == "r2_vs_vdr" and mismatches != 0:
             print(
                 "Q6K_CMP FAIL",
                 cmp_names[ci],

@@ -15,11 +15,15 @@
 #        MOJO_ENGINE_GPU=1 mojo run -I src tests/server_proof_gpu_generate.mojo
 #   2. The end-to-end runner on the GPU path:
 #        MOJO_ENGINE_GPU=1 mojo run -I src src/runner/generate_main.mojo
-#      TWO runs when the first completes (exit 0): run 1 is the
-#      warmup, run 2 is the timed run. Both runs' numbers are
-#      printed; the summary's unprefixed GPU numbers are run 2's
-#      when run 2 exists, run 1's otherwise. No cherry-picking:
-#      if only one run completes, that is stated (TIMED_RUN=1).
+#      FOUR runs: run 1 is the warmup, runs 2-4 are the
+#      timed runs. All runs' numbers are printed; the
+#      summary's unprefixed GPU numbers are the median
+#      timed run's (the run whose decode_ms is the median
+#      of runs 2-4; see TIMED_RUN/TIMED_RUNS and the
+#      DECODE_MS_MEDIAN/MIN/MAX lines). No cherry-picking:
+#      in --extract-only mode with fewer logs supplied,
+#      the runs present are the timed set, and run 1 alone
+#      is the timed run when no later log is supplied.
 #   3. OPTIONAL fresh CPU control, only with --with-cpu-control:
 #      ONE run of the same runner on the same staged tree with
 #      MOJO_ENGINE_GPU unset. "Interleaving" in this wave means

@@ -216,13 +216,15 @@ impl Metadata {
     /// Float read as f32. Accepts f32 storage, and f64 storage only
     /// when the value narrows to f32 exactly (the module's lossless
     /// contract): a lossy narrowing refuses with the mismatch error
-    /// instead of silently returning a different number.
+    /// instead of silently returning a different number. NaN
+    /// narrows to NaN and the infinities narrow to themselves, so
+    /// non-finite values are accepted, not refused as a mismatch.
     pub fn get_f32(&self, key: &str) -> Result<f32> {
         match self.require(key)? {
             MetadataValue::Float32(v) => Ok(*v),
             MetadataValue::Float64(v) => {
                 let narrowed = *v as f32;
-                if f64::from(narrowed) == *v {
+                if v.is_nan() || f64::from(narrowed) == *v {
                     Ok(narrowed)
                 } else {
                     Err(self.mismatch(key, "f32"))
@@ -395,7 +397,7 @@ impl Metadata {
                     // narrowing refuses instead of silently
                     // returning a different number.
                     let narrowed = *v as f32;
-                    if f64::from(narrowed) == *v {
+                    if v.is_nan() || f64::from(narrowed) == *v {
                         out.push(narrowed);
                     } else {
                         return Err(GgufError::MetadataTypeMismatch {
@@ -608,6 +610,40 @@ mod tests {
             matches!(err, GgufError::MetadataTypeMismatch { .. }),
             "error: {err}"
         );
+    }
+
+    #[test]
+    fn get_f32_accepts_nan_and_infinities_from_f64() {
+        let md = Metadata::from_entries(vec![
+            (
+                "lane_f32_probe.nan".to_string(),
+                MetadataValue::Float64(f64::NAN),
+            ),
+            (
+                "lane_f32_probe.pos_inf".to_string(),
+                MetadataValue::Float64(f64::INFINITY),
+            ),
+            (
+                "lane_f32_probe.neg_inf".to_string(),
+                MetadataValue::Float64(f64::NEG_INFINITY),
+            ),
+            (
+                "lane_f32_probe.nan_arr".to_string(),
+                MetadataValue::Array(vec![MetadataValue::Float64(f64::NAN)]),
+            ),
+        ]);
+        assert!(md.get_f32("lane_f32_probe.nan").unwrap().is_nan());
+        assert_eq!(
+            md.get_f32("lane_f32_probe.pos_inf").unwrap(),
+            f32::INFINITY
+        );
+        assert_eq!(
+            md.get_f32("lane_f32_probe.neg_inf").unwrap(),
+            f32::NEG_INFINITY
+        );
+        let arr = md.get_f32_array("lane_f32_probe.nan_arr").unwrap();
+        assert_eq!(arr.len(), 1);
+        assert!(arr[0].is_nan());
     }
 
     #[test]

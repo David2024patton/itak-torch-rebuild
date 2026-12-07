@@ -293,7 +293,13 @@ def json_int_field(body: String, key: String, default: Int) raises -> Int:
         i += 1
     if digits == 0:
         raise Error("serve_bad_json: field '" + key + "' is not an integer")
-    if i < len(bytes) and (bytes[i] == 46 or bytes[i] == 101 or bytes[i] == 69):
+    # Cycle-3 fix G159 (S1-45): the same terminator
+    # discipline as the float and bool readers (L87,
+    # G332): the byte after the digits must be a legal
+    # JSON terminator, so "10x" refuses instead of
+    # parsing as 10. The '.'/'e'/'E' refusal is subsumed:
+    # none of those bytes is a terminator.
+    if i < len(bytes) and not _is_json_terminator(bytes[i]):
         raise Error("serve_bad_json: field '" + key + "' is not a whole number")
     return -value if neg else value
 

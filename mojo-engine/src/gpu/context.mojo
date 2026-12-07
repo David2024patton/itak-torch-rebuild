@@ -1118,6 +1118,14 @@ def create_zero_f32(
         _ = emit_span_oneshot("create_zero_f32")
         _ = log_debug("gpu", _diag_msg_17)
         raise Error(_diag_msg_17)
+    if n > 2147483647:
+        var _diag_msg_17b = (
+"gpu_copy_shape: zero float32 buffer length exceeds the"
+            " Int32 kernel-argument width, got "
+            + String(n)
+        )
+        _ = log_debug("gpu", _diag_msg_17b)
+        raise Error(_diag_msg_17b)
     var dev = rt.ctx.enqueue_create_buffer[DType.float32](n)
     var grid = (n + _ZERO_BLOCK - 1) // _ZERO_BLOCK
     rt.ctx.enqueue_function[zero_f32_kernel](
@@ -1139,6 +1147,14 @@ def create_zero_u8(
         _ = emit_span_oneshot("create_zero_u8")
         _ = log_debug("gpu", _diag_msg_18)
         raise Error(_diag_msg_18)
+    if n > 2147483647:
+        var _diag_msg_18b = (
+"gpu_copy_shape: zero uint8 buffer length exceeds the"
+            " Int32 kernel-argument width, got "
+            + String(n)
+        )
+        _ = log_debug("gpu", _diag_msg_18b)
+        raise Error(_diag_msg_18b)
     var dev = rt.ctx.enqueue_create_buffer[DType.uint8](n)
     var grid = (n + _ZERO_BLOCK - 1) // _ZERO_BLOCK
     rt.ctx.enqueue_function[zero_u8_kernel](

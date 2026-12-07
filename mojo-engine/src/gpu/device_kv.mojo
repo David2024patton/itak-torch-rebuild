@@ -87,6 +87,7 @@ from gpu.device_kv_plan import (
     kv_buffer_bytes,
     kv_capacity_positions,
     kv_gather_needed,
+    kv_i32_checked,
     kv_slot_of,
     kv_total_bytes,
     kv_visible_slot,
@@ -553,7 +554,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].k_buf,
             k_stage,
             Int32(row),
-            Int32(offset),
+            kv_i32_checked(offset, "offset"),
             grid_dim=1,
             block_dim=_KV_BLOCK,
         )
@@ -562,7 +563,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].v_buf,
             v_stage,
             Int32(row),
-            Int32(offset),
+            kv_i32_checked(offset, "offset"),
             grid_dim=1,
             block_dim=_KV_BLOCK,
         )
@@ -604,7 +605,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].k_buf,
             k_buf,
             Int32(row),
-            Int32(offset),
+            kv_i32_checked(offset, "offset"),
             grid_dim=1,
             block_dim=_KV_BLOCK,
         )
@@ -612,7 +613,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].v_buf,
             v_buf,
             Int32(row),
-            Int32(offset),
+            kv_i32_checked(offset, "offset"),
             grid_dim=1,
             block_dim=_KV_BLOCK,
         )
@@ -647,8 +648,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].k_buf,
             k_buf,
             Int32(row),
-            Int32(dst_offset),
-            Int32(src_offset),
+            kv_i32_checked(dst_offset, "dst_offset"),
+            kv_i32_checked(src_offset, "src_offset"),
             grid_dim=1,
             block_dim=_KV_SCATTER_BLOCK,
         )
@@ -656,8 +657,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             self.layers[layer].v_buf,
             v_buf,
             Int32(row),
-            Int32(dst_offset),
-            Int32(src_offset),
+            kv_i32_checked(dst_offset, "dst_offset"),
+            kv_i32_checked(src_offset, "src_offset"),
             grid_dim=1,
             block_dim=_KV_SCATTER_BLOCK,
         )
@@ -689,7 +690,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].k_buf,
                 k_buf,
                 Int32(row),
-                Int32(slots[0]),
+                kv_i32_checked(slots[0], "slots[0]"),
                 grid_dim=batch,
                 block_dim=_KV_SCATTER_BLOCK,
             )
@@ -697,7 +698,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].v_buf,
                 v_buf,
                 Int32(row),
-                Int32(slots[0]),
+                kv_i32_checked(slots[0], "slots[0]"),
                 grid_dim=batch,
                 block_dim=_KV_SCATTER_BLOCK,
             )
@@ -784,8 +785,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
             src,
             out,
             Int32(row),
-            Int32(first_slot),
-            Int32(window),
+            kv_i32_checked(first_slot, "first_slot"),
+            kv_i32_checked(window, "window"),
             grid_dim=stored,
             block_dim=_KV_BLOCK,
         )
@@ -903,7 +904,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].v_buf,
                 stage,
                 Int32(row),
-                Int32(slot * row),
+                kv_i32_checked(slot * row, "slot * row"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )
@@ -912,7 +913,7 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].k_buf,
                 stage,
                 Int32(row),
-                Int32(slot * row),
+                kv_i32_checked(slot * row, "slot * row"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )
@@ -978,8 +979,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 snap_keys,
                 self.layers[layer].k_buf,
                 Int32(row),
-                Int32(dst_off),
-                Int32(src_off),
+                kv_i32_checked(dst_off, "dst_off"),
+                kv_i32_checked(src_off, "src_off"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )
@@ -987,8 +988,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 snap_values,
                 self.layers[layer].v_buf,
                 Int32(row),
-                Int32(dst_off),
-                Int32(src_off),
+                kv_i32_checked(dst_off, "dst_off"),
+                kv_i32_checked(src_off, "src_off"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )
@@ -1067,8 +1068,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].k_buf,
                 cp.snap_keys,
                 Int32(row),
-                Int32(dst_off),
-                Int32(src_off),
+                kv_i32_checked(dst_off, "dst_off"),
+                kv_i32_checked(src_off, "src_off"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )
@@ -1076,8 +1077,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 self.layers[layer].v_buf,
                 cp.snap_values,
                 Int32(row),
-                Int32(dst_off),
-                Int32(src_off),
+                kv_i32_checked(dst_off, "dst_off"),
+                kv_i32_checked(src_off, "src_off"),
                 grid_dim=1,
                 block_dim=_KV_BLOCK,
             )

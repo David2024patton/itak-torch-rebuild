@@ -2,6 +2,7 @@
 # the device KV cache (split from device_kv.mojo, cycle-2
 # fix G061: one feature per module, no behavior change):
 # layout / size arithmetic (kv_capacity_positions,
+# kv_i32_checked,
 # kv_slot_of, kv_buffer_bytes, kv_total_bytes), the append
 # refusal / batch plan family (kv_append_refusal,
 # kv_append_batch_plan, kv_visible_slot, kv_gather_needed),
@@ -79,6 +80,30 @@ def _checked_mul(a: Int, b: Int, what: String) raises -> Int:
         _ = log_debug("gpu", _diag_msg_4)
         raise Error(_diag_msg_4)
     return a * b
+
+
+def kv_i32_checked(v: Int, what: String) raises -> Int32:
+    """Checked narrowing of a size / offset to the Int32
+    kernel-argument width (cycle-3 fix G039, seat S1-11).
+    Kernel launch arguments are Int32; an unchecked Int32(v)
+    past 2^31 - 1 wraps to a negative or small value and the
+    kernel silently processes nothing (or the wrong elements).
+    Refuses by name instead: negative values and values past
+    Int32.MAX raise gpu_kv_size_overflow. Geometry values
+    (row width, head_dim, num_kv_heads, scales-per-row) are
+    NOT routed through here; they are bounded by the model
+    geometry checks upstream."""
+    if v < 0 or v > 2147483647:
+        var _diag_msg_i32 = (
+"gpu_kv_size_overflow: "
+            + what
+            + " ("
+            + String(v)
+            + ") does not fit the Int32 kernel-argument width"
+        )
+        _ = log_debug("gpu", _diag_msg_i32)
+        raise Error(_diag_msg_i32)
+    return Int32(v)
 
 
 def kv_buffer_bytes(

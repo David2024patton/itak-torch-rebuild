@@ -15,7 +15,7 @@
 
 from std.testing import TestSuite, assert_true, assert_equal
 
-from gpu.device_kv import kv_append_batch_plan
+from gpu.device_kv import kv_append_batch_plan, kv_i32_checked
 from kv.cache import LayerKind
 
 
@@ -74,6 +74,26 @@ def test_plan_shape_refusal() raises:
     except e:
         refused = String(e)
     assert_true(refused.find("gpu_kv_shape_mismatch") != -1)
+
+def test_kv_i32_checked_bounds() raises:
+    # Cycle-3 fix G039 (seat S1-11): the checked narrowing
+    # helper passes the largest Int32 value, and refuses
+    # 2^31 and negative sizes/offsets by name instead of
+    # wrapping them into a silent no-op kernel launch.
+    assert_equal(Int(kv_i32_checked(2147483647, "offset")), 2147483647)
+    assert_equal(Int(kv_i32_checked(0, "offset")), 0)
+    var refused = String("")
+    try:
+        _ = kv_i32_checked(2147483648, "offset")
+    except e:
+        refused = String(e)
+    assert_true(refused.find("gpu_kv_size_overflow") != -1)
+    var refused_neg = String("")
+    try:
+        _ = kv_i32_checked(-1, "offset")
+    except e:
+        refused_neg = String(e)
+    assert_true(refused_neg.find("gpu_kv_size_overflow") != -1)
 
 
 def main() raises:

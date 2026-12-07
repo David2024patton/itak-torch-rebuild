@@ -45,6 +45,12 @@ def create_zero_f16(
             " positive, got "
             + String(n)
         )
+    if n > 2147483647:
+        raise Error(
+            "gpu_copy_shape: zero float16 buffer length exceeds the"
+            " Int32 kernel-argument width, got "
+            + String(n)
+        )
     var dev = rt.ctx.enqueue_create_buffer[DType.float16](n)
     var grid = (n + _ZERO_F16_BLOCK - 1) // _ZERO_F16_BLOCK
     rt.ctx.enqueue_function[zero_f16_kernel](

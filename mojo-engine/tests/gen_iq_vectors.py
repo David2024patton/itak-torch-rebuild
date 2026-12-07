@@ -8,7 +8,7 @@ transcription of ggml's reference dequantizers
 _iq3_xxs, _iq3_s, _iq1_s, _iq1_m, _iq4_xs), written
 separately from the engine's Mojo decoder code path. It
 reads the SAME codebook tables the engine loads
-(src/kernels/iq/tables/*.bin), builds two synthetic
+(src/kernels/iq/tables/*.bin), builds 128 synthetic
 256-element blocks per type from a fixed seed, computes
 the expected F32 outputs, and writes
 tests/fixtures/iq_vectors.bin:
@@ -18,7 +18,7 @@ tests/fixtures/iq_vectors.bin:
   per type:
     u32    ggml type id
     u32    block bytes
-    u32    block count (2)
+    u32    block count (128)
     per block:
       u8[block_bytes]  the stored block
       f32[256]         the expected decoded values
@@ -27,13 +27,19 @@ tests/test_iq_grid.mojo decodes the stored blocks with
 the engine's decoders and compares value for value.
 
 The synthetic blocks are seeded random bytes, except the
-f16 scale fields, which are pinned to finite values
-(random bytes would sometimes encode Inf/NaN scales,
-which neither implementation treats specially but which
-make useless test vectors). IQ1_M has no scale field:
-its block scale is reassembled from the scales bytes, so
-those bytes are pinned to patterns whose reassembled f16
-is finite, and the rest of the block stays random.
+f16 scale fields, which cycle through ten bit patterns
+(SCALE_PATTERNS below): ordinary finite values, both
+zeros, subnormals, maximum-finite, and +Inf / -Inf / NaN,
+so the scale edges a real tensor can carry are exercised
+instead of pinned away. Neither implementation treats a
+non-finite scale specially: it propagates arithmetically
+through the same products on both sides, so the
+exact-equality assertion is unchanged. IQ1_M has no
+scale field: its block scale is reassembled from the
+scales bytes, so those bytes are constructed to
+reassemble to the same pattern bits (asserted in
+iq1m_scales_bytes), and the rest of the block stays
+random.
 
 Regenerate after any table refresh:
   python3 tests/gen_iq_vectors.py
@@ -300,34 +306,65 @@ TYPES = [
     (23, "IQ4_XS", 136, deq_iq4_xs, 0),
 ]
 
-# f16 scale values, one per block (cycle-3 fix G080): the
-# trivial pair (1.0, -2.0), the largest finite f16 (65504),
-# the smallest subnormal, and zero, so the scale multiply in
-# every IQ dequantizer is verified at its exponent extremes
-# and at zero, not only where it is numerically trivial.
-D_BITS = [0x3C00, 0xC000, 0x7BFF, 0x0001, 0x0000]
-
-# IQ1_M pinned scales bytes (offsets 48..56): five patterns
-# whose reassembled f16 scales are finite. The reassembled
-# scale takes its bits from the scale words' high nibbles;
-# the last three patterns reassemble to 0x7BFF (65504),
-# 0x0001 (smallest subnormal), and 0x0000 (zero).
-IQ1M_SCALES = [
-    bytes([0x34, 0x12, 0x78, 0x56, 0xBC, 0x9A, 0xF0, 0x3E]),
-    bytes([0xFF, 0x0F, 0x21, 0x43, 0x65, 0x07, 0x89, 0x2A]),
-    bytes([0x00, 0xF0, 0x00, 0x0F, 0xB0, 0x00, 0x00, 0x70]),
-    bytes([0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
-    bytes([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+# f16 scale bit patterns, cycled by block number: two
+# ordinary finite values (different in sign and
+# magnitude), both zeros, the smallest and largest
+# subnormals, maximum-finite, +Inf, -Inf, and a NaN.
+SCALE_PATTERNS = [
+    0x3C00,  # 1.0
+    0xC000,  # -2.0
+    0x0000,  # +0.0
+    0x8000,  # -0.0
+    0x0001,  # smallest subnormal
+    0x03FF,  # largest subnormal
+    0x7BFF,  # maximum finite
+    0x7C00,  # +Inf
+    0xFC00,  # -Inf
+    0x7E00,  # NaN
 ]
+
+BLOCKS_PER_TYPE = 128
+
+
+def iq1m_scales_bytes(bits):
+    # IQ1_M reassembles its f16 scale from the TOP nibble
+    # of each of its four scale words (see deq_iq1_m):
+    # word 0 carries bits 0-3, word 1 bits 4-7, word 2
+    # bits 8-11, word 3 bits 12-15. Build the four words
+    # with the pattern's nibbles in those positions and
+    # assert the reassembly lands back on the pattern.
+    sc = [
+        (bits & 0xF) << 12,
+        ((bits >> 4) & 0xF) << 12,
+        ((bits >> 8) & 0xF) << 12,
+        ((bits >> 12) & 0xF) << 12,
+    ]
+    reassembled = (
+        (sc[0] >> 12)
+        | ((sc[1] >> 8) & 0xF0)
+        | ((sc[2] >> 4) & 0xF00)
+        | (sc[3] & 0xF000)
+    )
+    if reassembled != bits:
+        raise SystemExit(
+            "IQ1_M scales construction reassembles to"
+            " 0x%04X, not the pattern 0x%04X"
+            % (reassembled, bits)
+        )
+    out = bytearray()
+    for w in sc:
+        out += struct.pack("<H", w)
+    return bytes(out)
 
 
 def make_block(rng, block_bytes, d_off, blk_no, type_id):
     blk = bytearray(rng.randrange(256) for _ in range(block_bytes))
+    bits = SCALE_PATTERNS[blk_no % len(SCALE_PATTERNS)]
     if type_id == 29:
-        blk[48:56] = IQ1M_SCALES[blk_no]
+        blk[48:56] = iq1m_scales_bytes(bits)
     else:
-        blk[d_off] = D_BITS[blk_no] & 0xFF
-        blk[d_off + 1] = (D_BITS[blk_no] >> 8) & 0xFF
+        blk[d_off] = bits & 0xFF
+        blk[d_off + 1] = (bits >> 8) & 0xFF
     return bytes(blk)
 
 
@@ -338,8 +375,8 @@ def main():
     out += b"IQV1"
     out += struct.pack("<I", len(TYPES))
     for type_id, name, block_bytes, fn, d_off in TYPES:
-        out += struct.pack("<III", type_id, block_bytes, 5)
-        for blk_no in range(5):
+        out += struct.pack("<III", type_id, block_bytes, BLOCKS_PER_TYPE)
+        for blk_no in range(BLOCKS_PER_TYPE):
             blk = make_block(rng, block_bytes, d_off, blk_no, type_id)
             vals = fn(blk, t)
             if len(vals) != 256:
@@ -349,7 +386,7 @@ def main():
                 )
             out += blk
             out += struct.pack("<256f", *vals)
-        print("%s: 5 blocks written" % name)
+        print("%s: %d blocks written" % (name, BLOCKS_PER_TYPE))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as f:
         f.write(out)

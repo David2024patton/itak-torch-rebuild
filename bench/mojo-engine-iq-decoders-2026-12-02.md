@@ -116,7 +116,7 @@ behind a settings switch:
 - `MOJO_ENGINE_DEQUANT_IQ_GRID` (registry section
   kernels, behavior class), **default ON**. The default
   is justified on the record: the decode is
-  reference-proven below, Glimmer (the engine's standing
+  exact on two synthetic blocks per type (finite scales) plus a 2,304-value real-file spot check, Glimmer (the engine's standing
   model) holds no grid IQ tensors, so the default
   combination and both standing fingerprints cannot move;
   what the switch changes is only whether a previously
@@ -166,6 +166,32 @@ whose reassembled f16 scale is finite) and writes the
 expected F32 outputs to `tests/fixtures/iq_vectors.bin`.
 `tests/test_iq_grid.mojo` decodes the same blocks with
 the engine's decoders and compares all 3,584 values.
+
+Enlargement (cycle 3, S2K-F6): the generator now builds
+128 seeded blocks per type whose f16 scale fields cycle
+through ten bit patterns (ordinary finite values, both
+zeros, subnormals, maximum-finite, and +Inf / -Inf / NaN;
+IQ1_M's scales bytes are constructed to reassemble to
+the same pattern bits, asserted in the generator), and
+the fixture is regenerated at that size. Expected
+behavior for the non-finite patterns, stated per the
+prescription: all eight types are integer-exact (table
+lookup plus scale multiplication), and neither
+implementation treats a non-finite scale specially, so
+an Inf scale yields signed Inf outputs wherever the
+scaled grid value is nonzero (and NaN where a product is
+0 x Inf), and a NaN scale yields NaN outputs; the Python
+reference and the Mojo decoder perform the same
+products, so the exact-equality assertion is unchanged
+in form. The measured table below was filed from the
+original two-block run; the Mojo run over the enlarged
+fixture has since run on the cycle-3 redo lane
+(2026-12-06): tests/test_iq_grid.mojo passes 9/9 with
+worst abs diff 0.0 for every type over the 128 blocks
+per type, so the table's 0.0 figures now stand on the
+enlarged fixture as well. The ggml compiled-harness
+spot check remains owed: no compiled ggml harness
+exists in this tree.
 
 Measured worst absolute difference, per type:
 

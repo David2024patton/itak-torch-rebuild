@@ -3,7 +3,7 @@
 # Three layers, mirroring how the decode arm is wired:
 #   1. Reference vectors: tests/fixtures/iq_vectors.bin
 #      holds, per tabled type (the seven grid types plus
-#      IQ4_XS), five synthetic 256-element blocks plus the
+#      IQ4_XS), 128 synthetic 256-element blocks plus the
 #      expected F32 outputs computed by
 #      tests/gen_iq_vectors.py, an INDEPENDENT Python
 #      transcription of ggml's reference dequantizers
@@ -19,28 +19,6 @@
 #   2. Table loader refusals: missing manifest, malformed
 #      manifest, and a truncated table file each refuse
 #      BY NAME (fixtures under tests/fixtures/iq_tables_*).
-#      Each iq_tables_* directory is a full table set with
-#      exactly one planted mutation:
-#        iq_tables_nomanifest    no manifest.tsv at all
-#                                (iq_tables_manifest_missing)
-#        iq_tables_badmanifest   a malformed manifest row
-#                                (iq_tables_manifest_malformed)
-#        iq_tables_badelem       a manifest row naming a bad
-#                                element type
-#                                (iq_tables_manifest_malformed)
-#        iq_tables_swappedfiles  two manifest rows swapped
-#                                between files
-#                                (iq_tables_manifest_malformed)
-#        iq_tables_noversion     the format_version row is
-#                                absent
-#                                (iq_tables_manifest_malformed)
-#        iq_tables_version2      format_version 2
-#                                (unsupported IQ table format
-#                                version 2)
-#        iq_tables_badsize       one table file truncated
-#                                (iq_tables_bad_size)
-#        iq_tables_badhash       one table file byte-flipped
-#                                (iq_tables_bad_hash)
 #   3. Dispatcher contract: the plain dispatcher refuses
 #      tabled types as dequant_iq_tables_required; the
 #      tabled dispatcher with the switch off refuses with

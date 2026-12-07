@@ -137,6 +137,15 @@ test_iq_grid.mojo decodes all eight types' blocks
 through the tabled dispatcher and compares value for
 value.
 
+Fixture note (cycle 3): the append description above is
+the 2026-12-02 state of the fixture. The generator has
+since been extended to 128 seeded blocks per type with
+cycling f16 scale patterns (see the enlargement note in
+bench/mojo-engine-iq-decoders-2026-12-02.md), and
+tests/fixtures/iq_vectors.bin has been regenerated at
+that size; the sections are no longer byte-identical to
+the append state described here.
+
 Measured worst absolute difference:
 
 | type    | worst abs diff |

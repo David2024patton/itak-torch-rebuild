@@ -31,6 +31,8 @@ Whole-prefill arms (median of 3):
 
 Decode loop median in the same window: 26,694 us = 37.46 tok/s.
 
+Reconciliation note (cycle 3): Baseline readings of the pre-wave-1 default @512: 60.32 [56.8..66.0] (head-to-head window, timing5), 65.98 (wave-1 diagnosis window), 65.28 (wave-1 A/B window, flag OFF), 66.34 (2026-11-30 dispatch-default window). The campaign chain uses 65.28, the same-window A/B control; cross-window spread on this route is ~10%.
+
 Per-phase profile, one sliding layer (layer 0) at batch 512,
 wide path; whole layer 160.1 ms (global layer 3: 154.2 ms):
 

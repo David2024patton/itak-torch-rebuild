@@ -18,9 +18,7 @@ Production Glimmer (localhost:8080) stayed down; the stopped
 ## Headline
 
 - **Plain decode: the 35.45 tok/s figure holds on the cleared
-  card.** Three phase A passes on the verified-clear card read
-  35.68, 35.59, and 35.56 tok/s (details and one invocation
-  defect below). Clearing the card did not move plain decode;
+  card.** The gated corroboration for this verdict is the plain resident arm in bench/spec-gpu-port-2026-11-03.md (real Stage 1 prompt, GOLDEN: PASS, 35.66 tok/s); attempt 1's 35.56-35.68 band on this card was measured on the literal prompt "--draft=gpu" with no GOLDEN verdict and is retained only as a per-token-cost measurement (see Correction). Clearing the card did not move plain decode;
   the idle tenants were never its constraint.
 - **Spec phase B: NOT measured. It never ran.** Six phase B
   attempts across two windows all died the same way: the host
@@ -178,7 +176,7 @@ VRAM returned to its prior level after every kill.
 
 | Measure | Pressured card (2026-11-03/04) | Cleared card (2026-11-05) |
 |---|---|---|
-| Plain decode | 35.45 tok/s | 35.56-35.68 tok/s (attempt 1, verified clear); 35.48-35.84 with an idle tenant resident (run3). **35.45 confirmed.** |
+| Plain decode | 35.45 tok/s | 35.66 tok/s gated corroboration (bench/spec-gpu-port-2026-11-03.md); attempt 1 (wrong prompt, no GOLDEN) 35.56-35.68 and run3 (tenant resident) 35.48-35.84 as corroborating cost measurements only. **35.45 confirmed on the gated run.** |
 | Spec depth 1 verdict | 14.60 tok/s | not measured (phase B host-OOM) |
 | Spec depth 6 verdict | 9.21 tok/s | not measured (phase B host-OOM) |
 | Spec phase B failure mode | device-lost, VRAM arithmetic (autopsy) | host OOM kill at about 34.7 GB anon-rss, before round 1 |

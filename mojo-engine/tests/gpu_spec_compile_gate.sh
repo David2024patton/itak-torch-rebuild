@@ -5,7 +5,11 @@
 # it, not a new invention).
 #
 # Law: no device claim stands until the kernels compile
-# for the target. This gate has two steps:
+# for the target. This gate is COMPILE-ONLY: it compiles
+# and counts sidecars and builds the runner; it never
+# executes a kernel, so its PASS is compilation evidence
+# only, never a device run, and no filing may cite it as
+# one. This gate has two steps:
 #   1. Compile the launch probe (tests/gpu_spec_gate_
 #      probe.mojo, which enqueues every new device kernel
 #      of the wave) for gfx1100 with --emit asm, and

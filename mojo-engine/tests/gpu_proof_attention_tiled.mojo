@@ -24,15 +24,11 @@
 #   Every (tile, splits) trial config is correctness-checked
 #   on F4 before it is timed. The CPU split twin's output on
 #   F4 is also printed against the same reference.
-#   GATING: the bars gate the NEW path and the CPU split
-#   twin. The OLD kernel's lines are printed as BASELINE
-#   with their at-bar status and are NOT counted as
-#   failures: the old kernel was proven at its own fixture
-#   in Wave B, and its drift at fixture sizes it never ran
-#   is a recorded finding, not this lane's gate (window 1:
-#   old kernel at F5 stored-4096 NoPE measured rel
-#   1.0924672527787833e-05, outside the 1e-5 bar, while
-#   every new-path config at F5 passed).
+#   GATING: the bars gate the NEW path, the CPU split
+#   twin, and the OLD kernel at every fixture. The old
+#   kernel remains reachable from the host-chained layer
+#   step, so an OUTSIDE-BAR old-kernel line is a failure
+#   of this proof.
 #   TIMING: interleaved A/B (old launch, new launch,
 #   alternating order per round, per-launch averages from
 #   perf_counter_ns around enqueue+synchronize) for:
@@ -320,12 +316,15 @@ def main() raises:
         var v_dev = _upload(ctx, fx[3])
         var o_dev = ctx.enqueue_create_buffer[DType.float32](NQ * HD)
         # Old kernel: baseline line, printed with its
-        # at-bar status, never gated (see the header).
+        # at-bar status and gated like every other path
+        # (see the header's GATING paragraph).
         _launch_old(ctx, q_dev, k_dev, v_dev, o_dev, stored)
         ctx.synchronize()
         var got_old = _download(ctx, o_dev, NQ * HD)
         var m_old = _metrics(got_old, expected)
         var ok_old = _bar(m_old[0], m_old[1])
+        if not ok_old:
+            failures += 1
         print(
             "CORRECT",
             name,

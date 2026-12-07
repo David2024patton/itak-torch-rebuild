@@ -200,8 +200,13 @@ the decode GEMV route): 505.93 tok/s at 512 and
 (median rep times 1,014 ms and 2,245 ms). The hidden
 fingerprints read the standing pair on BOTH arms,
 every rep: **368.83943708986044 at 512 and
-99.86595419794321 at 1,022**. The route is
-bit-identical end to end, not only on the instrument.
+99.86595419794321 at 1,022**. The whole-model
+fingerprint (Float64 hidden-row sum + argmax) is
+identical on both arms; per-element bit-identity
+is proven at the instrument (Q6K_CMP above: 0
+mismatches, max abs diff 0.0), and whole-model
+per-element identity was not measured. (Wording
+narrowed at cycle 3, G022.)
 
 ### What the whole-model number does and does not say
 

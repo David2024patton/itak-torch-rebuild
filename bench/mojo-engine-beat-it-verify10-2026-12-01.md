@@ -214,8 +214,11 @@ finding); the fourth is the proof window of record:
   or hidden.
 - Prefill spots: lane 467.15 tok/s at 512 and 409.62 at 1,022
   against the standing 468.86 and 409.46; whole-prefill hidden
-  fingerprints bit-identical at both shapes (369.1010090652853
-  at 512, 99.85849310085177 at 1,022) on both trees.
+  fingerprints (Float64 hidden-row sum + argmax) identical at
+  both shapes (369.1010090652853 at 512, 99.85849310085177 at
+  1,022) on both trees. This proves equality of the sum and
+  argmax only; per-element identity was not measured. (Wording
+  narrowed at cycle 3, G022.)
 
 ## Session timing: the A/B, measured in the follow-up window
 

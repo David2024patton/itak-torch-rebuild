@@ -273,11 +273,14 @@ fuse_qkv_mixed_v, decode.ffn_pair to fuse_gate_up,
 prefill.gemm tokens_512 and tokens_1022plus to
 wmma_wide.
 
-Identity: arm A and arm C prefill fingerprints are
-bit-identical at both shapes (argmax 301 at 512,
-302 at 1,022; hidden_sum 369.1010090652853 at 512,
+Identity: arm A and arm C prefill fingerprints
+(Float64 hidden-row sum + argmax) are identical at
+both shapes (argmax 301 at 512, 302 at 1,022;
+hidden_sum 369.1010090652853 at 512,
 99.85849310085177 at 1,022, in every rep of both
-arms). The default-on path does not merely match
+arms). This proves equality of the sum and argmax
+only; per-element identity was not measured.
+(Wording narrowed at cycle 3, G022.) The default-on path does not merely match
 the manual set's speed; it computes the same
 numbers.
 
@@ -307,8 +310,9 @@ the same set on device with zero misses and zero
 losers, golden-passes every arm, matches the manual
 proven set's speed within noise on decode and both
 prefill shapes, beats the flags-off arm clearly,
-and produces bit-identical prefill output to the
-manual set. **The dispatch-default flip is now
+and produces prefill output whose fingerprint
+(Float64 hidden-row sum + argmax) is identical to
+the manual set's. **The dispatch-default flip is now
 fully proven, CPU and GPU. No default was adjusted
 by this window.**
 

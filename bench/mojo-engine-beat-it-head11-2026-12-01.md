@@ -240,10 +240,13 @@ the instrument's 666.21 to 786.74 GB/s.
 
 Prefill no-regression spots, both trees at default:
 base 470.59 at 512 and 409.62 at 1,022; lane 468.44
-and 409.13. Whole-prefill hidden fingerprints bit
-identical on both trees at both shapes
-(369.1010090652853 at 512, 99.85849310085177 at
-1,022, every rep).
+and 409.13. Whole-prefill hidden fingerprints (Float64
+hidden-row sum + argmax) identical on both trees
+at both shapes (369.1010090652853 at 512,
+99.85849310085177 at 1,022, every rep). This
+proves equality of the sum and argmax only;
+per-element identity was not measured. (Wording
+narrowed at cycle 3, G022.)
 
 Restore verified after both windows (8091, 18098,
 and the glimmer container's 8095 health 200, the

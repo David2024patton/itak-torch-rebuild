@@ -98,8 +98,9 @@ def attn_splitdot_team(tile: Int) -> Int:
     """Threads cooperating on one score in the split-dot
     kernel at a compiled tile: 4 at tiles up to 32, 2 at
     tile 64, sized so the score-partials scratch (group
-    x tile x team floats at the staged-head cap) is the
-    same 2,048 floats at every tile. Pure; the launcher
+    x tile x team floats at the staged-head cap of 16)
+    never exceeds 2,048 floats: 512 at tile 8, 1,024 at
+    tile 16, and 2,048 at tiles 32 and 64. Pure; the launcher
     instantiates exactly the (tile, team) pairs this
     returns, and the CPU mirror sums in the same team
     shape."""

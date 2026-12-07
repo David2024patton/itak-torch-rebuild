@@ -58,6 +58,20 @@ bash tests/test_list_check_test.sh >/dev/null 2>&1 \
 bash tests/run_server_proofs_classify_test.sh >/dev/null 2>&1 \
     || fail "server proofs classify self-test"
 
+# Upstream refusal-names receipt (cycle-2 fix G243's check,
+# wired into the gate by cycle-3 fix G164): every refusal name
+# in src/sampler/upstream_gpu.mojo's header must have a raise
+# site, and every raised sampler_* name must be in the header.
+bash tests/upstream_refusal_names_check.sh >/dev/null 2>&1 \
+    || fail "upstream refusal names check"
+
+# FP8 golden record check (wired by cycle-3 fix G164): the
+# generator's --check mode diffs its recomputed record against
+# the committed tests/golden/cache_fp8_record.txt and exits
+# nonzero on any drift.
+python3 tests/gen_fp8_golden.py --check >/dev/null 2>&1 \
+    || fail "fp8 golden record check"
+
 # Wave F2 Trap 2 gate: the WMMA disassembly gate. Compiles
 # the WMMA launch probe for gfx1100 and counts v_wmma_*
 # opcodes in the kernel sidecars; zero fails the suite, so

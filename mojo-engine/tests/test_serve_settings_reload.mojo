@@ -21,6 +21,7 @@ from config import (
     ModelKnobs,
     PathsKnobs,
     PrefillKnobs,
+    PrefixKnobs,
     SamplerKnobs,
     ServeKnobs,
     SpecKnobs,
@@ -214,6 +215,25 @@ def test_cycle3_memory_completions_refuse_by_name() raises:
     assert_true(_line_with(plan.lines, "SERVE_MODEL_LIFETIME"))
     assert_true(_line_with(plan.lines, "OTEL_FLUSH_MODE"))
     assert_true(_line_with(plan.lines, "REASON_LEDGER"))
+
+
+def test_prefix_max_blocks_change_refuses_by_name() raises:
+    # Cycle-3 fix G198 (S3-F2): PREFIX_MAX_BLOCKS is the
+    # prefix pool's construction-time capacity, flipped
+    # to memory class with the six kv/rope construction
+    # knobs. A candidate changing it refuses by name and
+    # keeps the running value, instead of reporting an
+    # apply the constructed pool would never see.
+    var running = EngineConfig()
+    var candidate = EngineConfig(prefix=PrefixKnobs(max_blocks=512))
+    var plan = plan_reload(running, candidate)
+    assert_equal(plan.applied, 0)
+    assert_equal(plan.refused, 1)
+    assert_equal(plan.config.prefix.max_blocks, running.prefix.max_blocks)
+    assert_true(
+        _line_with(plan.lines, "settings_reload_restart_required")
+    )
+    assert_true(_line_with(plan.lines, "PREFIX_MAX_BLOCKS"))
 
 
 def main() raises:

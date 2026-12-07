@@ -315,8 +315,32 @@ def test_registry_completeness() raises:
     # is constructed once at process start beside the
     # telemetry sink and holds both values for the
     # process's life, the OTEL endpoint's class).
-    assert_equal(behavior, 84)
-    assert_equal(memory, 39)
+    assert_equal(behavior, 77)
+    assert_equal(memory, 46)
+
+
+def test_construction_time_knobs_are_memory_class() raises:
+    # Cycle-3 fix G198 (S3-F2): seven knobs are resolved
+    # once at construction and stored on the constructed
+    # cache, pool, or runtime, so a live reload cannot
+    # apply them; they are memory class, and a live
+    # change refuses by name as restart-required.
+    var names = List[String]()
+    names.append("MOJO_ENGINE_KV_GLOBAL_GROWTH")
+    names.append("MOJO_ENGINE_ROPE_SPAN_POOL")
+    names.append("MOJO_ENGINE_PREFIX_MAX_BLOCKS")
+    names.append("MOJO_ENGINE_KV_READ_SEAM")
+    names.append("MOJO_ENGINE_KV_GATHER_SYNC")
+    names.append("MOJO_ENGINE_KV_APPEND_DIAG")
+    names.append("MOJO_ENGINE_KV_APPEND_DIAG_EVERY")
+    var specs = knob_specs()
+    for n in range(len(names)):
+        var found = False
+        for i in range(len(specs)):
+            if specs[i].env_name == names[n]:
+                found = True
+                assert_true(specs[i].memory)
+        assert_true(found)
 
 
 def test_knob_value_covers_every_registered_knob() raises:

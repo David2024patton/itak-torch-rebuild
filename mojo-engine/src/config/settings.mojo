@@ -259,10 +259,13 @@ def knob_specs() -> List[KnobSpec]:
         )
     )
     # prefix: policy is live (enforced at store time);
-    # block geometry defines block identity, restart-only.
+    # block geometry defines block identity, restart-only;
+    # max_blocks is the pool capacity stored on the pool
+    # at construction, memory class with the geometry
+    # (cycle-3 fix G198).
     specs.append(KnobSpec("MOJO_ENGINE_PREFIX_CACHE", "prefix", False))
     specs.append(KnobSpec("MOJO_ENGINE_PREFIX_BLOCK_TOKENS", "prefix", True))
-    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_MAX_BLOCKS", "prefix", False))
+    specs.append(KnobSpec("MOJO_ENGINE_PREFIX_MAX_BLOCKS", "prefix", True))
     specs.append(
         KnobSpec("MOJO_ENGINE_PREFIX_TOOL_CACHE_MAX", "prefix", False)
     )
@@ -271,25 +274,31 @@ def knob_specs() -> List[KnobSpec]:
     # parsed into KvKnobs by config/kv.mojo and resolved
     # by the kv modules at cache construction through
     # config.kv.env_or_file_value (cycle-3 critic fix
-    # G011; before it they read the environment only and
-    # settings-file values were silently ignored);
-    # all behavior: they steer future work, size nothing.
-    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG", "kv", False))
-    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG_EVERY", "kv", False))
-    specs.append(KnobSpec("MOJO_ENGINE_KV_GATHER_SYNC", "kv", False))
+    # G011) and stored on the constructed cache; memory
+    # class (cycle-3 fix G198): a live change cannot
+    # reach the already-constructed caches, so it
+    # refuses by name and takes effect at restart.
+    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG", "kv", True))
+    specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG_EVERY", "kv", True))
+    specs.append(KnobSpec("MOJO_ENGINE_KV_GATHER_SYNC", "kv", True))
     # Global-layer growth and the row read seam
     # (cycle-2 fix G204): resolved by the kv modules at
     # construction like the three above, through the
-    # G011 env_or_file_value routing; behavior class,
-    # they steer allocation timing and read shape.
-    specs.append(KnobSpec("MOJO_ENGINE_KV_GLOBAL_GROWTH", "kv", False))
-    specs.append(KnobSpec("MOJO_ENGINE_KV_READ_SEAM", "kv", False))
+    # G011 env_or_file_value routing, and stored on the
+    # constructed cache; memory class (cycle-3 fix
+    # G198): global growth preallocates the whole
+    # context at construction, sizing resident memory,
+    # and the read seam is bound to the constructed
+    # reader, so both are restart-only in effect.
+    specs.append(KnobSpec("MOJO_ENGINE_KV_GLOBAL_GROWTH", "kv", True))
+    specs.append(KnobSpec("MOJO_ENGINE_KV_READ_SEAM", "kv", True))
     # The GPU runtime's RoPE span buffer pool
-    # (cycle-2 fix G156): resolved by gpu/context at
-    # runtime creation like the kv resolvers above,
-    # through the G011 env_or_file_value routing;
-    # behavior class, it steers allocation timing.
-    specs.append(KnobSpec("MOJO_ENGINE_ROPE_SPAN_POOL", "kv", False))
+    # (cycle-2 fix G156): resolved once by gpu/context
+    # in GpuRuntime.create() through the G011 routing,
+    # selecting how many private span buffer pairs the
+    # runtime owns; memory class (cycle-3 fix G198):
+    # construction-time, restart-only in effect.
+    specs.append(KnobSpec("MOJO_ENGINE_ROPE_SPAN_POOL", "kv", True))
     # sampler: the whole family steers future sampling.
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TEMPERATURE", "sampler", False))
     specs.append(KnobSpec("MOJO_ENGINE_SAMPLE_TOP_K", "sampler", False))
@@ -1130,6 +1139,24 @@ def _copy_memory_knob(
         )
     elif env_name == "MOJO_ENGINE_PREFIX_BLOCK_TOKENS":
         dst.prefix.block_tokens = src.prefix.block_tokens
+    elif env_name == "MOJO_ENGINE_PREFIX_MAX_BLOCKS":
+        dst.prefix.max_blocks = src.prefix.max_blocks
+    elif env_name == "MOJO_ENGINE_KV_APPEND_DIAG":
+        # The field lives on KvKnobs (cycle-3 fix G011);
+        # the memory classification is what plan_reload
+        # keys on, and the merged config holds the
+        # running value like every other memory knob.
+        dst.kv.append_diag = src.kv.append_diag
+    elif env_name == "MOJO_ENGINE_KV_APPEND_DIAG_EVERY":
+        dst.kv.append_diag_every = src.kv.append_diag_every
+    elif env_name == "MOJO_ENGINE_KV_GATHER_SYNC":
+        dst.kv.gather_sync = src.kv.gather_sync
+    elif env_name == "MOJO_ENGINE_KV_GLOBAL_GROWTH":
+        dst.kv.global_growth = src.kv.global_growth
+    elif env_name == "MOJO_ENGINE_KV_READ_SEAM":
+        dst.kv.read_seam = src.kv.read_seam
+    elif env_name == "MOJO_ENGINE_ROPE_SPAN_POOL":
+        dst.kv.rope_span_pool = src.kv.rope_span_pool
     elif env_name == "MOJO_ENGINE_DISPATCH_ARCH":
         dst.dispatch.arch = src.dispatch.arch
     elif env_name == "MOJO_ENGINE_SERVE_HOST":

@@ -90,12 +90,40 @@ def main() raises:
     var cpb = cb.checkpoint(rt, 1)
     ok = _check("bf16 empty plan", cpb.snapshot_bytes(), 2 * cpb.row_len * 2) and ok
     cb.release_checkpoint(cpb)
+    var wb = DeviceKvCacheBf16.build(rt, _windowed_pattern(), 2, 4, 64)
+    for pos in range(2):
+        var r = _row(Float32(pos + 1))
+        wb.append(rt, 0, r, r.copy(), pos)
+    var wcpb = wb.checkpoint(rt, 2)
+    if wcpb.plan.entries() == 0:
+        print("SNAPSHOT BYTES MISS bf16 windowed plan empty")
+        ok = False
+    ok = _check(
+        "bf16 non-empty plan",
+        wcpb.snapshot_bytes(),
+        2 * wcpb.plan.entries() * wcpb.row_len * 2,
+    ) and ok
+    wb.release_checkpoint(wcpb)
 
     # f16 route.
     var cf = DeviceKvCacheF16.build(rt, _global_pattern(), 2, 4, 64)
     var cpf = cf.checkpoint(rt, 1)
     ok = _check("f16 empty plan", cpf.snapshot_bytes(), 2 * cpf.row_len * 2) and ok
     cf.release_checkpoint(cpf)
+    var wf = DeviceKvCacheF16.build(rt, _windowed_pattern(), 2, 4, 64)
+    for pos in range(2):
+        var r = _row(Float32(pos + 1))
+        wf.append(rt, 0, r, r.copy(), pos)
+    var wcpf = wf.checkpoint(rt, 2)
+    if wcpf.plan.entries() == 0:
+        print("SNAPSHOT BYTES MISS f16 windowed plan empty")
+        ok = False
+    ok = _check(
+        "f16 non-empty plan",
+        wcpf.snapshot_bytes(),
+        2 * wcpf.plan.entries() * wcpf.row_len * 2,
+    ) and ok
+    wf.release_checkpoint(wcpf)
 
     # fp8 route: codes at 1 B plus scales at 4 B.
     var c8 = DeviceKvCacheFp8.build(rt, _global_pattern(), 2, 4, 64)

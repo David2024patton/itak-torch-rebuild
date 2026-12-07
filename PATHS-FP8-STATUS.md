@@ -75,8 +75,9 @@ Build record (on the lane's base, 2026-12-02):
   back as their own line.
 - [x] model/gpu_model.mojo: construction switch builds
   the FP8 store behind cache_dtype=fp8.
-- [x] Tier 2 golden record: format defined, first
-  record host-generated, suite verifies against it.
+- [x] Tier 2 self-consistency record (host-generated;
+  independent E4M3 cross-check owed): format defined,
+  first record host-generated, suite verifies against it.
 - [x] Map refreshed in-lane (PL-CACHE-FP8, wires
   W155-W159 on the build tree; 98 nodes / 159 wires on
   the lane's base); DECISIONS entry; filing completed.

@@ -1501,6 +1501,24 @@ def parse_gguf_open(mut reader: Reader, path: String) raises -> GgufFile:
                     + String(file_len)
                     + " bytes); the file is truncated or corrupt"
                 )
+        else:
+            # Cycle-3 fix G153 (S1-36): an unsized tensor's
+            # length is unknowable here, but its start is
+            # not: a start past EOF refuses by the same
+            # name instead of parsing clean.
+            if (
+                tensors[i].rel_offset > file_len
+                or data_start + tensors[i].rel_offset > file_len
+            ):
+                raise Error(
+                    "gguf_tensor_out_of_bounds: unsized tensor "
+                    + tensors[i].name
+                    + " starts at "
+                    + String(data_start + tensors[i].rel_offset)
+                    + ", past the end of the file ("
+                    + String(file_len)
+                    + " bytes); the file is truncated or corrupt"
+                )
 
     # Trailing-byte audit (the Malspark gap: payload bytes
     # appended after the last tensor are invisible to every
@@ -1516,12 +1534,30 @@ def parse_gguf_open(mut reader: Reader, path: String) raises -> GgufFile:
     var accounted_end = data_start
     if accounted_end > file_len:
         accounted_end = file_len
+    var has_unsized = False
     for i in range(len(tensors)):
         var n = tensors[i].byte_len()
         if n != -1:
             var end = data_start + tensors[i].rel_offset + n
             if end > accounted_end:
                 accounted_end = end
+        else:
+            has_unsized = True
+    if has_unsized:
+        # Cycle-3 fix G153 (S1-36): an unsized tensor's
+        # bytes cannot be accounted, so the tail is
+        # unaccountable rather than trailing: extend the
+        # accounted end to the file end and say the audit
+        # is blind for this file, instead of counting
+        # real tensor data as trailing bytes.
+        accounted_end = file_len
+        _ = log_debug(
+            "gguf",
+            "gguf_trailing_audit_blind: the file declares"
+            " unsized tensor(s) whose byte lengths are"
+            " unknowable, so the trailing-byte audit cannot"
+            " account the tail of this file",
+        )
     var trailing_bytes = file_len - accounted_end
     if trailing_bytes > 0:
         _ = log_debug(

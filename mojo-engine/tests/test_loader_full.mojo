@@ -590,6 +590,53 @@ def test_trailing_bytes_zero_on_clean_files() raises:
     assert_equal(tiny.trailing_bytes, 0)
 
 
+def build_unsized_file(offset: Int, data_bytes: Int) -> List[UInt8]:
+    """One TQ1_0 (type 34, unsized) tensor at the given
+    relative offset, followed by data_bytes of payload."""
+    var b = List[UInt8]()
+    b.append(0x47)
+    b.append(0x47)
+    b.append(0x55)
+    b.append(0x46)
+    put_u32(b, 3)
+    put_u64(b, 1)  # tensor count
+    put_u64(b, 0)  # metadata kv count
+    put_str(b, "w.tq")
+    put_u32(b, 1)
+    put_u64(b, 8)
+    put_u32(b, 34)
+    put_u64(b, UInt64(offset))
+    var data_start = ((len(b) + 31) // 32) * 32
+    while len(b) < data_start:
+        b.append(0)
+    for i in range(data_bytes):
+        b.append(UInt8(i % 251))
+    return b^
+
+
+def test_unsized_tensor_start_past_eof_refuses() raises:
+    # Cycle-3 fix G153 (S1-36): an unsized tensor whose
+    # start is past EOF refuses gguf_tensor_out_of_bounds
+    # at parse, instead of parsing clean.
+    var path = "/tmp/test_loader_full_unsized_oob.gguf"
+    write_file(path, build_unsized_file(4096, 0))
+    assert_true(
+        refusal_of(path).find("gguf_tensor_out_of_bounds") != -1,
+        "unsized tensor past EOF must refuse by name",
+    )
+
+
+def test_unsized_tensor_tail_is_not_trailing_bytes() raises:
+    # Cycle-3 fix G153 (S1-36): a file ending in an
+    # unsized tensor's data reports no trailing bytes;
+    # the audit is blind for unsized tensors, it does
+    # not count their data as trailing.
+    var path = "/tmp/test_loader_full_unsized_tail.gguf"
+    write_file(path, build_unsized_file(0, 16))
+    var model = parse_gguf(path)
+    assert_equal(model.trailing_bytes, 0)
+
+
 def build_template_file(template: String) -> List[UInt8]:
     var b = List[UInt8]()
     b.append(0x47)

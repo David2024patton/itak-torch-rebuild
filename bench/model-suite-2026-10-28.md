@@ -31,6 +31,8 @@ and stated `[1, 2, 3, 5]`.
 
 ## Speculative decoding (measured, same C1 code prompt)
 
+Base gen is the llama-bench tg128 figure from the Results table above. With-drafting was measured on llama-server on the C1 code prompt at the suite's 1024-token budget, temperature 0, full offload; the two columns come from different harnesses and the gain is the ratio of those two filed measurements, not a single-harness A/B.
+
 | Model | Drafter | Base gen | With drafting | Gain |
 |---|---|---|---|---|
 | Qwen3.8-27B | MTP head (Q4_0) | 41.7 t/s | **102.9 t/s** | 2.47x |

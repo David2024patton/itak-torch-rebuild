@@ -29,9 +29,11 @@ from config.core import EnvView, parse_flag, parse_nonempty_text
 # in this package, and it covers exactly this enabling
 # default and the seeded proven rows, nothing else.
 # Reversal is one setting: MOJO_ENGINE_TUNED_DISPATCH=0
-# restores the pre-promotion behavior exactly (the off
-# path returns the config flags untouched and runs zero
-# resolutions; proven by test).
+# skips every variant resolution and returns the config
+# flags as the variant story (proven by test); the paths
+# combination resolution and an explicitly set
+# MOJO_ENGINE_MATMUL_OPERAND constraint still run on both
+# branches, as dispatched_flags documents.
 comptime DEFAULT_TUNED_DISPATCH = True
 comptime DEFAULT_DISPATCH_TABLE = ""
 comptime DEFAULT_DISPATCH_ARCH = "gfx1100"

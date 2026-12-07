@@ -94,7 +94,7 @@ that cannot work is not registered.
 
 | Module | Owner | Role |
 | --- | --- | --- |
-| Mojo lab engines | Mojo | Research: SSM variants, the Latent Engine experiments. Results file into REFERENCES and PLAN; nothing ships from the lab without a plan change |
+| Mojo research lines | Mojo | SSM variants and the Latent Engine experiments run off the serving path inside the Mojo tree; the Mojo engine itself is the serving path (Section 1). Results file into REFERENCES and PLAN |
 | Flutter console | Flutter | Operator UI over the platform API |
 | itak-dissect (tool) | Rust | Per-layer weight statistics and heat maps, the GGUF to .itf converter (Phase 8) |
 

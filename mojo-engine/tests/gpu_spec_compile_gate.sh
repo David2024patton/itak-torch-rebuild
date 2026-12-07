@@ -78,4 +78,4 @@ mojo build --target-accelerator gfx1100 \
     -o "$OUT_DIR/generate_main" \
     || fail "runner build (host chain compile)"
 
-echo "GPU_SPEC_GATE PASS kernels 9 target gfx1100 artifact probe.s + 9 kernel sidecars + runner build"
+echo "GPU_SPEC_GATE PASS (compile-only; no kernel executed) kernels 9 target gfx1100 artifact probe.s + 9 kernel sidecars + runner build"

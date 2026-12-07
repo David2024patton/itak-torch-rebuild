@@ -48,9 +48,10 @@ fn main() -> ExitCode {
     };
     let count: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(16);
     // Refuse before calling dequantize when the file's length is
-    // not the exact byte length for the element count (its contract
-    // is a hard assert; a probe should name the mismatch, not trip
-    // it).
+    // not the exact byte length for the element count (the
+    // dequantize contract is the returned `DequantLengthMismatch`
+    // error, not a hard assert; a probe should name the mismatch,
+    // not trip it).
     match ty.byte_len(elements as u64) {
         Some(expected) if expected == data.len() as u64 => {}
         Some(expected) => {

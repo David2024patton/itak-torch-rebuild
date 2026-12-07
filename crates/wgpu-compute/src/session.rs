@@ -1565,6 +1565,7 @@ impl<'a> ResidentSession<'a> {
                     backend.chunked_gemv_max_rows().to_string(),
                 ),
                 pair("k22_mmq", backend.k22_mmq().to_string()),
+                pair("k23_mmq", backend.k23_mmq().to_string()),
                 pair("mmq_wide_min_rows", backend.wide_min_rows().to_string()),
                 pair("k21f_head", backend.k21f_head().to_string()),
                 pair("flash_staged", backend.flash_staged().to_string()),

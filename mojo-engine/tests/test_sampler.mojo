@@ -550,6 +550,28 @@ def test_minp_filter_bad_probs_refuse_by_name() raises:
     assert_true(refused, "negative probability must refuse by name")
 
 
+def test_minp_filter_zero_mass_refuses() raises:
+    # Cycle-3 fix G146 (S1-28): a zero-mass row refuses
+    # sampler_bad_probs, on both the filtering path and
+    # the filter-off (min_p 0) path.
+    var refused = False
+    try:
+        _ = sampler_minp_filter(
+            _row([Float32(0.0), Float32(0.0), Float32(0.0)]), Float32(0.5)
+        )
+    except e:
+        refused = String(e).find("sampler_bad_probs") != -1
+    assert_true(refused, "zero-mass row must refuse by name")
+    refused = False
+    try:
+        _ = sampler_minp_filter(
+            _row([Float32(0.0), Float32(0.0), Float32(0.0)]), Float32(0.0)
+        )
+    except e:
+        refused = String(e).find("sampler_bad_probs") != -1
+    assert_true(refused, "zero-mass row refuses even with the filter off")
+
+
 def test_minp_filter_exact() raises:
     # Probs [0.5, 0.3, 0.15, 0.05], min_p 0.4: threshold is
     # 0.4 * 0.5 = 0.2, so {0, 1} survive and renormalize by

@@ -345,6 +345,15 @@ def sampler_minp_filter(
                 + String(probs[i])
                 + ")"
             )
+    var mass = Float64(0.0)
+    for i in range(len(probs)):
+        mass += Float64(probs[i])
+    if mass <= 0.0:
+        raise Error(
+            "sampler_bad_probs: probability row has no positive mass (sum "
+            + String(mass)
+            + "); refusing to filter a zero-mass distribution"
+        )
     var out = List[Float32](capacity=len(probs))
     for i in range(len(probs)):
         out.append(probs[i])

@@ -15,7 +15,8 @@
 #   kind variant       a comptime VARIANT_* name read
 #                      from the lane's dispatch table
 #   kind cache_value / layout_value / act_value /
-#        matmul_value  a legal value read from the
+#        matmul_value / sample_value
+#                      a legal value read from the
 #                      lane's paths switchboard parsers
 #   kind preset        a preset name from the lane's
 #                      paths preset table
@@ -56,7 +57,8 @@ for lane_path in "$LANES_ROOT"/*/; do
             /def parse_cache_layout/  { slot="layout_value" }
             /def parse_matmul_operand/{ slot="matmul_value" }
             /def parse_activation_dtype/ { slot="act_value" }
-            /def parse_/ && !/def parse_cache_dtype|def parse_cache_layout|def parse_matmul_operand|def parse_activation_dtype/ { slot="" }
+            /def parse_sample_path/  { slot="sample_value" }
+            /def parse_/ && !/def parse_cache_dtype|def parse_cache_layout|def parse_matmul_operand|def parse_activation_dtype|def parse_sample_path/ { slot="" }
             slot != "" {
                 line=$0
                 while (match(line, /raw == "[a-z0-9_]+"/)) {

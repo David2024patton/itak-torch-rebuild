@@ -6,7 +6,8 @@
 # parsers only.
 #
 # Owns: KernelsKnobs, its defaults, its parse_* defs, and
-# load_kernels. No cross-knob validation.
+# load_kernels, and validate_kernels (the
+# FUSE_QKV_VDR-requires-FUSE_QKV rule).
 
 from config.core import EnvView, parse_flag, parse_nonempty_text
 

@@ -2,7 +2,8 @@
 # the OpenTelemetry exporter (src/telemetry/).
 #
 # Owns: TelemetryKnobs, its default, its parse_* def, and
-# load_telemetry. One knob: the collector endpoint. The
+# load_telemetry. Three knobs: the collector endpoint,
+# the telemetry mode, and the OTEL flush mode. The
 # endpoint is config, never a compiled constant, and the
 # empty value is the disabled state, exactly the seam's
 # ""-is-unset rule: a launch that sets nothing exports

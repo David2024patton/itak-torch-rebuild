@@ -314,10 +314,13 @@ def test_resolution_fp8_resolves_through_the_standing_route() raises:
 
 
 def test_fp8_read_route_capability_table_is_closed() raises:
-    # Design Part 3.2: exactly two routes carry an FP8
-    # read path after stage 3.
+    # Design Part 3.2, as corrected at cycle 3 (G048):
+    # exactly one route carries an FP8 read path after
+    # stage 3. The upstream route is not one: it reads
+    # the cache_bf16 store only, and its FP8 operand
+    # feed is unbuilt.
     assert_true(attention_route_fp8_read("attn_f32"))
-    assert_true(attention_route_fp8_read("attn_upstream_bf16"))
+    assert_true(not attention_route_fp8_read("attn_upstream_bf16"))
     assert_true(not attention_route_fp8_read("attn_state"))
     assert_true(not attention_route_fp8_read("attn_f16"))
     assert_true(not attention_route_fp8_read(""))
@@ -335,13 +338,25 @@ def test_fp8_read_route_rule_refuses_by_name() raises:
     assert_true(refused.find("path_combo_fp8_needs_read_route") != -1)
     assert_true(refused.find("cache_fp8") != -1)
     assert_true(refused.find("attn_state") != -1)
-    # The two legal routes pass, and the rule binds the
-    # fp8 combination only: another dtype with the same
-    # attention route is untouched by it.
+    # The one legal route passes, and the rule binds
+    # the fp8 combination only: another dtype with the
+    # same attention route is untouched by it.
     check_fp8_read_route("fp8", "attn_f32")
-    check_fp8_read_route("fp8", "attn_upstream_bf16")
     check_fp8_read_route("f32", "attn_state")
     check_fp8_read_route("bf16", "attn_state")
+    # The upstream pairing refuses by name (cycle-3
+    # correction, G048): the route has no FP8 read
+    # path as built, so the closed table refuses the
+    # combination here instead of passing it through
+    # to the store gate.
+    var refused_up = String("")
+    try:
+        check_fp8_read_route("fp8", "attn_upstream_bf16")
+    except e:
+        refused_up = String(e)
+    assert_true(refused_up.find("path_combo_fp8_needs_read_route") != -1)
+    assert_true(refused_up.find("cache_fp8") != -1)
+    assert_true(refused_up.find("attn_upstream_bf16") != -1)
     # Resolution itself enforces the rule when a
     # non-standing attention route is supplied (the
     # Half B selector's future call shape).
@@ -354,8 +369,15 @@ def test_fp8_read_route_rule_refuses_by_name() raises:
     except e:
         refused2 = String(e)
     assert_true(refused2.find("path_combo_fp8_needs_read_route") != -1)
-    var resolved = resolve_paths(knobs, String("attn_upstream_bf16"))
-    assert_equal(resolved.cache_dtype, String("fp8"))
+    # Resolution refuses the upstream pairing by the
+    # same name (G048): resolve_paths runs the read
+    # route check against the supplied route.
+    var refused3 = String("")
+    try:
+        _ = resolve_paths(knobs, String("attn_upstream_bf16"))
+    except e:
+        refused3 = String(e)
+    assert_true(refused3.find("path_combo_fp8_needs_read_route") != -1)
 
 
 def test_resolution_refuses_paged_layout_by_its_combo_name() raises:

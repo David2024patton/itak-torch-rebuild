@@ -20,6 +20,12 @@ RULES:
 - No secrets, passwords, or tokens in this file, ever.
 -->
 # DECISIONS: iTaK Torch Rebuild
+## 2026-12-06: The FP8 read-route table holds attn_f32 only; the upstream route is not an FP8 read route (critic cycle 3, G048)
+- **Decided:** The closed FP8 read-route table in src/config/paths.mojo (attention_route_fp8_read) answers True for attn_f32 only. cache_fp8 paired with attn_upstream_bf16 now refuses path_combo_fp8_needs_read_route at resolution, naming both routes. The upstream route takes its operands from the cache_bf16 store only; its FP8 operand feed is unbuilt, and the FP8 store's gather_visible_bf16 refuses the pairing by name (gpu_kv_store_no_stored_bf16). Building that feed instead stays David's call and is NOT taken here. No production default, dispatch default, or fingerprint changes.
+- **Why:** Critic panel cycle 3, seat 2 finding S2H-F1: the table, the paths.mojo docstring, wire W165, and the PL-ATTN-UPSTREAM node name all claimed a native FP8 read for the upstream route; no such read path exists anywhere in the tree, so the combination passed the legality layer and failed later at the store gate. The map and the table now state the built truth, and the refusal moved to the layer that claims to decide legality.
+- **Supersedes:** the FP8 read-route clause of the 2026-12-02 Pathways Stage 3 entry ("attn_upstream_bf16 through its native FP8 read"), for the upstream route only; the rest of that entry stands as written.
+- **By:** The cycle-3 Batch A fix lane, under David's standing approval of 2026-11-30 and the critic loop order of 2026-12-03.
+
 ## 2026-12-03: The seam as built is NDJSON over the Unix socket for control, tensors, and tokens; there is no shared-memory data plane
 - **Decided:** The Go/Rust seam as built carries everything as NDJSON frames over the one Unix socket: control messages, tensors, and tokens. No shared-memory data plane exists in the built system (ARCHITECTURE.md Section 4 states the as-built contract). This entry supersedes only the shared-memory clause of the 2026-10-27 split entry ("tokens and tensors through shared memory"); the rest of that entry (two processes, the feature split, Mojo as the research lab) stands as written. Older plan and salvage text that describes the shared-memory plane records the original design intent, not the built transport.
 

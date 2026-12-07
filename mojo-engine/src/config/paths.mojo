@@ -53,18 +53,22 @@
 #   gates raise.
 # - path_combo_fp8_needs_read_route: cache_fp8 selected
 #   with an attention route that has no FP8 read path
-#   (design Part 3.2). After stage 3 the combination is
-#   legal through exactly two routes: his F32 kernels
-#   (attn_f32, dequantize-on-read at the KV store seam,
-#   built by stage 3) and upstream attention
-#   (attn_upstream_bf16, which reads FP8 natively; the
-#   route is Half B's, landed, and the pairing is
-#   governed by the upstream-attention law above). The
-#   capability table and the check live below
+#   (design Part 3.2). After stage 3 the combination
+#   was recorded as legal through two routes; the
+#   cycle-3 correction (G048, 2026-12-06) narrows it to
+#   exactly one: his F32 kernels (attn_f32,
+#   dequantize-on-read at the KV store seam, built by
+#   stage 3). Upstream attention (attn_upstream_bf16)
+#   is NOT an FP8 read route as built: the route takes
+#   its operands from the cache_bf16 store only, its
+#   FP8 operand feed is unbuilt, and the FP8 store's
+#   gather refuses the pairing by name; the
+#   upstream-attention law above governs the route's
+#   cache-dtype gate, not an FP8 read. The capability
+#   table and the check live below
 #   (attention_route_fp8_read, check_fp8_read_route);
-#   resolution runs the check against the standing
-#   attention route; the upstream pairing is enforced
-#   separately by resolve_attn_route.
+#   resolution runs the check against the attention
+#   route supplied to resolve_paths.
 # - path_combo_paged_needs_trigger: layout_paged before
 #   one of the KV study's four named triggers is on
 #   record (design Parts 3.2 and 7.3; Part 2.4 groups the
@@ -500,25 +504,28 @@ def attention_route_fp8_read(route: String) -> Bool:
     """Whether a named attention route carries an FP8
     read path. The table is CLOSED (design Part 3.2:
     after stage 3 the cache_fp8 combination is legal
-    through exactly two routes):
+    through exactly one route):
 
     - attn_f32: his F32 attention kernels, through the
       dequantize-on-read boundary stage 3 builds at the
       KV store seam (the stores widen FP8 to F32; the
       kernels never see a code byte). Built.
-    - attn_upstream_bf16: upstream attention reads FP8
-      natively, so the route needs no widening from the
-      store. The route is Half B's, landed; its pairing
-      with cache_fp8 is governed by the one
-      upstream-attention law above
-      (check_upstream_attn_combination), which admits
-      cache_fp8 by name.
+    - attn_upstream_bf16: NOT an FP8 read route as
+      built. The upstream route takes its operands from
+      the cache_bf16 store only; its FP8 operand feed
+      is unbuilt, and the FP8 store's
+      gather_visible_bf16 refuses by name
+      (gpu_kv_store_no_stored_bf16). This route joins
+      the table only when that feed lands and is
+      card-proven. (Cycle-3 correction, G048: stage 3
+      recorded this route as a native FP8 reader; no
+      such read path was ever built.)
 
     Every other named route answers False: the state
     route (attn_state) reads no stored rows at all, and
     any future route joins this table only by gaining a
     reader, never by default."""
-    return route == "attn_f32" or route == "attn_upstream_bf16"
+    return route == "attn_f32"
 
 
 def check_fp8_read_route(
@@ -546,8 +553,7 @@ def check_fp8_read_route(
         + attention_route
         + ", which has no FP8 read path; cache_fp8 is"
         " legal only through attn_f32 (dequantize on"
-        " read, stage 3) or attn_upstream_bf16 (native"
-        " FP8 read, Half B)"
+        " read, stage 3)"
     )
 
 

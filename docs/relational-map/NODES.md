@@ -125,7 +125,7 @@ of it as if present and it is not in the tree.
 | PL-BEAT12 | Beat-It Wave 12 split-dot attention variant | module | LIVE |
 | PL-Q6K-R2 | Critic cycle-1 Q6_K GEMV r2 variant (L172) | module | LIVE |
 | PL-SAMPLER | Full sampler family (Mojo) | module | LIVE |
-| PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16/FP8 cache | module | LIVE |
+| PL-ATTN-UPSTREAM | Upstream RDNA attention routes over BF16 cache | module | LIVE |
 | PL-QWEN | Qwen3.5 architecture port | module | PLANNED |
 | PL-VISION | Vision generation path | module | PLANNED |
 | PL-STREAM | Streaming chat (Mojo serve) | module | PLANNED |

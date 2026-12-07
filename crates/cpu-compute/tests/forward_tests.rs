@@ -712,9 +712,8 @@ fn incremental_matches_prefill_across_window_eviction() {
 /// real model's head geometry (32 Q heads over 2 KV heads, a 16 to
 /// 1 grouping), its eps and RoPE base, an every-fourth global layer
 /// pattern like the real 52, but only 8 layers and hidden 512 so
-/// the test stays inside a debug-build time budget (the reference backend's
-/// f32 math is unoptimized; at hidden 1024 this test took ~300 s
-/// in debug). The existing proofs are 2 layers, 4 heads,
+/// the test stays inside a debug-build time budget. The existing
+/// proofs are 2 layers, 4 heads,
 /// head dim 8; run B's freeze appeared at real scale, so this test
 /// exists to find which scale axis, if any, kills decode
 /// sensitivity in isolation.

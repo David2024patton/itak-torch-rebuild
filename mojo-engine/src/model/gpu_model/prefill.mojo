@@ -67,6 +67,8 @@ from spec.gpu_verify import (
 # its row copies.
 from model.gpu_model.open import GpuGlimmerModel
 
+comptime _PREFILL_ROW_THREADS = 256
+
 def _plain_rms_norm_batch_impl(
     mut model: GpuGlimmerModel, x: List[Float32], batch: Int, eps: Float32
 ) raises -> List[Float32]:
@@ -149,10 +151,11 @@ def prefill_batch_resident_impl(
     the per-token loop, the plain embedding norm on
     device, one gpu_layer_step_batch_buf_cfg per
     layer instead of the host-chained step, and ONE
-    download of the finished batch, where
-    prefill_batch's chain crosses to the host at
-    every stage boundary (one synchronizing download
-    per layer in the layer loop alone). Every stage is the
+    download of the finished batch's last row (copied
+    device-side into a hidden-sized buffer first),
+    where prefill_batch's chain crosses to the host at
+    every stage boundary (52 synchronizing downloads
+    in the layer loop alone). Every stage is the
     host route's own kernel over the same values, and
     Float32 copies are exact, so the returned last
     row is bit-identical to prefill_batch's; the
@@ -314,7 +317,23 @@ def prefill_batch_resident_impl(
                 model.attn_ring_direct,
                 model.prefill_dequant_f16_cache,
             )
-    var out = download_f32(model.rt, x, batch * cfg.hidden)
+    # Cycle-3 fix G316: only the last row is returned,
+    # so copy it device-side into a hidden-sized pooled
+    # buffer and download only that row, instead of
+    # moving the whole [batch][hidden] block over the
+    # bus and discarding all but one row of it.
+    var last = model.rt.acquire_f32(cfg.hidden)
+    model.rt.ctx.enqueue_function[kv_row_copy_kernel](
+        last,
+        x,
+        Int32(cfg.hidden),
+        Int32(0),
+        Int32((batch - 1) * cfg.hidden),
+        grid_dim=1,
+        block_dim=_PREFILL_ROW_THREADS,
+    )
+    var out = download_f32(model.rt, last, cfg.hidden)
+    model.rt.release_f32(last^, cfg.hidden)
     _ = log_debug(
         "model",
         "gpu prefill_batch resident tokens="
@@ -322,7 +341,7 @@ def prefill_batch_resident_impl(
         + " start="
         + String(start_position),
     )
-    return batch_row_slice(out, batch - 1, cfg.hidden)
+    return out^
 
 
 def prefill_batch_impl(

@@ -5,6 +5,7 @@
 
 from serve.dashboard import dashboard_html
 from serve.history import (
+    ZERO_RECORD_HASH,
     append_record,
     bundle_json,
     history_json,
@@ -264,7 +265,30 @@ def _do_ingest(mut st: ServeState, body: String) raises -> String:
                     + " carries a record_sha256 that does not"
                     + " recompute from its chain inputs"
                 )
+            # Cycle-3 fix G157 (S1-43): the record's prev
+            # link must continue THIS server's chain: the
+            # current head, or the genesis hash when the
+            # bundle starts a chain. Anything else would
+            # fork the chain and make the server's own
+            # verifier call the result tampered.
+            if (
+                rec.record_sha256 != ""
+                and rec.prev_record_sha256 != st.last_record_sha
+                and rec.prev_record_sha256 != String(ZERO_RECORD_HASH)
+            ):
+                raise Error(
+                    "serve_ingest_chain_break: record "
+                    + String(i)
+                    + " prev_record_sha256 does not continue"
+                    + " the server's record chain head"
+                )
+            var landed_sha = rec.record_sha256.copy()
             append_record(st.config.serve.history_dir, rec^)
+            if landed_sha != "":
+                # Advance the chain head per chained
+                # record, in bundle order; pre-chain
+                # records (empty sha) never move it.
+                st.last_record_sha = landed_sha
             accepted += 1
         except e:
             rejected += 1

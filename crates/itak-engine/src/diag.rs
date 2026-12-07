@@ -21,7 +21,7 @@
 //!   [`error`] under their protocol code (`peer_refused`,
 //!   `protocol_mismatch`, `bad_frame`, `bad_request`,
 //!   `model_not_found`, `engine_busy`, `engine_died`,
-//!   `context_overflow`, `no_chat_template`, `unknown_op`) or, for
+//!   `context_overflow`, `sampler_failed`, `no_chat_template`, `unknown_op`) or, for
 //!   failures with no wire code, `model_load_failed`,
 //!   `socket_bind_failed`, `accept_failed`, `connection_failed`,
 //!   `connection_read_failed`.

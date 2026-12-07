@@ -11,7 +11,7 @@ Note (2026-12-03, critic cycle 1, group L119): the best-known figures below that
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Prefill attention route | attn_gqa_splitdot at prefill.attention (wave 12, promoted 2026-12-02 under David's grant of the gate's second named exception; opt-out MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 reads back the wave-5 grouped route and the old fingerprint pair exactly) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Prefill attention route | attn_gqa_splitdot at prefill.attention (wave 12, promoted 2026-12-02 under David's grant of the gate's second named exception; opt-out MOJO_ENGINE_PREFILL_ATTN_GQA_SPLITDOT=0 reads back the wave-5 grouped route and the old fingerprint pair exactly) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 | Plain decode FFN route | gate_up_separate_vdr at decode.ffn_pair (wave 9 route re-selection; explicit MOJO_ENGINE_FUSE_GATE_UP=1 is the opt-out) | bench/mojo-engine-beat-it-decode9-2026-12-01.md |
 | Head GEMV route | q5k_vdr_hoist at decode.gemv for Q5_K rows (opt-out MOJO_ENGINE_GEMV_Q5K_HOIST=0, verified live) | bench/mojo-engine-beat-it-head11-2026-12-01.md |
 | Verify residency route | verify_resident at spec.verify_residency (resident verify forward, bit-identical legs incl. wraps at 2,100 and 4,300) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
@@ -21,8 +21,8 @@ Speeds of the standing default combination:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Prefill @512 | 503.94 tok/s (wave 12 confirmation at the promoted default; reps 503.94/502.45); the first card sweep later read the same default at 508.95 tok/s (bench/mojo-engine-tuner-sweep1-2026-12-02.md, window-harness measurement, re-run owed per the L119 note above) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
-| Prefill @1,022 | 456.05 tok/s (wave 12 confirmation at the promoted default; reps 456.05/453.82) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Prefill @512 | 503.94 tok/s (wave 12 confirmation at the promoted default; reps 503.94/502.45); the first card sweep later read the same default at 508.95 tok/s (bench/mojo-engine-tuner-sweep1-2026-12-02.md, window-harness measurement, re-run owed per the L119 note above) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
+| Prefill @1,022 | 456.05 tok/s (wave 12 confirmation at the promoted default; reps 456.05/453.82) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 | Plain decode | 37.81 tok/s (wave 11 A/B best leg; pair 37.81/37.71 against base 37.42/37.38) | bench/mojo-engine-beat-it-head11-2026-12-01.md |
 | Draft effective @history 20 | 77.32 tok/s (resident verify session A/B; base 73.18) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
 | Draft effective @history 2,100 | 30.53 tok/s (resident verify session A/B; base 29.97) | bench/mojo-engine-beat-it-verify10-2026-12-01.md |
@@ -33,14 +33,14 @@ Speeds of the standing default combination:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
-| Standing pair | 368.83943708986044 @512 / 99.86595419794321 @1,022 (moved from the split-dot OFF pair 369.1010090652853 / 99.85849310085177: distance -0.26157197542486 at @512, relative 7.09e-4; +0.00746109709144 at @1,022; fingerprint = sum over the prefill logits read, per the wave-12 filing) | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Standing pair | 368.83943708986044 @512 / 99.86595419794321 @1,022 (moved from the split-dot OFF pair 369.1010090652853 / 99.85849310085177: distance -0.26157197542486 at @512, relative 7.09e-4; +0.00746109709144 at @1,022; fingerprint = sum over the prefill logits read, per the wave-12 filing) | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 
 Named exceptions the gate carries:
 
 | Item | Value | Source filing |
 | :--- | :--- | :--- |
 | Split-KV attention rounding | worst per-element drift 2.384185791015625e-07 against the gate's bit-identity bar, under a named exception allowance of 1e-6; the gate's first named exception | bench/mojo-engine-wave-batch-invariance-2026-11-30.md |
-| Split-dot summation regrouping | worst per-element drift 5.96e-07 against the gate's bit-identity bar, under a named exception allowance of 1e-6; the gate's second named exception, granted by David 2026-12-02 for the wave-12 attention partials restructure | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md |
+| Split-dot summation regrouping | worst per-element drift 5.96e-07 against the gate's bit-identity bar, under a named exception allowance of 1e-6; the gate's second named exception, granted by David 2026-12-02 for the wave-12 attention partials restructure | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md |
 <!-- END tuner:fingerprints -->
 
 <!-- BEGIN tuner:best_known -->
@@ -49,7 +49,7 @@ Named exceptions the gate carries:
 | Shape | Best combination | tok/s | Source filing | Note |
 | :--- | :--- | :--- | :--- | :--- |
 | Prefill @512 | default | 508.94632206759445 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
-| Prefill @1,022 | default | 456.05 | mojo-engine/bench/mojo-engine-beat-it-attn12-2026-12-01.md | the promoted default |
+| Prefill @1,022 | default | 456.05 | bench/mojo-engine-beat-it-attn12-2026-12-01-refiled.md | the promoted default |
 | Plain decode | site-prefill.gemm-wmma | 37.99495024314299 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | NOT the default; promotion is David's call, never the harness's; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
 | Decode at 512 stored | default | 26.515262397157905 | bench/mojo-engine-tuner-sweep1-2026-12-02.md | the promoted default; measured by window-local harnesses (timing15/depth15/spec_time15); UNVERIFIED against the in-tree executors; re-run owed (sweep1 correction) |
 | Draft at history 20 | default | 77.32 | bench/mojo-engine-beat-it-verify10-2026-12-01.md | the promoted default |

@@ -14,7 +14,7 @@ where our bench record has one.
   commit `a7af149a2a7768d4b1f6f02c6ce26a17fba11376` (2026-10-28),
   the tree that built `build-vulkan2`, the binary behind every
   recorded llama baseline in this repo (Vulkan prefill 998.43,
-  decode 44.31 tok/s).
+  decode 44.31 tok/s; llama-bench recorded reference, superseded as a measurement by the 2026-11-06 llama-bench re-measure 995.99 / 44.59 in bench/baseline-session-2026-11-06.md).
 - The reading was done in the VM mirror at
   `~/workspace/meta-cookbook/build-site/repos/ggerganov__llama.cpp/`.
   Its git HEAD differs (74a4fb00), so the mirror was verified
@@ -81,7 +81,7 @@ llama shader: `vulkan-shaders/mul_mat_vec.comp` +
 | Reduction | subgroupAdd within the subgroup, then either nothing (one subgroup per workgroup) or a shared partials array `tmpsh[NUM_COLS][NUM_ROWS][BLOCK_SIZE]` (mul_mat_vec_base.glsl:145) | Segmented subgroup butterfly inside each 16-thread segment plus shared partials across the 128-thread workgroup | DIFFERENT |
 | Activation precision | f32 or f16 B pipelines per type; f16 halves activation traffic | f32 shipped; f16 shapes exist but are bench-only (measured slower, error above the crate tolerance; k1_q4k_gemv.rs shipped_shape docs) | DIFFERENT (measured, ours is a deliberate refusal) |
 | Fusion | Bias add and scale fused into the reduce step via push-constant fusion flags (mul_mat_vec_base.glsl:124-141) | K1 carries gated and SwiGLU activation forms; the head finish lives in K3's finish form | MATCH in kind |
-| Measured standing | llama.cpp Vulkan decode 44.31 tok/s on this card (whole-engine figure) | Our GEMV streams at up to 816.5 GB/s in isolation (115% of llama's measured 708 GB/s for the same kernel class); our whole-engine plain decode is 35.5-35.7 tok/s | Kernel MATCH or better; engine gap is elsewhere (chain and launch structure, not this kernel) |
+| Measured standing | llama.cpp Vulkan decode 44.31 tok/s on this card (llama-bench tg128 recorded reference) | Our GEMV streams at up to 816.5 GB/s in isolation (115% of llama's measured 708 GB/s for the same kernel class); our whole-engine plain decode is 35.5-35.7 tok/s | Kernel MATCH or better; engine gap is elsewhere (chain and launch structure, not this kernel) |
 
 ## Family 2: the small-batch band, mul_mat_vec at NUM_COLS 2..8 and MMVQ vs K19/K20/K21 (+ K18, chunked)
 

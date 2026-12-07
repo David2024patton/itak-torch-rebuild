@@ -298,7 +298,7 @@ throughout, never touched. VRAM at closeout:
   kernel). Any future kernel promotion must grep every
   enqueue site for that kernel in the same commit.
 - Decode's remaining gap to the reference points (Rust
-  engine ~34.5 tok/s, llama Vulkan 44.59 tok/s on this
+  engine ~34.5 tok/s, llama.cpp Vulkan 44.59 tok/s (llama-bench tg128, 2026-11-06 re-measure, bench/baseline-session-2026-11-06.md leg 1(a); the llama-server head-to-head bar is 43.62, bench/mojo-engine-head-to-head-2026-12-01.md) on this
   card).
 - A splits==1 direct-output variant of the tiled kernel
   would remove the merge launch in the short regime

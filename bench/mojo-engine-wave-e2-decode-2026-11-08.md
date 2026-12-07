@@ -5,8 +5,8 @@ Lane: `lane/mojo-e2-decode`, cut from `fa7221e` (engine
 on the real model, attack the largest measured item with
 the Wave A/D ladder discipline, close what measurement
 honestly supports of the gap to the reference points
-(Rust engine plain decode ~34.5 tok/s, llama Vulkan
-44.59 tok/s on the same card; Wave D integrated decode
+(Rust engine plain decode ~34.5 tok/s, llama.cpp Vulkan 44.59 tok/s (llama-bench tg128, 2026-11-06 re-measure, bench/baseline-session-2026-11-06.md leg 1(a); the llama-server head-to-head bar is 43.62, bench/mojo-engine-head-to-head-2026-12-01.md)
+on the same card; Wave D integrated decode
 19.35 tok/s by the runner approx, 51.7 ms/step).
 
 All server numbers below are direct foreground reads of
@@ -361,8 +361,10 @@ reboot. VRAM bookend at E1's restore:
 - Decode stands at 30.78 tok/s steady-state (WALL,
   step+logits) / ~19 tok/s by the runner approx on
   the final lane tree, against Wave D's 19.35 approx
-  and the reference points (Rust ~34.5, llama Vulkan
-  44.59). The remaining gap is structural, in the
+  and the reference points (Rust ~34.5, llama.cpp Vulkan
+  44.59, llama-bench tg128, 2026-11-06 re-measure,
+  bench/baseline-session-2026-11-06.md leg 1(a)). The
+  remaining gap is structural, in the
   order the profile ranks it: (1) step-level
   activation residency - the hidden row still
   crosses to the host and back between all 52 layers

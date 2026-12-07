@@ -369,6 +369,35 @@ def main():
               mx == float("inf") and cos == 0.0,
               f"mx={mx} cos={cos}")
 
+    # G166 (cycle-3): fork_margins' margin is the winner's gap over
+    # the best other token, never negative; the golden token's gap
+    # to the winner is reported separately.
+    spec = importlib.util.spec_from_file_location(
+        "fork_margins", HERE / "fork_margins.py")
+    fm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fm)
+
+    def tops(*pairs):
+        return [{"id": i, "logprob": lp} for i, lp in pairs]
+
+    rep = fm.margin_report(tops((10, -0.5), (20, -3.5), (30, -4.0)), 20)
+    check("fork_margins: golden second by 3.0 gives margin 3.000 EXCEEDS",
+          abs(rep["margin"] - 3.0) < 1e-9 and rep["verdict"] == "EXCEEDS"
+          and abs(rep["golden_gap"] - (-3.0)) < 1e-9,
+          f"margin={rep['margin']} gap={rep['golden_gap']}")
+    rep = fm.margin_report(tops((10, -0.5), (20, -0.6)), 20)
+    check("fork_margins: near-tie margin 0.100 is within the band",
+          abs(rep["margin"] - 0.1) < 1e-9 and rep["verdict"] == "within",
+          f"margin={rep['margin']}")
+    rep = fm.margin_report(tops((20, -0.5), (10, -4.0)), 20)
+    check("fork_margins: golden-is-winner margin unchanged at 3.500",
+          abs(rep["margin"] - 3.5) < 1e-9 and rep["golden_gap"] == 0.0,
+          f"margin={rep['margin']}")
+    rep = fm.margin_report(tops((10, -0.5), (30, -1.0)), 99)
+    check("fork_margins: golden outside top-5 keeps winner margin, gap unmeasurable",
+          abs(rep["margin"] - 0.5) < 1e-9 and rep["golden_gap"] is None,
+          f"margin={rep['margin']}")
+
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall cases passed")
     return 1 if FAILURES else 0
 

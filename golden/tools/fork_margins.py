@@ -59,6 +59,35 @@ def load_records(path):
     return records, order
 
 
+def margin_report(tops, g_id):
+    """Margin arithmetic for one fork, separated from the server
+    plumbing so it is unit-testable on fabricated tops.
+
+    The reported margin is the winner's gap over the best other
+    token: tops[0] minus the best logprob among the remaining
+    entries. It is never negative. (The pre-fix code measured the
+    golden token against the best token that was not the golden
+    token, which goes negative whenever the golden token is not
+    llama.cpp's winner and calls the result a "winner margin".)
+    The golden token's own gap to the winner is reported
+    separately, and is not measurable when the golden token is
+    outside the returned top list."""
+    win = tops[0]
+    others = [p for p in tops if p["id"] != win["id"]]
+    margin = win["logprob"] - others[0]["logprob"] if others else None
+    by_id = {p["id"]: p["logprob"] for p in tops}
+    golden_gap = by_id[g_id] - win["logprob"] if g_id in by_id else None
+    return {
+        "winner_id": win["id"],
+        "winner_logprob": win["logprob"],
+        "margin": margin,
+        "verdict": None if margin is None
+                   else ("within" if margin < QWEN_BAND else "EXCEEDS"),
+        "golden_gap": golden_gap,
+        "by_id": by_id,
+    }
+
+
 def first_divergence(g_ids, c_ids):
     n = min(len(g_ids), len(c_ids))
     for i in range(n):
@@ -184,22 +213,25 @@ def main():
                     f"{k}; the response carries post-sampling (one-hot) "
                     f"probabilities, so margins measured from it would be "
                     f"artifacts")
-            by_id = {p["id"]: p["logprob"] for p in tops}
-            others = [p for p in tops if p["id"] != g_id]
+            rep = margin_report(tops, g_id)
+            by_id = rep["by_id"]
             lp_win = by_id.get(g_id)
-            lp_other = others[0]["logprob"] if others else None
             line = f"{pid}: fork at {k}, golden {g_id} vs candidate {c_id}"
             if win["id"] != g_id:
                 line += (f"; NOTE llama.cpp top-1 here is {win['id']} "
                          f"(logprob={win['logprob']:.3f}), "
                          f"not the fixture winner")
-            if lp_win is not None and lp_other is not None:
-                margin = lp_win - lp_other
-                verdict = ("within" if margin < QWEN_BAND else "EXCEEDS")
-                line += (f"; llama.cpp winner margin = {margin:.3f} logits "
-                         f"-> {verdict} the {QWEN_BAND} band")
+            if rep["margin"] is not None:
+                line += (f"; llama.cpp winner margin = {rep['margin']:.3f} "
+                         f"logits -> {rep['verdict']} the {QWEN_BAND} band")
             else:
-                line += "; winner not in returned top-5, margin not measurable"
+                line += "; winner margin not measurable (single returned token)"
+            if rep["golden_gap"] is not None:
+                line += (f"; golden-vs-winner gap = "
+                         f"{rep['golden_gap']:.3f} logits")
+            else:
+                line += ("; golden token outside llama.cpp top-5, "
+                         "golden gap not measurable")
             if c_id in by_id and lp_win is not None:
                 gap = lp_win - by_id[c_id]
                 line += f"; winner-vs-candidate gap = {gap:.3f} logits"

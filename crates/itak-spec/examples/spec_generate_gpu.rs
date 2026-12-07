@@ -622,18 +622,22 @@ fn run(
             }
         }
     }
-    let mut golden = true;
+    let mut golden = false;
+    let mut golden_checked = false;
     if prompt == "The capital of France is" && spec_stream.len() >= 8 {
+        golden_checked = true;
         if spec_stream[..8] == GOLDEN_FIRST8 {
+            golden = true;
             println!("GOLDEN: PASS (first 8 match the verified continuation)");
         } else {
-            golden = false;
             ok = false;
             println!(
                 "GOLDEN: FAIL (first 8 are {:?}, expected {GOLDEN_FIRST8:?})",
                 &spec_stream[..8]
             );
         }
+    } else {
+        println!("GOLDEN: NOT EVALUATED (prompt or stream too short)");
     }
     let speed = effective_tok_s >= bar;
     if speed {
@@ -645,7 +649,9 @@ fn run(
         "T-9.6: {}",
         if identity && golden && speed {
             "PASS (identity, golden, and speed bars all met)"
-        } else if identity && golden {
+        } else if identity && speed && !golden_checked {
+            "PASS (identity and speed bars met; GOLDEN not evaluated for this prompt or length)"
+        } else if identity && (golden || !golden_checked) {
             "CORRECTNESS PASS, SPEED FAIL (see the SPEED line above and \
              bench/dflash-gpu-2026-11-03.md)"
         } else {

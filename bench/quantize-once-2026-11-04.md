@@ -193,8 +193,19 @@ The owed GPU leg executed: resident_session_partial_batch_chunk_
 shares_one_quantize_per_stage ran on the card inside the
 resident_session suite (3 passed, 0 failed), three-driver parity
 with top-1 agreement at every printed step and max abs diffs at
-most 1.03e-2 against the 0.5 bar. The share is proven on real
-hardware; the dispatch accounting (26 legs removed per 64-row
+most 1.03e-2 against the 0.5 bar. The fixture share is proven on real
+hardware (the fixture share test only; see the acceptance
+status below); the dispatch accounting (26 legs removed per 64-row
 chunk) stands as the measured-on-paper figure from the plan
 builder, with end-to-end prefill timing left inside run noise as
 the note predicted.
+
+Acceptance status, item by item (the Acceptance list above):
+item 1, fixture half measured (the mixed chunk reads 93
+dispatches under MMQ serving in the fixture test); item 1,
+real-file half not run (the 26-dispatch drop on the real file
+stays the plan builder's derived figure, not a measurement);
+item 2 not run (no first-token probability, Stage 1 ids, or
+token-identical continuations at 254 and 1,024 tokens are
+reported); item 3 not run (no gross/marginal timing pair at
+1,024 tokens is reported).

@@ -1136,6 +1136,24 @@ struct GgufFile(Copyable, Movable):
         alike; this helper never closes it."""
         var info = self.tensor_info(name)
         var total = self.tensor_byte_len(name)
+        return self._read_tensor_chunk_resolved(
+            f, info, total, name, chunk_offset, count
+        )
+
+    def _read_tensor_chunk_resolved(
+        self,
+        mut f: FileHandle,
+        info: TensorInfo,
+        total: Int,
+        name: String,
+        chunk_offset: Int,
+        count: Int,
+    ) raises -> List[UInt8]:
+        """_read_tensor_chunk_open over an already-resolved
+        tensor (cycle-3 fix G209, S5-F5): the caller
+        resolved (info, total) once, so a chunked read
+        loop pays no per-chunk directory scan or struct
+        copy. The refusals are the open variant's own."""
         if chunk_offset < 0 or count < 0 or chunk_offset > total:
             raise Error(
                 "gguf_invalid_format: tensor chunk offset "
@@ -1178,13 +1196,16 @@ struct GgufFile(Copyable, Movable):
         return data^
 
     def tensor_bytes(self, name: String) raises -> List[UInt8]:
-        """The tensor's full raw stored bytes. The staged
-        route (standing) reopens the file per chunk and
-        appends byte by byte; the bulk route
+        """The tensor's full raw stored bytes. Both routes
+        hold one handle across the call, resolve the
+        tensor once, and extend the output with a bulk
+        slice copy per chunk (the staged route's per-chunk
+        reopen and byte-by-byte append are gone, cycle-3
+        fix G209); the bulk route
         (MOJO_ENGINE_GGUF_READ=bulk, cycle-2 fix G200)
-        holds one handle across the call and extends the
-        output with a bulk slice copy per chunk. The byte
-        contents are identical by construction."""
+        differs only in that its chunks resolve through
+        the public name per call. The byte contents are
+        identical by construction."""
         var total = self.tensor_byte_len(name)
         _ = log_debug(
             "gguf",
@@ -1218,15 +1239,32 @@ struct GgufFile(Copyable, Movable):
                 raise e
             f.close()
             return out^
-        var off = 0
-        while off < total:
-            var n = STAGED_READ_CHUNK_BYTES
-            if off + n > total:
-                n = total - off
-            var chunk = self.read_tensor_chunk(name, off, n)
-            for i in range(len(chunk)):
-                out.append(chunk[i])
-            off += n
+        var info = self.tensor_info(name)
+        var f2: FileHandle
+        try:
+            f2 = open(self.path, "r")
+        except e:
+            raise Error(
+                "gguf_io_error: cannot reopen "
+                + self.path
+                + ": "
+                + String(e)
+            )
+        try:
+            var off = 0
+            while off < total:
+                var n = STAGED_READ_CHUNK_BYTES
+                if off + n > total:
+                    n = total - off
+                var chunk = self._read_tensor_chunk_resolved(
+                    f2, info, total, name, off, n
+                )
+                out.extend(Span(chunk))
+                off += n
+        except e:
+            f2.close()
+            raise e
+        f2.close()
         return out^
 
 

@@ -69,7 +69,7 @@ from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
 from config.kv import env_or_file_value
-from diag import log_debug
+from diag import log_debug, log_debug_enabled
 from telemetry import emit_span_oneshot
 from gguf.loader import resolve_gguf_read
 from gpu.scratch import ScratchPool
@@ -366,6 +366,14 @@ struct GpuRuntime(Movable):
     var dequant_f16_cache_keys: List[String]
     var dequant_f16_cache_bufs: List[DeviceBuffer[DType.float16]]
     var dequant_f16_cache_bytes: Int
+    # The GGUF read mode (cycle-3 fix G208, S5-F4):
+    # MOJO_ENGINE_GGUF_READ resolved ONCE here at
+    # runtime creation and cached, so the upload
+    # closers read this field instead of re-resolving
+    # the environment per tensor slot. True = the bulk
+    # route was requested. LAST field and LAST __init__
+    # parameter.
+    var gguf_read_bulk: Bool
 
     def __init__(
         out self,
@@ -394,6 +402,7 @@ struct GpuRuntime(Movable):
         var dequant_f16_cache_keys: List[String],
         var dequant_f16_cache_bufs: List[DeviceBuffer[DType.float16]],
         dequant_f16_cache_bytes: Int,
+        gguf_read_bulk: Bool,
     ):
         self.ctx = ctx^
         self.budget_cap_bytes = budget_cap_bytes
@@ -420,6 +429,7 @@ struct GpuRuntime(Movable):
         self.dequant_f16_cache_keys = dequant_f16_cache_keys^
         self.dequant_f16_cache_bufs = dequant_f16_cache_bufs^
         self.dequant_f16_cache_bytes = dequant_f16_cache_bytes
+        self.gguf_read_bulk = gguf_read_bulk
 
     @staticmethod
     def _make_context() raises -> DeviceContext:
@@ -478,6 +488,7 @@ struct GpuRuntime(Movable):
             List[String](),
             List[DeviceBuffer[DType.float16]](),
             0,
+            resolve_gguf_read(),
         )
 
     def total_reserved(self) raises -> Int:
@@ -966,7 +977,7 @@ def upload_u8(
     # backing span, but this MAX build's HostBuffer
     # exposes no bulk fill - the per-slot loop is the
     # named fallback, stated in the diag line.
-    if resolve_gguf_read():
+    if rt.gguf_read_bulk and log_debug_enabled("gpu"):
         _ = log_debug(
             "gpu",
             "upload_u8 bulk host fill unavailable in this MAX"
@@ -976,7 +987,8 @@ def upload_u8(
     for i in range(len(data)):
         host[i] = data[i]
     rt.ctx.enqueue_copy(src_buf=host, dst_buf=dev)
-    _ = log_debug("gpu", "upload_u8 bytes=" + String(len(data)))
+    if log_debug_enabled("gpu"):
+        _ = log_debug("gpu", "upload_u8 bytes=" + String(len(data)))
     return dev^
 
 
@@ -996,7 +1008,7 @@ def upload_f32(
     # backing span, but this MAX build's HostBuffer
     # exposes no bulk fill - the per-slot loop is the
     # named fallback, stated in the diag line.
-    if resolve_gguf_read():
+    if rt.gguf_read_bulk and log_debug_enabled("gpu"):
         _ = log_debug(
             "gpu",
             "upload_f32 bulk host fill unavailable in this MAX"
@@ -1006,7 +1018,8 @@ def upload_f32(
     for i in range(len(data)):
         host[i] = data[i]
     rt.ctx.enqueue_copy(src_buf=host, dst_buf=dev)
-    _ = log_debug("gpu", "upload_f32 elems=" + String(len(data)))
+    if log_debug_enabled("gpu"):
+        _ = log_debug("gpu", "upload_f32 elems=" + String(len(data)))
     return dev^
 
 

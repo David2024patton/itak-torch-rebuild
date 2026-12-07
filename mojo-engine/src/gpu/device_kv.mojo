@@ -702,7 +702,8 @@ struct DeviceKvCache(Movable, DeviceKvStore):
                 grid_dim=batch,
                 block_dim=_KV_SCATTER_BLOCK,
             )
-            _ = emit_span_oneshot("kv append")
+            if debug_enabled():
+                _ = emit_span_oneshot("kv append")
             _ = log_debug(
                 "gpu.layer",
                 "kv append batched layer="

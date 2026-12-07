@@ -65,7 +65,7 @@ from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
 
 from config.paths import cache_bytes_per_element
-from diag import log_debug
+from diag import debug_enabled, log_debug
 from telemetry import emit_span_oneshot
 from gpu.context import (
     GPU_SCRATCH_ENVELOPE_BYTES,
@@ -730,7 +730,8 @@ struct DeviceKvCacheF16(Movable, DeviceKvStore):
                 grid_dim=batch,
                 block_dim=_KV_F16_BLOCK,
             )
-            _ = emit_span_oneshot("kv append")
+            if debug_enabled():
+                _ = emit_span_oneshot("kv append")
             _ = log_debug(
                 "gpu",
                 "kv append batched route=cache_f16 layer="

@@ -312,14 +312,14 @@ def main() raises:
             ),
         )
     var fixture_dir = args[1]
-    var dtype = arg_value(args, "--dtype", "f32")
+    var dtype = arg_value("f32_gemv", args, "--dtype", "f32")
     if dtype != "f32" and dtype != "f16":
         refuse_with("f32_gemv", "bad dtype", "expected f32 or f16, got " + dtype)
     var rows = arg_int("f32_gemv", args, "--rows", "64")
     var cols = arg_int("f32_gemv", args, "--cols", "6656")
     var iters = arg_int("f32_gemv", args, "--iters", "0")
     var warmup = arg_int("f32_gemv", args, "--warmup", "3")
-    var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
+    var out_path = arg_value("f32_gemv", args, "--out", fixture_dir + "/mojo_out_f32.bin")
     if cols % SEG_ELEMS != 0:
         refuse_with("f32_gemv", 
             "bad shape",

@@ -532,7 +532,7 @@ def main() raises:
     var cols = arg_int("q5k_gemv", args, "--cols", "6656")
     var iters = arg_int("q5k_gemv", args, "--iters", "0")
     var warmup = arg_int("q5k_gemv", args, "--warmup", "3")
-    var out_path = arg_value(args, "--out", fixture_dir + "/mojo_out_f32.bin")
+    var out_path = arg_value("q5k_gemv", args, "--out", fixture_dir + "/mojo_out_f32.bin")
     var w32 = arg_present(args, "--w32")
     var vdr = arg_present(args, "--vdr")
     if rows <= 0 or cols <= 0:

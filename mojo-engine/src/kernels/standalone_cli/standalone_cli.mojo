@@ -58,7 +58,19 @@ def read_file_exact(
         return data^
 
 
-def arg_value(args: List[String], flag: String, default: String) -> String:
+def arg_value(
+    module_tag: String, args: List[String], flag: String, default: String
+) -> String:
+    """The flag's value, or the default when the flag is
+    absent. A flag in last position has no value: that
+    refuses through refuse_with (cycle-3 fix G147,
+    S1-29) instead of silently falling back to the
+    default and running the fixture at a shape nobody
+    asked for."""
+    if len(args) > 0 and args[len(args) - 1] == flag:
+        refuse_with(
+            module_tag, "missing value", flag + " needs a value, got end of arguments"
+        )
     for i in range(len(args) - 1):
         if args[i] == flag:
             return args[i + 1]
@@ -71,7 +83,7 @@ def arg_int(
     """arg_value with the numeric validation routed through
     refuse_with(): a non-integer value is a named refusal
     with exit 2, never an unhandled Int() crash."""
-    var raw = arg_value(args, flag, default)
+    var raw = arg_value(module_tag, args, flag, default)
     try:
         return Int(raw)
     except:

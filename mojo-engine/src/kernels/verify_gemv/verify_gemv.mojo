@@ -883,7 +883,7 @@ def main() raises:
     var iters = arg_int("verify_gemv", args, "--iters", "0")
     var warmup = arg_int("verify_gemv", args, "--warmup", "3")
     var out_path = arg_value(
-        args, "--out", fixture_dir + "/mojo_verify_out_f32.bin"
+        "verify_gemv", args, "--out", fixture_dir + "/mojo_verify_out_f32.bin"
     )
     if rows <= 0 or cols <= 0:
         raise Error(

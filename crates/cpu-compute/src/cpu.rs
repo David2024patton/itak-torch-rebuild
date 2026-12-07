@@ -244,22 +244,44 @@ impl KvState {
 }
 
 /// Identity of a weight tensor for the dequantized-weight cache:
-/// the tensor's name, the identity of its stored bytes (data
-/// pointer and length), and its dtype. Two views that name
-/// different bytes never share a cache entry, even under one name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// the tensor's name, the identity of its stored bytes (the data
+/// allocation itself, held by the key so its address cannot be
+/// recycled while the entry lives, plus its length), and its
+/// dtype. Two views over different allocations never share a
+/// cache entry, even under one name.
+#[derive(Clone, Debug)]
 struct WeightKey {
     name: String,
-    data_ptr: usize,
+    data: Arc<[u8]>,
     data_len: usize,
     dtype_id: u32,
+}
+
+impl PartialEq for WeightKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.dtype_id == other.dtype_id
+            && self.data_len == other.data_len
+            && Arc::ptr_eq(&self.data, &other.data)
+    }
+}
+
+impl Eq for WeightKey {}
+
+impl std::hash::Hash for WeightKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.name, state);
+        std::hash::Hash::hash(&(Arc::as_ptr(&self.data) as *const u8 as usize), state);
+        std::hash::Hash::hash(&self.data_len, state);
+        std::hash::Hash::hash(&self.dtype_id, state);
+    }
 }
 
 impl WeightKey {
     fn of(view: &TensorView) -> Self {
         WeightKey {
             name: view.name.clone(),
-            data_ptr: Arc::as_ptr(&view.data) as *const u8 as usize,
+            data: Arc::clone(&view.data),
             data_len: view.data.len(),
             dtype_id: dtype_id(view.dtype),
         }

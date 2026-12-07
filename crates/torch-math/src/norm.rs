@@ -25,6 +25,13 @@ pub fn rms_norm(input: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
     if input.is_empty() {
         return Err(MathError::EmptyInput { op: "rms_norm" });
     }
+    if weight.len() != input.len() {
+        return Err(MathError::LengthMismatch {
+            op: "rms_norm",
+            expected: input.len(),
+            actual: weight.len(),
+        });
+    }
     for (index, v) in input.iter().enumerate() {
         if !v.is_finite() {
             return Err(MathError::NonFiniteInput {
@@ -40,13 +47,6 @@ pub fn rms_norm(input: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
                 index,
             });
         }
-    }
-    if weight.len() != input.len() {
-        return Err(MathError::LengthMismatch {
-            op: "rms_norm",
-            expected: input.len(),
-            actual: weight.len(),
-        });
     }
     if !eps.is_finite() || eps <= 0.0 {
         return Err(MathError::InvalidConfig {
@@ -74,6 +74,21 @@ pub fn rms_norm(input: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
 mod tests {
     use super::*;
     use crate::test_util::{assert_close, assert_vec_close};
+
+    #[test]
+    fn wrong_length_weight_with_nan_is_a_length_mismatch() {
+        // The length check runs before the finiteness scans, so a
+        // wrong-length weight reports LengthMismatch even when the
+        // weight also carries a NaN.
+        assert_eq!(
+            rms_norm(&[1.0, 2.0], &[f32::NAN], 1e-6),
+            Err(MathError::LengthMismatch {
+                op: "rms_norm",
+                expected: 2,
+                actual: 1
+            })
+        );
+    }
 
     #[test]
     fn constant_vector_normalizes_to_weight() {

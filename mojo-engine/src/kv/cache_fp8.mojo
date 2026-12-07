@@ -319,11 +319,26 @@ def fp8_code_to_f32(code: UInt8, scale: Float32) -> Float32:
 
 def narrow_row_fp8(
     row: List[Float32], head_dim: Int
-) -> Tuple[List[UInt8], List[Float32]]:
+) raises -> Tuple[List[UInt8], List[Float32]]:
     """Narrow one F32 row to (codes, scales): one scale
     per head block of head_dim elements (the filed
-    per-head layout). The caller validates the row
-    length is a whole number of blocks."""
+    per-head layout). The codec itself refuses
+    kv_shape_mismatch when head_dim is not positive or
+    the row length is not a whole number of blocks
+    (cycle-3 fix G289); no caller validation is assumed,
+    so a short tail is never silently dropped."""
+    if head_dim <= 0:
+        raise Error(
+            "kv_shape_mismatch: fp8 narrow head_dim must be positive, got "
+            + String(head_dim)
+        )
+    if len(row) % head_dim != 0:
+        raise Error(
+            "kv_shape_mismatch: fp8 narrow row has "
+            + String(len(row))
+            + " elements, not a whole number of head blocks of "
+            + String(head_dim)
+        )
     var blocks = len(row) // head_dim
     var codes = List[UInt8](capacity=len(row))
     var scales = List[Float32](capacity=blocks)
@@ -338,11 +353,36 @@ def narrow_row_fp8(
 
 def widen_row_fp8(
     codes: List[UInt8], scales: List[Float32], head_dim: Int
-) -> List[Float32]:
+) raises -> List[Float32]:
     """Widen one row of codes under its per-head scales
-    to F32 (cast-on-read at the row seam)."""
-    var out = List[Float32](capacity=len(codes))
+    to F32 (cast-on-read at the row seam). The codec
+    itself refuses kv_shape_mismatch when head_dim is
+    not positive, the code length is not a whole number
+    of blocks, or fewer scales than blocks are supplied
+    (cycle-3 fix G289), instead of trapping on the
+    scales index."""
+    if head_dim <= 0:
+        raise Error(
+            "kv_shape_mismatch: fp8 widen head_dim must be positive, got "
+            + String(head_dim)
+        )
+    if len(codes) % head_dim != 0:
+        raise Error(
+            "kv_shape_mismatch: fp8 widen row has "
+            + String(len(codes))
+            + " codes, not a whole number of head blocks of "
+            + String(head_dim)
+        )
     var blocks = len(codes) // head_dim
+    if len(scales) < blocks:
+        raise Error(
+            "kv_shape_mismatch: fp8 widen has "
+            + String(len(scales))
+            + " scales for "
+            + String(blocks)
+            + " blocks"
+        )
+    var out = List[Float32](capacity=len(codes))
     for b in range(blocks):
         var start = b * head_dim
         var scale = scales[b]

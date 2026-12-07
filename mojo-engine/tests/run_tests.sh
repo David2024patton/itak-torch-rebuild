@@ -140,6 +140,7 @@ proofs_line=$(printf '%s\n' "$proofs_out" | grep '^SERVER_PROOFS ' | tail -n 1)
 # the order the sections ran inline before the split.
 bash tests/probes/probe_config_model.sh || fail "config probe sections: model"
 bash tests/probes/probe_config_kernels.sh || fail "config probe sections: kernels"
+bash tests/probes/probe_config_kv.sh || fail "config probe sections: kv"
 bash tests/probes/probe_config_spec.sh || fail "config probe sections: spec"
 bash tests/probes/probe_config_load_plan.sh || fail "config probe sections: load plan"
 bash tests/probes/probe_config_prefix.sh || fail "config probe sections: prefix"

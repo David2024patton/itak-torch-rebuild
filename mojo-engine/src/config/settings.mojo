@@ -267,21 +267,26 @@ def knob_specs() -> List[KnobSpec]:
     )
     specs.append(KnobSpec("MOJO_ENGINE_PREFIX_ROW_MOVE", "prefix", False))
     # kv: the host and device KV caches' own toggles,
-    # resolved by the kv modules directly at cache
-    # construction (the MOJO_ENGINE_DEBUG precedent);
+    # parsed into KvKnobs by config/kv.mojo and resolved
+    # by the kv modules at cache construction through
+    # config.kv.env_or_file_value (cycle-3 critic fix
+    # G011; before it they read the environment only and
+    # settings-file values were silently ignored);
     # all behavior: they steer future work, size nothing.
     specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_APPEND_DIAG_EVERY", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_GATHER_SYNC", "kv", False))
     # Global-layer growth and the row read seam
     # (cycle-2 fix G204): resolved by the kv modules at
-    # construction like the three above; behavior class,
+    # construction like the three above, through the
+    # G011 env_or_file_value routing; behavior class,
     # they steer allocation timing and read shape.
     specs.append(KnobSpec("MOJO_ENGINE_KV_GLOBAL_GROWTH", "kv", False))
     specs.append(KnobSpec("MOJO_ENGINE_KV_READ_SEAM", "kv", False))
     # The GPU runtime's RoPE span buffer pool
     # (cycle-2 fix G156): resolved by gpu/context at
-    # runtime creation like the kv resolvers above;
+    # runtime creation like the kv resolvers above,
+    # through the G011 env_or_file_value routing;
     # behavior class, it steers allocation timing.
     specs.append(KnobSpec("MOJO_ENGINE_ROPE_SPAN_POOL", "kv", False))
     # sampler: the whole family steers future sampling.
@@ -717,6 +722,26 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return String(cfg.model.hidden)
     if env_name == "MOJO_ENGINE_VOCAB":
         return String(cfg.model.vocab)
+    # kv: the eight knobs cycle-3 critic fix G011 routed
+    # through config/kv.mojo (they had no branch here, so
+    # the effective record printed an empty value and
+    # plan_reload compared "" == "" for each).
+    if env_name == "MOJO_ENGINE_KV_APPEND_DIAG":
+        return cfg.kv.append_diag
+    if env_name == "MOJO_ENGINE_KV_APPEND_DIAG_EVERY":
+        return String(cfg.kv.append_diag_every)
+    if env_name == "MOJO_ENGINE_KV_GATHER_SYNC":
+        return String(cfg.kv.gather_sync)
+    if env_name == "MOJO_ENGINE_KV_GLOBAL_GROWTH":
+        return cfg.kv.global_growth
+    if env_name == "MOJO_ENGINE_KV_READ_SEAM":
+        return cfg.kv.read_seam
+    if env_name == "MOJO_ENGINE_ROPE_SPAN_POOL":
+        return cfg.kv.rope_span_pool
+    if env_name == "MOJO_ENGINE_PREFIX_ROW_MOVE":
+        return String(cfg.kv.prefix_row_move)
+    if env_name == "MOJO_ENGINE_GGUF_READ":
+        return String(cfg.kv.gguf_read_bulk)
     # attention
     if env_name == "MOJO_ENGINE_ATTN_TILE_POSITIONS":
         return String(cfg.attention.tile_positions)

@@ -64,8 +64,8 @@
 
 from std.collections import Dict
 
+from config.kv import env_or_file_value
 from config.paths import parse_cache_dtype
-from std.os import getenv
 
 from diag import log_debug
 from kv.cache import KvCache
@@ -303,7 +303,7 @@ def resolve_prefix_row_move() raises -> Bool:
     (tests/bench_prefix_row_move.mojo, 512-token prefix
     over 52 layers) measured the pair at 3,741,300 ns
     bulk against 24,499,554 ns seam on this host."""
-    var raw = getenv("MOJO_ENGINE_PREFIX_ROW_MOVE")
+    var raw = env_or_file_value("MOJO_ENGINE_PREFIX_ROW_MOVE")
     if raw == "" or raw == "bulk":
         return True
     if raw == "seam":

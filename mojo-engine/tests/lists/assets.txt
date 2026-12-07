@@ -32,6 +32,7 @@ upstream_refusal_names_check.sh
 # The config probe scripts (run by run_tests.sh's probe legs).
 probes/probe_config_dispatch.sh
 probes/probe_config_kernels.sh
+probes/probe_config_kv.sh
 probes/probe_config_load_plan.sh
 probes/probe_config_lookup.sh
 probes/probe_config_model.sh

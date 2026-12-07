@@ -65,8 +65,7 @@
 
 from max.gpu.host import DeviceBuffer
 
-from std.os import getenv
-
+from config.kv import env_or_file_value
 from diag import debug_enabled, log_debug
 from telemetry import emit_span_oneshot
 from gpu.context import (
@@ -201,7 +200,7 @@ def resolve_kv_gather_sync() raises -> Bool:
     itself). Unset or "standing" returns False, the
     standing route. Any other spelling refuses by name
     here, at build, never mid-run."""
-    var raw = getenv("MOJO_ENGINE_KV_GATHER_SYNC")
+    var raw = env_or_file_value("MOJO_ENGINE_KV_GATHER_SYNC")
     if raw == "" or raw == "standing":
         return False
     if raw == "queued":

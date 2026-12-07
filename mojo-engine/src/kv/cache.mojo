@@ -46,8 +46,8 @@
 # kv_out_of_order_position / kv_position_evicted /
 # kv_position_not_written / kv_invalid_kv_head.
 
-from std.os import getenv
 
+from config.kv import env_or_file_value
 from config.paths import cache_bytes_per_element
 from diag import log_debug
 
@@ -65,18 +65,21 @@ comptime KV_APPEND_DIAG_EVERY = 2
 
 def resolve_kv_append_diag() raises -> Tuple[Int, Int]:
     """(mode, every) for MOJO_ENGINE_KV_APPEND_DIAG,
-    resolved from the environment (the diag module's
-    getenv precedent). Unset reads as off, the default.
+    resolved through config.kv.env_or_file_value
+    (cycle-3 critic fix G011: the settings file layered
+    under the environment, so a file value reaches this
+    resolver and the environment still overrides it).
+    Unset reads as off, the default.
     sampled requires MOJO_ENGINE_KV_APPEND_DIAG_EVERY as
     a positive integer; any other spelling refuses by
     name, here at construction, never mid-run."""
-    var raw = getenv("MOJO_ENGINE_KV_APPEND_DIAG")
+    var raw = env_or_file_value("MOJO_ENGINE_KV_APPEND_DIAG")
     if raw == "" or raw == "off":
         return (KV_APPEND_DIAG_OFF, 0)
     if raw == "every":
         return (KV_APPEND_DIAG_EVERY, 0)
     if raw == "sampled":
-        var n_raw = getenv("MOJO_ENGINE_KV_APPEND_DIAG_EVERY")
+        var n_raw = env_or_file_value("MOJO_ENGINE_KV_APPEND_DIAG_EVERY")
         var n: Int
         try:
             n = Int(n_raw)
@@ -123,7 +126,7 @@ def resolve_kv_global_growth() raises -> String:
     prealloc_context; unset reads as append, the
     standing default. Any other spelling refuses by
     name at construction."""
-    var raw = getenv("MOJO_ENGINE_KV_GLOBAL_GROWTH")
+    var raw = env_or_file_value("MOJO_ENGINE_KV_GLOBAL_GROWTH")
     if raw == "" or raw == "append":
         return String("append")
     if raw == "prealloc_context":
@@ -140,7 +143,7 @@ def resolve_kv_read_seam() raises -> Int:
     """MOJO_ENGINE_KV_READ_SEAM: copy or borrow; unset
     reads as copy, the standing default. Any other
     spelling refuses by name at construction."""
-    var raw = getenv("MOJO_ENGINE_KV_READ_SEAM")
+    var raw = env_or_file_value("MOJO_ENGINE_KV_READ_SEAM")
     if raw == "" or raw == "copy":
         return KV_READ_SEAM_COPY
     if raw == "borrow":

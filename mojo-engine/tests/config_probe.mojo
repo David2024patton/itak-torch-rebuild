@@ -80,6 +80,16 @@ def main():
         print("dispatch_arch", cfg.dispatch.arch)
         # OTEL lane knob (empty by default: exporter off).
         print("otel_endpoint", cfg.telemetry.endpoint)
+        # Kv lane knobs (cycle-3 critic fix G011: the
+        # eight knobs routed through config/kv.mojo).
+        print("kv_append_diag", cfg.kv.append_diag)
+        print("kv_append_diag_every", cfg.kv.append_diag_every)
+        print("kv_gather_sync", cfg.kv.gather_sync)
+        print("kv_global_growth", cfg.kv.global_growth)
+        print("kv_read_seam", cfg.kv.read_seam)
+        print("rope_span_pool", cfg.kv.rope_span_pool)
+        print("prefix_row_move", cfg.kv.prefix_row_move)
+        print("gguf_read_bulk", cfg.kv.gguf_read_bulk)
         # Speedmon lane knobs (off / inert by default).
         print("speed_monitor", cfg.speedmon.enabled)
         print("speedmon_slice_ms", cfg.speedmon.slice_ms)

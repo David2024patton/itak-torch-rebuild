@@ -63,11 +63,10 @@
 #
 # Diag seam: phase `gpu`, through src/diag.mojo as everywhere.
 
-from std.os import getenv
-
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
+from config.kv import env_or_file_value
 from diag import log_debug
 from telemetry import emit_span_oneshot
 from gguf.loader import resolve_gguf_read
@@ -213,7 +212,7 @@ def resolve_rope_span_pool() raises -> String:
     other spelling refuses by name at runtime creation.
     Resolved here at construction like the KV family's
     resolvers (the registry carries the knob in [kv])."""
-    var raw = getenv("MOJO_ENGINE_ROPE_SPAN_POOL")
+    var raw = env_or_file_value("MOJO_ENGINE_ROPE_SPAN_POOL")
     if raw == "" or raw == "per_call":
         return String("per_call")
     if raw == "ring4":

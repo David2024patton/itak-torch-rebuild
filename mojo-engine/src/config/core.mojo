@@ -55,6 +55,7 @@ from config.load_plan import (
     load_load_plan,
     validate_load_plan,
 )
+from config.kv import KvKnobs, load_kv
 from config.lookup import LookupKnobs, load_lookup, validate_lookup
 from config.model import ModelKnobs, load_model
 from config.prefill import PrefillKnobs, load_prefill, validate_prefill
@@ -289,6 +290,7 @@ struct EngineConfig(Copyable, Movable):
     var paths: PathsKnobs
     var tokenizer: TokenizerKnobs
     var reasons: ReasonsKnobs
+    var kv: KvKnobs
     var build_sha: String
     var settings_file: String
 
@@ -310,6 +312,7 @@ struct EngineConfig(Copyable, Movable):
         var paths: PathsKnobs = PathsKnobs(),
         var tokenizer: TokenizerKnobs = TokenizerKnobs(),
         var reasons: ReasonsKnobs = ReasonsKnobs(),
+        var kv: KvKnobs = KvKnobs(),
         build_sha: String = "",
         settings_file: String = "",
     ):
@@ -329,6 +332,7 @@ struct EngineConfig(Copyable, Movable):
         self.paths = paths^
         self.tokenizer = tokenizer^
         self.reasons = reasons^
+        self.kv = kv^
         self.build_sha = build_sha
         self.settings_file = settings_file
 
@@ -392,6 +396,7 @@ struct EngineConfig(Copyable, Movable):
         var paths = load_paths(view)
         var tokenizer = load_tokenizer(view)
         var reasons = load_reasons(view)
+        var kv = load_kv(view)
 
         # Build provenance for the run-record hash chain: a
         # plain stamp, taken as given ("" when unset).
@@ -417,6 +422,7 @@ struct EngineConfig(Copyable, Movable):
             paths=paths^,
             tokenizer=tokenizer^,
             reasons=reasons^,
+            kv=kv^,
             build_sha=build_sha,
             settings_file=view.settings_path,
         )

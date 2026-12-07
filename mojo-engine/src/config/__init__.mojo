@@ -6,7 +6,7 @@
 # load(). Each module file (model, attention, kernels,
 # prefill, spec, lookup, load_plan, prefix, sampler,
 # dispatch, serve, settings, telemetry, speedmon, paths,
-# reasons) owns its knobs' defaults, parsers, per-module
+# reasons, kv) owns its knobs' defaults, parsers, per-module
 # struct, and cross-knob validation; settings owns the
 # knob registry and the live-reload watch, telemetry the
 # OTEL endpoint knob, speedmon the effective speed
@@ -84,6 +84,27 @@ from config.kernels import (
     parse_gemv_vdr,
     parse_gemv_wave32,
     parse_iq_tables_dir,
+)
+from config.kv import (
+    DEFAULT_GGUF_READ,
+    DEFAULT_KV_APPEND_DIAG,
+    DEFAULT_KV_APPEND_DIAG_EVERY,
+    DEFAULT_KV_GATHER_SYNC,
+    DEFAULT_KV_GLOBAL_GROWTH,
+    DEFAULT_KV_READ_SEAM,
+    DEFAULT_PREFIX_ROW_MOVE,
+    DEFAULT_ROPE_SPAN_POOL,
+    KvKnobs,
+    env_or_file_value,
+    load_kv,
+    parse_gguf_read,
+    parse_kv_append_diag,
+    parse_kv_append_diag_every,
+    parse_kv_gather_sync,
+    parse_kv_global_growth,
+    parse_kv_read_seam,
+    parse_prefix_row_move,
+    parse_rope_span_pool,
 )
 from config.load_plan import (
     DEFAULT_LOAD_PLAN,

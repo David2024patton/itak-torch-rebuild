@@ -27,8 +27,7 @@
 
 from std.memory import bitcast
 
-from std.os import getenv
-
+from config.kv import env_or_file_value
 from diag import log_debug
 
 # GGUF format constants (spec-level, mirrored from the Rust
@@ -50,7 +49,7 @@ def resolve_gguf_read() raises -> Bool:
     route and the named opt-out. Any other spelling
     refuses by name. Byte contents are identical by
     construction on both routes."""
-    var raw = getenv("MOJO_ENGINE_GGUF_READ")
+    var raw = env_or_file_value("MOJO_ENGINE_GGUF_READ")
     if raw == "" or raw == "staged":
         return False
     if raw == "bulk":

@@ -92,6 +92,50 @@ def test_gpu_knob_registered_and_loads() raises:
     )
 
 
+def test_kv_knobs_load_through_the_seam() raises:
+    # Cycle-3 critic fix G011 (S3-F1 / S1-41 / S2E-F4):
+    # the eight knobs that bypassed the seam now load
+    # into cfg.kv through config/kv.mojo, and knob_value
+    # returns each one's spelling (defaults included),
+    # so the effective record and plan_reload see them.
+    var plain = EngineConfig()
+    assert_equal(knob_value(plain, "MOJO_ENGINE_KV_APPEND_DIAG"), String("off"))
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_KV_APPEND_DIAG_EVERY"), String("0")
+    )
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_KV_GATHER_SYNC"), String("False")
+    )
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_KV_GLOBAL_GROWTH"), String("append")
+    )
+    assert_equal(knob_value(plain, "MOJO_ENGINE_KV_READ_SEAM"), String("copy"))
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_ROPE_SPAN_POOL"), String("per_call")
+    )
+    assert_equal(
+        knob_value(plain, "MOJO_ENGINE_PREFIX_ROW_MOVE"), String("True")
+    )
+    assert_equal(knob_value(plain, "MOJO_ENGINE_GGUF_READ"), String("False"))
+    # And the file layer drives them like any other knob.
+    var view = _view_from(
+        "[kv]\nKV_GLOBAL_GROWTH = prealloc_context\n"
+        "KV_READ_SEAM = borrow\nKV_GATHER_SYNC = queued\n"
+        "[prefix]\nPREFIX_ROW_MOVE = seam\n"
+        "[model]\nGGUF_READ = bulk\n"
+    )
+    var cfg = EngineConfig.load_from(view)
+    assert_equal(cfg.kv.global_growth, String("prealloc_context"))
+    assert_equal(cfg.kv.read_seam, String("borrow"))
+    assert_true(cfg.kv.gather_sync)
+    assert_false(cfg.kv.prefix_row_move)
+    assert_true(cfg.kv.gguf_read_bulk)
+    assert_equal(
+        knob_value(cfg, "MOJO_ENGINE_KV_GLOBAL_GROWTH"),
+        String("prealloc_context"),
+    )
+
+
 def test_unknown_key_refuses_by_name() raises:
     var refused = String("")
     try:

@@ -149,6 +149,15 @@ impl DraftSource {
         }
     }
 
+    /// Drop any captures staged for a round that failed before
+    /// commit (see [`Speculator::drop_staged_captures`]).
+    fn drop_staged_captures(&mut self) {
+        match self {
+            DraftSource::Dflash(spec) => spec.drop_staged_captures(),
+            DraftSource::Ngram(prop) => prop.drop_staged_captures(),
+        }
+    }
+
     /// Tell the source exactly the newly committed tokens.
     fn commit(&mut self, tokens: &[u32]) -> Result<()> {
         match self {
@@ -805,6 +814,10 @@ impl<D: TargetDriver> SpecSession<D> {
         } {
             Ok(walk) => walk,
             Err(e) => {
+                self.speculator
+                    .as_mut()
+                    .expect("checked above")
+                    .drop_staged_captures();
                 self.rewind_and_release(&checkpoint, base)?;
                 self.stats.rollbacks += 1;
                 self.diag.event(

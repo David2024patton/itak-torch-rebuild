@@ -137,6 +137,13 @@ pub trait Speculator {
     ) -> Result<()> {
         Ok(())
     }
+
+    /// Drop any staged captures without committing them. Called when
+    /// a round fails after captures were staged (the correction walk
+    /// refused), so the next round does not trip over a stale stage.
+    /// The default implementation ignores it (modes that do not
+    /// stage captures).
+    fn drop_staged_captures(&mut self) {}
 }
 
 /// Which arm of the correction walk a proposal is materialized for. The
@@ -554,6 +561,11 @@ impl Speculator for DflashSpeculator {
         self.staged = staged;
         self.staged_from = Some(base_position);
         Ok(())
+    }
+
+    fn drop_staged_captures(&mut self) {
+        self.staged.clear();
+        self.staged_from = None;
     }
 }
 

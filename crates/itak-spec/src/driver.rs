@@ -223,6 +223,7 @@ mod tests {
         rewinds: Rc<RefCell<Vec<usize>>>,
         releases: Rc<Cell<usize>>,
         spec_rounds: SpecRoundNotes,
+        poison_block: Rc<Cell<bool>>,
     }
 
     /// A stub checkpoint: the KV length it saw, plus the row
@@ -243,6 +244,7 @@ mod tests {
         rewinds: Rc<RefCell<Vec<usize>>>,
         releases: Rc<Cell<usize>>,
         spec_rounds: SpecRoundNotes,
+        poison_block: Rc<Cell<bool>>,
     }
 
     impl StubTarget {
@@ -252,6 +254,7 @@ mod tests {
                 rewinds: Rc::new(RefCell::new(Vec::new())),
                 releases: Rc::new(Cell::new(0)),
                 spec_rounds: Rc::new(RefCell::new(Vec::new())),
+                poison_block: Rc::new(Cell::new(false)),
             };
             (
                 StubTarget {
@@ -261,6 +264,7 @@ mod tests {
                     rewinds: recorders.rewinds.clone(),
                     releases: recorders.releases.clone(),
                     spec_rounds: recorders.spec_rounds.clone(),
+                    poison_block: recorders.poison_block.clone(),
                 },
                 recorders,
             )
@@ -335,8 +339,19 @@ mod tests {
         ) -> Result<(Vec<f32>, Vec<LayerInputCapture>), GlimmerError> {
             let captures = self.captures(tokens, capture_layers);
             let mut logits = Vec::with_capacity(tokens.len() * self.config.vocab_size as usize);
-            for &token in tokens {
-                logits.extend_from_slice(&self.row(token));
+            if self.poison_block.get() {
+                // One-shot degenerate block: every verify row is
+                // all -inf, so the sampled correction walk's
+                // distribution refuses by name (the G002 trigger).
+                self.poison_block.set(false);
+                logits.resize(
+                    tokens.len() * self.config.vocab_size as usize,
+                    f32::NEG_INFINITY,
+                );
+            } else {
+                for &token in tokens {
+                    logits.extend_from_slice(&self.row(token));
+                }
             }
             self.kv.extend_from_slice(tokens);
             Ok((logits, captures))
@@ -611,5 +626,43 @@ mod tests {
                  whose accepted prefix is what the round emitted"
             );
         }
+    }
+
+    /// G002 regression: a correction-walk failure must drop the
+    /// captures the round staged, or every later round refuses at
+    /// note_captures with "captures staged twice without a commit
+    /// between them" and the unpoisoned session is silently
+    /// bricked. Round 1's verify block is degenerate (all -inf
+    /// rows), so the sampled walk's distribution refuses after the
+    /// captures were staged; round 2 then completes a normal
+    /// speculative round.
+    #[test]
+    fn walk_failure_drops_staged_captures_so_the_next_round_runs() {
+        let config = SpecConfig {
+            depth: 2,
+            temperature: 0.7,
+            ..SpecConfig::default()
+        };
+        let (stub, rec) = StubTarget::new();
+        let mut session = SpecSession::new(
+            stub,
+            Some(fixture_draft(5)),
+            config,
+            Arc::new(NullDiag),
+        )
+        .expect("spec session over stub builds");
+        session.begin(PROMPT).expect("begin");
+        rec.poison_block.set(true);
+        let err = session.round().expect_err("round 1 walk must refuse");
+        assert!(
+            matches!(err, crate::SpecError::SamplerContract { .. }),
+            "got {err}"
+        );
+        assert_eq!(session.cache_position(), PROMPT.len());
+        let outcome = session
+            .round()
+            .expect("round 2 runs after the dropped stage");
+        assert!(outcome.proposed > 0, "round 2 is speculative");
+        assert_eq!(outcome.cache_position, session.cache_position());
     }
 }

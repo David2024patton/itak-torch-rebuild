@@ -72,6 +72,7 @@ echo "=== k1_check anchor (official harness) ==="
 
 echo "=== mojo correctness run ==="
 ( cd ~/mojo-probe/probe && MOJO_KERNEL_DEBUG=1 ./k1_gemv "$FIX" --iters 0 )
+python3 "$(cd "$(dirname "$0")" && pwd)/compare.py" "$FIX" || { echo "race: FAIL: mojo correctness compare"; exit 1; }
 
 echo "=== mojo compile timing (clean rebuild) ==="
 ( cd ~/mojo-probe/probe && rm -f k1_gemv && /usr/bin/time -f "mojo build wall: %e s" pixi run mojo build k1_gemv.mojo -o k1_gemv 2>&1 | tail -2 )
@@ -81,12 +82,15 @@ for rep in $(seq 1 "$REPS"); do
   if [ "$ARM" = "both" ] || [ "$ARM" = "wgpu" ]; then
     echo "--- rep $rep wgpu ---"
     "$BIN/k1_bench" --budget-mib 72 --iters "$ITERS" --warmup "$WARMUP" > "$FIX/wgpu_rep$rep.out" 2>&1 || { echo "race: FAIL: k1_bench rep $rep"; exit 1; }
-    grep -E "resident set|iters|verdict" "$FIX/wgpu_rep$rep.out" || { echo "race: FAIL: k1_bench rep $rep produced no verdict lines"; exit 1; }
+    grep -q "verdict:" "$FIX/wgpu_rep$rep.out" || { echo "race: FAIL: k1_bench rep $rep produced no verdict line"; exit 1; }
+    if grep -q "verdict: BELOW" "$FIX/wgpu_rep$rep.out"; then echo "race: FAIL: k1_bench rep $rep verdict is BELOW the ash trigger"; exit 1; fi
   fi
   if [ "$ARM" = "both" ] || [ "$ARM" = "mojo" ]; then
     echo "--- rep $rep mojo ---"
     ( cd ~/mojo-probe/probe && ./k1_gemv "$FIX" --iters "$ITERS" --warmup "$WARMUP" --out "$FIX/mojo_out_rep$rep.bin" > "$FIX/mojo_rep$rep.out" 2>&1 ) || { echo "race: FAIL: k1_gemv rep $rep"; exit 1; }
-    grep -E "MOJO_TIMING|MOJO_OUT|REFUSAL" "$FIX/mojo_rep$rep.out" || { echo "race: FAIL: k1_gemv rep $rep produced no timing lines"; exit 1; }
+    python3 "$(cd "$(dirname "$0")" && pwd)/compare.py" "$FIX" "$FIX/mojo_out_rep$rep.bin" || { echo "race: FAIL: mojo rep $rep compare"; exit 1; }
+    if grep -q "REFUSAL" "$FIX/mojo_rep$rep.out"; then echo "race: FAIL: k1_gemv rep $rep refused"; exit 1; fi
+    grep -E "MOJO_TIMING" "$FIX/mojo_rep$rep.out" || { echo "race: FAIL: k1_gemv rep $rep produced no timing lines"; exit 1; }
   fi
 done
 echo "race: done"

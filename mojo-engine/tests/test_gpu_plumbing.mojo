@@ -49,17 +49,33 @@ def test_scratch_pool_counters() raises:
     # after a scripted acquire/release sequence.
     var st = ScratchPoolState()
     assert_false(st.note_acquire(64))  # miss: create
+    st.commit_acquire_create(64)
     assert_equal(st.created, 1)
     assert_equal(st.live, 1)
     assert_true(st.note_release(64))  # parks
     assert_equal(st.live, 0)
     assert_true(st.note_acquire(64))  # served from the park
+    st.commit_acquire_reuse(64)
     assert_equal(st.reused, 1)
     assert_equal(st.live, 1)
     assert_true(st.note_release(64))
     assert_false(st.note_acquire(32))  # new class: create
+    st.commit_acquire_create(32)
     assert_equal(st.created, 2)
     assert_equal(st.dropped, 0)
+    # G288: the acquire decision alone books nothing, so a
+    # create that fails after the decision leaves every
+    # counter unchanged.
+    assert_false(st.note_acquire(96))  # miss: caller would create
+    assert_equal(st.created, 2)
+    assert_equal(st.live, 1)
+    assert_equal(st.free_bytes, 64 * 4)
+    # G288: a foreign release (a size the pool never
+    # acquired) parks and counts under foreign without
+    # decrementing live.
+    assert_true(st.note_release(48))
+    assert_equal(st.foreign, 1)
+    assert_equal(st.live, 1)
 
 
 def test_budget_arithmetic_contract_numbers() raises:
@@ -499,6 +515,7 @@ def test_scratch_pool_state_policy() raises:
             not st.note_acquire(layer_sizes[i]),
             "cold pool: every acquire creates",
         )
+        st.commit_acquire_create(layer_sizes[i])
     assert_equal(st.created, 14)
     assert_equal(st.reused, 0)
     assert_equal(st.live, 14)
@@ -515,6 +532,7 @@ def test_scratch_pool_state_policy() raises:
         assert_true(
             st.note_acquire(layer_sizes[i]), "warm pool: acquires reuse"
         )
+        st.commit_acquire_reuse(layer_sizes[i])
     assert_equal(st.created, 14)
     assert_equal(st.reused, 14)
     for i in range(len(layer_sizes)):
@@ -524,6 +542,7 @@ def test_scratch_pool_state_policy() raises:
     assert_equal(st.find_class(6656), 0)
     assert_true(st.find_class(6657) == -1, "classes match exactly")
     assert_true(not st.note_acquire(6657), "a new size creates")
+    st.commit_acquire_create(6657)
     assert_equal(st.created, 15)
     _ = st.note_release(6657)
     # The park cap: 65 outstanding buffers of one fresh size,
@@ -531,6 +550,7 @@ def test_scratch_pool_state_policy() raises:
     var cap = SCRATCH_POOL_MAX_FREE_PER_CLASS
     for _ in range(cap + 1):
         _ = st.note_acquire(128)
+        st.commit_acquire_create(128)
     var parked = 0
     var dropped_before = st.dropped
     for _ in range(cap + 1):

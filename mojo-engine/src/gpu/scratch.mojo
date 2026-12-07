@@ -93,8 +93,14 @@ struct ScratchPoolState(Copyable, Movable):
     cap reads. created counts driver allocations, reused counts acquires
     served from a parked buffer, live counts buffers checked
     out right now, dropped counts releases destroyed at the
-    park cap. The state never touches a buffer; ScratchPool
-    drives it and performs the matching list operation.
+    park cap, foreign counts releases of buffers the pool
+    never acquired (they park, but were never counted out,
+    so they never decrement live). Acquire booking is split
+    (cycle-3 fix G288): note_acquire only decides, and the
+    commit functions book after the buffer exists, so a
+    failed create books nothing. The state never touches a
+    buffer; ScratchPool drives it and performs the matching
+    list operation.
     """
 
     var sizes: List[Int]
@@ -104,6 +110,7 @@ struct ScratchPoolState(Copyable, Movable):
     var reused: Int
     var live: Int
     var dropped: Int
+    var foreign: Int
 
     def __init__(out self):
         self.sizes = List[Int]()
@@ -113,6 +120,7 @@ struct ScratchPoolState(Copyable, Movable):
         self.reused = 0
         self.live = 0
         self.dropped = 0
+        self.foreign = 0
 
     def find_class(self, n: Int) -> Int:
         """Index of the class for exactly n elements, or -1."""
@@ -122,39 +130,57 @@ struct ScratchPoolState(Copyable, Movable):
         return -1
 
     def note_acquire(mut self, n: Int) -> Bool:
-        """Book one acquire of n elements. Returns True when a
-        parked buffer serves it (the caller pops the class
-        list), False when the caller must create a fresh
-        buffer (a new class is registered as a side effect
-        when n is unseen)."""
+        """Decide one acquire of n elements WITHOUT booking
+        it. Returns True when a parked buffer serves it (the
+        caller pops the class list, then books with
+        commit_acquire_reuse), False when the caller must
+        create a fresh buffer (and books with
+        commit_acquire_create once the buffer exists). A new
+        class is registered as a side effect when n is
+        unseen. Booking lands only on success (cycle-3 fix
+        G288): a create that raises books nothing, so the
+        counters never describe a buffer that never existed."""
         var idx = self.find_class(n)
         if idx == -1:
             self.sizes.append(n)
             self.free_counts.append(0)
             idx = len(self.sizes) - 1
+        return self.free_counts[idx] > 0
+
+    def commit_acquire_reuse(mut self, n: Int):
+        """Book an acquire served from a parked buffer, after
+        the caller has popped the buffer."""
+        var idx = self.find_class(n)
+        self.free_counts[idx] -= 1
+        self.free_bytes -= n * 4
+        self.reused += 1
         self.live += 1
-        if self.free_counts[idx] > 0:
-            self.free_counts[idx] -= 1
-            self.free_bytes -= n * 4
-            self.reused += 1
-            return True
+
+    def commit_acquire_create(mut self, n: Int):
+        """Book an acquire served by a fresh buffer, after
+        the buffer exists."""
         self.created += 1
-        return False
+        self.live += 1
 
     def note_release(mut self, n: Int) -> Bool:
         """Book one release of an n-element buffer. Returns
         True when the buffer parks (the caller pushes it on
         the class list), False when the park cap destroys it
         instead. Releasing a size the pool never acquired
-        registers the class (a foreign buffer parks like any
-        other - the layer boundary's upload buffer joins the
-        pool this way); the counters keep the event visible."""
+        registers the class and counts under foreign (a
+        foreign buffer parks like any other - the layer
+        boundary's upload buffer joins the pool this way);
+        a foreign release does NOT decrement live, because
+        the buffer was never counted out (cycle-3 fix G288),
+        so live can no longer go negative on one."""
         var idx = self.find_class(n)
         if idx == -1:
             self.sizes.append(n)
             self.free_counts.append(0)
             idx = len(self.sizes) - 1
-        self.live -= 1
+            self.foreign += 1
+        else:
+            self.live -= 1
         if self.free_counts[idx] >= SCRATCH_POOL_MAX_FREE_PER_CLASS:
             self.dropped += 1
             return False
@@ -207,6 +233,7 @@ struct ScratchPool(Movable):
         if self.state.note_acquire(n):
             var idx = self.state.find_class(n)
             var buf = self.free[idx].pop()
+            self.state.commit_acquire_reuse(n)
             if debug_enabled():
                 _ = emit_span_oneshot("scratch reuse")
                 _ = log_debug(
@@ -218,6 +245,7 @@ struct ScratchPool(Movable):
                 )
             return buf^
         var buf = ctx.enqueue_create_buffer[DType.float32](n)
+        self.state.commit_acquire_create(n)
         if debug_enabled():
             _ = log_debug(
                 "gpu",

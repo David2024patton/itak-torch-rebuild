@@ -992,10 +992,36 @@ struct DeviceDflashModel(Movable):
             raise Error("spec_dflash_empty_input: forward_block with no tokens")
         if len(tokens) > cfg.block_size:
             raise Error(
-                "spec_dflash_bad_shape: block has "
+                "spec_dflash_block_too_long: block has "
                 + String(len(tokens))
                 + " tokens, block_size is "
                 + String(cfg.block_size)
+            )
+        for i in range(len(tokens)):
+            if tokens[i] < 0 or tokens[i] >= cfg.vocab_size:
+                raise Error(
+                    "spec_dflash_token_out_of_range: token "
+                    + String(tokens[i])
+                    + " outside vocab "
+                    + String(cfg.vocab_size)
+                )
+        if self.cpu.embd.rows != cfg.vocab_size or self.cpu.embd.cols != cfg.hidden:
+            raise Error(
+                "spec_dflash_missing_target_tensors: embedding"
+                " table shape ["
+                + String(self.cpu.embd.cols)
+                + ", "
+                + String(self.cpu.embd.rows)
+                + "] cannot serve draft hidden "
+                + String(cfg.hidden)
+                + " / vocab "
+                + String(cfg.vocab_size)
+                + " (borrowed target tensors missing or mismatched)"
+            )
+        if self.cpu.output.rows != cfg.vocab_size or self.cpu.output.cols != cfg.hidden:
+            raise Error(
+                "spec_dflash_missing_target_tensors: output head"
+                " shape cannot serve the draft (see embedding check)"
             )
         if start_position < 0 or start_position + len(tokens) > cfg.context_length:
             raise Error(

@@ -75,6 +75,7 @@ from microkernels.compare import (
 from microkernels.mkconfig import (
     load_mk_config,
     require_enabled,
+    shape_dimensions,
     shape_for,
 )
 from microkernels.mkconfig import MkConfig
@@ -183,7 +184,10 @@ def test_every_host_kernel_runs_with_its_unit() raises:
         )
         assert_equal(result.unit, spec.unit)
         assert_equal(result.module, spec.module)
-        assert_equal(result.shape, String("unit"))
+        assert_equal(
+            result.shape,
+            shape_dimensions(spec.name, shape_for("unit", spec.name)),
+        )
 
 
 def _view_with(value: Optional[String]) -> EnvView:
@@ -402,6 +406,105 @@ def test_compare_flags_planted_regression_by_module() raises:
     assert_true(saw_regression, "the halved GEMV rate must flag module kernels")
     assert_true(saw_ok, "a 5 percent dip inside a 10 percent tolerance is OK")
     assert_true(saw_new, "a kernel with no baseline row reports NEW")
+
+
+def test_compare_unit_change_and_duplicate_names() raises:
+    # G225: a unit change after the shape check counts
+    # as a regression naming the module and both units,
+    # and the same kernel name in two modules compares
+    # each row against its own baseline row.
+    var current = List[KernelResult]()
+    current.append(
+        KernelResult("gemv_f32", "kernels", "bench", "MB/s", 100.0, 0.0)
+    )
+    current.append(
+        KernelResult("shared_step", "sampler", "bench", "ops/s", 100.0, 0.0)
+    )
+    current.append(
+        KernelResult("shared_step", "kv", "bench", "ops/s", 50.0, 0.0)
+    )
+    var baseline_text = String(
+        "# planted baseline\n"
+        + "gemv_f32 kernels bench 100.0 GB/s\n"
+        + "shared_step sampler bench 100.0 ops/s\n"
+        + "shared_step kv bench 100.0 ops/s\n"
+    )
+    var baseline = parse_baseline(baseline_text)
+    var verdict = compare_results(current, baseline, 10.0)
+    assert_equal(verdict[1], 2)
+    var lines = verdict[0].copy()
+    var saw_unit = False
+    var saw_sampler_ok = False
+    var saw_kv_regression = False
+    for i in range(len(lines)):
+        if lines[i].find("name=gemv_f32") >= 0:
+            saw_unit = (
+                lines[i].find("status=UNIT-CHANGED") >= 0
+                and lines[i].find("module=kernels") >= 0
+                and lines[i].find("baseline_unit=GB/s") >= 0
+                and lines[i].find("current_unit=MB/s") >= 0
+            )
+        if lines[i].find("name=shared_step") >= 0 and lines[i].find("module=sampler") >= 0:
+            saw_sampler_ok = lines[i].find("status=OK") >= 0
+        if lines[i].find("name=shared_step") >= 0 and lines[i].find("module=kv") >= 0:
+            saw_kv_regression = lines[i].find("status=REGRESSION") >= 0
+    assert_true(saw_unit, "a unit change must flag UNIT-CHANGED naming the module")
+    assert_true(saw_sampler_ok, "the sampler row compares against its own baseline")
+    assert_true(saw_kv_regression, "the kv row compares against its own baseline")
+
+
+def test_runner_files_dimension_string() raises:
+    # G215: the filed shape is the dimension string,
+    # not the set name (gemv bench = 256x6656x10).
+    var spec = find_kernel("gemv_f32").value().copy()
+    var bench = run_kernel(spec, _cheap_cfg(), "bench")
+    assert_equal(bench.shape, String("256x6656x10"))
+    var unit = run_kernel(spec, _cheap_cfg(), "unit")
+    assert_equal(unit.shape, String("8x64x3"))
+
+
+def test_compare_two_percent_tolerance_bites() raises:
+    # G215: at the 2 percent default tolerance a
+    # planted 5 percent dip is a regression and a
+    # 1 percent dip is not.
+    var baseline = parse_baseline(
+        String("# planted baseline\n" + "gemv_f32 kernels 256x6656x10 100.0 GB/s\n")
+    )
+    var dipped = List[KernelResult]()
+    dipped.append(
+        KernelResult("gemv_f32", "kernels", "256x6656x10", "GB/s", 95.0, 0.0)
+    )
+    var verdict = compare_results(dipped, baseline, 2.0)
+    assert_equal(verdict[1], 1)
+    var inside = List[KernelResult]()
+    inside.append(
+        KernelResult("gemv_f32", "kernels", "256x6656x10", "GB/s", 99.0, 0.0)
+    )
+    var verdict2 = compare_results(inside, baseline, 2.0)
+    assert_equal(verdict2[1], 0)
+
+
+def test_compare_shape_changed_names_dimensions() raises:
+    # G215: a dimension change produces SHAPE-CHANGED
+    # with both dimension strings and counts.
+    var baseline = parse_baseline(
+        String("# planted baseline\n" + "gemv_f32 kernels 256x6656x10 100.0 GB/s\n")
+    )
+    var current = List[KernelResult]()
+    current.append(
+        KernelResult("gemv_f32", "kernels", "128x6656x10", "GB/s", 100.0, 0.0)
+    )
+    var verdict = compare_results(current, baseline, 2.0)
+    assert_equal(verdict[1], 1)
+    var lines = verdict[0].copy()
+    var saw = False
+    for i in range(len(lines)):
+        if lines[i].find("status=SHAPE-CHANGED") >= 0:
+            saw = (
+                lines[i].find("baseline_shape=256x6656x10") >= 0
+                and lines[i].find("current_shape=128x6656x10") >= 0
+            )
+    assert_true(saw, "a dimension change must print SHAPE-CHANGED with both shapes")
 
 
 def test_baseline_roundtrip_and_malformed_refusals() raises:

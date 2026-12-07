@@ -7,7 +7,14 @@
 # run fails), or if no set was present at all (a run that compared
 # nothing proves nothing). Absent sets are skipped, named in the
 # per-set summary, and do not by themselves fail the run, so a partial
-# staging copied back for a quick check stays usable.
+# staging copied back for a quick check stays usable; the summary then
+# prints PARTIAL with the skipped count, never a bare pass.
+#
+# Strict mode (--require-all as the second argument, or
+# XCHECK_REQUIRE_ALL=1 in the environment): any skipped set makes
+# the run INCOMPLETE and the exit status 1. The overnight filing's
+# verdict procedure names the strict invocation; a lenient run is
+# a quick check, not a verdict.
 set -uo pipefail
 
 # --- telemetry lockdown (David's rule, 2026-12-01): vendor
@@ -17,7 +24,11 @@ set -uo pipefail
 # set; this script does not set it.
 export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
-DIR=${1:?usage: compare.sh <dir>}
+DIR=${1:?usage: compare.sh <dir> [--require-all]}
+REQUIRE_ALL=0
+if [ "${2:-}" = "--require-all" ] || [ "${XCHECK_REQUIRE_ALL:-}" = "1" ]; then
+    REQUIRE_ALL=1
+fi
 cd "$DIR"
 WT="$(cd "$(dirname "$0")/../.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -73,5 +84,12 @@ fi
 if [ "${#PASSED[@]}" -eq 0 ]; then
     echo "compare.sh: no sets were compared; nothing was verified" >&2
     exit 1
+fi
+if [ "${#SKIPPED[@]}" -gt 0 ]; then
+    if [ "$REQUIRE_ALL" -eq 1 ]; then
+        echo "INCOMPLETE: ${#SKIPPED[@]} set(s) skipped under --require-all"
+        exit 1
+    fi
+    echo "PARTIAL: ${#SKIPPED[@]} skipped"
 fi
 exit 0

@@ -178,3 +178,11 @@ owed at filing time.
 
 NOT YET RUN. The verdict above rests on the
 local-checkout harness described in 'Where the harness ran'.
+When the confirmation runs, its verdict procedure is the
+strict invocation: `bash bench/q2q3-xcheck/compare.sh
+<staging-dir> --require-all` (equivalently
+XCHECK_REQUIRE_ALL=1). Any skipped set makes that run
+INCOMPLETE with exit status 1; only a strict run with zero
+skips and zero failures confirms the verdict. A lenient run
+prints PARTIAL when sets are skipped and is a quick check,
+not a verdict (cycle-3 fix G187).

@@ -7,9 +7,8 @@
 # super-block / row byte arithmetic for every served dtype
 # and the named refusals for the unserved ones.
 #
-# For the coordinator: wire this file into run_tests.sh's
-# TestSuite list (lane files are named in the lane report;
-# run_tests.sh is coordinator-only).
+# Claimed in tests/lists/ops.txt; run by run_tests.sh's
+# TestSuite loop in the assembled order.
 
 from std.testing import TestSuite, assert_true, assert_equal
 

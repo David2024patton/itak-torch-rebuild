@@ -113,7 +113,9 @@ impl ModelConfig {
 /// per-layer array (hybrid architectures do the latter, with 0 on layers
 /// that have no attention). Returns `(scalar, per_layer)`: for array
 /// storage the scalar is the array maximum, for scalar storage the array
-/// is `None`, and for an absent key both are `None`.
+/// is `None`, and for an absent key both are `None`. An empty
+/// per-layer array is its own named `InvalidFormat` refusal,
+/// distinct from a missing key, on both the Q and KV reads.
 fn read_head_count(
     md: &crate::metadata::Metadata,
     key: &str,
@@ -122,6 +124,15 @@ fn read_head_count(
         None => Ok((None, None)),
         Some(crate::metadata::MetadataValue::Array(_)) => {
             let layers = md.get_u32_array(key)?;
+            if layers.is_empty() {
+                return Err(crate::error::GgufError::InvalidFormat {
+                    context: "metadata",
+                    detail: format!(
+                        "metadata key {key}: per-layer head-count array is empty"
+                    ),
+                }
+                .logged());
+            }
             let scalar = layers.iter().max().copied();
             Ok((scalar, Some(layers)))
         }
@@ -231,6 +242,26 @@ mod tests {
         push_u32(b, value);
     }
 
+    fn push_kv_u32_array(b: &mut Vec<u8>, key: &str, values: &[u32]) {
+        push_string(b, key);
+        push_u32(b, 9); // GGUF array value type
+        push_u32(b, 4); // GGUF u32 element type
+        push_u64(b, values.len() as u64);
+        for v in values {
+            push_u32(b, *v);
+        }
+    }
+
+    fn head_count_fixture(kv_count: u64, build: fn(&mut Vec<u8>)) -> GgufFile {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        push_u32(&mut bytes, 3); // version
+        push_u64(&mut bytes, 0); // tensor count
+        push_u64(&mut bytes, kv_count); // metadata kv count
+        build(&mut bytes);
+        GgufFile::from_bytes(bytes).expect("the synthetic file parses")
+    }
+
     #[test]
     fn missing_head_count_refusal_emits_its_diag_event() {
         // A previously silent path: ModelConfig::from_file
@@ -261,6 +292,41 @@ mod tests {
                     && l.contains("key=lane-g-arch.attention.head_count")
             }),
             "the config refusal must emit its diag event"
+        );
+    }
+
+    #[test]
+    fn empty_head_count_array_refuses_as_empty_not_missing() {
+        let file = head_count_fixture(4, |b| {
+            push_kv_string(b, "general.architecture", "lane-g-arch");
+            push_kv_u32(b, "lane-g-arch.block_count", 2);
+            push_kv_u32(b, "lane-g-arch.embedding_length", 8);
+            push_kv_u32_array(b, "lane-g-arch.attention.head_count", &[]);
+        });
+        let err = ModelConfig::from_file(&file)
+            .expect_err("an empty Q head-count array must refuse");
+        assert!(
+            matches!(&err, GgufError::InvalidFormat { .. })
+                && err.to_string().contains("empty"),
+            "error: {err}"
+        );
+    }
+
+    #[test]
+    fn empty_head_count_kv_array_refuses_as_empty_not_missing() {
+        let file = head_count_fixture(5, |b| {
+            push_kv_string(b, "general.architecture", "lane-g-arch");
+            push_kv_u32(b, "lane-g-arch.block_count", 2);
+            push_kv_u32(b, "lane-g-arch.embedding_length", 8);
+            push_kv_u32(b, "lane-g-arch.attention.head_count", 4);
+            push_kv_u32_array(b, "lane-g-arch.attention.head_count_kv", &[]);
+        });
+        let err = ModelConfig::from_file(&file)
+            .expect_err("an empty KV head-count array must refuse");
+        assert!(
+            matches!(&err, GgufError::InvalidFormat { .. })
+                && err.to_string().contains("empty"),
+            "error: {err}"
         );
     }
 }

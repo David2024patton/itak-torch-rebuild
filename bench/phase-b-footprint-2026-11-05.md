@@ -1,6 +1,6 @@
 # Phase B host footprint audit, 2026-11-05
 
-Why the speculative harness's phase B setup peaks at about 34.6 GB of
+Why the speculative harness's phase B setup peaks at about 35.5 GB of
 host RAM and dies to the OOM killer on a loaded box, what the queued
 `--kv-capacity=2048` workaround would actually do (nothing, on the
 host side), and what would shrink the peak. Code reading only, at
@@ -84,7 +84,7 @@ means alive at the step-4 window where the kills landed.
 | 2 | Target `Weights`: one `Arc` copy per tensor, copied out of the image | 15.59 GiB / 16.74 GB | `crates/itak-loader/src/adapter.rs:149-163,194`; `crates/muse-glimmer/src/weights.rs:76` | yes, during session construction |
 | 3 | Draft GGUF file image | about 1.5 GiB / 1.6 GB | `crates/gguf/src/file.rs:102` via example line 228 | yes, whole process |
 | 4 | Draft raw weight copies (`DflashRawWeights`) | about 1.4 GiB | `crates/wgpu-compute/src/dflash_session.rs:254-360` | no, dropped before step 4 |
-| 5 | Borrowed-table copies for the draft session (target embedding + head, fetched fresh) | 1.56-1.89 GiB | example lines 339-344 | no, dropped before step 4 |
+| 5 | Borrowed-table copies for the draft session (target embedding + head, fetched fresh) | 1.56-1.89 GiB | example lines 358-362 | no, dropped before step 4 |
 | 6 | Everything else (Section 3) | at most about 0.4 GiB | various | partly |
 
 Rows 1+2+3 = 32.70 GiB = 35.11 GB at the kill window.

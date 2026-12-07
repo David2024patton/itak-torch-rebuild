@@ -15,8 +15,11 @@
 # Isolation (the cache_salt pattern, Magnitude PR #309 as
 # recorded in the every-engine teardown): the request's salt /
 # partition key is hashed into every block identity, so two
-# requests with different salts can never produce the same key
-# for the same tokens. The salt-free path (salt == "") is the
+# requests with different salts produce the same key only on
+# a 64-bit FNV-1a collision; _verify_block_tokens checks the
+# stored salt and tokens on every hit and refuses by name
+# (prefix_hash_collision) on a collision, so a collision is
+# never served as a share. The salt-free path (salt == "") is the
 # single-tenant default partition. A lookup whose salted chain
 # misses but whose salt-free content chain matches a block held
 # under a DIFFERENT salt is an isolation refusal: counted,
@@ -133,7 +136,8 @@ def prefix_salt_key(salt: String) -> UInt64:
     The empty salt (the single-tenant default partition) keys
     to the bare offset basis: FNV over zero bytes. Any other
     salt keys to the FNV of its own bytes, so distinct salts
-    occupy distinct key spaces.
+    key differently except on a 64-bit FNV-1a collision (see
+    _verify_block_tokens).
     """
     var h = FNV1A64_OFFSET
     var bytes = salt.as_bytes()

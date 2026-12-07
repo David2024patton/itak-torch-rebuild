@@ -11,7 +11,9 @@
 #   record prices);
 # - busy percent is that device's gpu_busy_percent;
 # - power is power1_average (microwatts) in the hwmon
-#   directory whose name reads "amdgpu";
+#   directory under that same device whose name reads
+#   "amdgpu" (cycle-3 fix G155: never another device's
+#   hwmon, however the global hwmon order falls);
 # - clock is that hwmon's freq1_input (Hz) where the
 #   kernel offers it, else the active level of the
 #   device's pp_dpm_sclk table (the line marked *).
@@ -135,33 +137,47 @@ struct DeviceSource(Copyable, MetricsSource, Movable):
         self.power_path = String("")
         self.freq_path = String("")
         self.sclk_path = String("")
+        var dev = String("")
         for card in range(_SYSFS_PROBE_MAX):
-            var dev = "/sys/class/drm/card" + String(card) + "/device"
-            var total_text = read_sysfs_text(dev + "/mem_info_vram_total")
+            var cand = "/sys/class/drm/card" + String(card) + "/device"
+            var total_text = read_sysfs_text(cand + "/mem_info_vram_total")
             if not total_text:
                 continue
             var total = parse_vram_total_bytes(total_text.value())
             if not total or total.value() <= _BIG_CARD_VRAM_BYTES:
                 continue
+            dev = cand
             self.busy_path = dev + "/gpu_busy_percent"
             self.sclk_path = dev + "/pp_dpm_sclk"
             break
-        for hw in range(_SYSFS_PROBE_MAX):
-            var dir = "/sys/class/hwmon/hwmon" + String(hw)
-            var name_text = read_sysfs_text(dir + "/name")
-            if not name_text:
-                continue
-            if String(name_text.value().strip()) != "amdgpu":
-                continue
-            self.power_path = dir + "/power1_average"
-            self.freq_path = dir + "/freq1_input"
-            break
+        # Cycle-3 fix G155 (S1-40): the hwmon is resolved
+        # under the CHOSEN device only. The first amdgpu
+        # hwmon in the global /sys/class/hwmon order can
+        # belong to a different card (or an APU), and
+        # pairing its power/clock with this card's busy
+        # percent manufactures plausible wrong numbers.
+        if dev != "":
+            for hw in range(_SYSFS_PROBE_MAX):
+                var dir = dev + "/hwmon/hwmon" + String(hw)
+                var name_text = read_sysfs_text(dir + "/name")
+                if not name_text:
+                    continue
+                if String(name_text.value().strip()) != "amdgpu":
+                    continue
+                self.power_path = dir + "/power1_average"
+                self.freq_path = dir + "/freq1_input"
+                break
         _ = log_debug(
             "speedmon",
             "device source busy="
             + (self.busy_path if self.busy_path != "" else "absent")
             + " power="
             + (self.power_path if self.power_path != "" else "absent")
+            + (
+                " (no hwmon under the chosen device; power/clock absent)"
+                if dev != "" and self.power_path == ""
+                else ""
+            )
             + " sclk="
             + (self.sclk_path if self.sclk_path != "" else "absent"),
         )

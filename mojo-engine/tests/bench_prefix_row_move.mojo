@@ -5,8 +5,9 @@
 #
 # Shape: a 512-token prefix over 52 global layers (row 8),
 # block_tokens 16: store from a filled cache, then
-# materialize into a fresh one, best of 5 reps each,
-# printed as ns per store+materialize pair. The variant
+# materialize into a fresh one; the best PAIR over 5
+# reps is printed (that rep's own store and materialize
+# ns, cycle-3 fix G214). The variant
 # in force is resolved by each pool at construction from
 # the env, exactly as in production.
 
@@ -35,21 +36,29 @@ def main() raises:
         tokens.append(1000 + i)
     var salt = String("bench")
 
+    # Cycle-3 fix G214: construction is hoisted out of
+    # the timed region (the fresh cache is built beside
+    # the pool, before t0), and the printed pair is ONE
+    # rep's store+materialize: best_pair is tracked per
+    # rep and the store/materialize values printed are
+    # the best-pair rep's own, never the sum of two
+    # different reps' bests.
+    var best_pair = 0
     var best_store = 0
     var best_mat = 0
     for _ in range(5):
         var pool = PrefixPool.new(layers, 8, 16, 64)
+        var fresh = KvCache.new(pattern.copy(), 2, 4)
         var t0 = perf_counter_ns()
         _ = pool.store(source, tokens, salt)
         var t1 = perf_counter_ns()
-        var fresh = KvCache.new(pattern.copy(), 2, 4)
         _ = pool.materialize(fresh, tokens, salt)
         var t2 = perf_counter_ns()
         var ds = Int(t1 - t0)
         var dm = Int(t2 - t1)
-        if best_store == 0 or ds < best_store:
+        if best_pair == 0 or ds + dm < best_pair:
+            best_pair = ds + dm
             best_store = ds
-        if best_mat == 0 or dm < best_mat:
             best_mat = dm
     print(
         "PREFIX_ROW_MOVE_BENCH variant="
@@ -59,5 +68,5 @@ def main() raises:
         + " materialize_ns="
         + String(best_mat)
         + " pair_ns="
-        + String(best_store + best_mat)
+        + String(best_pair)
     )

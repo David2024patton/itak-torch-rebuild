@@ -276,7 +276,7 @@ def seeded_table() -> DispatchTable:
     # Prefill GEMM through the WMMA kernels, per measured
     # shape: the gain is shape-dependent, so the shape
     # class carries the token count class that was timed.
-    # Each key carries THREE selectable rows: the wide tile
+    # Each key carries SEVEN selectable rows: the wide tile
     # first (it beat the F2 tile at both shapes in the
     # 2026-11-30 card window, so plain resolution selects
     # it), the F2 row second (the fallback the flag seam
@@ -286,7 +286,13 @@ def seeded_table() -> DispatchTable:
     # beat wide at both shapes in its card window and is
     # resolved by name ahead of the wide/F2 story, so its
     # position never disturbs plain resolution; see
-    # apply_dispatch for the precedence).
+    # apply_dispatch for the precedence). The remaining
+    # four rows (dequant_f16_big, dequant_f16_fast,
+    # dequant_f16_dbuf, dequant_f16_arena, added by
+    # Beat-It Waves 2, 3, 4, and 8) sit after the
+    # dequantize-once row and are resolved by name in
+    # the flag seam, so their position never disturbs
+    # plain resolution.
     for t in ["Q4_K", "Q5_K", "Q6_K"]:
         entries.append(
             _entry(

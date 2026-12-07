@@ -7,7 +7,11 @@
 # (so the cache state is exactly position 0 for every layer;
 # only the named layer's output is read). Prints the first 8
 # output elements plus a Float64 checksum-style sum for the
-# independent Python spot check to compare against.
+# independent Python spot check to compare against. Rung 2
+# gates both the sum (1e-4 relative) and the first 8
+# elements against the counted record (1e-6 absolute;
+# cycle-3 fix G232, the record copied from
+# tests/server_proof_gpu_layer.mojo).
 #
 # RUNG 3: teacher-forced golden. A fresh model steps the
 # prompt [200000, 954, 7963, 323, 11698, 373] (positions 0..5),
@@ -29,6 +33,41 @@ from ops.rms_norm import rms_norm_plain_cpu
 comptime MODEL_PATH = (
     "/mnt/models/Muse-Glimmer-30B/Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf"
 )
+
+# The counted rung-2 record (Wave B, Float64 spot check),
+# copied from tests/server_proof_gpu_layer.mojo so this
+# proof gates against the same record (cycle-3 fix G232).
+comptime COUNTED_SUM_0 = 65.22733633872122
+comptime COUNTED_SUM_3 = 157.77914571017027
+
+
+def _counted_first8(layer: Int) -> List[Float64]:
+    var out = List[Float64]()
+    if layer == 0:
+        for v in [
+            0.08513339,
+            0.026624471,
+            -0.42816293,
+            3.276528,
+            -1.1669861,
+            2.0494282,
+            -0.08531731,
+            0.34014347,
+        ]:
+            out.append(v)
+    else:
+        for v in [
+            1.254974,
+            -0.3695352,
+            -0.49299628,
+            1.3146128,
+            -0.27929068,
+            1.1605207,
+            0.099737644,
+            0.68446195,
+        ]:
+            out.append(v)
+    return out^
 
 
 def _top5(logits: List[Float32]) -> String:
@@ -107,9 +146,7 @@ def main() raises:
     # effect on the sum. A mismatch fails the proof.
     var rung2_ok = True
     for target in [0, 3]:
-        var expected_sum = Float64(65.22733633872122)
-        if target == 3:
-            expected_sum = Float64(157.77914571017027)
+        var expected_sum = COUNTED_SUM_0 if target == 0 else COUNTED_SUM_3
         var fresh = GlimmerModel.open(MODEL_PATH)
         var x = fresh.embed_token(13796)
         x = rms_norm_plain_cpu(x, fresh.cfg.rms_eps)
@@ -145,6 +182,34 @@ def main() raises:
                 + String(got_sum)
                 + " expected="
                 + String(expected_sum)
+            )
+            rung2_ok = False
+        # First-8 elements against the counted record
+        # (cycle-3 fix G232): the sum alone is a many-to-one
+        # map, so rung 2 also gates the row's first eight
+        # elements; any element off by more than 1e-6
+        # absolute fails rung 2.
+        var first8 = _counted_first8(target)
+        var f8_worst = Float64(0.0)
+        for i in range(8):
+            var d = Float64(out[i]) - first8[i]
+            if d < Float64(0.0):
+                d = -d
+            if d > f8_worst:
+                f8_worst = d
+        if f8_worst <= Float64(1.0e-6):
+            print(
+                "RUNG2 FIRST8 CHECK layer="
+                + String(target)
+                + " PASS worst_abs="
+                + String(f8_worst)
+            )
+        else:
+            print(
+                "RUNG2 FIRST8 CHECK layer="
+                + String(target)
+                + " FAIL worst_abs="
+                + String(f8_worst)
             )
             rung2_ok = False
 

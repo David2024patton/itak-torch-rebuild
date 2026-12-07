@@ -866,6 +866,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sampled_walk_emission_frequencies_match_the_target() {
+        // G128: the module header's central claim (the emitted
+        // distribution equals the target's) measured over a
+        // deterministic draw grid: proposal tokens drawn from q
+        // over the 0.00..0.99 grid, the acceptance draw on the
+        // same grid, and the second draw (residual or bonus)
+        // decorrelated as (37 * accept + 11 * proposal) mod 100.
+        // Every emitted token counts: the accepted proposals plus
+        // the walk's final token.
+        let p0: &[f32] = &[0.2, 0.3, 0.5];
+        let p1: &[f32] = &[0.2, 0.3, 0.5];
+        let q0: &[f32] = &[0.5, 0.25, 0.25];
+        let mut emitted = [0usize; 3];
+        for proposal_draw in 0..100usize {
+            let token = sample_from(q0, proposal_draw as f64 / 100.0).expect("proposal draw");
+            for accept in 0..100usize {
+                let second = (37 * accept + 11 * proposal_draw) % 100;
+                let (draws, mut used) = scripted(&[accept as f64 / 100.0, second as f64 / 100.0]);
+                let mut rng = || {
+                    let d = draws[used];
+                    used += 1;
+                    d
+                };
+                let out = correct_sampled(&[p0, p1], &[q0], &[token], &mut rng).expect("walk");
+                emitted[out.token as usize] += 1;
+                if out.accepted == 1 {
+                    emitted[token as usize] += 1;
+                }
+            }
+        }
+        let total: usize = emitted.iter().sum();
+        // Sanity bound only: 10,000 walks emit between one and
+        // two tokens each.
+        assert!(
+            (10_000..=20_000).contains(&total),
+            "emitted {total} tokens over the grid"
+        );
+        for (i, &count) in emitted.iter().enumerate() {
+            let freq = count as f64 / total as f64;
+            assert!(
+                (freq - f64::from(p0[i])).abs() < 0.02,
+                "token {i}: emitted frequency {freq:.3} vs target {:.3}",
+                p0[i]
+            );
+        }
+    }
+
     // The four contract violations the panel's probes panicked on,
     // one per probe site: each now refuses by name instead.
 

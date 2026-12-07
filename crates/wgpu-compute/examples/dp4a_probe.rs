@@ -21,8 +21,12 @@
 //! issue throughput. Against that structure the rule is:
 //! a packed rate well above the fp32 FMA rate (per step)
 //! means the integer dot instruction is doing the work:
-//! the 7900 XTX issues one DP4A per lane per clock
-//! alongside the FP32 pipes. A packed rate near the fp32
+//! a packed rate well above the fp32 FMA rate (per step) is
+//! the signal this probe can actually give: it shows the
+//! packed form is not scalarized to the fp32 pipe's rate.
+//! This probe measures aggregate throughput only; it does not
+//! measure a per-clock or per-lane issue rate, and no such
+//! rate is claimed here. A packed rate near the fp32
 //! rate means the "integer path" is scalar multiplies in
 //! disguise, and the MMQ kernels' measured rate must be
 //! read with that in mind. (The earlier single-chain form

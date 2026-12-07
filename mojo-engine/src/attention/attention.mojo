@@ -1073,9 +1073,21 @@ def attention_merge_partials_cpu(
         var run_sum = Float32(0.0)
         for s in range(splits):
             var ps = p_sum[s * num_q_heads + h]
+            var pm = p_max[s * num_q_heads + h]
+            if isnan(ps) or isinf(ps) or ps < Float32(0.0) or isnan(pm) or (ps != Float32(0.0) and isinf(pm)):
+                raise Error(
+                    "attention_split_bad_shape: partial "
+                    + String(s)
+                    + " for head "
+                    + String(h)
+                    + " has non-finite or negative (max, sum) = ("
+                    + String(pm)
+                    + ", "
+                    + String(ps)
+                    + ")"
+                )
             if ps == Float32(0.0):
                 continue
-            var pm = p_max[s * num_q_heads + h]
             var base = (s * num_q_heads + h) * head_dim
             if run_sum == Float32(0.0):
                 run_max = pm

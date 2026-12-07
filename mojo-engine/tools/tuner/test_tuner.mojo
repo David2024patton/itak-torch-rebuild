@@ -51,10 +51,15 @@ from std.testing import TestSuite, assert_true
 
 from dispatch.table import parse_dispatch_table, seeded_table
 from tuner.battery import (
+    REFERENCE_FP1022,
+    REFERENCE_FP512,
     GoldenRecord,
     golden_verdict,
+    golden_verdict_multi,
     legs_for,
     load_golden_records,
+    reference_records,
+    stage_executor,
 )
 from tuner.combine import (
     Combination,
@@ -67,6 +72,7 @@ from tuner.ledger import (
     append_row,
     completed_stages,
     read_ledger,
+    row_for,
 )
 from tuner.registry import build_inventory
 from tuner.report import (
@@ -83,6 +89,7 @@ from tuner.report import (
     update_current,
 )
 from tuner.resolve import resolve_combination
+from tuner.runner import Options, run_record
 from tuner.textutil import find_sub, list_contains, write_file
 
 comptime SRC = "src"
@@ -586,10 +593,23 @@ def test_report_ranks_and_flags() raises:
     var section = String(report[byte=section_start:section_end])
     var pf = find_sub(section, "combo-fast")
     var pm = find_sub(section, "combo-mid")
-    var ps = find_sub(section, "combo-slow")
     assert_true(
-        pf >= 0 and pm > pf and ps > pm,
-        "ranking must be fastest first: fast, mid, slow",
+        pf >= 0 and pm > pf,
+        "ranking must be fastest first: fast, mid",
+    )
+    # G213: combo-slow's golden verdict is
+    # NUMERICS-REVIEW, so it is no longer ranked; it
+    # appears only in the held list.
+    assert_true(
+        find_sub(section, "combo-slow") < 0,
+        "a NUMERICS-REVIEW combination must not appear in ranked rows",
+    )
+    var held_start = find_sub(report, "## Held for David's call")
+    assert_true(held_start >= 0, "the report must carry the held list")
+    var held = String(report[byte=held_start:report.byte_length()])
+    assert_true(
+        find_sub(held, "combo-slow") >= 0,
+        "the NUMERICS-REVIEW combination must appear in the held list",
     )
     assert_true(
         find_sub(report, "REFUSED: dispatch_loser") >= 0,
@@ -953,6 +973,329 @@ def test_current_regeneration_preserves_hand_notes() raises:
     assert_true(
         find_sub(regenerated, "1 tok/s") < 0,
         "the superseded figure must leave the generated section",
+    )
+
+
+def test_reference_records_three() raises:
+    # G185: the battery carries the subset fixture's
+    # three records, keyed by prompt id, with the
+    # fixture's frozen first-8s.
+    var refs = reference_records()
+    assert_true(len(refs) == 3, "the battery must carry three reference records")
+    assert_true(refs[0].key == "factual_capital", "first record is factual_capital")
+    assert_true(refs[1].key == "factual_science", "second record is factual_science")
+    assert_true(refs[2].key == "factual_history", "third record is factual_history")
+    assert_true(refs[0].first8[0] == 13796, "capital first token from the fixture")
+    assert_true(refs[1].first8[0] == 465, "science first token from the fixture")
+    assert_true(refs[2].first8[0] == 71559, "history first token from the fixture")
+
+
+def test_golden_verdicts_three_records() raises:
+    # G185: PASS requires all three records to match;
+    # the first mismatch decides and names the record.
+    var records = load_golden_records("tools/tuner/golden_records.txt")
+    var refs = reference_records()
+    var observed = List[GoldenRecord]()
+    for i in range(len(refs)):
+        observed.append(
+            GoldenRecord(refs[i].key, refs[i].first8.copy(), "planted")
+        )
+    var verdict = golden_verdict_multi(records, "td1:unknown", observed)
+    assert_true(
+        verdict[0] == "PASS",
+        "matching all three records must PASS, got " + verdict[0],
+    )
+    var moved = List[GoldenRecord]()
+    for i in range(len(refs)):
+        var first8 = refs[i].first8.copy()
+        if refs[i].key == "factual_history":
+            first8[0] = 999
+        moved.append(GoldenRecord(refs[i].key, first8^, "planted"))
+    verdict = golden_verdict_multi(records, "td1:unknown", moved)
+    assert_true(
+        verdict[0] == "NUMERICS-REVIEW",
+        "a moved factual_history must be NUMERICS-REVIEW, got " + verdict[0],
+    )
+    assert_true(
+        find_sub(verdict[1], "factual_history") >= 0,
+        "the verdict must name the mismatching record",
+    )
+
+
+def test_numerics_review_held_not_best_known() raises:
+    # G213: a faster NUMERICS-REVIEW combination loses
+    # best-known to a PASS combination and appears only
+    # in the held list.
+    var combos = List[Combination]()
+    combos.append(Combination("combo-nr", 1, "knob", "synthetic"))
+    combos.append(Combination("combo-pass", 1, "knob", "synthetic"))
+    var rows = List[LedgerRow]()
+    rows.append(LedgerRow("s", "combo-nr", "prefill", "MEASURED", "prefill512=400;prefill1022=390"))
+    rows.append(LedgerRow("s", "combo-nr", "golden", "NUMERICS-REVIEW", "diverges"))
+    rows.append(LedgerRow("s", "combo-pass", "prefill", "MEASURED", "prefill512=100;prefill1022=90"))
+    rows.append(LedgerRow("s", "combo-pass", "golden", "PASS", "matches"))
+    var inv = build_inventory(SRC, "")
+    var report = generate_report("s", rows, combos, inv)
+    var section_start = find_sub(report, "## Prefill @512")
+    var section_end = find_sub(report, "## Prefill @1,022")
+    var section = String(report[byte=section_start:section_end])
+    assert_true(
+        find_sub(section, "| 1 | combo-pass") >= 0,
+        "the PASS combination must be best-known once the NR row is held",
+    )
+    assert_true(
+        find_sub(section, "combo-nr") < 0,
+        "the NUMERICS-REVIEW combination must not be ranked",
+    )
+    var facts = load_facts("speed | Plain decode | 1 tok/s | bench/planted.md\n")
+    var best = best_known_section(rows, combos, facts)
+    assert_true(
+        find_sub(best, "combo-nr") < 0,
+        "the NUMERICS-REVIEW combination must not reach best-known",
+    )
+    var held_start = find_sub(report, "## Held for David's call")
+    assert_true(held_start >= 0, "the report must carry the held list")
+    var held = String(report[byte=held_start:report.byte_length()])
+    assert_true(
+        find_sub(held, "combo-nr") >= 0,
+        "the NUMERICS-REVIEW combination must appear in the held list",
+    )
+
+
+def _record_opts(
+    dir: String, stage: String, verdict: String, detail: String
+) -> Options:
+    var opts = Options()
+    opts.mode = "record"
+    opts.src = SRC
+    opts.sweep = "s"
+    opts.out_dir = dir
+    opts.max_tier = 1
+    opts.combo = "default"
+    opts.stage = stage
+    opts.verdict = verdict
+    opts.detail = detail
+    return opts^
+
+
+def _record_error(opts: Options) -> String:
+    try:
+        run_record(opts)
+    except e:
+        return String(e)
+    return String("")
+
+
+comptime PROV_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+comptime PROV_SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+def test_record_provenance_required() raises:
+    # G061: a card-stage record without log_sha256
+    # refuses unprovenanced; with all three keys it
+    # files.
+    var dir = SCRATCH + "/ledger3"
+    var missing = _record_opts(
+        dir,
+        "decode",
+        "MEASURED",
+        "decode=40.5;commit="
+        + PROV_COMMIT
+        + ";executor=tests/server_proof_decode_price9.mojo (plain decode legs)",
+    )
+    var err = _record_error(missing)
+    assert_true(
+        err.startswith("tuner_record_unprovenanced"),
+        "a missing log_sha256 must refuse unprovenanced, got " + err,
+    )
+    var full = _record_opts(
+        dir,
+        "decode",
+        "MEASURED",
+        "decode=40.5;commit="
+        + PROV_COMMIT
+        + ";executor=tests/server_proof_decode_price9.mojo (plain decode legs)"
+        + ";log_sha256="
+        + PROV_SHA,
+    )
+    err = _record_error(full)
+    assert_true(err == "", "a fully provenanced record must file, got " + err)
+    var rows = read_ledger(dir)
+    assert_true(
+        Bool(row_for(rows, "default", "decode")),
+        "the filed row must be in the ledger",
+    )
+
+
+def test_record_unwired_metric_refused() raises:
+    # G060: a prefill record carrying prefill512 (a
+    # metric no in-tree executor produces) refuses by
+    # name; prefill1022 alone files.
+    var dir = SCRATCH + "/ledger4"
+    var prov = String(
+        ";commit="
+        + PROV_COMMIT
+        + ";executor=unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
+        + ";log_sha256="
+        + PROV_SHA
+    )
+    var err = _record_error(
+        _record_opts(dir, "prefill", "MEASURED", "prefill512=300" + prov)
+    )
+    assert_true(
+        err.startswith("tuner_record_unwired_metric"),
+        "prefill512 on an unwired stage must refuse by name, got " + err,
+    )
+    err = _record_error(
+        _record_opts(dir, "prefill", "MEASURED", "prefill1022=290" + prov)
+    )
+    assert_true(err == "", "prefill1022 with provenance must file, got " + err)
+
+
+def test_record_fingerprint_distance_recomputed() raises:
+    # G182: a fingerprint record whose dist512 cannot
+    # follow from its fp512 refuses mismatch; a
+    # consistent record files with the recomputed
+    # distances in place of the caller's.
+    var dir = SCRATCH + "/ledger5"
+    var prov = String(
+        ";commit="
+        + PROV_COMMIT
+        + ";executor=unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
+        + ";log_sha256="
+        + PROV_SHA
+    )
+    var bad = _record_opts(
+        dir,
+        "fingerprint",
+        "MEASURED",
+        "fp512=370.0;fp1022=100.0;dist512=300;dist1022=0;drift_max=0" + prov,
+    )
+    var err = _record_error(bad)
+    assert_true(
+        err.startswith("tuner_record_mismatch"),
+        "an impossible dist512 must refuse mismatch, got " + err,
+    )
+    var good = _record_opts(
+        dir,
+        "fingerprint",
+        "MEASURED",
+        "fp512="
+        + String(REFERENCE_FP512)
+        + ";fp1022="
+        + String(REFERENCE_FP1022)
+        + ";dist512=0;dist1022=0;drift_max=0"
+        + prov,
+    )
+    err = _record_error(good)
+    assert_true(err == "", "a consistent fingerprint record must file, got " + err)
+    var rows = read_ledger(dir)
+    var row = row_for(rows, "default", "fingerprint")
+    assert_true(Bool(row), "the fingerprint row must be filed")
+    assert_true(
+        find_sub(row.value().detail, "dist512=0.0") >= 0,
+        "the filed distance must be the recomputed value",
+    )
+
+
+def test_fingerprint_consistency_flags() raises:
+    # G182: combo_flags cross-checks distance against
+    # drift in all branches: drift 5e-07 cannot explain
+    # dist512=300, so the row flags; drift 5.96e-07
+    # with dist 0 does not.
+    var rows = List[LedgerRow]()
+    rows.append(
+        LedgerRow(
+            "s",
+            "combo-x",
+            "fingerprint",
+            "MEASURED",
+            "fp512=1;fp1022=2;dist512=300;dist1022=0;drift_max=5e-07",
+        )
+    )
+    var flags = combo_flags(rows, "combo-x")
+    assert_true(
+        list_contains(flags, "NUMERICS-REVIEW"),
+        "drift 5e-07 with dist512=300 must flag NUMERICS-REVIEW",
+    )
+    var rows2 = List[LedgerRow]()
+    rows2.append(
+        LedgerRow(
+            "s",
+            "combo-y",
+            "fingerprint",
+            "MEASURED",
+            "fp512=1;fp1022=2;dist512=0;dist1022=0;drift_max=5.96e-07",
+        )
+    )
+    var flags2 = combo_flags(rows2, "combo-y")
+    assert_true(
+        not list_contains(flags2, "NUMERICS-REVIEW"),
+        "drift 5.96e-07 with dist 0 must not flag",
+    )
+
+
+def test_record_golden_three_prompts() raises:
+    # G185 + G061 at the runner seam: a golden record
+    # files only with all three prompts' observed
+    # first-8s and full provenance; a missing prompt
+    # refuses tuner_bad_args and a caller verdict that
+    # disagrees with the recomputation refuses
+    # tuner_record_mismatch.
+    var dir = SCRATCH + "/ledger6"
+    var prov = String(
+        ";commit="
+        + PROV_COMMIT
+        + ";executor=tests/server_proof_gpu_generate.mojo (teacher-forced gate)"
+        + ";log_sha256="
+        + PROV_SHA
+    )
+    var observed = String(
+        "observed_factual_capital=13796,26,1573,373,290,2167,26899,1212"
+        + ";observed_factual_science=465,30,59,26,2473,2406,290,220"
+        + ";observed_factual_history=71559,90930,26,2055,812,290,89311,323"
+    )
+    var err = _record_error(
+        _record_opts(dir, "golden", "PASS", observed + prov)
+    )
+    assert_true(err == "", "a three-prompt golden record must file, got " + err)
+    var dir2 = SCRATCH + "/ledger7"
+    var partial = String(
+        "observed_factual_capital=13796,26,1573,373,290,2167,26899,1212"
+        + ";observed_factual_science=465,30,59,26,2473,2406,290,220"
+    )
+    err = _record_error(_record_opts(dir2, "golden", "PASS", partial + prov))
+    assert_true(
+        err.startswith("tuner_bad_args"),
+        "a missing prompt must refuse tuner_bad_args, got " + err,
+    )
+    var dir3 = SCRATCH + "/ledger8"
+    err = _record_error(
+        _record_opts(dir3, "golden", "GOLDEN_FAIL", observed + prov)
+    )
+    assert_true(
+        err.startswith("tuner_record_mismatch"),
+        "a caller verdict against the recomputation must refuse, got " + err,
+    )
+
+
+def test_stage_executor_unwired_strings() raises:
+    # G060: the three stages name the unwired string
+    # until a shapes executor exists; the wired stages
+    # keep their executors.
+    var unwired = "unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
+    assert_true(stage_executor("prefill") == unwired, "prefill must read unwired")
+    assert_true(
+        stage_executor("long_context") == unwired,
+        "long_context must read unwired",
+    )
+    assert_true(
+        stage_executor("fingerprint") == unwired,
+        "fingerprint must read unwired",
+    )
+    assert_true(
+        find_sub(stage_executor("decode"), "server_proof_decode_price9") >= 0,
+        "decode keeps its wired executor",
     )
 
 

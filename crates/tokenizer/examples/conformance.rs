@@ -301,10 +301,7 @@ fn load_vocab(path: &Path) -> Result<(TokenizerData, String), String> {
 fn load_reference(path: &Path) -> Result<Vec<(String, Vec<u32>)>, String> {
     let mut frame = Frame::open(path)?;
     frame.expect("ITAK-TOKREF-1")?;
-    let n_cases: usize = frame
-        .field("cases")?
-        .parse()
-        .map_err(|_| "bad case count".to_string())?;
+    let n_cases: usize = frame.count("cases")?;
     let mut cases = Vec::with_capacity(n_cases);
     for _ in 0..n_cases {
         let prompt = frame.framed_string()?;

@@ -74,7 +74,10 @@ run_arm() {
 # arms measures only its own rung. The mmv arm sets
 # the ceiling it measures; it equals the shipped
 # default, and is set anyway so the arm's CSV records
-# the value it ran under.
+# the value it ran under. Every arm likewise unsets the
+# routing knobs it does not set (cycle-3 fix G297), so
+# an ambient value in the caller's environment can never
+# leak into an arm and move what it measures.
 run_arm control \
     -u WGPU_COMPUTE_SMALL_BATCH_MAX_ROWS \
     WGPU_COMPUTE_MMV_MAX_ROWS=1 \
@@ -82,12 +85,18 @@ run_arm control \
     -u "$CHUNK_ENV"
 run_arm k18 \
     WGPU_COMPUTE_SMALL_BATCH_MAX_ROWS=16 \
-    WGPU_COMPUTE_MMV_MAX_ROWS=1
+    WGPU_COMPUTE_MMV_MAX_ROWS=1 \
+    -u "$CHUNK_ENV"
 run_arm mmv \
-    WGPU_COMPUTE_MMV_MAX_ROWS=16
+    -u WGPU_COMPUTE_SMALL_BATCH_MAX_ROWS \
+    WGPU_COMPUTE_MMV_MAX_ROWS=16 \
+    -u WGPU_COMPUTE_WIDE_MIN_ROWS \
+    -u "$CHUNK_ENV"
 run_arm chunked \
+    -u WGPU_COMPUTE_SMALL_BATCH_MAX_ROWS \
     "$CHUNK_ENV=16" \
-    WGPU_COMPUTE_MMV_MAX_ROWS=1
+    WGPU_COMPUTE_MMV_MAX_ROWS=1 \
+    -u WGPU_COMPUTE_WIDE_MIN_ROWS
 
 if [ "$FAILED" -ne 0 ]; then echo "sweep INCOMPLETE: one or more arms failed" >&2; exit 1; fi
 echo "done: $OUTDIR"

@@ -11,7 +11,7 @@ it-prefill2-2026-12-01.md (Wave 2: the big-tile GEMM;
 prefill 136 -> 210 tok/s @512, 188 @1,022) and
 bench/mojo-engine-beat-it-prefill3-2026-12-01.md
 (Wave 3: the vectorized dequant pass; prefill 210 ->
-235.62 tok/s @512, 197.41 @1,022). Wave 3's re-ranked
+235.51 tok/s @512, 197.41 @1,022). Wave 3's re-ranked
 suspect list put the big GEMM's staging path first:
 about 30 ms of the roughly 42 ms layer at 512 tokens,
 against the wave-2 stub evidence (staging hoisted out
@@ -176,7 +176,7 @@ build per process):
 The dbuf arm is 1.24x at 512 and 1.14x at 1,022
 over the wave-3 default in the same window (the
 default arm re-read 237.26/198.29 against the
-wave-3 confirmation's 235.62/197.41, so the
+wave-3 confirmation's 235.51/197.41, so the
 window is calibrated). Route lines in the dbuf
 arm: 416 of 416 projections on the dbuf kernel,
 all 416 carrying dqfast=1 - the fast pass and the

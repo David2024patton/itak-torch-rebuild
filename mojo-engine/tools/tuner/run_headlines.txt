@@ -6,7 +6,7 @@
 mojo-engine-head-to-head-2026-12-01 | Baseline head-to-head: engine plain decode 37.51 vs llama 43.62 tok/s; llama+DFlash 68.70 at neutral shape; plain decode is a memory race (16.76 GB of weights per token against a ~960 GB/s wire, ~57 tok/s ceiling)
 mojo-engine-beat-it-prefill-2026-12-01 | Wave 1, dequantize-once: first beat-it step off the 65.28 tok/s @512 prefill baseline
 mojo-engine-beat-it-prefill2-2026-12-01 | Wave 2, big-tile GEMM: prefill @512 209.58 tok/s
-mojo-engine-beat-it-prefill3-2026-12-01 | Wave 3, vec8 dequant: prefill @512 235.62 tok/s; kernel fusion rejected by measurement
+mojo-engine-beat-it-prefill3-2026-12-01 | Wave 3, vec8 dequant: prefill @512 235.51 tok/s; kernel fusion rejected by measurement
 mojo-engine-beat-it-prefill4-2026-12-01 | Wave 4, double-buffered dequant: prefill @512 294.25 tok/s
 mojo-engine-beat-it-prefill5-2026-12-01 | Wave 5, GQA-grouped attention: prefill @512 334.42 tok/s; attention re-priced at 27.4% of layer @512, 45.8% @1,022
 mojo-engine-beat-it-prefill6-2026-12-01 | Wave 6, device residency: prefill @512 413.57 tok/s

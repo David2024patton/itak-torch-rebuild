@@ -168,6 +168,8 @@ this card.
 
 ### MMQ by tensor shape (batch 64 rows; the 62-row tail chunk is the same picture)
 
+Scope of this table: it aggregates the run's 15 full 64-row chunks. The 62-row tail chunk is excluded because its row count differs, so the table's rows sum to 2,730 k13 and 780 k14 dispatches, 15/16 of the run totals (2,912 k13 / 832 k14 over all 16 chunks). Figures in the narrative below carry their scope: table scope (15 chunks) or full run (16 chunks).
+
 | kernel | in -> out | dispatches | ms | us/dispatch | GB/s |
 |---|---|---|---|---|---|
 | k13 Q4_K | 6,656 -> 39,936 | 780 | 2,111.2 | 2,707 | 55.2 |
@@ -184,8 +186,10 @@ all GPU time; MMQ work is concentrated, so a kernel-shape
 fix lands where the time is. Second, the tiny Q6_K
 dispatch (1.41 MB, the 256-wide KV-side projection) pays
 446 us per dispatch at 3.2 GB/s: that is a fixed
-per-dispatch cost being paid 416 times for 186 ms total,
-a fusion candidate, not a streaming one.
+per-dispatch cost being paid 416 times for 186 ms total
+(full-run scope; the table above shows the same shape at
+table scope, 390 dispatches and 173.9 ms), a fusion
+candidate, not a streaming one.
 
 ### Flash attention: second cost, and the one that grows
 
@@ -246,8 +250,8 @@ streams properly.
    costs more instructions per element under the same
    occupancy floor. Any k13 remedy must be proven on k14
    too; a Q4_K-only fix leaves a fifth of prefill behind.
-   Its tiny 256-wide shape (186 ms at 3.2 GB/s) is a
-   separate fusion fix.
+   Its tiny 256-wide shape (186 ms at 3.2 GB/s, full-run
+   scope) is a separate fusion fix.
 3. **k6_attn_flash, 1,013.1 ms (15.2%).** Context
    scaling. Fine at 1k tokens, dominant at long context
    by construction. The implication is sequencing: MMQ
@@ -296,10 +300,11 @@ everything else stays exactly as measured.
    at 1,022, so its ranking is context-dependent by
    measurement, not by guess.
 5. **Fuse the tiny Q6_K KV-side dispatches** (416
-   dispatches, 186 ms at 3.2 GB/s) into their neighbour
-   projections or one batched dispatch. Ceiling: the
-   full 186 ms, 2.8% of GPU time. Small, safe, and
-   independent.
+   dispatches, 186 ms at 3.2 GB/s, full-run scope) into
+   their neighbour projections or one batched dispatch.
+   Ceiling: the full 186 ms, 2.8% of GPU time
+   (186 / 6,659.281 ms of total GPU time). Small, safe,
+   and independent.
 6. **Raise chunk rows 64 -> 128+**: halves weight
    re-streaming (241 GB to 121 GB) and per-chunk fixed
    costs, but the kernels are not stream-bound, so the

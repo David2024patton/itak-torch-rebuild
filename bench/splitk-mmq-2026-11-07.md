@@ -17,7 +17,10 @@ pair, K13 (Q4_K) and K14 (Q6_K) streaming at ~43.5 GB/s
 combined against a card that streams a GEMV at ~650
 GB/s in the same runs. The worst single shape is the
 256-wide Q6_K KV projection: 416 dispatches at 3.2 GB/s,
-about 186 ms of the prefill.
+about 186 ms of the prefill (full-run scope in the cited
+profile, bench/prefill-profile-2026-11-05.md; its
+per-shape table aggregates 15 of 16 chunks and shows
+the same shape at 390 dispatches and 173.9 ms).
 
 The shape math explains it. An MMQ workgroup owns a
 whole output tile (64 rows at the shipped m64 shape)

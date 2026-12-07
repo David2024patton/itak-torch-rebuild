@@ -130,8 +130,14 @@ for sidecar in $wide_sidecars; do
     wide_names="$wide_names $n"
     count_sidecar "$sidecar" "gemm_wmma_wide (q4k/q6k/q5k trio member $n)"
 done
-f16_sidecars=$(ls "$OUT_DIR"/*gemm_f16_wmma*.amdgcn 2>/dev/null)
-f16_count=$(printf '%s\n' "$f16_sidecars" | grep -c amdgcn)
+f16_sidecars=""
+f16_count=0
+for f in "$OUT_DIR"/*.amdgcn; do
+    n=$(kernel_name "$f")
+    case "$n" in
+        *gemm_f16_wmma*) f16_sidecars="$f16_sidecars $f"; f16_count=$((f16_count + 1)) ;;
+    esac
+done
 [ "$f16_count" -eq 3 ] || fail "expected 3 f16 WMMA kernel sidecars, found $f16_count"
 f16_names=""
 for sidecar in $f16_sidecars; do

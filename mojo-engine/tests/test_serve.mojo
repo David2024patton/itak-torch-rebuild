@@ -839,6 +839,33 @@ def test_ingest_decode_tok_s_range() raises:
     assert_equal(zero.decode_tok_s, 0.0)
 
 
+def test_ingest_measured_figures_range() raises:
+    # Cycle-3 fix G178 (S2E-F6): the G210 sign/finiteness
+    # rule covers the sibling measured figures: a
+    # negative bandwidth_pct_of_peak, a non-finite
+    # effective_bandwidth_gbps, and a negative op timing
+    # each refuse serve_ingest_bad_record; an honest
+    # record (including a negative GPU temperature, which
+    # is exempt from the sign rule) still lands.
+    var neg_pct = _record_refusal(
+        _GOOD_RECORD + ',"bandwidth_pct_of_peak":-1}'
+    )
+    assert_true(neg_pct.startswith("serve_ingest_bad_record"))
+    var inf_bw = _record_refusal(
+        _GOOD_RECORD + ',"effective_bandwidth_gbps":1e999}'
+    )
+    assert_true(inf_bw.startswith("serve_ingest_bad_record"))
+    var neg_op = _record_refusal(
+        _GOOD_RECORD + ',"op_timings_ms":{"ffn":-0.5}}'
+    )
+    assert_true(neg_op.startswith("serve_ingest_bad_record"))
+    var ok = parse_run_record(
+        _GOOD_RECORD + ',"gpu_temp_c_start":-4.5,'
+        '"effective_bandwidth_gbps":812.5}', 0
+    )
+    assert_equal(ok.gpu_temp_c_start, -4.5)
+
+
 def test_ingest_token_id_arrays_validated() raises:
     # G172: malformed id arrays refuse; well-formed ones
     # round-trip canonically; [] lands as "".

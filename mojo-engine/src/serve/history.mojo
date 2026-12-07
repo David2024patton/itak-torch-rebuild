@@ -159,14 +159,26 @@ def _opt_float(
     var raw = json_raw_field(obj, key)
     if raw == "" or raw == "null":
         return (Float64(0.0), False)
+    var v = Float64(0.0)
     try:
-        return (Float64(raw), True)
+        v = Float64(raw)
     except:
         raise Error(
             "serve_ingest_bad_record: optional numeric field '"
             + key
             + "' is present but not a number"
         )
+    # Cycle-3 fix G178 (S2E-F6): a parseable but
+    # non-finite figure ("nan", "inf", 1e999) is not a
+    # measurement; refuse it instead of storing and
+    # re-emitting it as one.
+    if isnan(v) or isinf(v):
+        raise Error(
+            "serve_ingest_bad_record: optional numeric field '"
+            + key
+            + "' is not finite"
+        )
+    return (v, True)
 
 
 comptime ZERO_RECORD_HASH = (
@@ -768,6 +780,24 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
             )
     var bw = _opt_float(obj, "effective_bandwidth_gbps", idx)
     var pct = _opt_float(obj, "bandwidth_pct_of_peak", idx)
+    # Cycle-3 fix G178 (S2E-F6): the G210 sign rule covers
+    # the sibling measured figures too, not only
+    # decode_tok_s. GPU temperatures are exempt from the
+    # sign rule (a sub-zero ambient reading is honest);
+    # they are covered by the finiteness rule in
+    # _opt_float.
+    if bw[1] and bw[0] < 0.0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative 'effective_bandwidth_gbps'"
+        )
+    if pct[1] and pct[0] < 0.0:
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative 'bandwidth_pct_of_peak'"
+        )
     var bw_note = String("")
     if has_json_key(obj, "bandwidth_note"):
         bw_note = json_string_field(obj, "bandwidth_note")
@@ -777,6 +807,18 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
     var temp1 = _opt_float(obj, "gpu_temp_c_end", idx)
     var pow0 = _opt_float(obj, "gpu_power_w_start", idx)
     var pow1 = _opt_float(obj, "gpu_power_w_end", idx)
+    if (clock0[1] and clock0[0] < 0.0) or (clock1[1] and clock1[0] < 0.0):
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative 'gpu_clock_mhz'"
+        )
+    if (pow0[1] and pow0[0] < 0.0) or (pow1[1] and pow1[0] < 0.0):
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative 'gpu_power_w'"
+        )
     var has_gpu_tel = (
         clock0[1] or clock1[1] or temp0[1] or temp1[1] or pow0[1] or pow1[1]
     )
@@ -796,6 +838,18 @@ def parse_run_record(obj: String, idx: Int) raises -> RunRecord:
             op_attn = _opt_float(ops, "attention_or_state", idx)
             op_ffn = _opt_float(ops, "ffn", idx)
             op_sync = _opt_float(ops, "host_device_sync", idx)
+    if (
+        (op_emb[1] and op_emb[0] < 0.0)
+        or (op_proj[1] and op_proj[0] < 0.0)
+        or (op_attn[1] and op_attn[0] < 0.0)
+        or (op_ffn[1] and op_ffn[0] < 0.0)
+        or (op_sync[1] and op_sync[0] < 0.0)
+    ):
+        raise Error(
+            "serve_ingest_bad_record: record "
+            + String(idx)
+            + " has a negative 'op_timings_ms'"
+        )
     var has_ops = op_emb[1] or op_proj[1] or op_attn[1] or op_ffn[1] or op_sync[1]
     var op_note = String(OP_TIMINGS_NOTE)
     if has_json_key(obj, "op_timings_note"):

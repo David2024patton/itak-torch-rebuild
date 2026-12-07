@@ -24,8 +24,11 @@ def openapi_json(model_name: String) -> String:
         " refuse serve_sampler_not_available); chat completions are"
         " non-streaming. Image input is accepted in the request shape and"
         " refused by name (vision_not_ready) until a vision path lands."
-        " Every run is recorded to the on-disk history with its source tag"
-        ' (dashboard, cli, mcp) and full telemetry."}'
+        " Completed chat runs are recorded to the on-disk history with"
+        " their source tag (dashboard, cli, mcp) when the history append"
+        " succeeds; refused runs are not recorded, and telemetry spans"
+        " are emitted only when MOJO_ENGINE_OTEL_ENDPOINT is configured"
+        ' (the sink is disabled by default)."}'
     )
     out += ',"paths":{'
     out += (

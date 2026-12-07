@@ -58,7 +58,9 @@
 # lands. The costs are stated here and in the bench note,
 # not hidden.
 #
-# Every run that hits the endpoint is recorded (amendments):
+# Every completed chat run that hits the endpoint is recorded
+# when the history append succeeds (amendments); refused runs
+# are not recorded:
 # dashboard, CLI and MCP sources alike, tag carried in the
 # request body ("source", default cli; the dashboard sends
 # dashboard; the MCP bridge forces mcp). A failed history

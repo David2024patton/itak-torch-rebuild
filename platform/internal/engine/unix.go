@@ -23,10 +23,13 @@ import (
 // else.
 const protoVersion = 1
 
-// maxFrameBytes caps one protocol frame at 4 MiB, matching the
-// engine side's frame cap. A peer that streams past the cap without
-// a newline is refused with ErrFrameTooLarge instead of buffering
-// the platform out of memory.
+// maxFrameBytes caps one protocol frame body at 4 MiB, the engine
+// side's default frame cap (crates/itak-engine
+// --max-frame-bytes). The engine cap is operator-tunable; if it is
+// raised there, frames past this compiled-in cap are refused here
+// with ErrFrameTooLarge. A peer that streams past the cap without
+// a newline is refused the same way instead of buffering the
+// platform out of memory.
 const maxFrameBytes = 4 << 20
 
 // maxGenerationBytes caps the aggregate text one Generate may
@@ -61,7 +64,16 @@ func readFrame(r *bufio.Reader) (buf []byte, complete bool, err error) {
 			chunks = append(chunks, frag)
 			total += len(chunk)
 		}
-		if total > maxFrameBytes {
+		// The cap is on the frame body. On the success arm the
+		// final chunk ends in '\n', and the newline is framing,
+		// not body, so the counted size is total-1. Mid-stream
+		// the refusal bound is total > maxFrameBytes+1, so an
+		// unterminated peer still cannot buffer unboundedly.
+		if err == nil {
+			if counted := total - 1; counted > maxFrameBytes {
+				return nil, false, fmt.Errorf("%w: more than %d bytes without a complete frame", ErrFrameTooLarge, maxFrameBytes)
+			}
+		} else if total > maxFrameBytes+1 {
 			return nil, false, fmt.Errorf("%w: more than %d bytes without a complete frame", ErrFrameTooLarge, maxFrameBytes)
 		}
 		switch {

@@ -3,6 +3,7 @@ package engine
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,35 @@ func TestReadFrameAssemblesFragmentedFrame(t *testing.T) {
 	}
 	if !bytes.Equal(got, frame) {
 		t.Fatalf("assembled frame differs: got %d bytes, want %d identical", len(got), len(frame))
+	}
+}
+
+// TestReadFrameAcceptsExactlyCapSizedBody is the R28-4 boundary
+// proof: the cap is on the frame body, and the trailing newline is
+// framing, so a body of exactly maxFrameBytes plus its newline
+// assembles complete and byte-identical instead of refusing.
+func TestReadFrameAcceptsExactlyCapSizedBody(t *testing.T) {
+	frame := []byte(strings.Repeat("a", maxFrameBytes) + "\n")
+	got, complete, err := readFrame(fragmentingReader(frame))
+	if err != nil {
+		t.Fatalf("readFrame: %v", err)
+	}
+	if !complete {
+		t.Fatal("readFrame: complete = false, want true")
+	}
+	if !bytes.Equal(got, frame) {
+		t.Fatalf("assembled frame differs: got %d bytes, want %d identical", len(got), len(frame))
+	}
+}
+
+// TestReadFrameRefusesBodyOneByteOverCap is the other half of the
+// R28-4 boundary: a body of maxFrameBytes+1 still refuses with
+// ErrFrameTooLarge.
+func TestReadFrameRefusesBodyOneByteOverCap(t *testing.T) {
+	frame := []byte(strings.Repeat("a", maxFrameBytes+1) + "\n")
+	_, _, err := readFrame(fragmentingReader(frame))
+	if !errors.Is(err, ErrFrameTooLarge) {
+		t.Fatalf("readFrame: err = %v, want ErrFrameTooLarge", err)
 	}
 }
 

@@ -253,7 +253,8 @@ pub fn load(config: &EngineConfig) -> Result<(Arc<ModelInfo>, Loaded), String> {
         .map_err(|e| format!("build tokenizer: {e}"))?;
     let add_bos = file
         .metadata()
-        .get_bool("tokenizer.ggml.add_bos_token")
+        .opt_bool("tokenizer.ggml.add_bos_token")
+        .map_err(|e| format!("tokenizer add_bos key: {e}"))?
         .unwrap_or(false);
 
     let architecture = file

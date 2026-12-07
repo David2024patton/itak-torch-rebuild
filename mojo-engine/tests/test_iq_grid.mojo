@@ -3,7 +3,7 @@
 # Three layers, mirroring how the decode arm is wired:
 #   1. Reference vectors: tests/fixtures/iq_vectors.bin
 #      holds, per tabled type (the seven grid types plus
-#      IQ4_XS), two synthetic 256-element blocks plus the
+#      IQ4_XS), five synthetic 256-element blocks plus the
 #      expected F32 outputs computed by
 #      tests/gen_iq_vectors.py, an INDEPENDENT Python
 #      transcription of ggml's reference dequantizers

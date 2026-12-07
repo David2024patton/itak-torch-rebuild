@@ -300,15 +300,24 @@ TYPES = [
     (23, "IQ4_XS", 136, deq_iq4_xs, 0),
 ]
 
-# f16 scale values for block 0 and block 1 (finite, and
-# different in sign and magnitude).
-D_BITS = [0x3C00, 0xC000]
+# f16 scale values, one per block (cycle-3 fix G080): the
+# trivial pair (1.0, -2.0), the largest finite f16 (65504),
+# the smallest subnormal, and zero, so the scale multiply in
+# every IQ dequantizer is verified at its exponent extremes
+# and at zero, not only where it is numerically trivial.
+D_BITS = [0x3C00, 0xC000, 0x7BFF, 0x0001, 0x0000]
 
-# IQ1_M pinned scales bytes (offsets 48..56): two patterns
-# whose reassembled f16 scales are finite.
+# IQ1_M pinned scales bytes (offsets 48..56): five patterns
+# whose reassembled f16 scales are finite. The reassembled
+# scale takes its bits from the scale words' high nibbles;
+# the last three patterns reassemble to 0x7BFF (65504),
+# 0x0001 (smallest subnormal), and 0x0000 (zero).
 IQ1M_SCALES = [
     bytes([0x34, 0x12, 0x78, 0x56, 0xBC, 0x9A, 0xF0, 0x3E]),
     bytes([0xFF, 0x0F, 0x21, 0x43, 0x65, 0x07, 0x89, 0x2A]),
+    bytes([0x00, 0xF0, 0x00, 0x0F, 0xB0, 0x00, 0x00, 0x70]),
+    bytes([0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    bytes([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
 ]
 
 
@@ -329,8 +338,8 @@ def main():
     out += b"IQV1"
     out += struct.pack("<I", len(TYPES))
     for type_id, name, block_bytes, fn, d_off in TYPES:
-        out += struct.pack("<III", type_id, block_bytes, 2)
-        for blk_no in range(2):
+        out += struct.pack("<III", type_id, block_bytes, 5)
+        for blk_no in range(5):
             blk = make_block(rng, block_bytes, d_off, blk_no, type_id)
             vals = fn(blk, t)
             if len(vals) != 256:
@@ -340,7 +349,7 @@ def main():
                 )
             out += blk
             out += struct.pack("<256f", *vals)
-        print("%s: 2 blocks written" % name)
+        print("%s: 5 blocks written" % name)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as f:
         f.write(out)

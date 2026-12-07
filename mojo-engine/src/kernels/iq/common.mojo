@@ -1,10 +1,11 @@
 # common.mojo - shared helpers for the grid IQ decoders.
 #
 # The f16 conversion is the single implementation in
-# kernels/f16conv.mojo (a leaf module: the dispatcher in
-# kernels/dequant.mojo imports this module's decoders,
-# so the conversion cannot live in dequant without an
-# import cycle; cycle-2 critic fix G192). The byte
+# kernels/dequant/f16conv.mojo (a leaf module inside the
+# dequant package: it imports nothing from kernels/, so
+# kernels/dequant/dequant.mojo, which imports this
+# module's decoders, and this module can both point at
+# it without an import cycle; cycle-2 critic fix G192). The byte
 # readers below are this module's own. The shape check
 # raises the same
 # named refusal as the rest of the decode arm
@@ -40,7 +41,7 @@ def iq_dequant_check(
     type_name: String, elements: Int, block: Int, block_bytes: Int, w: List[UInt8]
 ) raises:
     """The decode arm's shape guard, same name and wording
-    shape as kernels/dequant.mojo's _dequant_check."""
+    shape as kernels/dequant/dequant.mojo's _dequant_check."""
     if elements % block != 0 or len(w) != (elements // block) * block_bytes:
         raise Error(
             "dequant_bad_shape: "

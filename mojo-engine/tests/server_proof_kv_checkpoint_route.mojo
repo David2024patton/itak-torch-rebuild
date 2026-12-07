@@ -53,18 +53,30 @@ def main() raises:
     var store32 = DeviceKvCache.build(rt, pattern.copy(), 2, 4, 64)
     var cp32 = store32.checkpoint(rt, 1)
     var route32 = DeviceKvCheckpointRoute.from_f32(cp32^)
+    if route32.is_bf16 or route32.is_f16 or route32.is_fp8:
+        print("ROUTE PROOF MISS from_f32 flags set")
+        ok = False
     print("ROUTE PROOF OK from_f32 is_bf16 =", route32.is_bf16)
     var storeb = DeviceKvCacheBf16.build(rt, pattern.copy(), 2, 4, 64)
     var cpb = storeb.checkpoint(rt, 1)
     var routeb = DeviceKvCheckpointRoute.from_bf16(cpb^)
+    if not routeb.is_bf16 or routeb.is_f16 or routeb.is_fp8:
+        print("ROUTE PROOF MISS from_bf16 flags wrong")
+        ok = False
     print("ROUTE PROOF OK from_bf16 is_bf16 =", routeb.is_bf16)
     var storef = DeviceKvCacheF16.build(rt, pattern.copy(), 2, 4, 64)
     var cpf = storef.checkpoint(rt, 1)
     var routef = DeviceKvCheckpointRoute.from_f16(cpf^)
+    if routef.is_bf16 or not routef.is_f16 or routef.is_fp8:
+        print("ROUTE PROOF MISS from_f16 flags wrong")
+        ok = False
     print("ROUTE PROOF OK from_f16 is_f16 =", routef.is_f16)
     var storep = DeviceKvCacheFp8.build(rt, pattern.copy(), 2, 4, 64)
     var cpp = storep.checkpoint(rt, 1)
     var routep = DeviceKvCheckpointRoute.from_fp8(cpp^)
+    if routep.is_bf16 or routep.is_f16 or not routep.is_fp8:
+        print("ROUTE PROOF MISS from_fp8 flags wrong")
+        ok = False
     print("ROUTE PROOF OK from_fp8 is_fp8 =", routep.is_fp8)
 
     # (b) is_bf16=True with only the f32 slot filled.

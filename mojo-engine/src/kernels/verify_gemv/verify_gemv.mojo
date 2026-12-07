@@ -728,6 +728,24 @@ def verify_gemv_device_u8(
             + "; the byte verify path covers Q4_K, Q5_K,"
             + " Q6_K, F16 (F32 slots take verify_gemv_device_f32)"
         )
+    if view.rows <= 0 or view.cols <= 0:
+        raise Error(
+            "spec_verify_bad_shape: "
+            + view.name
+            + " has non-positive shape "
+            + String(view.rows)
+            + "x"
+            + String(view.cols)
+        )
+    if len(xs_buf) != t_count * view.cols:
+        raise Error(
+            "spec_verify_bad_shape: "
+            + view.name
+            + " expects an input of "
+            + String(t_count * view.cols)
+            + " elements (T x cols), got "
+            + String(len(xs_buf))
+        )
     if view.type_id != DT_F16 and view.cols % SB_ELEMS != 0:
         raise Error(
             "spec_verify_bad_shape: "

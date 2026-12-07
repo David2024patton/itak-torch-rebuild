@@ -1,18 +1,18 @@
 # microkernels baseline
-# measured: host CPU on the authoring VM (no GPU); re-file on the machine you compare against
+# measured: host CPU on htch-runtime (this VM, no GPU)
 # fields: name module shape rate unit
-gemv_f32 kernels bench 0.341 GB/s
-gemv_q4k kernels bench 0.012 GB/s
-gemv_q5k kernels bench 0.013 GB/s
-gemv_q6k kernels bench 0.024 GB/s
-gemm_f32 kernels bench 0.182 Gop/s
-gemm_q4k kernels bench 0.031 Gop/s
-dequant_f16 kernels bench 0.097 GB/s
-dequant_q8_0 kernels bench 0.081 GB/s
-dequant_q4_0 kernels bench 0.038 GB/s
-dequant_q2_k kernels bench 0.018 GB/s
-dequant_q3_k kernels bench 0.018 GB/s
-dequant_iq4_nl kernels bench 0.029 GB/s
-attention_step attention bench 25.119 steps/s
-kv_append kv bench 263593.316 ops/s
-sampler_step sampler bench 2.981 ops/s
+gemv_f32 kernels 256x6656x10 0.133 GB/s
+gemv_q4k kernels 256x6656x10 0.005 GB/s
+gemv_q5k kernels 256x6656x10 0.010 GB/s
+gemv_q6k kernels 256x6656x10 0.007 GB/s
+gemm_f32 kernels 16x256x1024x5 0.086 Gop/s
+gemm_q4k kernels 16x256x1024x5 0.032 Gop/s
+dequant_f16 kernels 1048576x5 0.114 GB/s
+dequant_q8_0 kernels 1048576x5 0.123 GB/s
+dequant_q4_0 kernels 1048576x5 0.029 GB/s
+dequant_q2_k kernels 1048576x5 0.009 GB/s
+dequant_q3_k kernels 1048576x5 0.013 GB/s
+dequant_iq4_nl kernels 1048576x5 0.006 GB/s
+attention_step attention 512x32x2x128x20 8.061 steps/s
+kv_append kv 2x128x4096x1 295120.001 ops/s
+sampler_step sampler 202048x3 2.765 ops/s

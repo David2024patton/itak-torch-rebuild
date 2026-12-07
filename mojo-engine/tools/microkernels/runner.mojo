@@ -39,6 +39,7 @@ from microkernels.mkconfig import (
     MkConfig,
     load_mk_config,
     require_enabled,
+    shape_dimensions,
     shape_for,
 )
 from microkernels.registry import KernelSpec, kernel_registry
@@ -156,7 +157,7 @@ def run_kernel(
     return KernelResult(
         spec.name,
         spec.module,
-        set_name,
+        shape_dimensions(spec.name, shape),
         spec.unit,
         rate_check[0],
         rate_check[1],

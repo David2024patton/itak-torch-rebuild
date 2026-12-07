@@ -39,7 +39,7 @@ from config.core import EnvView, parse_flag
 comptime SWITCH_ENV_NAME = "MOJO_ENGINE_MICRO_KERNELS"
 comptime DEFAULT_WARMUP = 1
 comptime DEFAULT_REPS = 5
-comptime DEFAULT_TOLERANCE_PCT = 10.0
+comptime DEFAULT_TOLERANCE_PCT = 2.0
 
 # The planted sampler configuration the sampler hammer
 # times: a realistic sampling point (the full pipeline:
@@ -230,3 +230,57 @@ def shape_for(set_name: String, kernel_name: String) raises -> KernelShape:
         + set_name
         + "'"
     )
+
+
+def shape_dimensions(kernel_name: String, shape: KernelShape) -> String:
+    """The dimension string a result is filed under
+    (cycle-3 fix G215): the shape's own numbers, not
+    the set name, so a baseline row pins the exact
+    dimensions it was measured at and a dimension
+    change surfaces as SHAPE-CHANGED. Field order per
+    family follows the KernelShape table above."""
+    if kernel_name == "gemv_f32" or kernel_name.startswith("gemv_"):
+        return (
+            String(shape.rows)
+            + "x"
+            + String(shape.cols)
+            + "x"
+            + String(shape.inner)
+        )
+    if kernel_name.startswith("gemm_"):
+        return (
+            String(shape.batch)
+            + "x"
+            + String(shape.rows)
+            + "x"
+            + String(shape.cols)
+            + "x"
+            + String(shape.inner)
+        )
+    if kernel_name.startswith("dequant_"):
+        return String(shape.elements) + "x" + String(shape.inner)
+    if kernel_name == "attention_step":
+        return (
+            String(shape.stored)
+            + "x"
+            + String(shape.q_heads)
+            + "x"
+            + String(shape.kv_heads)
+            + "x"
+            + String(shape.head_dim)
+            + "x"
+            + String(shape.inner)
+        )
+    if kernel_name == "kv_append":
+        return (
+            String(shape.kv_heads)
+            + "x"
+            + String(shape.head_dim)
+            + "x"
+            + String(shape.appends)
+            + "x"
+            + String(shape.inner)
+        )
+    if kernel_name == "sampler_step":
+        return String(shape.vocab) + "x" + String(shape.inner)
+    return String("unknown")

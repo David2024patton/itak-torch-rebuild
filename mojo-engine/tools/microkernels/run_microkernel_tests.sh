@@ -26,3 +26,13 @@ export MODULAR_TELEMETRY_ENABLED=0
 export MAX_SERVE_DISABLE_TELEMETRY=1
 
 pixi run mojo run -I src -I tools tools/microkernels/test_microkernels.mojo
+
+# Final gate (cycle-3 fix G215): the bench-shape
+# compare against the filed baseline at the default
+# 2 percent tolerance. This leg is rate-sensitive by
+# design: on a contended host it reports the swings
+# as regressions, which is the gate biting, not a
+# harness failure; a green compare needs a quiet
+# host. The harness switch is set for this leg only.
+export MOJO_ENGINE_MICRO_KERNELS=1
+pixi run mojo run -I src -I tools tools/microkernels/main.mojo compare --shape bench

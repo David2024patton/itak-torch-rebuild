@@ -51,6 +51,13 @@ bash tests/wave_de_timing_extract_test.sh >/dev/null 2>&1 \
 bash tests/test_list_check_test.sh >/dev/null 2>&1 \
     || fail "test list mechanism self-test"
 
+# Server-proof skip-classification self-test (synthetic stub
+# mojo; pure shell, no toolchain): pins that a failed proof is
+# never reclassified as a skip by an early skip string, and
+# that a zero-ran run never prints PASS.
+bash tests/run_server_proofs_classify_test.sh >/dev/null 2>&1 \
+    || fail "server proofs classify self-test"
+
 # Wave F2 Trap 2 gate: the WMMA disassembly gate. Compiles
 # the WMMA launch probe for gfx1100 and counts v_wmma_*
 # opcodes in the kernel sidecars; zero fails the suite, so
@@ -103,7 +110,16 @@ env MOJO_ENGINE_DEBUG=1 \
 # Server proofs (claimed in tests/lists/server_proofs.txt):
 # not TestSuite files; each runs explicitly, and on a host
 # with no GPU device the runner prints SKIP no_gpu_device.
-bash tests/run_server_proofs.sh || fail "server proofs"
+# The runner's SERVER_PROOFS machine line is captured here
+# and propagated into the final headline, so a skip-only run
+# is never reported as unqualified device proof. On a card
+# host this gate must be run with REQUIRE_GPU_PROOFS=1 in
+# the environment: a zero-ran run then fails by name instead
+# of standing as a skip.
+proofs_out=$(bash tests/run_server_proofs.sh) || fail "server proofs"
+echo "$proofs_out"
+proofs_line=$(printf '%s\n' "$proofs_out" | grep '^SERVER_PROOFS ' | tail -n 1)
+[ -n "$proofs_line" ] || fail "server proofs counts line missing"
 
 # Config probe sections (config split, 2026-11-30): one
 # script per config module under tests/probes/, called in
@@ -143,4 +159,10 @@ engine_version=$(sed -n 's/^comptime ENGINE_VERSION = "\(.*\)"$/\1/p' src/config
 [ -n "$engine_version" ] || fail "hello version unreadable from src/config/core.mojo"
 echo "$out" | grep -q "mojo-engine $engine_version" || fail "hello missing name/version"
 
-echo "run_tests: PASS"
+proofs_ran=$(printf '%s' "$proofs_line" | sed -n 's/.*ran=\([0-9][0-9]*\).*/\1/p')
+proofs_skipped=$(printf '%s' "$proofs_line" | sed -n 's/.*skipped=\([0-9][0-9]*\).*/\1/p')
+if [ "$proofs_ran" = "0" ] && [ -n "$proofs_skipped" ] && [ "$proofs_skipped" != "0" ]; then
+    echo "run_tests: PASS (host legs; server proofs: 0 ran, $proofs_skipped skipped, device proof NOT exercised on this host)"
+else
+    echo "run_tests: PASS"
+fi

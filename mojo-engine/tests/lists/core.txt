@@ -4,6 +4,7 @@
 test_diag.mojo
 test_poison_gates.mojo
 test_list_check_test.sh
+run_server_proofs_classify_test.sh
 wave_c_timing.sh
 wave_c_timing_extract_test.sh
 wave_d_timing.sh

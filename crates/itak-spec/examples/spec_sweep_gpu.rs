@@ -10,7 +10,7 @@
 //!
 //! `depths` is a comma-separated candidate list (`1,2,4,6`) or
 //! the word `default` for the configured candidate set
-//! ([`SweepConfig::default`]: [1, 2, 3, 4, 6, 8, 12, 16]);
+//! ([`SweepConfig::default`]: [1, 2, 3, 4, 6, 8, 12, 15]);
 //! `n_tokens` is the per-depth generation budget (default: the
 //! configured budget, 128); `prompt` defaults to the Stage 1
 //! prompt. Temperature is 0 (greedy), as in the CPU sweep.

@@ -35,18 +35,22 @@ use crate::driver::TargetDriver;
 use crate::error::{Result, SpecError};
 use crate::session::{SpecSession, SpecStats};
 
-/// The default candidate depths, ascending: exactly the set the
+/// The default candidate depths, ascending: the set the
 /// 2026-10-30 llama.cpp sweep measured (`bench/gpu-proof-2026-10-30.
-/// md`), from the floor to the real draft's block size (16).
-/// Keeping the set identical makes the two tables comparable cell
-/// for cell. The set is a sweep menu, not a default: this stack's
+/// md`), from the floor to the deepest depth the draft can
+/// actually propose. The sweep's top entry was the block size
+/// (16), but a block carries the anchor plus drafts, so the
+/// draft's real cap is 15 and a depth-16 candidate could never
+/// be sampled; the top entry here is 15. Keeping the rest of
+/// the set identical makes the two tables comparable cell for
+/// cell. The set is a sweep menu, not a default: this stack's
 /// own sweep (T-9.7, `bench/spec-sweep-gpu-fixed-2026-11-04.md`)
 /// picked depth 1, which is [`SpecConfig`]'s standing default;
 /// the 6 in the set is the llama.cpp operating point that sweep
 /// measured, not a default of this stack. A default, not a
 /// constant: any caller can replace the set wholesale through
 /// [`SweepConfig`].
-pub const DEFAULT_CANDIDATE_DEPTHS: &[usize] = &[1, 2, 3, 4, 6, 8, 12, 16];
+pub const DEFAULT_CANDIDATE_DEPTHS: &[usize] = &[1, 2, 3, 4, 6, 8, 12, 15];
 
 /// The default winner band: the recorded operating-point rule (SPEC
 /// 9.4, applied in `bench/gpu-proof-2026-10-30.md`) picks the smallest
@@ -517,7 +521,10 @@ mod tests {
             config.depths.contains(&6),
             "the llama.cpp operating point is swept"
         );
-        assert!(config.depths.contains(&16), "the draft block max is swept");
+        assert!(
+            config.depths.contains(&15),
+            "the draft's real cap (block 16 minus the anchor) is swept"
+        );
         assert_eq!(config.tokens_per_depth, DEFAULT_TOKENS_PER_DEPTH);
     }
 

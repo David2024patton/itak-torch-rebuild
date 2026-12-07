@@ -85,6 +85,8 @@ verified healthy on pid 683675 after the run).
 
 ### Headline: a regression for the llama arch, 6/15 to 0/15
 
+This candidate is the regressed NEOX run; the '.fixed' suffix is not used for it because for Qwen '.fixed' names the improved run.
+
 | Model | Token-identical | Text-identical | Divergent | Missing |
 | --- | --- | --- | --- | --- |
 | TinyLlama-1.1B Q4_K_M (adjacent pairing, SPM run) | 6 / 15 | 0 / 15 | 9 | 0 |
@@ -93,7 +95,7 @@ verified healthy on pid 683675 after the run).
 Prompt tokenization is still exact on all 15 prompts; the
 completions are coherent English that leaves the golden trajectory
 immediately (eight forks at index 0). Candidate:
-`golden/candidates/tinyllama-1.1b-chat-v1.0.Q4_K_M.fixed.candidate.jsonl`.
+`golden/candidates/tinyllama-1.1b-chat-v1.0.Q4_K_M.neox-regressed.candidate.jsonl`.
 
 ### Fork table with llama.cpp's own margins
 
@@ -176,7 +178,7 @@ behind the other's fix.
 
 ### Files (this follow-up)
 
-- Candidate: `golden/candidates/tinyllama-1.1b-chat-v1.0.Q4_K_M.fixed.candidate.jsonl`
+- Candidate: `golden/candidates/tinyllama-1.1b-chat-v1.0.Q4_K_M.neox-regressed.candidate.jsonl`
 - Margin probe: `golden/tools/fork_margins.py` (one-off
   analysis; margins above are its output, reproducible from
   the fixture and candidate)

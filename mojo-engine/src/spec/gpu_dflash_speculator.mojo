@@ -223,6 +223,14 @@ struct DeviceDflashSpeculator(DraftSource, Movable):
         if want < 0:
             want = 0
         var argmaxes = self._forward_argmax(pending)
+        if len(argmaxes) < want + 1:
+            raise Error(
+                "spec_argmax_bad_shape: draft argmax finish returned "
+                + String(len(argmaxes))
+                + " rows, propose needs "
+                + String(want + 1)
+                + " (anchor row plus one per draft token)"
+            )
         var tokens = List[Int](capacity=want)
         for k in range(want):
             tokens.append(argmaxes[k + 1])

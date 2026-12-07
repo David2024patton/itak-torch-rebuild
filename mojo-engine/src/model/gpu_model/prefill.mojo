@@ -245,6 +245,10 @@ def prefill_batch_resident_impl(
                 model.prefill_kv_append_batch,
                 model.prefill_dequant_f16_arena,
                 model.prefill_attn_gqa_splitdot,
+                prefill_attn_upstream_bf16=model.prefill_attn_upstream_bf16,
+                upstream_scratch_pooled=model.upstream_scratch_pooled,
+                prefill_blockdecode=model.gemm_blockdecode,
+                prefill_wmma_hdrcache=model.prefill_wmma_hdrcache,
                 attn_ring_direct=model.attn_ring_direct,
                 prefill_dequant_f16_cache=model.prefill_dequant_f16_cache,
             )
@@ -272,6 +276,10 @@ def prefill_batch_resident_impl(
                 model.prefill_kv_append_batch,
                 model.prefill_dequant_f16_arena,
                 model.prefill_attn_gqa_splitdot,
+                prefill_attn_upstream_bf16=model.prefill_attn_upstream_bf16,
+                upstream_scratch_pooled=model.upstream_scratch_pooled,
+                prefill_blockdecode=model.gemm_blockdecode,
+                prefill_wmma_hdrcache=model.prefill_wmma_hdrcache,
                 attn_ring_direct=model.attn_ring_direct,
                 prefill_dequant_f16_cache=model.prefill_dequant_f16_cache,
             )
@@ -417,6 +425,10 @@ def prefill_batch_impl(
                 model.prefill_kv_append_batch,
                 model.prefill_dequant_f16_arena,
                 model.prefill_attn_gqa_splitdot,
+                prefill_attn_upstream_bf16=model.prefill_attn_upstream_bf16,
+                upstream_scratch_pooled=model.upstream_scratch_pooled,
+                prefill_blockdecode=model.gemm_blockdecode,
+                prefill_wmma_hdrcache=model.prefill_wmma_hdrcache,
                 attn_ring_direct=model.attn_ring_direct,
                 prefill_dequant_f16_cache=model.prefill_dequant_f16_cache,
             )
@@ -444,6 +456,10 @@ def prefill_batch_impl(
                 model.prefill_kv_append_batch,
                 model.prefill_dequant_f16_arena,
                 model.prefill_attn_gqa_splitdot,
+                prefill_attn_upstream_bf16=model.prefill_attn_upstream_bf16,
+                upstream_scratch_pooled=model.upstream_scratch_pooled,
+                prefill_blockdecode=model.gemm_blockdecode,
+                prefill_wmma_hdrcache=model.prefill_wmma_hdrcache,
                 attn_ring_direct=model.attn_ring_direct,
                 prefill_dequant_f16_cache=model.prefill_dequant_f16_cache,
             )

@@ -34,7 +34,9 @@
 # upstream defines as the row's first argmax whatever
 # the temperature, so the delegated greedy pick is the
 # golden rule's pick (proven on the card against
-# greedy_argmax in tests/test_sampler_upstream_gpu.mojo).
+# greedy_argmax in tests/server_proof_sampler_upstream.mojo,
+# Leg 2: UPSTREAM_GREEDY_IDENTICAL, fixed rows, tied rows,
+# and the vocab-width row).
 #
 # Named refusals: sampler_empty_logits (shared with the
 # host sampler), sampler_upstream_minp_unsupported (the

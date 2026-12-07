@@ -133,10 +133,15 @@ struct EnvView(Copyable, Movable):
         """Which layer supplies name's value: "env",
         "file", or "default" (no layer supplies one, so
         the compiled default stands). The effective
-        record and the reload lines report this."""
+        record and the reload lines report this. Mirrors
+        get(): an empty file value reads as unset here
+        too, so the source never claims file provenance
+        for a knob running its default (cycle-3 fix
+        G291)."""
         if getenv(name) != "":
             return String("env")
-        if name in self.file_values:
+        var from_file = self.file_values.get(name)
+        if from_file and from_file.value() != "":
             return String("file")
         return String("default")
 

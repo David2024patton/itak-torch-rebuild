@@ -269,6 +269,16 @@ def _embed_row(slot: TensorSlot, token: Int, hidden: Int) raises -> List[Float32
             out[j] = read_f16_list(slot.bytes, (token * hidden + j) * 2)
         return out^
     if slot.type_id == DT_Q4_K:
+        if hidden % 256 != 0:
+            raise Error(
+                "spec_dflash_bad_shape: token_embd.weight is quantized"
+                + " (ggml type id "
+                + String(slot.type_id)
+                + ") with hidden "
+                + String(hidden)
+                + ", not a whole number of 256-element"
+                + " super-blocks; refusing a zero-filled embedding tail"
+            )
         var row_blocks = hidden // 256
         var base = token * row_blocks * 144
         for b in range(row_blocks):
@@ -279,6 +289,16 @@ def _embed_row(slot: TensorSlot, token: Int, hidden: Int) raises -> List[Float32
                 out[b * 256 + w] = q4k_element_list(slot.bytes, sb_off, w)
         return out^
     if slot.type_id == DT_Q6_K:
+        if hidden % 256 != 0:
+            raise Error(
+                "spec_dflash_bad_shape: token_embd.weight is quantized"
+                + " (ggml type id "
+                + String(slot.type_id)
+                + ") with hidden "
+                + String(hidden)
+                + ", not a whole number of 256-element"
+                + " super-blocks; refusing a zero-filled embedding tail"
+            )
         var row_blocks6 = hidden // 256
         var base6 = token * row_blocks6 * 210
         for b in range(row_blocks6):
@@ -287,6 +307,16 @@ def _embed_row(slot: TensorSlot, token: Int, hidden: Int) raises -> List[Float32
                 out[b * 256 + w] = q6k_element_list(slot.bytes, sb6, w)
         return out^
     if slot.type_id == DT_Q5_K:
+        if hidden % 256 != 0:
+            raise Error(
+                "spec_dflash_bad_shape: token_embd.weight is quantized"
+                + " (ggml type id "
+                + String(slot.type_id)
+                + ") with hidden "
+                + String(hidden)
+                + ", not a whole number of 256-element"
+                + " super-blocks; refusing a zero-filled embedding tail"
+            )
         var row_blocks5 = hidden // 256
         var base5 = token * row_blocks5 * 176
         for b in range(row_blocks5):
@@ -332,18 +362,16 @@ struct DflashModel(Movable):
         var borrowed_output: TensorSlot,
     ) raises:
         self.cfg = cfg.copy()
-        # Cycle-2 fix G145 PARKED at Batch C integration:
-        # the prescribed construction refusal (hidden %
-        # 256 != 0) fires for the standing parity fixtures
-        # (test_spec_dflash_model / test_spec_session build
-        # hidden-32 drafts whose borrowed embeddings are
-        # not super-block decoded), so the check as
-        # prescribed makes those suites unconstructible.
-        # Re-prescription owed: scope the refusal to the
-        # super-block decode path (or to quantized borrowed
-        # embeddings), or rebuild the fixtures at hidden
-        # 256. The _embed_row zero-filled-tail behavior
-        # the finding names is unchanged by this park.
+        # Cycle-2 fix G145 park CLOSED by cycle-3 fix
+        # G045: the re-prescription the park named (scope
+        # the refusal to the super-block decode path) is
+        # landed in _embed_row: each quantized arm refuses
+        # spec_dflash_bad_shape when hidden % 256 != 0,
+        # so a quantized embedding row is never silently
+        # zero-tailed. The F32 / F16 arms decode
+        # element-by-element over the full width and are
+        # untouched, so the hidden-32 parity fixtures
+        # (non-quantized borrowed embeddings) still build.
         # Variant gates first: a different draft refuses
         # before any weight is trusted.
         for gate in [

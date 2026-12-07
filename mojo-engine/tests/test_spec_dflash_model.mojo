@@ -24,9 +24,9 @@ from std.testing import TestSuite, assert_true, assert_equal
 from std.math import exp, sqrt, cos, sin, pow
 
 from gguf.loader import parse_gguf
-from model.model import TensorSlot
+from model.model import TensorSlot, DT_Q4_K
 from spec.dflash_config import load_dflash_config
-from spec.dflash_model import DflashModel, load_draft_slot
+from spec.dflash_model import DflashModel, load_draft_slot, _embed_row
 from spec.dflash_cache import DflashCache
 
 comptime H = 32
@@ -715,6 +715,27 @@ def test_inject_gap_refusal_leaves_cache_unchanged() raises:
         assert_true(
             cache.values[i] == values_before[i], "cache values unchanged"
         )
+
+
+def test_embed_row_quantized_hidden_not_superblock_multiple_refuses() raises:
+    # Cycle-3 fix G045 (seat S2C-F1): a quantized borrowed
+    # embedding with hidden not a whole number of
+    # 256-element super-blocks refuses by name instead of
+    # silently zero-tailing the row.
+    var slot = TensorSlot(
+        String("token_embd.weight"),
+        DT_Q4_K,
+        VOCAB,
+        32,
+        List[UInt8](capacity=144),
+        List[Float32](),
+    )
+    var refused = String("")
+    try:
+        _ = _embed_row(slot.copy(), 0, 32)
+    except e:
+        refused = String(e)
+    assert_true(refused.find("spec_dflash_bad_shape") != -1)
 
 
 def main() raises:

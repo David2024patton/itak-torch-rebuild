@@ -1,5 +1,5 @@
 # Glimmer accuracy spot check prompts (fixed set, temp 0, max_tokens 512)
-# Reference = Q5_K_M output on the faster backend. Scored: exact/codable checks + diff vs reference.
+# Reference = Muse-Glimmer-30B Q5_K_M output on the llama.cpp Vulkan backend (RX 7900 XTX), generated 2026-10-28 in the model-suite run (bench/model-suite-2026-10-28.md). Scored: exact/codable checks + diff vs reference. A run on any other backend or model must file its own reference and say so in its note.
 
 1. MATH (exact answer check: $53.55)
 "A store sells pencils in packs of 6 for $4.50 per pack. Maria needs 84 pencils and has a coupon for 15% off her total. How much does she pay? Show your work step by step, then give the final amount."

@@ -1101,7 +1101,7 @@ def test_record_provenance_required() raises:
         "MEASURED",
         "decode=40.5;commit="
         + PROV_COMMIT
-        + ";executor=the in-tree timing executor (decode leg; the executor the first-card correction folded timing15's threading into)",
+        + ";executor=the in-tree timing executor (decode leg, the executor the first-card correction folded timing15's threading into)",
     )
     var err = _record_error(missing)
     assert_true(
@@ -1114,7 +1114,7 @@ def test_record_provenance_required() raises:
         "MEASURED",
         "decode=40.5;commit="
         + PROV_COMMIT
-        + ";executor=the in-tree timing executor (decode leg; the executor the first-card correction folded timing15's threading into)"
+        + ";executor=the in-tree timing executor (decode leg, the executor the first-card correction folded timing15's threading into)"
         + ";log_sha256="
         + PROV_SHA,
     )

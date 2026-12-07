@@ -119,7 +119,7 @@ def stage_executor(stage: String) -> String:
     if stage == STAGE_PREFILL:
         return "unwired: no in-tree executor produces prefill512/prefill4096/fp512/fp1022"
     if stage == STAGE_DECODE:
-        return "tests/server_proof_decode_price9.mojo (plain decode legs)"
+        return "the in-tree timing executor (decode leg; the executor the first-card correction folded timing15's threading into)"
     if stage == STAGE_DECODE_ATTN:
         return "tests/server_proof_decode_price9.mojo (stored-depth legs)"
     if stage == STAGE_DRAFT:

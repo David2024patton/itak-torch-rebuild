@@ -93,7 +93,7 @@ of 18 (3 cases x 6 fields). Raw runs: `/mnt/models/structured-2026-10-28/results
    11 to 16, DeepSeek 13 to 16, Qwen2.5-Coder 15 to 17 (best total with Glimmer-few-shot),
    North 14 to 15. The grammar guarantees the shape; these models supply the values.
 4. **JSON mode (json_object) changed nothing anywhere.** Identical scores to plain for
-   8 of 10 models. In llama.cpp it adds only the generic JSON grammar, and these models
+   all 10 of 10 models. In llama.cpp it adds only the generic JSON grammar, and these models
    already emit JSON-shaped text when asked. It is a checkbox, not an improvement.
 5. **Devstral and gpt-oss are technique-proof:** 15/18 under all four techniques. Their
    remaining misses are value judgments, not format. For a set-and-forget extraction

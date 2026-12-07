@@ -1,8 +1,4 @@
-//! `GgufFile::open` (memory-mapped, PLAN T-2.1) must be
-//! indistinguishable from `GgufFile::from_bytes` (owned buffer) on
-//! every observable: parsed metadata, tensor directory, raw tensor
-//! bytes, dequantized values, and the named error for every failure
-//! the in-memory path names. The tiny GGUF writer is adapted from
+//! `GgufFile::open` (memory-mapped, PLAN T-2.1) must be indistinguishable from `GgufFile::from_bytes` (owned buffer) on the observables these tests compare: version, file length, data start, alignment, architecture, the `test.count` metadata value, tensor names, raw tensor bytes and dequantized values for the fixture tensors, and the named error for the four failure shapes exercised below (empty file, bad magic, and truncation inside the header and inside the tensor data). The tiny GGUF writer is adapted from
 //! `tests/synthetic.rs`.
 
 use std::path::PathBuf;
@@ -136,7 +132,7 @@ fn fixture_bytes() -> Vec<u8> {
 // ---------- parity ----------
 
 #[test]
-fn open_matches_from_bytes_on_every_observable() {
+fn open_matches_from_bytes_on_the_compared_observables() {
     let bytes = fixture_bytes();
     let tmp = TempFile::write("parity.gguf", &bytes);
 

@@ -35,9 +35,13 @@
 # enabled, a report is a timestamp comparison and an
 # increment per token, plus one source sample (three
 # small file reads on the device source) per closed
-# slice: at the default 100 ms slice width that is at
-# most ten samples a second, against decode steps that
-# cost tens of milliseconds each. The sampling cost is
+# slice: at the default 100 ms slice width that averages
+# ten samples per elapsed second, but the samples are not
+# spread in time: slices close lazily on the next token
+# report, so a gap of N slice widths is sampled as one
+# burst of N source samples (three small file reads each)
+# inside that single record call, against decode steps
+# that cost tens of milliseconds each. The sampling cost is
 # part of what the slices measure; it is not hidden,
 # and the slice widths in the summary are wall widths,
 # sampling included.

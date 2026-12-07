@@ -580,8 +580,11 @@ struct Reader(Movable):
             if take > n - got:
                 take = n - got
             var base = self.pos - self.buf_start
-            for i in range(take):
-                out.append(self.buffer[base + i])
+            # Cycle-3 fix G317: bulk-extend from the
+            # resident buffer instead of appending
+            # byte-by-byte (the tensor_bytes bulk idiom;
+            # this toolchain's Span takes the slice form).
+            out.extend(Span(self.buffer)[base : base + take])
             self.pos += take
             got += take
         return out^

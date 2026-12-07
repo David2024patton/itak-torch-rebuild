@@ -74,9 +74,10 @@ from kv.prefix import (
 
 from kv.prefix_bf16 import PrefixBlockBf16, PrefixPoolBf16
 # ---------------------------------------------------------------------------
-# The BF16 codec (host side; the device kernels convert
-# with the hardware cast, and host/device agreement is a
-# card-window proof, named in the stage filing)
+# The BF16 codec (host side; the device kernels narrow
+# through this same codec since cycle-3 critic fix
+# G021, and host/device agreement is a card-window
+# proof, named in the stage filing)
 # ---------------------------------------------------------------------------
 
 

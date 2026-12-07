@@ -13,14 +13,15 @@
 #
 # Conversion lives at the two boundaries, nowhere else:
 # - WRITE: the scatter kernels narrow f32 rows to FP16
-#   as rows land: each element is first clamped to the
-#   FP16 finite range (f16_saturate, the host codec's
-#   saturation rule in kv/cache_f16.mojo) and then
-#   narrowed with the hardware cast
-#   (round-to-nearest-even). The clamp is what makes
-#   the device narrowing agree with the host codec on
-#   overflow inputs: the raw cast would produce an
-#   infinity, and this route never stores one. The
+#   as rows land, through the host bit codec itself
+#   (kv/cache_f16.mojo's f32_to_f16_bits, cycle-3
+#   critic fix G021): saturation, round-to-nearest-
+#   even, subnormals, and NaN canonicalization are the
+#   codec's one algorithm, so this route never stores
+#   an infinity and host/device agree bit for bit.
+#   (f16_saturate remains re-exported from the plan
+#   module for its standing test, but the kernels no
+#   longer narrow through it.) The
 #   append shapes are the standing ones: host append
 #   (one-row f32 staging), device-resident append
 #   (wave 10's append structure: no synchronize, the
@@ -45,11 +46,12 @@
 # gpu/device_kv.mojo's, reused unchanged: the refusal
 # surface is one surface (gpu_kv_*), VM-tested there and
 # through this module's own VM test for the f16 byte
-# math. Host/device codec agreement (the host codec's
-# explicit saturating round-to-nearest-even against
-# the clamp-then-cast used here, over the adversarial
-# vector set including overflow rows) is a card-window
-# proof, named in the stage filing.
+# math. Host/device codec agreement is one algorithm
+# by construction since G021 (both stores narrow
+# through f32_to_f16_bits); the card-window proof
+# over the adversarial vector set including overflow
+# rows and the NaN payload classes remains owed and
+# is named in the stage filing.
 #
 # Refusals: gpu/device_kv's family by name
 # (gpu_kv_shape_mismatch, gpu_kv_out_of_order_position,

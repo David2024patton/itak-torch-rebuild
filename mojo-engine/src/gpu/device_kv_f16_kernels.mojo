@@ -3,8 +3,11 @@
 # behavior change). device_kv_f16.mojo re-exports every name so existing
 # imports keep working.
 
+from std.memory import stack_allocation
+
 from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
+from max.gpu.memory import AddressSpace
 from diag import log_debug
 from telemetry import emit_span_oneshot
 from gpu.context import (
@@ -12,7 +15,7 @@ from gpu.context import (
     create_zero_f32,
 )
 from gpu.device_kv import kv_visible_slot
-from gpu.device_kv_f16_plan import f16_saturate
+from kv.cache_f16 import f32_to_f16_bits
 comptime _KV_F16_BLOCK = 256
 comptime _ZERO_F16_BLOCK = 256
 
@@ -52,6 +55,19 @@ def create_zero_f16(
     return dev^
 
 
+def _f16_from_bits(bits: UInt16) -> Float16:
+    """The Float16 with the given bit pattern (the
+    stack-cell bitcast, cache_fp8's _f32_from_bits
+    pattern): the device scatter stores the host
+    codec's pattern bit for bit (cycle-3 critic fix
+    G021, S2-F2)."""
+    var cell = stack_allocation[
+        1, UInt16, address_space=AddressSpace.LOCAL
+    ]()
+    cell[unsafe_offset=0] = bits
+    return cell.unsafe_bitcast[Float16]()[unsafe_offset=0]
+
+
 def kv_scatter_f16_kernel(
     dst: Pointer[Float16, MutAnyOrigin],
     src: Pointer[Float32, MutAnyOrigin],
@@ -59,15 +75,18 @@ def kv_scatter_f16_kernel(
     dst_offset: Int32,
     src_offset: Int32,
 ):
-    """One f32 row into its FP16 slot, narrowing at
-    write: saturate to the FP16 finite range, then the
-    hardware cast (the host codec's rule, so the two
-    narrowings agree on every input)."""
+    """One f32 row into its FP16 slot, narrowing
+    through the host bit codec (kv.cache_f16's
+    f32_to_f16_bits) at write: saturation, RNE,
+    subnormals, and NaN canonicalization are the
+    codec's, so no stored pattern is ever the FP16
+    infinity and host/device agree bit for bit
+    (cycle-3 critic fix G021, S2-F2)."""
     var i = Int(thread_idx.x)
     while i < Int(row_len):
-        dst[unsafe_offset=Int(dst_offset) + i] = f16_saturate(
-            src[unsafe_offset=Int(src_offset) + i]
-        ).cast[DType.float16]()
+        dst[unsafe_offset=Int(dst_offset) + i] = _f16_from_bits(
+            f32_to_f16_bits(src[unsafe_offset=Int(src_offset) + i])
+        )
         i += _KV_F16_BLOCK
 
 
@@ -91,9 +110,9 @@ def kv_scatter_rows_f16_kernel(
     var src_offset = b * row
     var i = Int(thread_idx.x)
     while i < row:
-        dst[unsafe_offset=dst_offset + i] = f16_saturate(
-            src[unsafe_offset=src_offset + i]
-        ).cast[DType.float16]()
+        dst[unsafe_offset=dst_offset + i] = _f16_from_bits(
+            f32_to_f16_bits(src[unsafe_offset=src_offset + i])
+        )
         i += _KV_F16_BLOCK
 
 

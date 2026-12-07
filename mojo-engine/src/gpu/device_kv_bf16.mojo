@@ -11,7 +11,9 @@
 #
 # Conversion lives at the two boundaries, nowhere else:
 # - WRITE: the scatter kernels narrow f32 rows to BF16
-#   with the hardware cast (round-to-nearest-even) as
+#   through the host bit codec (kv.cache_bf16's
+#   f32_to_bf16_bits, round-to-nearest-even with NaN
+#   canonicalization, cycle-3 critic fix G021) as
 #   rows land: host append (one-row f32 staging),
 #   device-resident append (wave 10's append structure:
 #   no synchronize, the queue orders the work), and the
@@ -34,10 +36,11 @@
 # gpu/device_kv.mojo's, reused unchanged: the refusal
 # surface is one surface (gpu_kv_*), VM-tested there and
 # through this module's own VM test for the bf16 byte
-# math. Host/device codec agreement (the host codec's
-# explicit round-to-nearest-even against the hardware
-# cast used here) is a card-window proof, named in the
-# stage filing.
+# math. Host/device codec agreement is one algorithm
+# by construction since G021 (both stores narrow
+# through f32_to_bf16_bits); the card-window proof
+# over the adversarial vector set remains owed and is
+# named in the stage filing.
 #
 # Refusals: gpu/device_kv's family by name
 # (gpu_kv_shape_mismatch, gpu_kv_out_of_order_position,

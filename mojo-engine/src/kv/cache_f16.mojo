@@ -108,11 +108,11 @@ from kv.prefix import (
 
 from kv.prefix_f16 import PrefixBlockF16, PrefixPoolF16
 # ---------------------------------------------------------------------------
-# The FP16 codec (host side; the device kernels clamp
-# to the saturation bound, then convert with the
-# hardware cast, and host/device agreement over the
-# adversarial set - overflow rows included - is a
-# card-window proof, named in the stage filing)
+# The FP16 codec (host side; the device kernels
+# narrow through this same codec since cycle-3
+# critic fix G021, and host/device agreement over
+# the adversarial set - overflow rows included - is
+# a card-window proof, named in the stage filing)
 # ---------------------------------------------------------------------------
 
 

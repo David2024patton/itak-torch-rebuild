@@ -32,13 +32,18 @@ def device_kv_f16_bytes_per_position(row_len: Int) raises -> Int:
 
 def f16_saturate(x: Float32) -> Float32:
     """Clamp an f32 to the FP16 finite range
-    (+-65504) ahead of the hardware cast: the device
-    half of the codec's saturation rule (the host half
-    is kv/cache_f16.mojo's f32_to_f16_bits). NaN passes
-    through unchanged - both comparisons are false for
-    NaN, and the cast narrows a NaN to a NaN - so the
-    clamp changes exactly the values the host codec
-    saturates, and no others."""
+    (+-65504): the saturation half of the codec's rule
+    (kv/cache_f16.mojo's f32_to_f16_bits), kept for its
+    re-export through device_kv_f16.mojo. Corrected
+    claim (cycle-3 critic fix G021, S2-F2): NaN passes
+    through this clamp unchanged (both comparisons are
+    false for NaN), and a raw hardware cast of a
+    low-payload NaN can narrow to the FP16 infinity
+    pattern, NOT to a NaN - which is why the device
+    scatter kernels no longer cast at all and narrow
+    through f32_to_f16_bits, whose NaN rule stores a
+    quiet NaN. This clamp alone changes exactly the
+    finite values past the FP16 range, and no others."""
     if x > Float32(65504.0):
         return Float32(65504.0)
     if x < Float32(-65504.0):

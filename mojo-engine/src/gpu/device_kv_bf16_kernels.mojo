@@ -3,8 +3,11 @@
 # behavior change). device_kv_bf16.mojo re-exports every name so existing
 # imports keep working.
 
+from std.memory import stack_allocation
+
 from max.gpu import block_dim, block_idx, thread_idx
 from max.gpu.host import DeviceBuffer
+from max.gpu.memory import AddressSpace
 from diag import log_debug
 from telemetry import emit_span_oneshot
 from gpu.context import (
@@ -12,6 +15,7 @@ from gpu.context import (
     create_zero_f32,
 )
 from gpu.device_kv import kv_visible_slot
+from kv.cache_bf16 import f32_to_bf16_bits
 comptime _KV_BF16_BLOCK = 256
 comptime _ZERO_BF16_BLOCK = 256
 
@@ -51,6 +55,19 @@ def create_zero_bf16(
     return dev^
 
 
+def _bf16_from_bits(bits: UInt16) -> BFloat16:
+    """The BFloat16 with the given bit pattern (the
+    stack-cell bitcast, cache_fp8's _f32_from_bits
+    pattern): the device scatter stores the host
+    codec's pattern bit for bit (cycle-3 critic fix
+    G021, S2-F1)."""
+    var cell = stack_allocation[
+        1, UInt16, address_space=AddressSpace.LOCAL
+    ]()
+    cell[unsafe_offset=0] = bits
+    return cell.unsafe_bitcast[BFloat16]()[unsafe_offset=0]
+
+
 def kv_scatter_bf16_kernel(
     dst: Pointer[BFloat16, MutAnyOrigin],
     src: Pointer[Float32, MutAnyOrigin],
@@ -58,13 +75,16 @@ def kv_scatter_bf16_kernel(
     dst_offset: Int32,
     src_offset: Int32,
 ):
-    """One f32 row into its BF16 slot, narrowing with
-    the hardware cast at write."""
+    """One f32 row into its BF16 slot, narrowing
+    through the host bit codec (kv.cache_bf16's
+    f32_to_bf16_bits) at write, so a low-payload NaN
+    stores the codec's quiet NaN and never an infinity
+    (cycle-3 critic fix G021, S2-F1)."""
     var i = Int(thread_idx.x)
     while i < Int(row_len):
-        dst[unsafe_offset=Int(dst_offset) + i] = src[
-            unsafe_offset=Int(src_offset) + i
-        ].cast[DType.bfloat16]()
+        dst[unsafe_offset=Int(dst_offset) + i] = _bf16_from_bits(
+            f32_to_bf16_bits(src[unsafe_offset=Int(src_offset) + i])
+        )
         i += _KV_BF16_BLOCK
 
 
@@ -88,9 +108,9 @@ def kv_scatter_rows_bf16_kernel(
     var src_offset = b * row
     var i = Int(thread_idx.x)
     while i < row:
-        dst[unsafe_offset=dst_offset + i] = src[
-            unsafe_offset=src_offset + i
-        ].cast[DType.bfloat16]()
+        dst[unsafe_offset=dst_offset + i] = _bf16_from_bits(
+            f32_to_bf16_bits(src[unsafe_offset=src_offset + i])
+        )
         i += _KV_BF16_BLOCK
 
 

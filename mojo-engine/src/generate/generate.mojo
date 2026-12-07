@@ -43,11 +43,11 @@
 # on a plain struct and records every (token, position) call
 # in its own fields. At integration the coordinator wraps
 # B3's forward/logits_last in one such struct; nothing else
-# in this module changes. logits() takes self read-only: it
-# is a pure read of one hidden row. An adapter holding
-# mutable state behind a handle can still implement it; if
-# B3's logits truly needs a mut self, flipping this one
-# signature word is the whole change.
+# in this module changes. logits() takes mut self in the
+# trait as built: it is a pure read of one hidden row in
+# every current adapter, but the signature keeps the mut
+# the B3 integration needed, so an adapter holding
+# mutable state behind a handle implements it directly.
 #
 # Position accounting (provable from the loop below): a
 # prompt of n ids is fed at positions 0..n-1. The first

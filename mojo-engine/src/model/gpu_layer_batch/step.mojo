@@ -96,8 +96,8 @@ def gpu_layer_step_batch_buf_cfg[Store: DeviceKvStore](
     arrives as a device buffer and the output batch
     leaves as one, where gpu_layer_step_batch_cfg
     uploads a host list in and downloads a host list out
-    at every layer. The body is the cfg step's own,
-    statement for statement - the same launches in the
+    at every layer. This function is the one body both
+    forms share, statement for statement - the same launches in the
     same order over the same values (an upload/download
     round trip copies Float32 exactly), so the two
     forms' outputs are bit-identical; the wave-6 device

@@ -40,9 +40,11 @@
 #   reassembled into the session layout. Chunked causal
 #   blocks are the step loop's semantics, so the chunking
 #   changes nothing the draft or the walk can observe. A
-#   prompt shorter than the band's minimum reaches the
-#   forward whole and the class's own validator refuses
-#   it by name - the device path's honest edge.
+#   prompt shorter than the band's minimum never reaches
+#   the forward: spec_begin_chunks refuses it by name
+#   (spec_begin_chunk_band) before any forward runs,
+#   because no in-band split exists for it - the device
+#   path's honest edge.
 # - The target's device KV checkpoint is the span
 #   snapshot from gpu/device_kv.mojo; its bound discipline
 #   (span must fit the smallest sliding window) is the CPU

@@ -134,7 +134,7 @@ The Mojo engine's gates:
 ```bash
 cd mojo-engine
 pixi run test                            # tests/run_tests.sh: mojo test, both seam modes
-bash tools/tuner/run_tuner_tests.sh      # the sweep harness's own suite (16 self-tests)
+bash tools/tuner/run_tuner_tests.sh      # the sweep harness's own suite (21 self-tests)
 bash tools/tuner/run_host.sh             # host-mode sweep: inventory, enumeration,
                                          # referee, ranked report, and the bench
                                          # RUNS.md / CURRENT.md refresh (no card work)

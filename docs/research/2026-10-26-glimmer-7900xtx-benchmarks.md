@@ -25,7 +25,7 @@ Raw logs: `bench/results-2026-10-26/` at the repo root. Deep research page: arti
 | Q5_K_M | 17.86 GiB | 711.28 ± 30.96 | **39.48 ± 0.10** | 17.4 GiB |
 | Q6_K_XL | 24.45 GiB | 671.28 ± 35.85 | 30.79 ± 0.05 | 23.6 GiB |
 
-Published RDNA reference points were ~35-36 tg tok/s; this card beats them at every quant. Q6 ran fully offloaded at bench context but leaves no room for KV at serving context; not a candidate.
+Published RDNA reference points were ~35-36 tg tok/s; this card beats them at Q3_K_XL (51.98), Q4_K_M (44.07) and Q5_K_M (39.48), and falls below them at Q6_K_XL (30.79). Q6 ran fully offloaded at bench context but leaves no room for KV at serving context; not a candidate.
 
 ## Phase A, ROCm/HIP: BLOCKED (system-level, not a build defect)
 Evidence, four angles:

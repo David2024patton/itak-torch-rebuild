@@ -35,6 +35,7 @@ The harness measures and ranks. It never promotes, never changes a default, and 
 5. **decode** (card): plain decode tok/s.
 6. **decode_attn** (card): decode tok/s at 18 / 512 / 2,048 stored, only for combinations touching attention or the cache.
 7. **draft** (card): draft effective tok/s at histories 20 and 2,100, only for combinations touching the spec path.
+8. **long_context** (card): prefill tok/s at 4,096, the long-context shape.
 
 The default combination runs every leg: it is the referee baseline.
 

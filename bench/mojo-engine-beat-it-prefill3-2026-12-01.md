@@ -289,8 +289,8 @@ RX 7900 XTX, Glimmer Q4_K_M):
 | wave 1 (dequantize-once) | 135.56 | 116.83 |
 | wave 2 (big tile) | 210.18 | 188.18 |
 | wave 3 (fast dequant), confirmed default | 235.51 | 197.41 |
-| llama.cpp bar (2026-12-01 head-to-head, neutral shape) | 840 | prefill tok/s @512 |
-| fork bar (same filing) | 931.92 | prefill tok/s @512 |
+| llama.cpp bar (2026-12-01 head-to-head, neutral shape) | 840 | not measured at 1,022 in that filing |
+| fork bar (same filing) | 931.92 | not measured at 1,022 in that filing |
 
 The gap to llama.cpp's pp512 bar is ~4.2x at 512 (995.99 / 235.51, llama-bench pp512, bench/baseline-session-2026-11-06.md leg 1(a)); the head-to-head's 840 figure is a 433-token server timing, not a 512 bar. The gap to the fork's 931.92 (@433-token prompt, server timings) is ~4.0x at unmatched shape. What
 wave 3 changed in the per-layer budget at 512: the

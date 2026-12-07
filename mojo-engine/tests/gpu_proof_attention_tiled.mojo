@@ -20,7 +20,13 @@
 #     F4 stored 4096, position 4095, RoPE (the long
 #        fixture);
 #     F5 stored 4096, position 4095, NoPE (the global-layer
-#        shape at long context).
+#        shape at long context);
+#     F6 stored 512, position 511, RoPE, at scale 32
+#        (elements in [-60, 60]; cycle-3 fix G079): the
+#        saturated-softmax regime. New path only, at
+#        (32,1) and (32,2), under the unchanged bar, with
+#        a printed worst-|score| line (F1's prints beside
+#        it for the 10x comparison).
 #   Every (tile, splits) trial config is correctness-checked
 #   on F4 before it is timed. The CPU split twin's output on
 #   F4 is also printed against the same reference.
@@ -72,11 +78,11 @@ def _det(i: Int) -> Float32:
     return Float32(((i * 37 + 13) % 31) - 15) / Float32(8.0)
 
 
-def _make(n: Int, seed: Int) -> List[Float32]:
+def _make(n: Int, seed: Int, scale: Float32 = 1.0) -> List[Float32]:
     var x = List[Float32](capacity=n)
     x.resize(n, Float32(0.0))
     for i in range(n):
-        x[i] = _det(i + seed * 101)
+        x[i] = _det(i + seed * 101) * scale
     return x^
 
 
@@ -261,15 +267,15 @@ def _launch_new(
 
 
 def _fixture(
-    stored: Int, rope: Bool
+    stored: Int, rope: Bool, scale: Float32 = 1.0
 ) raises -> Tuple[List[Float32], List[Float32], List[Float32], List[Float32]]:
     """(expected, q_rot, k_rot, v) for one fixture: expected
     is attention_cpu on the RAW rows; q_rot/k_rot are the
     pre-rotated device inputs (raw copies when NoPE)."""
     var pos = stored - 1
-    var q = _make(NQ * HD, 41)
-    var k = _make(stored * NKV * HD, 42)
-    var v = _make(stored * NKV * HD, 43)
+    var q = _make(NQ * HD, 41, scale)
+    var k = _make(stored * NKV * HD, 42, scale)
+    var v = _make(stored * NKV * HD, 43, scale)
     var base = BASE if rope else Float32(0.0)
     var expected = attention_cpu(q, k, v, 0, stored, NQ, NKV, HD, pos, base)
     if not rope:
@@ -286,6 +292,26 @@ def _fixture(
     return (expected^, q_rot^, k_rot^, v^)
 
 
+def _max_score(q: List[Float32], k: List[Float32], stored: Int) -> Float64:
+    """Worst |score| the fixture reaches: query head 0
+    against every stored position of KV head 0, at the
+    attention scale 1/sqrt(HD). Printed for F1 and F6 so
+    the filing shows the hot fixture actually enters the
+    saturated-softmax regime (cycle-3 fix G079)."""
+    var worst = Float64(0.0)
+    var inv = Float64(1.0) / sqrt(Float64(HD))
+    for p in range(stored):
+        var dot = Float64(0.0)
+        for d in range(HD):
+            dot += Float64(q[d]) * Float64(k[p * NKV * HD + d])
+        var s = dot * inv
+        if s < 0:
+            s = -s
+        if s > worst:
+            worst = s
+    return worst
+
+
 def main() raises:
     var ctx = DeviceContext()
     var p_out = ctx.enqueue_create_buffer[DType.float32](MAX_SPLITS * NQ * HD)
@@ -298,18 +324,33 @@ def main() raises:
     # each fixture checks the OLD kernel, the NEW path at the
     # default-ish config, and the configs the timing section
     # will use at that stored count.
-    var fixtures = List[Tuple[String, Int, Bool]]()
-    fixtures.append(("F1-waveb-rope", 64, True))
-    fixtures.append(("F2-rope", 512, True))
-    fixtures.append(("F3-rope-1025", 1025, True))
-    fixtures.append(("F4-rope-4096", 4096, True))
-    fixtures.append(("F5-nope-4096", 4096, False))
+    var fixtures = List[Tuple[String, Int, Bool, Float32]]()
+    fixtures.append(("F1-waveb-rope", 64, True, Float32(1.0)))
+    fixtures.append(("F2-rope", 512, True, Float32(1.0)))
+    fixtures.append(("F3-rope-1025", 1025, True, Float32(1.0)))
+    fixtures.append(("F4-rope-4096", 4096, True, Float32(1.0)))
+    fixtures.append(("F5-nope-4096", 4096, False, Float32(1.0)))
+    # F6 (cycle-3 fix G079): the same fixture family at
+    # scale 32 (elements in [-60, 60]), so the scores reach
+    # the saturated-softmax regime the tame family never
+    # exercises. Checked for the new path at (32,1) and
+    # (32,2) under the unchanged bar; a miss is a finding
+    # against the kernel, not the fixture.
+    fixtures.append(("F6-rope-hot", 512, True, Float32(32.0)))
     # Configs checked per fixture (tile, splits).
     for fi in range(len(fixtures)):
         var name = fixtures[fi][0]
         var stored = fixtures[fi][1]
         var rope = fixtures[fi][2]
-        var fx = _fixture(stored, rope)
+        var scale = fixtures[fi][3]
+        var fx = _fixture(stored, rope, scale)
+        if name == "F1-waveb-rope" or name == "F6-rope-hot":
+            print(
+                "SCORE",
+                name,
+                "worst_abs_score",
+                _max_score(fx[1], fx[2], stored),
+            )
         var expected = fx[0].copy()
         var q_dev = _upload(ctx, fx[1])
         var k_dev = _upload(ctx, fx[2])
@@ -341,12 +382,18 @@ def main() raises:
         # contract): the single-split tile widths run for
         # every fixture, and (32, 8) joins the deep branch.
         var cfgs = List[Tuple[Int, Int]]()
-        cfgs.append((32, 1))
-        cfgs.append((8, 1))
-        cfgs.append((16, 1))
-        cfgs.append((64, 1))
-        if stored >= 512:
+        if name == "F6-rope-hot":
+            # G079: the hot fixture is prescribed at
+            # exactly these two new-path configs.
+            cfgs.append((32, 1))
             cfgs.append((32, 2))
+        else:
+            cfgs.append((32, 1))
+            cfgs.append((8, 1))
+            cfgs.append((16, 1))
+            cfgs.append((64, 1))
+            if stored >= 512:
+                cfgs.append((32, 2))
         if stored >= 1025:
             cfgs.append((32, 3))
             cfgs.append((32, 4))

@@ -19,6 +19,8 @@
 #   leg B (global layer, batch 16 at start 496, span 512)
 #   leg C (window layer 2048, batch 8 at start 292,
 #          span 300, pre-wrap: the sliding mask's span)
+#   leg D (global layer, batch 16 at start 496, span 512,
+#          the leg B shape at scale 32; cycle-3 fix G079)
 #
 # Each leg's device output is compared against the twin
 # (the class agreement: worst abs and rel diff printed;
@@ -79,11 +81,11 @@ def _det(i: Int) -> Float32:
     return Float32(((i * 37 + 13) % 31) - 15) / Float32(8.0)
 
 
-def _make(n: Int, seed: Int) -> List[Float32]:
+def _make(n: Int, seed: Int, scale: Float32 = 1.0) -> List[Float32]:
     var x = List[Float32](capacity=n)
     x.resize(n, Float32(0.0))
     for i in range(n):
-        x[i] = _det(i + seed * 101)
+        x[i] = _det(i + seed * 101) * scale
     return x^
 
 
@@ -120,9 +122,10 @@ def _leg(
     start: Int,
     keys: List[Float32],
     values: List[Float32],
+    scale: Float32 = 1.0,
 ) raises -> Bool:
     var span = start + batch
-    var q_rows = _make(batch * Q_HEADS * HEAD_DIM, 11 + layer)
+    var q_rows = _make(batch * Q_HEADS * HEAD_DIM, 11 + layer, scale)
     var q_dev = upload_f32(rt, q_rows)
     var out_dev = _attention_batch_tiled_buf(
         rt,
@@ -202,6 +205,30 @@ def main():
         ok = _leg(rt, store, "A_global_span18", 0, 8, 10, keys_g, values_g) and ok
         ok = _leg(rt, store, "B_global_span512", 0, 16, 496, keys_g, values_g) and ok
         ok = _leg(rt, store, "C_window_span300", 1, 8, 292, keys_w, values_w) and ok
+
+        # Leg D (cycle-3 fix G079): leg B's shape over a
+        # second store holding the same fixture family at
+        # scale 32 (elements in [-60, 60]), so the upstream
+        # route is also exercised in the saturated-softmax
+        # regime, against its CPU twin under the same 0.05
+        # class gate.
+        var store_d = DeviceKvCacheBf16.build(rt, pattern, KV_HEADS, HEAD_DIM, 1024)
+        var keys_d = _make(512 * kv_width, 13, Float32(32.0))
+        var values_d = _make(512 * kv_width, 17, Float32(32.0))
+        store_d.append_batch_device(
+            rt, 0, upload_f32(rt, keys_d), upload_f32(rt, values_d), 512, 0
+        )
+        ok = _leg(
+            rt,
+            store_d,
+            "D_global_span512_hot",
+            0,
+            16,
+            496,
+            keys_d,
+            values_d,
+            Float32(32.0),
+        ) and ok
 
         # Route-to-route at leg A's shape: the standing
         # grouped route over an f32 store holding the

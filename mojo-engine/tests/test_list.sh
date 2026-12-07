@@ -40,6 +40,14 @@
 #                             module list must NOT claim as tests,
 #                             excluded here by name with the reason
 #                             in a comment).
+#   lists/fixtures.txt        every file under tests/fixtures/,
+#                             by its path relative to
+#                             tests/fixtures/ (the IQ table
+#                             refusal fixtures carry their own
+#                             subdirectories). Claimed here so a
+#                             fixture can never be dropped or
+#                             renamed without the gate naming it
+#                             (cycle-3 fix G068).
 #
 # The assembly is also the completeness gate. A test that no
 # list claims must never silently not run, and a claim that
@@ -52,8 +60,11 @@
 #   test_list_duplicate_claim  a file claimed more than once
 #   test_list_unclaimed_file   a file in the completeness domain
 #                              (tests/test_*.mojo, tests/*.sh,
-#                              tests/*.mojo, tests/probes/*.sh,
-#                              tests/probes/*.mojo) no list claims
+#                              tests/*.mojo, tests/*.py,
+#                              tests/probes/*.sh,
+#                              tests/probes/*.mojo, and every
+#                              file under tests/fixtures/) no
+#                              list claims
 #
 # Usage: bash tests/test_list.sh [TESTS_DIR]
 #   TESTS_DIR defaults to the directory holding this script; it
@@ -82,10 +93,12 @@ done
     || fail "test_list_missing_list: no server proofs manifest tests/lists/server_proofs.txt"
 [ -f "$LISTS_DIR/assets.txt" ] \
     || fail "test_list_missing_list: no assets manifest tests/lists/assets.txt"
+[ -f "$LISTS_DIR/fixtures.txt" ] \
+    || fail "test_list_missing_list: no fixtures manifest tests/lists/fixtures.txt"
 for f in "$LISTS_DIR"/*.txt; do
     [ -e "$f" ] || continue
     base=$(basename "$f" .txt)
-    case " $MODULES server_proofs assets " in
+    case " $MODULES server_proofs assets fixtures " in
         *" $base "*) ;;
         *) fail "test_list_unwired_list: tests/lists/$base.txt is not a module in the test_list.sh order" ;;
     esac
@@ -172,6 +185,23 @@ done <<EOF
 $(read_entries "$LISTS_DIR/assets.txt")
 EOF
 
+# Fixtures: every file under tests/fixtures/, claimed by its
+# path relative to tests/fixtures/ (subdirectory entries carry
+# their directory, like the probes/ assets claims).
+while IFS= read -r entry; do
+    [ -z "$entry" ] && continue
+    case "$entry" in
+        /*|*..*|*" "*)
+            fail "test_list_bad_entry: fixtures lists '$entry', which is not a fixtures-relative path"
+            ;;
+    esac
+    [ -f "$TESTS_DIR/fixtures/$entry" ] \
+        || fail "test_list_missing_file: fixtures lists $entry, which is not in $TESTS_DIR/fixtures"
+    claim "fixtures/$entry" "fixtures"
+done <<EOF
+$(read_entries "$LISTS_DIR/fixtures.txt")
+EOF
+
 # Completeness: every file in the completeness domain is
 # claimed exactly once (duplicates already refused above).
 # All unclaimed files are named before the failure, so one run
@@ -183,7 +213,7 @@ check_unclaimed() { # RELATIVE_PATH
         unclaimed=1
     fi
 }
-for f in "$TESTS_DIR"/test_*.mojo "$TESTS_DIR"/*.sh "$TESTS_DIR"/*.mojo; do
+for f in "$TESTS_DIR"/test_*.mojo "$TESTS_DIR"/*.sh "$TESTS_DIR"/*.mojo "$TESTS_DIR"/*.py; do
     [ -e "$f" ] || continue
     check_unclaimed "$(basename "$f")"
 done
@@ -191,6 +221,14 @@ for f in "$TESTS_DIR"/probes/*.sh "$TESTS_DIR"/probes/*.mojo; do
     [ -e "$f" ] || continue
     check_unclaimed "probes/$(basename "$f")"
 done
+if [ -d "$TESTS_DIR/fixtures" ]; then
+    while IFS= read -r rel; do
+        [ -z "$rel" ] && continue
+        check_unclaimed "fixtures/$rel"
+    done <<EOF
+$(cd "$TESTS_DIR/fixtures" && find . -type f | sed 's|^\./||' | sort)
+EOF
+fi
 [ "$unclaimed" -eq 0 ] || exit 1
 
 printf '%s\n' "${ORDERED[@]}"

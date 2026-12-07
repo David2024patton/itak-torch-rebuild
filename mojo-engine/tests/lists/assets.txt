@@ -45,3 +45,11 @@ probes/probe_config_speedmon.sh
 probes/probe_config_spec.sh
 probes/probe_config_telemetry.sh
 probes/probe_fp8_golden.mojo
+# The fixture generators (tests/*.py is in the completeness
+# domain since cycle-3 fix G068) and the golden cache record
+# the FP8 golden probe checks against.
+gen_f16_vectors.py
+gen_fp8_golden.py
+gen_iq_vectors.py
+make_tiny_fixtures.py
+golden/cache_fp8_record.txt

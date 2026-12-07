@@ -28,6 +28,8 @@ build_fixture() {
     for m in $MODULES; do : > "$root/lists/$m.txt"; done
     : > "$root/lists/server_proofs.txt"
     : > "$root/lists/assets.txt"
+    : > "$root/lists/fixtures.txt"
+    mkdir -p "$root/fixtures"
     printf 'test_alpha.mojo\n' > "$root/lists/core.txt"
     printf 'test_beta.mojo\n' > "$root/lists/spec.txt"
     : > "$root/test_alpha.mojo"
@@ -130,6 +132,17 @@ shell:tests/core_gate.sh'
 build_fixture "$TMP/noproofs"
 rm "$TMP/noproofs/lists/server_proofs.txt"
 expect_refusal "$TMP/noproofs" test_list_missing_list server_proofs
+
+# Case 14 (negative controls): the completeness domain covers
+# tests/fixtures/** and tests/*.py (cycle-3 fix G068): a
+# planted unclaimed fixture file and a planted unclaimed
+# generator script each fire the unclaimed alarm by name.
+build_fixture "$TMP/roguefixture"
+: > "$TMP/roguefixture/fixtures/rogue_fixture.bin"
+expect_refusal "$TMP/roguefixture" test_list_unclaimed_file rogue_fixture.bin
+build_fixture "$TMP/roguepy"
+: > "$TMP/roguepy/gen_rogue.py"
+expect_refusal "$TMP/roguepy" test_list_unclaimed_file gen_rogue.py
 
 # Case 9: discovery completeness on the real tree. The
 # assembler must accept the real lists and claim every

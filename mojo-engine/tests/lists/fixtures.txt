@@ -1,0 +1,47 @@
+# fixtures manifest: every file under tests/fixtures/, one per
+# line, by its path relative to tests/fixtures/; claimed by
+# tests/test_list.sh so no fixture can be deleted, renamed, or
+# dropped without the completeness gate naming it (cycle-3 fix
+# G068). These are data files, never printed in the suite run
+# order. The iq_tables_* directories are full IQ table sets
+# with one planted mutation each; tests/test_iq_grid.mojo's
+# header documents what each directory mutates.
+f16_vectors.bin
+iq_vectors.bin
+mistyped.gguf
+notoken.gguf
+tiny.gguf
+tiny.tokref
+iq_tables_badelem/manifest.tsv
+iq_tables_badhash/iq1s_grid.bin
+iq_tables_badhash/iq2s_grid.bin
+iq_tables_badhash/iq2xs_grid.bin
+iq_tables_badhash/iq2xxs_grid.bin
+iq_tables_badhash/iq3s_grid.bin
+iq_tables_badhash/iq3xxs_grid.bin
+iq_tables_badhash/kmask_iq2xs.bin
+iq_tables_badhash/ksigns_iq2xs.bin
+iq_tables_badhash/kvalues_iq4nl.bin
+iq_tables_badhash/manifest.tsv
+iq_tables_badmanifest/iq1s_grid.bin
+iq_tables_badmanifest/iq2s_grid.bin
+iq_tables_badmanifest/iq2xs_grid.bin
+iq_tables_badmanifest/iq2xxs_grid.bin
+iq_tables_badmanifest/iq3s_grid.bin
+iq_tables_badmanifest/iq3xxs_grid.bin
+iq_tables_badmanifest/kmask_iq2xs.bin
+iq_tables_badmanifest/ksigns_iq2xs.bin
+iq_tables_badmanifest/manifest.tsv
+iq_tables_badsize/iq1s_grid.bin
+iq_tables_badsize/iq2s_grid.bin
+iq_tables_badsize/iq2xs_grid.bin
+iq_tables_badsize/iq2xxs_grid.bin
+iq_tables_badsize/iq3s_grid.bin
+iq_tables_badsize/iq3xxs_grid.bin
+iq_tables_badsize/kmask_iq2xs.bin
+iq_tables_badsize/ksigns_iq2xs.bin
+iq_tables_badsize/manifest.tsv
+iq_tables_nomanifest/README.txt
+iq_tables_noversion/manifest.tsv
+iq_tables_swappedfiles/manifest.tsv
+iq_tables_version2/manifest.tsv

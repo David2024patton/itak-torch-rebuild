@@ -343,8 +343,7 @@ def gpu_layer_check_norm(x_len: Int, w_len: Int, row_len: Int) raises:
 
 
 def rope_launch_shape(pairs: Int) raises -> Tuple[Int, Int]:
-    """(grid, block) for rope_kernel, which has NO bounds
-    guard: the launch must cover exactly `pairs` threads."""
+    """(grid, block) for rope_kernel: the kernel bounds-guards threads past total_pairs (ops/rope.mojo), so the launch rounds up to whole blocks."""
     if pairs <= 0:
         var _diag_msg_21 = (
 "gpu_layer_bad_shape: rope pair count must be positive, got "
@@ -352,18 +351,4 @@ def rope_launch_shape(pairs: Int) raises -> Tuple[Int, Int]:
         )
         _ = log_debug("gpu.layer", _diag_msg_21)
         raise Error(_diag_msg_21)
-    if pairs <= 1024:
-        return (1, pairs)
-    if pairs % 256 == 0:
-        return (pairs // 256, 256)
-    if pairs % 128 == 0:
-        return (pairs // 128, 128)
-    if pairs % 64 == 0:
-        return (pairs // 64, 64)
-    var _diag_msg_22 = (
-"gpu_layer_bad_shape: rope pair count "
-        + String(pairs)
-        + " cannot be covered exactly by a guarded-free launch"
-    )
-    _ = log_debug("gpu.layer", _diag_msg_22)
-    raise Error(_diag_msg_22)
+    return ((pairs + 255) // 256, 256)

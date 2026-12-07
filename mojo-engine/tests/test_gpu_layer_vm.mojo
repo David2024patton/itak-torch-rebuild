@@ -341,18 +341,21 @@ def test_rope_launch_shape_exact_coverage() raises:
     var q = rope_launch_shape(2048)
     assert_equal(q[0] * q[1], 2048, "Q rope launch must cover exactly")
     assert_equal(q[1], 256, "Q rope block")
-    # Glimmer K row: 2 heads x 64 pairs = 128 -> (1, 128).
+    # Glimmer K row: 2 heads x 64 pairs = 128 -> rounds up
+    # to one whole block of 256; the kernel bounds-guards
+    # the threads past total_pairs (cycle-3 fix G302).
     var k = rope_launch_shape(128)
-    assert_equal(k[0] * k[1], 128, "K rope launch must cover exactly")
     assert_equal(k[0], 1, "K rope grid")
-    # A pair count no exact launch covers refuses by name.
+    assert_equal(k[1], 256, "K rope block rounds up to whole blocks")
+    # A pair count not divisible by 64 rounds up instead of
+    # refusing: 100 pairs -> (1, 256); 1031 -> (5, 256).
+    var odd = rope_launch_shape(100)
+    assert_equal(odd[0], 1, "100 pairs: one block")
+    assert_equal(odd[1], 256, "100 pairs: block 256")
+    var big = rope_launch_shape(1031)
+    assert_equal(big[0], 5, "1031 pairs: ceiling grid")
+    assert_equal(big[1], 256, "1031 pairs: block 256")
     var refused = False
-    try:
-        _ = rope_launch_shape(1031)
-    except e:
-        refused = String(e).find("gpu_layer_bad_shape") != -1
-    assert_true(refused, "uncoverable rope shape must refuse by name")
-    refused = False
     try:
         _ = rope_launch_shape(0)
     except e:

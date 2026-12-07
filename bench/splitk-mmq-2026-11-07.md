@@ -150,7 +150,7 @@ the KV shape with factor 8 the slices walk
 4/4/4/4/4/4/2/0 blocks (per_split = ceil(26/8) = 4):
 the last slice is empty and the seventh walks 2, a
 known imbalance the card A/B should weigh against
-factor 4 (7/7/6/6, grid 16) and factor 2 (13/13,
+factor 4 (7/7/7/5, grid 16) and factor 2 (13/13,
 grid 8). The fixed mode exists so the verdict can
 sweep the factor directly instead of trusting the
 rule.

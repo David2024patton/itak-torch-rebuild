@@ -8,7 +8,7 @@ hook commit `5dbaaadab8922fd1752f59f9d71440c46bf94a2b` on top of main
 ## Question
 
 TODO T-9.3's residue: on the golden prompt our first-token top-1
-probability is 0.4035 against llama.cpp's 0.3962 (gap 0.0073), with
+probability is 0.4035 against llama.cpp's 0.3962 (gap 0.0072; full precision 0.403462 - 0.396216 = 0.007246), with
 identical tokens. The finish in `crates/muse-glimmer` applies
 `logit_scale` (file value 0.19611613) FIRST, then softcap
 `20.0 * tanh(z / 20.0)`. This experiment forces the scale to 1.0
@@ -165,7 +165,7 @@ every prompt (next section).
    swapped order, different precision) remaps every probability and
    can never change an argmax or a ranking, at any position, ever.
    The T-9.3 residue's shape (identical tokens, top-1 prob off by
-   0.0073) is exactly the fingerprint of a finishing-stage
+   0.0072) is exactly the fingerprint of a finishing-stage
    difference. It is not the fingerprint of a body-numerics error,
    which would eventually flip some argmax somewhere. This run
    demonstrates the extreme case empirically: a 5.0990x scale error
@@ -175,7 +175,7 @@ every prompt (next section).
 2. **Does forcing 1.0 move our number toward llama.cpp's 0.3962?
    No. It moves away, catastrophically, and overshoots.** Forced
    top-1 is 0.000968 against llama.cpp's 0.3962: the forced move is
-   -0.4025, about 55 times the 0.0073 residue, in the downward
+   -0.4025, about 55 times the 0.0072 residue, in the downward
    direction. So the residue is NOT "the scale is effectively 1.0"
    or any error of that size. Whatever separates us from llama.cpp
    at the finish is percent-level at most.
@@ -188,7 +188,7 @@ every prompt (next section).
    differences to under 0.0025 of logit and the head mass smears
    across roughly a thousand near-tied tokens. p1(scale) is
    therefore non-monotone: it rises in the mild regime and collapses
-   in the saturated regime. A 0.0073 residue in the upward direction
+   in the saturated regime. A 0.0072 residue in the upward direction
    (ours is HIGHER than llama.cpp's) is consistent with a slightly
    LARGER effective scale in the mild regime (for example a
    precision difference in how the scale multiply is evaluated),

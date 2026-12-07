@@ -389,8 +389,7 @@ struct GpuSpecSession[S: DraftSource](Movable):
                     captures[dst + j] = part_captures[src + j]
             last_len = chunks[ci]
             off += chunks[ci]
-        self.source.note_captures(0, captures, len(prompt))
-        self.source.commit(prompt)
+        var first_pending: Int
         if self._greedy():
             # The pending draw is the last chunk's last-row
             # argmax, computed on device (Wave P2).
@@ -401,10 +400,13 @@ struct GpuSpecSession[S: DraftSource](Movable):
                     + " rows for a final chunk of "
                     + String(last_len)
                 )
-            self.pending = last_argmax[last_len - 1]
+            first_pending = last_argmax[last_len - 1]
         else:
             var vocab = self.target.cpu.cfg.vocab
-            self.pending = self._draw(last_logits, (last_len - 1) * vocab)
+            first_pending = self._draw(last_logits, (last_len - 1) * vocab)
+        self.source.note_captures(0, captures, len(prompt))
+        self.source.commit(prompt)
+        self.pending = first_pending
         self.begun = True
         _ = emit_span_oneshot("begin")
         _ = emit_span_oneshot("spec_begin_chunks")

@@ -300,10 +300,11 @@ struct SpecSession[S: DraftSource](Movable):
         )
         var logits = got[0].copy()
         var captures = got[1].copy()
+        var vocab = self.target.cfg.vocab
+        var first_pending = self._draw(logits, (len(prompt) - 1) * vocab)
         self.source.note_captures(0, captures, len(prompt))
         self.source.commit(prompt)
-        var vocab = self.target.cfg.vocab
-        self.pending = self._draw(logits, (len(prompt) - 1) * vocab)
+        self.pending = first_pending
         self.begun = True
         _ = emit_span_oneshot("begin")
         _ = emit_span_oneshot("burst_next")

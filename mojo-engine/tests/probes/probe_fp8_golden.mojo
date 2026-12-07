@@ -1,13 +1,10 @@
-# probe_fp8_golden.mojo - generates the FP8 cache
-# route's Tier 2 golden record (Pathways Stage 3,
-# 2026-12-02): drives the filed deterministic stream
-# through KvCacheFp8 on the HOST codec path and prints
-# the record in format v1 (see bench/mojo-engine-
-# paths-fp8-2026-12-02.md, "The Tier 2 golden
-# record"). The record is the fp8 route's OWN record:
-# it freezes what this route stores and reads back,
-# and is never compared against, or mixed with, the
-# F32 reference golden record.
+# probe_fp8_golden.mojo - SUPERSEDED generator, cross-check only.
+# The committed Tier 2 record (tests/golden/cache_fp8_record.txt)
+# is generated independently by tests/gen_fp8_golden.py, which
+# does not consult the product codec. This probe drives the
+# product codec (kv/cache_fp8.mojo), so its output is NOT
+# independent and must never be copied into
+# tests/golden/cache_fp8_record.txt.
 #
 # Regenerate the checked-in record with
 # bench/mojo-engine-paths-fp8-golden-2026-12-02.sh;
@@ -115,6 +112,7 @@ def main() raises:
     print(
         "source: host codec path (kv/cache_fp8.mojo via"
         " tests/probes/probe_fp8_golden.mojo)"
+        " SUPERSEDED CROSS-CHECK, not the committed record"
     )
     print(
         "layout: per-head blocks; one f32 scale per"

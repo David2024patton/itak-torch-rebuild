@@ -38,9 +38,16 @@ Measured, from this repo's own record:
 | Glimmer plain decode, llama.cpp Vulkan, 7900 XTX | 44.31 tok/s | GLIMMER-DISSECTION.md; bench record 2026-10-28 |
 | Glimmer with DFlash, llama.cpp, same card | 88.6 tok/s (2.00x) | bench/model-suite-2026-10-28.md |
 | Conditions of the 88.6 | Solo profile: `-md <dflash gguf> --spec-type draft-dflash --spec-draft-n-max 4`, `-np 1` | docs/RUNBOOK.md serving profile; DECISIONS.md serving decision |
+| Glimmer plain decode, llama.cpp Vulkan, same card (filed 2026-12-01 head-to-head, same GGUF) | 43.62 tok/s | bench/mojo-engine-beat-it-decode9-2026-12-01.md |
+| Glimmer with DFlash, llama.cpp, same filing | 68.70 effective tok/s | bench/mojo-engine-beat-it-decode9-2026-12-01.md |
+| Prefill at 512, same filing set | llama.cpp about 840 tok/s; the fork 931.92 tok/s | bench/mojo-engine-beat-it-prefill-2026-12-01.md |
 | DFlash draft file | Own arch string `dflash`, 5 layers, 1.51 GiB, 8 KV heads, `block_size` 16 | GLIMMER-DISSECTION.md (GGUF census 2026-10-29) |
 | Target KV shape | 52 layers: 39 windowed rings of exactly 2048 slots, 13 global; 2 KV heads, head dim 128 | crates/attention/src/cache.rs `glimmer_layer_pattern()`; GLIMMER-DISSECTION.md |
 | The pasted article's DFlash claim | Depth 16, 75 to 110+ tok/s | REFERENCES.md: graded unverified; its depth conflicts with our measured profile at depth 4. Settling it is T-P.1 |
+
+The 2026-12-01 head-to-head rows are the current comparison
+record; the 2026-10-28 rows above them are October harness
+anchors, kept as history with their harnesses named.
 
 Assumed, flagged wherever used below:
 

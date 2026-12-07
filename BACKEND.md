@@ -18,6 +18,20 @@ Speed anchors are harness-relative (DECISIONS.md, 2026-10-30); the
 harness is named per number below, and the Section 9 sweep harness is
 the designated comparison shape for operating-point claims.
 
+Filed bars, 2026-12-01 head-to-head (same GGUF, neutral prompt
+shape; sources: bench/mojo-engine-beat-it-prefill-2026-12-01.md
+and bench/mojo-engine-beat-it-decode9-2026-12-01.md). These are
+the current comparison record:
+
+| Fact | Value |
+| :--- | :--- |
+| llama.cpp Vulkan plain decode | 43.62 tok/s |
+| llama.cpp Vulkan decode with DFlash | 68.70 effective tok/s |
+| llama.cpp prefill at 512 | about 840 tok/s |
+| llama.cpp fork prefill at 512 | 931.92 tok/s |
+
+October 2026 harness anchors (historical, harness-named):
+
 | Fact | Value |
 | :--- | :--- |
 | Card | AMD Radeon RX 7900 XTX (Navi 31, RDNA3), 24 GiB |

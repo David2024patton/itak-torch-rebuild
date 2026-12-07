@@ -270,15 +270,19 @@ assumptions:
 | DFlash draft: own arch (dflash), 5 layers, block size 16, 1.51 GiB | itak-spec loads it as a companion through the same loader and arch seam; the draft depth sweep (parked T-P.1) runs against the new stack and its result is config, not code |
 | mmproj vision tower, 1.30 GiB | Vision enters through the platform's modality routes after text is proven; the tower loads through the same loader rules |
 
-The speed ladder, measured on the 7900 XTX against the recorded
-baselines (llama.cpp Vulkan 44.31 tok/s plain, 88.6 effective with
-DFlash, ceiling 60 plain at this quant):
+The speed ladder, measured on the 7900 XTX against the filed
+2026-12-01 head-to-head bars (llama.cpp Vulkan 43.62 tok/s plain,
+68.70 effective with DFlash; sources:
+bench/mojo-engine-beat-it-prefill-2026-12-01.md and
+bench/mojo-engine-beat-it-decode9-2026-12-01.md; the October
+harness anchors, 44.31 plain and 88.6 with DFlash, stand as
+harness history; ceiling 60 plain at this quant):
 
 1. Verified text on CPU (correctness before speed, always).
 2. Verified text on the wgpu Vulkan backend.
-3. Plain decode at or above 44.31 tok/s, then toward the specialized
+3. Plain decode at or above 43.62 tok/s, then toward the specialized
    target near 51.
-4. DFlash on the new stack at or above the 88.6 baseline, then the
+4. DFlash on the new stack at or above the 68.70 filed bar, then the
    depth sweep.
 
 A speed number without the verified-text proof at the same commit does

@@ -7,6 +7,12 @@ crates/wgpu-compute/examples/k1_check.rs exactly:
 
   rel    = max_abs_err / max(1.0, scale), scale = max |reference|
   cosine = dot(a, b) / (|a| * |b|), accumulated in float64
+  elem   = worst per-element |a-b| / max(1.0, |b|) over all
+           elements, with the worst element's index printed
+           (cycle-3 fix G188: the aggregate bars cannot see a
+           single badly-wrong element at a small-magnitude
+           position when the tensor's scale is large; the
+           per-element bar can)
 
 Usage:
   compare.py FIXTURE_DIR [MOJO_OUT ...]
@@ -39,20 +45,27 @@ def compare(name_a: str, a: list[float], name_b: str, b: list[float]) -> bool:
     dot = 0.0
     norm_a = 0.0
     norm_b = 0.0
-    for x, y in zip(a, b):
+    worst_elem = 0.0
+    worst_idx = 0
+    for i, (x, y) in enumerate(zip(a, b)):
         max_abs = max(max_abs, abs(x - y))
         scale = max(scale, abs(y))
         dot += x * y
         norm_a += x * x
         norm_b += y * y
+        elem = abs(x - y) / max(1.0, abs(y))
+        if elem > worst_elem:
+            worst_elem = elem
+            worst_idx = i
     denom = math.sqrt(norm_a) * math.sqrt(norm_b)
     cosine = dot / denom if denom > 0 else (1.0 if norm_a == 0.0 and norm_b == 0.0 else 0.0)
     rel = max_abs / max(1.0, scale)
-    ok = rel < 1e-4 and cosine > 0.999999
+    ok = rel < 1e-4 and cosine > 0.999999 and worst_elem < 1e-3
     print(
         f"{name_a} vs {name_b}: outputs {len(a)}: "
         f"max_abs_err {max_abs:.6f} at output scale {scale:.3f} "
-        f"(rel {rel:.3e}), cosine {cosine:.9f}"
+        f"(rel {rel:.3e}), cosine {cosine:.9f}, "
+        f"worst per-element rel {worst_elem:.3e} at index {worst_idx} (bar 1e-3)"
     )
     print(f"K1 CHECK {'PASS' if ok else 'FAIL'}: {name_a} vs {name_b}")
     return ok

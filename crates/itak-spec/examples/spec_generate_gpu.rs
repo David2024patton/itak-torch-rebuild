@@ -83,10 +83,13 @@ use wgpu_compute::{
 /// (bench/gpu-proof-2026-10-30.md): " Paris. It is the most populous".
 const GOLDEN_FIRST8: [u32; 8] = [13796, 26, 1573, 373, 290, 2167, 26899, 1212];
 
-/// The T-9.6 speed bar: the recorded llama-server DFlash
-/// operating point (107.39 tok/s at depth 6 in the sweep; the
-/// TODO item states the bar as the 88.6 baseline figure).
-/// An acceptance threshold for this proof, not an operational
+/// The T-9.6 speed bar. The two figures in the record are
+/// different measurements, not a contradiction: 88.6 tok/s is
+/// the 2026-10-28 solo-profile figure, and 107.39 tok/s is the
+/// 2026-10-30 sweep figure at depth 6. The current neutral bar
+/// is 68.70 tok/s (2026-12-01). The value below stays 88.6: any
+/// change to the default is David's gate call (C3-N10). An
+/// acceptance threshold for this proof, not an operational
 /// limit; `--bar` overrides it.
 const DEFAULT_BAR_TOK_S: f64 = 88.6;
 

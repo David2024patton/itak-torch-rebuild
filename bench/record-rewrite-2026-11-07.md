@@ -11,6 +11,8 @@ against the tree at the base (git log 333f354..34358e3, file reads,
 greps, and counts run at the base). Every claim below names its
 evidence.
 
+One addendum at the end postdates this lane; everything above it is the 2026-11-07 record.
+
 ## Item 1 [HIGH]: STATUS.md said Wave 3 was "still ahead"
 
 - STATUS.md header: "## As of 2026-10-31" -> "## As of 2026-11-07".
@@ -156,11 +158,6 @@ the sweep reads llama-server /completion: plain 41.64, depth 4 =
   harness names, a sweep-harness row was added with the 2026-10-30
   numbers and its proof note, and a lead-in sentence states the
   anchors are harness-relative per DECISIONS.md (2026-10-30).
-- A third DFlash bar joined the set later and is named here so
-  the three never circulate as one: the 2026-12-01 head-to-head
-  harness (llama-server /completion, neutral prompt shape,
-  bench/mojo-engine-head-to-head-2026-12-01.md) measured
-  llama + DFlash at 68.70 tok/s.
 
 ## Item 6 [MEDIUM]: TODO.md session.rs split size
 
@@ -277,3 +274,11 @@ Recorded as follow-ups, not fixed (outside this lane's scope):
   (counted from --- PASS lines), matching the pre-lane count.
 
 No server jobs were run; nothing was merged or pushed.
+
+## Addendum (2026-12-01 or later): a third DFlash bar
+
+- A third DFlash bar joined the set later and is named here so
+  the three never circulate as one: the 2026-12-01 head-to-head
+  harness (llama-server /completion, neutral prompt shape,
+  bench/mojo-engine-head-to-head-2026-12-01.md) measured
+  llama + DFlash at 68.70 tok/s.

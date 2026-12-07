@@ -235,6 +235,12 @@ the hidden row still crosses host<->device between all
 52 layers, and the KV append's mid-layer synchronize
 caps host lookahead.
 
+Superseded for standing figures by the Beat-It waves 1-12
+record: standing prefill 503.94 tok/s at 512 and 456.05 at
+1,022, plain decode 37.81, draft effective 77.32 at history
+20 (STATUS.md; bench/CURRENT.md). The Wave D/E states above
+are the historical record of those lanes.
+
 ## Licensing constraints (facts, as of MAX 26.7)
 
 - Mojo the language: Apache 2.0 with LLVM Exceptions.

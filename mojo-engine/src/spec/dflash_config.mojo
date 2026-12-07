@@ -353,12 +353,21 @@ def load_dflash_config(gf: GgufFile) raises -> DflashConfig:
     var name = String("")
     if gf.has_metadata(KEY_NAME):
         name = gf.get_string(KEY_NAME)
+    var context_length = _required_u32(gf, KEY_CONTEXT_LENGTH)
+    if context_length == 0:
+        raise _invalid(KEY_CONTEXT_LENGTH, "context_length is zero")
+    var hidden_len = _required_u32(gf, KEY_HIDDEN)
+    if hidden_len == 0:
+        raise _invalid(KEY_HIDDEN, "embedding_length is zero")
+    var ffn_len = _required_u32(gf, KEY_FFN_HIDDEN)
+    if ffn_len == 0:
+        raise _invalid(KEY_FFN_HIDDEN, "feed_forward_length is zero")
     return DflashConfig(
         name,
         block_count,
-        _required_u32(gf, KEY_CONTEXT_LENGTH),
-        _required_u32(gf, KEY_HIDDEN),
-        _required_u32(gf, KEY_FFN_HIDDEN),
+        context_length,
+        hidden_len,
+        ffn_len,
         q_heads,
         kv_heads,
         key_length,

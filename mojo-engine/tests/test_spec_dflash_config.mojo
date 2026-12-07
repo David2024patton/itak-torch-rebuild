@@ -101,6 +101,9 @@ def build_draft_gguf(
     mask_token: Int = 201818,
     rope_base: Float32 = Float32(500000.0),
     rms_eps: Float32 = Float32(1.0e-5),
+    context_length: Int = 131072,
+    hidden: Int = 6656,
+    ffn_hidden: Int = 19968,
 ) raises:
     var meta = List[UInt8]()
     var count = 0
@@ -110,11 +113,11 @@ def build_draft_gguf(
     count += 1
     _meta_u32(meta, "dflash.block_count", 5)
     count += 1
-    _meta_u32(meta, "dflash.context_length", 131072)
+    _meta_u32(meta, "dflash.context_length", context_length)
     count += 1
-    _meta_u32(meta, "dflash.embedding_length", 6656)
+    _meta_u32(meta, "dflash.embedding_length", hidden)
     count += 1
-    _meta_u32(meta, "dflash.feed_forward_length", 19968)
+    _meta_u32(meta, "dflash.feed_forward_length", ffn_hidden)
     count += 1
     _meta_u32(meta, "dflash.attention.head_count", 32)
     count += 1
@@ -252,6 +255,36 @@ def test_config_refusals_are_named() raises:
             String(e).find("spec_dflash_bad_metadata") != -1,
             "mask refusal names itself",
         )
+
+
+def test_config_zero_geometry_refuses() raises:
+    # Cycle-3 fix G150 (S1-32): a zero context_length,
+    # embedding_length, or feed_forward_length refuses at
+    # load with spec_dflash_bad_metadata naming the key,
+    # instead of loading and panicking on a division.
+    var cases = List[Tuple[String, String]]()
+    cases.append(Tuple[String, String]("ctx", "dflash.context_length"))
+    cases.append(Tuple[String, String]("hidden", "dflash.embedding_length"))
+    cases.append(Tuple[String, String]("ffn", "dflash.feed_forward_length"))
+    for i in range(len(cases)):
+        var which = cases[i][0]
+        var key = cases[i][1]
+        var path = "/tmp/tiny_spec_dflash_zero_" + which + ".gguf"
+        if which == "ctx":
+            build_draft_gguf(path, mask_token=63, context_length=0)
+        elif which == "hidden":
+            build_draft_gguf(path, mask_token=63, hidden=0)
+        else:
+            build_draft_gguf(path, mask_token=63, ffn_hidden=0)
+        var refused = False
+        var named = False
+        try:
+            _ = load_dflash_config(parse_gguf(path))
+        except e:
+            refused = String(e).find("spec_dflash_bad_metadata") != -1
+            named = String(e).find(key) != -1
+        assert_true(refused, "zero " + key + " must refuse by name")
+        assert_true(named, "zero refusal must name " + key)
 
 
 def test_config_missing_arch_refuses_and_names_key() raises:

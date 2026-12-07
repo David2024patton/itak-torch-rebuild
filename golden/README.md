@@ -98,7 +98,12 @@ python3 gen_golden.py --model /path/to/qwen2.5-1.5b-q4km.gguf
 ## Comparing an engine against a fixture
 
 The engine (or an adapter around it) writes a JSONL file with the
-same record fields; the metadata line is optional in candidates.
+same record fields. The metadata line is required in candidates
+whenever the fixture carries identity fields: the candidate meta
+must carry the same model_file, model_sha256, and prompts_sha256
+values as the fixture, and compare.py refuses a candidate with no
+meta record, or one omitting an identity field the fixture
+carries, before any prompt is compared.
 
 ```sh
 python3 compare.py fixtures/tinyllama-1.1b-chat-v1.0.Q4_K_M.golden.jsonl candidate.jsonl

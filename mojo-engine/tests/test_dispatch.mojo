@@ -910,6 +910,52 @@ def test_apply_dispatch_empty_table_changes_nothing() raises:
         )
 
 
+def test_apply_dispatch_pass_through_decisions() raises:
+    # Cycle-3 fix G224 (S3-F24): the three pass-through
+    # knobs (fuse_qkv_vdr, gemm_blockdecode,
+    # prefill_wmma_hdrcache) produce explicit decision
+    # entries naming the routes they feed, and a planted
+    # miss on the empty table stands in the decisions
+    # with its alarm (the alarm is also emitted on the
+    # diag seam before apply_dispatch returns).
+    var table = empty_table()
+    var eff = apply_dispatch(
+        table,
+        ARCH_GFX1100,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        fuse_qkv_vdr=True,
+        gemm_blockdecode=True,
+        prefill_wmma_hdrcache=True,
+    )
+    assert_true(eff.fuse_qkv_vdr)
+    assert_true(eff.gemm_blockdecode)
+    assert_true(eff.prefill_wmma_hdrcache)
+    var saw_qkv_vdr = False
+    var saw_blockdecode = False
+    var saw_hdrcache = False
+    var saw_miss = False
+    for i in range(len(eff.decisions)):
+        if eff.decisions[i].variant == "fuse_qkv_vdr":
+            saw_qkv_vdr = True
+        if eff.decisions[i].variant == "gemm_blockdecode":
+            saw_blockdecode = True
+        if eff.decisions[i].variant == "prefill_wmma_hdrcache":
+            saw_hdrcache = True
+        if eff.decisions[i].alarm.startswith("dispatch_miss:"):
+            saw_miss = True
+    assert_true(saw_qkv_vdr)
+    assert_true(saw_blockdecode)
+    assert_true(saw_hdrcache)
+    assert_true(saw_miss)
+
+
 def test_dispatched_flags_off_is_identity() raises:
     # Feature explicitly off (the reversal setting, since
     # the 2026-11-30 promotion made dispatch default-on):

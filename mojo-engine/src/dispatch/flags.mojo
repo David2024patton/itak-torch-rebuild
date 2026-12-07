@@ -796,6 +796,53 @@ def apply_dispatch(
         # engages without its route.
         out_dequant_f16_arena = True
 
+    # Cycle-3 fix G224 (S3-F24): the three pass-through
+    # knobs are copied into the effective flags with no
+    # ask and no table route, so a set one gets an
+    # explicit pass-through decision entry naming the
+    # route it feeds; and every decision alarm is
+    # emitted on the diag seam before returning, so a
+    # by-name ask's plain miss is as loud on the seam as
+    # a resolve_and_log miss.
+    if fuse_qkv_vdr:
+        decisions.append(
+            DispatchDecision(
+                True,
+                False,
+                "fuse_qkv_vdr",
+                "",
+                "pass-through knob: feeds the fused QKV"
+                " kernel's VDR route at the decode QKV"
+                " projections; no table ask",
+            )
+        )
+    if gemm_blockdecode:
+        decisions.append(
+            DispatchDecision(
+                True,
+                False,
+                "gemm_blockdecode",
+                "",
+                "pass-through knob: feeds the block-decode"
+                " GEMM route in the batched resident layer;"
+                " no table ask",
+            )
+        )
+    if prefill_wmma_hdrcache:
+        decisions.append(
+            DispatchDecision(
+                True,
+                False,
+                "prefill_wmma_hdrcache",
+                "",
+                "pass-through knob: feeds the WMMA prefill"
+                " header-cache kernels; no table ask",
+            )
+        )
+    for i in range(len(decisions)):
+        if decisions[i].alarm != "":
+            _ = log_debug("dispatch", decisions[i].alarm)
+
     return EffectiveFlags(
         out_wave32,
         out_gate_up,

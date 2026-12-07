@@ -98,15 +98,52 @@ def test_bound_evicts_oldest_and_the_drop_is_on_the_record() raises:
     assert_equal(ledger.dropped_count, 2)
     # The held entries are the newest three; the seq gap
     # (3, 4, 5 held; 1, 2 gone) is the eviction's shape.
-    assert_equal(ledger.entries[0].seq, 3)
-    assert_equal(ledger.entries[1].seq, 4)
-    assert_equal(ledger.entries[2].seq, 5)
+    # Cycle-3 fix G154: eviction is a ring, so the raw
+    # storage order is not run order; the dump iterates
+    # from the ring head and stays in run order.
     var lines = ledger.dump_lines()
     assert_equal(len(lines), 4)
     assert_true(lines[0].find("entries=3") != -1)
     assert_true(lines[0].find("recorded=5") != -1)
     assert_true(lines[0].find("dropped=2") != -1)
     assert_true(lines[0].find("max_entries=3") != -1)
+    assert_true(lines[1].find("seq=3") != -1)
+    assert_true(lines[2].find("seq=4") != -1)
+    assert_true(lines[3].find("seq=5") != -1)
+
+
+def test_ledger_factory_refuses_nonpositive_bound() raises:
+    # Cycle-3 fix G154 (S1-38): ReasonLedger.new refuses
+    # max_entries <= 0 by name when enabled; a disabled
+    # ledger accepts any bound (it records nothing).
+    for bad in [0, -1]:
+        var refused = False
+        try:
+            _ = ReasonLedger.new(True, bad)
+        except e:
+            refused = String(e).find("reason_ledger_bad_bound") != -1
+        assert_true(refused, "non-positive bound must refuse by name")
+    var off = ReasonLedger.new(False, 0)
+    assert_equal(len(off), 0)
+
+
+def test_ledger_ring_keeps_run_order_past_the_bound() raises:
+    # Cycle-3 fix G154 (S1-38): bound 3, ten records:
+    # the dump holds seq 8, 9, 10 in run order with
+    # recorded=10 dropped=7.
+    var ledger = ReasonLedger.new(True, 3)
+    for i in range(10):
+        ledger.record("m", KIND_CAP, "cap " + String(i))
+    assert_equal(len(ledger), 3)
+    assert_equal(ledger.recorded_count, 10)
+    assert_equal(ledger.dropped_count, 7)
+    var lines = ledger.dump_lines()
+    assert_true(lines[1].find("seq=8") != -1)
+    assert_true(lines[2].find("seq=9") != -1)
+    assert_true(lines[3].find("seq=10") != -1)
+    var by_module = ledger.entries_by_module("m")
+    assert_equal(by_module[0].seq, 8)
+    assert_equal(by_module[2].seq, 10)
 
 
 def test_queries_filter_by_module_kind_and_switch() raises:

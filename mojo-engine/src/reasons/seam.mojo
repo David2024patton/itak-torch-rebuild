@@ -33,11 +33,14 @@ from reasons.entry import KIND_GATE
 from reasons.ledger import ReasonLedger
 
 
-def ledger_from_knobs(knobs: ReasonsKnobs) -> ReasonLedger:
+def ledger_from_knobs(knobs: ReasonsKnobs) raises -> ReasonLedger:
     """Build the process ledger from the loaded config's
     reasons knobs: the one construction the mains
-    perform, beside the telemetry sink's."""
-    return ReasonLedger(knobs.enabled, knobs.max_entries)
+    perform, beside the telemetry sink's. Raises through
+    the ledger's validating factory (cycle-3 fix G154),
+    so a bad bound refuses at construction where the
+    mains already handle config refusals."""
+    return ReasonLedger.new(knobs.enabled, knobs.max_entries)
 
 
 def record_dispatch_decisions(
@@ -97,6 +100,9 @@ def report_reason_oneshot(error_text: String, origin: String):
         return
     if not knobs.enabled:
         return
-    var ledger = ledger_from_knobs(knobs)
-    ledger.record_refusal(origin, error_text)
-    print_reason_dump(ledger)
+    try:
+        var ledger = ledger_from_knobs(knobs)
+        ledger.record_refusal(origin, error_text)
+        print_reason_dump(ledger)
+    except:
+        return

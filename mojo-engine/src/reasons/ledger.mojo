@@ -66,6 +66,7 @@ struct ReasonLedger(Copyable, Movable, Sized):
     var recorded_count: Int
     var dropped_count: Int
     var _next_seq: Int
+    var _head: Int
 
     def __init__(out self, enabled: Bool, max_entries: Int):
         self.enabled = enabled
@@ -74,6 +75,7 @@ struct ReasonLedger(Copyable, Movable, Sized):
         self.recorded_count = 0
         self.dropped_count = 0
         self._next_seq = 1
+        self._head = 0
         if self.enabled:
             _ = log_debug(
                 "reasons",
@@ -84,8 +86,29 @@ struct ReasonLedger(Copyable, Movable, Sized):
                 "reasons", "ledger_disabled reason=switch_off"
             )
 
+    @staticmethod
+    def new(enabled: Bool, max_entries: Int) raises -> ReasonLedger:
+        """The validating construction (cycle-3 fix G154,
+        S1-38): an enabled ledger with max_entries <= 0
+        refuses by name at construction, instead of
+        trapping inside record() on an empty list. A
+        disabled ledger accepts any bound: it records
+        nothing, so the bound is never used."""
+        if enabled and max_entries <= 0:
+            raise Error(
+                "reason_ledger_bad_bound: max_entries must be positive"
+                " when the ledger is enabled, got "
+                + String(max_entries)
+            )
+        return ReasonLedger(enabled, max_entries)
+
     def __len__(self) -> Int:
         return len(self.entries)
+
+    def _ordered_index(self, k: Int) -> Int:
+        """Storage index of the k-th entry in run order:
+        the ring's head is the oldest held entry."""
+        return (self._head + k) % len(self.entries)
 
     def record(
         mut self,
@@ -117,9 +140,22 @@ struct ReasonLedger(Copyable, Movable, Sized):
         )
         self._next_seq += 1
         self.recorded_count += 1
-        self.entries.append(entry.copy())
-        while len(self.entries) > self.max_entries:
-            _ = self.entries.pop(0)
+        if self.max_entries <= 0:
+            # Only reachable by bypassing the new()
+            # factory; the ledger never breaks the run it
+            # describes, so the entry drops on the record
+            # instead of trapping.
+            self.dropped_count += 1
+            return
+        if len(self.entries) < self.max_entries:
+            self.entries.append(entry.copy())
+        else:
+            # Ring eviction (cycle-3 fix G154): overwrite
+            # the oldest slot and advance the head, O(1)
+            # per record past the bound, never a list
+            # shift.
+            self.entries[self._head] = entry.copy()
+            self._head = (self._head + 1) % self.max_entries
             self.dropped_count += 1
         _ = log_debug("reasons", entry.plain_line())
 
@@ -157,18 +193,20 @@ struct ReasonLedger(Copyable, Movable, Sized):
         """Every held entry recorded by one module, in
         run order."""
         var out = List[ReasonEntry]()
-        for i in range(len(self.entries)):
-            if self.entries[i].module == module:
-                out.append(self.entries[i].copy())
+        for k in range(len(self.entries)):
+            var e = self.entries[self._ordered_index(k)].copy()
+            if e.module == module:
+                out.append(e.copy())
         return out^
 
     def entries_by_kind(self, kind: String) -> List[ReasonEntry]:
         """Every held entry of one kind (refusal, cap,
         gate, slowdown), in run order."""
         var out = List[ReasonEntry]()
-        for i in range(len(self.entries)):
-            if self.entries[i].kind == kind:
-                out.append(self.entries[i].copy())
+        for k in range(len(self.entries)):
+            var e = self.entries[self._ordered_index(k)].copy()
+            if e.kind == kind:
+                out.append(e.copy())
         return out^
 
     def entries_by_switch(self, limit_name: String) -> List[ReasonEntry]:
@@ -176,11 +214,10 @@ struct ReasonLedger(Copyable, Movable, Sized):
         switch, named exactly as the entry records it
         (a MOJO_ENGINE_* env name, or a stated cap)."""
         var out = List[ReasonEntry]()
-        for i in range(len(self.entries)):
-            if self.entries[i].has_limit and (
-                self.entries[i].limit_name == limit_name
-            ):
-                out.append(self.entries[i].copy())
+        for k in range(len(self.entries)):
+            var e = self.entries[self._ordered_index(k)].copy()
+            if e.has_limit and (e.limit_name == limit_name):
+                out.append(e.copy())
         return out^
 
     def dump_lines(self) -> List[String]:
@@ -199,6 +236,6 @@ struct ReasonLedger(Copyable, Movable, Sized):
             + " max_entries="
             + String(self.max_entries)
         )
-        for i in range(len(self.entries)):
-            lines.append(self.entries[i].plain_line())
+        for k in range(len(self.entries)):
+            lines.append(self.entries[self._ordered_index(k)].plain_line())
         return lines^

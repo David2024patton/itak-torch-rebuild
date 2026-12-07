@@ -14,14 +14,14 @@
 //!
 //! The walk, exactly as the spec states it:
 //!
-//! - Greedy (temperature 0): accept `t[i]` iff it equals the target's
-//!   argmax at `p[i - 1]`. At the first mismatch, emit the target's argmax
+//! - Greedy (temperature 0): accept `t[k]` iff it equals the target's
+//!   argmax at `p[k]`. At the first mismatch, emit the target's argmax
 //!   at that row as the replacement. On full acceptance, emit the target's
 //!   argmax at `p[n]` as the bonus. The emitted stream is then
 //!   token-identical to non-speculative greedy generation.
-//! - Sampled: draw `r` uniform in `[0, 1)`; accept `t[i]` iff
-//!   `r < min(1, p(t[i]) / q(t[i]))`. At the first rejection `j`, emit a
-//!   replacement drawn from `norm(max(0, p[j - 1] - q[j]))`. On full
+//! - Sampled: draw `r` uniform in `[0, 1)`; accept `t[k]` iff
+//!   `r < min(1, p(t[k]) / q(t[k]))`. At the first rejection `j`, emit a
+//!   replacement drawn from `norm(max(0, p[j] - q[j]))`. On full
 //!   acceptance, emit a bonus drawn from `p[n]`. This is the standard
 //!   speculative-sampling correction: the emitted distribution equals the
 //!   target's, token for token in distribution.

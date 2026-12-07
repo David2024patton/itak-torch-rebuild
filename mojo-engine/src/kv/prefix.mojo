@@ -303,10 +303,12 @@ def resolve_prefix_row_move() raises -> Bool:
     and the named opt-out. Any other spelling refuses by
     name here, at construction, never mid-run. The unset
     default is bulk, per the prescription's
-    default-after-proof rule: the filed host timing pair
-    (tests/bench_prefix_row_move.mojo, 512-token prefix
-    over 52 layers) measured the pair at 3,741,300 ns
-    bulk against 24,499,554 ns seam on this host."""
+    default-after-proof rule. No timing numbers are
+    asserted here: tests/bench_prefix_row_move.mojo
+    prints one store+materialize pair per run and stores
+    nothing, so a number may be quoted in this docstring
+    only after the run output is filed under bench/ and
+    the filing is named here."""
     var raw = env_or_file_value("MOJO_ENGINE_PREFIX_ROW_MOVE")
     if raw == "" or raw == "bulk":
         return True

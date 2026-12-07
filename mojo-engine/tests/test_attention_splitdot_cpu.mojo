@@ -34,6 +34,13 @@
 # drift 3.58e-07, about one Float32 ulp at the merged
 # scale and the same size as the standing split-KV
 # exception class (worst 2.38e-07, bound 1e-6). The
+# ceilings below are set at roughly 5x those measured
+# worsts (cycle-3 fix G304): PARTIAL_CEILING 5.0e-6
+# over the 9.54e-07 partial worst, MERGED_CEILING
+# 2.0e-6 over the 3.58e-07 merged worst; the wave-era
+# ceilings (1.0e-4 / 1.0e-5) sat 100x / 28x above the
+# measurements and would not have caught a 10x
+# regrouping regression. The
 # gate question was David's, priced by
 # bench/mojo-engine-beat-it-attn12-2026-12-01.md;
 # he granted the exception on 2026-12-02, and this
@@ -66,8 +73,8 @@ from model.gpu_layer_batch import (
 # partial OUT/SUM entries are unnormalized sums over up
 # to a few hundred terms of O(1) factors; the merged
 # rows are normalized attention outputs.
-comptime PARTIAL_CEILING = Float64(1.0e-4)
-comptime MERGED_CEILING = Float64(1.0e-5)
+comptime PARTIAL_CEILING = Float64(5.0e-6)
+comptime MERGED_CEILING = Float64(2.0e-6)
 
 
 def _det(i: Int) -> Float32:

@@ -436,20 +436,51 @@ def json_raw_field(body: String, key: String) raises -> String:
 
 
 def json_string_array_field(body: String, key: String) raises -> List[String]:
-    """A string array field's values ([] when absent)."""
+    """A string array field's values ([] when absent).
+    The value must be an array whose every element is
+    exactly one string token: a scalar or object value
+    refuses serve_bad_json naming the field instead of
+    having its strings silently harvested, and so does
+    a non-string element (cycle-3 fix G293)."""
     var out = List[String]()
     var raw = json_raw_field(body, key)
     if raw == "":
         return out^
     var bytes = raw.as_bytes()
-    var i = 0
-    while i < len(bytes):
-        if bytes[i] == 34:
-            var parsed = parse_json_string_at(raw, i)
-            out.append(parsed[0])
-            i = parsed[1]
-        else:
-            i += 1
+    var first = _skip_ws(raw, 0)
+    var last = len(bytes) - 1
+    while last > first and (
+        bytes[last] == 32 or bytes[last] == 9 or bytes[last] == 10
+        or bytes[last] == 13
+    ):
+        last -= 1
+    if first >= len(bytes) or bytes[first] != 91 or bytes[last] != 93:
+        raise Error(
+            "serve_bad_json: field '" + key + "' is not a string array"
+        )
+    var elements = split_json_array(raw)
+    for e in range(len(elements)):
+        var element = elements[e]
+        var ebytes = element.as_bytes()
+        var at = _skip_ws(element, 0)
+        if at >= len(ebytes) or ebytes[at] != 34:
+            raise Error(
+                "serve_bad_json: field '"
+                + key
+                + "' element "
+                + String(e)
+                + " is not a string"
+            )
+        var parsed = parse_json_string_at(element, at)
+        if _skip_ws(element, parsed[1]) != len(ebytes):
+            raise Error(
+                "serve_bad_json: field '"
+                + key
+                + "' element "
+                + String(e)
+                + " is not exactly one string"
+            )
+        out.append(parsed[0])
     return out^
 
 

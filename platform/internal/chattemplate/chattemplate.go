@@ -57,9 +57,12 @@
 //
 // The implementation is split across files by stage: tokenize.go
 // (the template tokenizer), parse.go (statement structure),
-// values.go (the value model), expr.go (expression parsing), and
-// render.go (evaluation). This file holds the package contract:
-// the error values, the budgets, and the Render entry point.
+// values.go (the value model), expr.go (expression parsing),
+// render.go (evaluation), filters.go (filter and test
+// evaluation), tojson.go (the tojson builtin), and strftime.go
+// (date formatting). This file, chattemplate.go, holds the
+// package contract: the error values, the budgets, and the
+// Render entry point.
 package chattemplate
 
 import (

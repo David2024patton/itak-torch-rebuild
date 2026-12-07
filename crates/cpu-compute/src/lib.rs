@@ -7,11 +7,13 @@
 //! [`CpuCompute`] does the real arithmetic: dequantization through
 //! the `gguf` crate, dense math through `torch-math`, and grouped-
 //! query attention over the `attention` crate's KV cache. It is a
-//! correctness reference, not a speed contender: each weight
-//! tensor is dequantized once and cached until
-//! [`CpuCompute::reset`], and attention runs one query row at a
-//! time, so the specialized kernels that come later can be verified
-//! against simple, obviously-correct code.
+//! correctness reference, not a speed contender: projection,
+//! norm, and head weights are dequantized once and cached until
+//! [`CpuCompute::reset`]; embedding rows are the exception:
+//! `embed` dequantizes the rows it reads on every call through
+//! `dequantize_rows` and does not cache them. Attention runs one
+//! query row at a time, so the specialized kernels that come
+//! later can be verified against simple, obviously-correct code.
 //!
 //! Three design points the trait forced, stated plainly:
 //!

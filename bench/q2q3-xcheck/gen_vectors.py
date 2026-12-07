@@ -97,8 +97,10 @@ def main():
         f.write(b"".join(q3))
 
     # ---------------- f16 d sweeps ----------------
-    # d (and dmin for Q2_K) walk every finite exponent, four mantissa
-    # patterns, both signs: 31 * 4 * 2 = 248 blocks per type.
+    # d walks every finite exponent, four mantissa patterns, both
+    # signs, with dmin fixed at 1.0 (0x3C00); dmin variation is
+    # covered by the synthetic random blocks: 31 * 4 * 2 = 248
+    # blocks per type.
     sweep_bits = []
     for exp in range(0, 31):
         for mant in (0x000, 0x155, 0x2AA, 0x3FF):

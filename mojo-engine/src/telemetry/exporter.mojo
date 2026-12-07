@@ -7,7 +7,7 @@
 # those events originate at (engine start, model load,
 # dispatch resolution, generate completion, spec
 # verdicts, refusals) and turns them into OTLP spans,
-# batched and posted to OUR collector. (A registry-style
+# batched and posted to the configured endpoint. (A registry-style
 # tap inside diag itself is not possible: Mojo 1.2 has
 # no mutable module globals, compiler-verified in this
 # lane, so the sink travels explicitly, the same way

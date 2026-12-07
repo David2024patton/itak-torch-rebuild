@@ -20,9 +20,11 @@
 from config.core import EnvView
 
 # The disabled point: no endpoint, no exporter. Any
-# non-empty value must be an http(s) base URL of OUR
-# collector (David's telemetry rule, 2026-12-01: our own
-# collector on our own servers, never a vendor cloud);
+# non-empty value must be an http(s) base URL. David's
+# telemetry rule (2026-12-01) is that operators point
+# this at our own collector on our own servers, never a
+# vendor cloud; that ownership rule is an operator duty,
+# not a check this parse performs;
 # the value is the operator's to point, the parse only
 # refuses shapes that cannot be a base URL at all.
 comptime DEFAULT_OTEL_ENDPOINT = ""

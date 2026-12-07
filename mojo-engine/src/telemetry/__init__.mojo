@@ -1,6 +1,6 @@
 # telemetry package - the engine's OpenTelemetry
 # exporter: spans for the engine's own named events,
-# posted as OTLP/HTTP JSON to our own collector.
+# posted as OTLP/HTTP JSON to the operator-configured collector endpoint (MOJO_ENGINE_OTEL_ENDPOINT); the code does not verify that the endpoint is the project's own collector.
 #
 # span.mojo owns what a span is (types, ids, the OTLP
 # JSON shape from the public specification); http.mojo

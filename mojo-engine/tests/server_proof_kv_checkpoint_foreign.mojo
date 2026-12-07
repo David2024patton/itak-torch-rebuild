@@ -108,6 +108,9 @@ def main() raises:
     if not d.checkpoint_active or d.next_position(0) != 4:
         print("FOREIGN PROOF MISS f32 store d state changed")
         ok = False
+    if not c.checkpoint_active or c.next_position(0) != 4 or c.next_position(1) != 4:
+        print("FOREIGN PROOF MISS f32 store c state changed")
+        ok = False
     c.release_checkpoint(cp_c)
     d.release_checkpoint(cp_d)
 
@@ -135,6 +138,9 @@ def main() raises:
     ok = _expect_drift("fp8 crossed release", err) and ok
     if not a8.checkpoint_active or a8.next_position(0) != 4:
         print("FOREIGN PROOF MISS fp8 store state changed")
+        ok = False
+    if not b8.checkpoint_active or b8.next_position(0) != 4:
+        print("FOREIGN PROOF MISS fp8 store b state changed")
         ok = False
     a8.release_checkpoint(cp_a8)
     b8.release_checkpoint(cp_b8)

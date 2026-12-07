@@ -69,15 +69,22 @@ impl Diag for StderrDiag {
     }
 }
 
+/// The maximum number of lines a [`FlagChannel`] keeps in its
+/// capture buffer. Once the buffer is full, the oldest lines are
+/// dropped first, so a long-running process cannot grow it
+/// without bound.
+pub const CAPTURE_CAP: usize = 1024;
+
 /// A flag-gated debug channel: the second diag shape, for modules
 /// that emit formatted lines through a macro at many call sites.
 ///
 /// One static instance per module, configured with that module's
 /// environment variable name and line prefix. Debug output is off
 /// by default; it turns on through [`set_debug_enabled`] or by the
-/// env var being present with any value other than `0` or empty
-/// (checked on every [`debug_enabled`] call, so a shipped binary
-/// can turn the seam on with no code change).
+/// env var being present with any value other than `0`, empty,
+/// `false`, or `no` (the last two case-insensitive; checked on
+/// every [`debug_enabled`] call, so a shipped binary can turn
+/// the seam on with no code change).
 ///
 /// [`set_debug_enabled`]: FlagChannel::set_debug_enabled
 /// [`debug_enabled`]: FlagChannel::debug_enabled
@@ -110,13 +117,17 @@ impl FlagChannel {
 
     /// Whether debug logging is currently on: the explicit flag,
     /// or the channel's env var present in the environment (any
-    /// value other than `0` or empty).
+    /// value other than `0`, empty, `false`, or `no`, the last
+    /// two case-insensitive).
     pub fn debug_enabled(&self) -> bool {
         if self.enabled.load(Ordering::Relaxed) {
             return true;
         }
         match std::env::var(self.env_var) {
-            Ok(v) => v != "0" && !v.is_empty(),
+            Ok(v) => {
+                let v = v.to_ascii_lowercase();
+                v != "0" && !v.is_empty() && v != "false" && v != "no"
+            }
             Err(_) => false,
         }
     }
@@ -126,15 +137,23 @@ impl FlagChannel {
     /// channel's capture buffer (see [`captured_lines`]) so tests
     /// can prove the seam fired instead of trusting that a call is
     /// present in the source. The buffer only grows while lines
-    /// are emitted, which only happens when debug is on.
+    /// are emitted, which only happens when debug is on. The
+    /// buffer is bounded at [`CAPTURE_CAP`] lines, oldest dropped
+    /// first.
     ///
     /// [`captured_lines`]: FlagChannel::captured_lines
     pub fn emit_debug(&self, formatted: &str) {
+        if !self.debug_enabled() {
+            return;
+        }
         let line = format!("[{}] {formatted}", self.prefix);
-        self.captured
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(line.clone());
+        let mut captured = self.captured.lock().unwrap_or_else(|p| p.into_inner());
+        captured.push(line.clone());
+        if captured.len() > CAPTURE_CAP {
+            let excess = captured.len() - CAPTURE_CAP;
+            captured.drain(..excess);
+        }
+        drop(captured);
         eprintln!("{line}");
     }
 
@@ -219,11 +238,25 @@ mod tests {
         );
         std::env::set_var("ENGINE_DIAG_TEST_DEBUG", "0");
         assert!(!channel.debug_enabled(), "a 0 env value must not enable");
+        std::env::set_var("ENGINE_DIAG_TEST_DEBUG", "false");
+        assert!(!channel.debug_enabled(), "a false env value must not enable");
+        std::env::set_var("ENGINE_DIAG_TEST_DEBUG", "No");
+        assert!(!channel.debug_enabled(), "a no env value must not enable");
         std::env::remove_var("ENGINE_DIAG_TEST_DEBUG");
         channel.set_debug_enabled(true);
         assert!(channel.debug_enabled());
         channel.emit_debug("firing probe engine_diag_on_probe");
         channel.set_debug_enabled(false);
+        let before = channel.captured_lines().len();
+        channel.emit_debug("must not fire engine_diag_off_probe");
+        assert_eq!(channel.captured_lines().len(), before);
+        assert!(
+            !channel
+                .captured_lines()
+                .iter()
+                .any(|l| l.contains("engine_diag_off_probe")),
+            "emit_debug must stay silent while debug is off"
+        );
         assert!(
             channel
                 .captured_lines()
@@ -231,5 +264,23 @@ mod tests {
                 .any(|l| l.contains("[engine-diag::test]") && l.contains("engine_diag_on_probe")),
             "the seam must emit its prefixed line while debug is on"
         );
+    }
+    #[test]
+    fn capture_buffer_is_bounded_oldest_dropped_first() {
+        let channel = FlagChannel::new("ENGINE_DIAG_CAP_TEST_DEBUG", "engine-diag::cap");
+        std::env::remove_var("ENGINE_DIAG_CAP_TEST_DEBUG");
+        channel.set_debug_enabled(true);
+        for i in 0..(CAPTURE_CAP + 5) {
+            channel.emit_debug(&format!("cap probe line {i}"));
+        }
+        channel.set_debug_enabled(false);
+        let lines = channel.captured_lines();
+        assert_eq!(lines.len(), CAPTURE_CAP);
+        assert!(
+            lines.first().unwrap().contains("cap probe line 5"),
+            "the oldest lines must be dropped first: first kept line is {:?}",
+            lines.first()
+        );
+        assert!(lines.last().unwrap().contains(&format!("cap probe line {}", CAPTURE_CAP + 4)));
     }
 }

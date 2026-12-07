@@ -216,13 +216,16 @@ def _leg_c(arm: String) raises -> Bool:
     var hash: UInt64 = 14695981039346656037
     for i in range(len(row)):
         total += Float64(row[i])
-        hash = (hash ^ UInt64(_f32_bits(row[i]))) * 1099511628211
+        var b = _f32_bits(row[i])
+        for k in range(4):
+            var byte = UInt8((b >> UInt32(8 * k)) & UInt32(0xFF))
+            hash = (hash ^ UInt64(byte)) * 1099511628211
     print(
         "RESIDENT_LEG_C arm=",
         arm,
         " sum=",
         String(total),
-        " fnv=",
+        " fnv1a=",
         String(hash),
         sep="",
     )

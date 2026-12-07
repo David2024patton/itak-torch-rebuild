@@ -374,14 +374,25 @@ def _prefill_logits(
 def _leg_fingerprint(
     config: EngineConfig, path: String, dtype: String
 ) raises:
+    # Expected hidden sums from the Stage 1 filing
+    # (bench/mojo-engine-paths-bf16a-2026-12-02.md, item 2),
+    # keyed by (dtype, tokens). The hash is byte-wise
+    # FNV-1a 64 over each element's four little-endian
+    # bytes, identical to probe_fp8_golden.mojo _hash_rows;
+    # it is printed as fnv1a= for the record (no filing
+    # records fnv constants beside these sums, so the sum
+    # is the gated value; cycle-3 fix G024, fixed half).
     for n in [512, 1022]:
         var got = _prefill_logits(config, path, dtype, n)
         var row = got[0].copy()
         var total: Float64 = 0.0
-        var hash: UInt64 = 1469598103934665603
+        var hash: UInt64 = 14695981039346656037
         for i in range(len(row)):
             total += Float64(row[i])
-            hash = (hash ^ UInt64(_f32_bits(row[i]))) * 1099511628211
+            var b = _f32_bits(row[i])
+            for k in range(4):
+                var byte = UInt8((b >> UInt32(8 * k)) & UInt32(0xFF))
+                hash = (hash ^ UInt64(byte)) * 1099511628211
         print(
             "PATHS_BF16 fingerprint dtype="
             + dtype
@@ -389,9 +400,30 @@ def _leg_fingerprint(
             + String(n)
             + " hidden_sum="
             + String(total)
-            + " fnv="
+            + " fnv1a="
             + String(hash)
         )
+        var expected = Float64(0.0)
+        if dtype == "f32" and n == 512:
+            expected = Float64(369.1010090652853)
+        elif dtype == "f32" and n == 1022:
+            expected = Float64(99.85849310085177)
+        elif dtype == "bf16" and n == 512:
+            expected = Float64(370.1548028867692)
+        elif dtype == "bf16" and n == 1022:
+            expected = Float64(100.05427617952228)
+        if total != expected:
+            print(
+                "PATHS_BF16 fingerprint FAIL dtype="
+                + dtype
+                + " tokens="
+                + String(n)
+                + " hidden_sum="
+                + String(total)
+                + " expected="
+                + String(expected)
+            )
+            exit(1)
 
 
 def _leg_drift(config: EngineConfig, path: String) raises:

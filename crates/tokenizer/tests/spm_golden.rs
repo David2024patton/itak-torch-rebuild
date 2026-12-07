@@ -236,6 +236,10 @@ fn json_ids(line: &str, key: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Loads the golden fixture records. The `ended_with_eos` flag is
+/// detected by a raw substring search over the whole line, so
+/// fixture texts are trusted not to contain the ended_with_eos
+/// marker themselves.
 fn load_records() -> Vec<Record> {
     let text = fs::read_to_string(FIXTURE).expect("fixture reads");
     let mut records = Vec::new();
@@ -349,6 +353,39 @@ fn tinyllama_prompt_ids_match_the_golden_fixture() {
     }
 }
 
+/// The completion ids to decode for a record: when a record
+/// ended on EOS, the terminal id is excluded (the golden runner's
+/// rule), but only after asserting by name that the record really
+/// does end on the tokenizer's EOS id.
+fn completion_ids_for_decode(record: &Record, eos: Option<u32>) -> &[u32] {
+    let ids: &[u32] = if record.ended_with_eos {
+        assert_eq!(
+            record.completion_token_ids.last().copied(),
+            eos,
+            "record {} claims EOS but does not end on it",
+            record.id
+        );
+        &record.completion_token_ids[..record.completion_token_ids.len() - 1]
+    } else {
+        &record.completion_token_ids[..]
+    };
+    ids
+}
+
+#[test]
+#[should_panic(expected = "claims EOS but does not end on it")]
+fn completion_ids_for_decode_refuses_a_record_claiming_eos_without_ending_on_it() {
+    let record = Record {
+        id: "synthetic".to_string(),
+        prompt: String::new(),
+        prompt_token_ids: Vec::new(),
+        completion_token_ids: vec![42],
+        completion_text: String::new(),
+        ended_with_eos: true,
+    };
+    let _ = completion_ids_for_decode(&record, Some(2));
+}
+
 #[test]
 fn tinyllama_decode_reproduces_fixture_text() {
     let (tok, _bos) = load_tinyllama();
@@ -361,24 +398,9 @@ fn tinyllama_decode_reproduces_fixture_text() {
         assert_eq!(prompt_text, format!(" {}", record.prompt), "{}", record.id);
         // Completion: the terminal stop token carries no text in the
         // golden records, so it is excluded when a record ended on
-        // EOS (the golden runner's rule).
-        let ids: &[u32] = if record.ended_with_eos {
-            record
-                .completion_token_ids
-                .strip_suffix(&[record
-                    .completion_token_ids
-                    .last()
-                    .copied()
-                    .unwrap_or_default()])
-                .unwrap_or_else(|| {
-                    panic!(
-                        "record {} ended_with_eos with no completion ids",
-                        record.id
-                    )
-                })
-        } else {
-            &record.completion_token_ids[..]
-        };
+        // EOS (the golden runner's rule), after the helper asserts
+        // the record really ends on the tokenizer's EOS id.
+        let ids = completion_ids_for_decode(&record, tok.eos_id());
         let text = tok.decode(ids).expect("completion decode");
         assert_eq!(text, record.completion_text, "{}", record.id);
     }

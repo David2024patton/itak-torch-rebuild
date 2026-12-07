@@ -45,13 +45,21 @@ pub fn argmax_f64(logits: &[f64]) -> u32 {
 
 /// The nucleus ordering of a probability row: token ids sorted
 /// by probability descending, ties broken by the lower token id.
+/// The comparison is total: numbers order through
+/// `f64::total_cmp`, and a NaN probability is placed last
+/// (documented placement; a NaN is never equal to a number here),
+/// so the order is deterministic for every input row.
 pub fn nucleus_order(probs: &[f64]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..probs.len()).collect();
     order.sort_by(|&a, &b| {
-        probs[b]
-            .partial_cmp(&probs[a])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
+        match (probs[a].is_nan(), probs[b].is_nan()) {
+            (true, true) => a.cmp(&b),
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, true) => std::cmp::Ordering::Less,
+            (false, false) => probs[b]
+                .total_cmp(&probs[a])
+                .then(a.cmp(&b)),
+        }
     });
     order
 }
@@ -76,6 +84,35 @@ mod tests {
         // exactly what the scalar scan reports.
         assert_eq!(argmax_f32(&[f32::NAN, f32::NAN]), 0);
         assert_eq!(argmax_f64(&[f64::NAN, f64::NAN]), 0);
+    }
+
+    #[test]
+    fn nucleus_order_places_nan_last() {
+        assert_eq!(nucleus_order(&[0.5, f64::NAN, 0.25]), vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn nucleus_order_is_permutation_invariant() {
+        // Shuffling the input row must shuffle the returned ids
+        // the same way: the underlying (probability, id) order is
+        // total, so no shuffle can change which tokens come
+        // first, only where they sat in the row.
+        let row = [0.5, f64::NAN, 0.25, 0.1, 0.75];
+        let base = nucleus_order(&row);
+        let perms: Vec<Vec<usize>> = vec![
+            vec![4, 3, 2, 1, 0],
+            vec![1, 0, 4, 3, 2],
+            vec![2, 4, 0, 1, 3],
+            vec![3, 1, 4, 0, 2],
+        ];
+        for perm in perms {
+            let shuffled: Vec<f64> = perm.iter().map(|&i| row[i]).collect();
+            let got: Vec<usize> = nucleus_order(&shuffled)
+                .iter()
+                .map(|&j| perm[j])
+                .collect();
+            assert_eq!(got, base, "permutation {perm:?} changed the order");
+        }
     }
 
     #[test]

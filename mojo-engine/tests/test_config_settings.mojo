@@ -347,13 +347,23 @@ def test_knob_value_covers_every_registered_knob() raises:
     # Cycle-3 fix G006/G007/G011: knob_value must spell
     # every registered knob; a missing branch returns ""
     # and blinds the effective record and plan_reload.
-    # The one legitimate empty spelling is
-    # MOJO_ENGINE_DISPATCH_TABLE, whose documented
-    # default is the empty table spec.
+    # The legitimate empty spellings are the three String
+    # knobs whose documented default is empty:
+    # MOJO_ENGINE_DISPATCH_TABLE (the empty table spec),
+    # MOJO_ENGINE_SPEC_DRAFT_PATH (no draft model), and
+    # MOJO_ENGINE_OTEL_ENDPOINT (export disabled until an
+    # endpoint is set). (Close-out correction, 2026-12-06:
+    # the redo's full gate run caught this test failing on
+    # the two unexempted empty defaults; the exemption list
+    # now names all three.)
     var cfg = EngineConfig()
     var specs = knob_specs()
     for i in range(len(specs)):
         if specs[i].env_name == "MOJO_ENGINE_DISPATCH_TABLE":
+            continue
+        if specs[i].env_name == "MOJO_ENGINE_SPEC_DRAFT_PATH":
+            continue
+        if specs[i].env_name == "MOJO_ENGINE_OTEL_ENDPOINT":
             continue
         assert_true(knob_value(cfg, specs[i].env_name) != "")
 

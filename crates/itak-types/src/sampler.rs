@@ -7,7 +7,7 @@
 //! - [`argmax_f32`] / [`argmax_f64`]: the largest entry, lowest
 //!   token id on ties. A NaN never wins a `>` comparison, so no
 //!   scan can return a NaN entry unless every entry is NaN (then
-//!   index 0, the first entry, stands).
+//!   index 0, the first entry, stands). An empty row is a caller bug and panics by name in both argmax functions; there is no token 0 to stand for it.
 //! - [`nucleus_order`]: the nucleus (top-p) ordering of a
 //!   probability row: token ids sorted by probability descending,
 //!   ties broken by the lower token id. Callers walk the order
@@ -17,6 +17,7 @@
 /// The greedy choice over an f32 row: the largest value, lowest
 /// token id on ties.
 pub fn argmax_f32(logits: &[f32]) -> u32 {
+    assert!(!logits.is_empty(), "argmax_f32: empty logits row");
     let mut best = 0usize;
     let mut best_val = f32::NEG_INFINITY;
     for (i, &v) in logits.iter().enumerate() {
@@ -32,6 +33,7 @@ pub fn argmax_f32(logits: &[f32]) -> u32 {
 /// token id on ties (llama.cpp's greedy tie behavior, and what
 /// the reference harness's top-1 records show).
 pub fn argmax_f64(logits: &[f64]) -> u32 {
+    assert!(!logits.is_empty(), "argmax_f64: empty logits row");
     let mut best = 0u32;
     let mut best_val = f64::NEG_INFINITY;
     for (i, &z) in logits.iter().enumerate() {
@@ -74,6 +76,12 @@ mod tests {
         assert_eq!(argmax_f32(&[-5.0, -1.0]), 1);
         assert_eq!(argmax_f64(&[1.0, 3.0, 3.0, 2.0]), 1);
         assert_eq!(argmax_f64(&[-5.0, -1.0]), 1);
+    }
+
+    #[test]
+    fn argmax_empty_row_panics_by_name() {
+        assert!(std::panic::catch_unwind(|| argmax_f32(&[])).is_err());
+        assert!(std::panic::catch_unwind(|| argmax_f64(&[])).is_err());
     }
 
     #[test]

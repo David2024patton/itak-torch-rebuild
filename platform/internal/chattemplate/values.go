@@ -2,7 +2,6 @@ package chattemplate
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -112,7 +111,7 @@ func (v value) stringify() (string, error) {
 	case vStr:
 		return v.s, nil
 	case vNum:
-		return strconv.FormatFloat(v.n, 'f', -1, 64), nil
+		return pythonNumber(v.n), nil
 	case vUndef:
 		return "", fmt.Errorf("%w: name %q is not defined", ErrUnsupported, v.name)
 	case vNone:

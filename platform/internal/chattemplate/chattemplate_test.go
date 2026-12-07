@@ -565,6 +565,31 @@ func TestToJSONFilter(t *testing.T) {
 	}
 }
 
+// TestNumberFormattingMatchesPythonRepr pins the S2L-F2 fix: one
+// shared Python-repr formatter serves both the tojson filter and
+// direct printing, so the same value renders as the same text
+// under either construct, matching Python's repr. The 1e-07 case
+// is written as the equal literal 0.0000001 because the
+// expression lexer does not scan a signed exponent.
+func TestNumberFormattingMatchesPythonRepr(t *testing.T) {
+	cases := map[string]string{
+		`2500000.5`:  `2500000.5`,
+		`1234567.5`:  `1234567.5`,
+		`1e21`:       `1e+21`,
+		`0.0000001`:  `1e-07`,
+		`0.0001`:     `0.0001`,
+		`123456.789`: `123456.789`,
+	}
+	for lit, want := range cases {
+		if got := render(t, `{{ `+lit+` | tojson }}`, nil, chattemplate.Params{}); got != want {
+			t.Fatalf("{{ %s | tojson }}: got %q, want %q", lit, got, want)
+		}
+		if got := render(t, `{{ `+lit+` }}`, nil, chattemplate.Params{}); got != want {
+			t.Fatalf("{{ %s }}: got %q, want %q", lit, got, want)
+		}
+	}
+}
+
 // The tojson keyword contract: the fixture never uses kwargs, but
 // the shapes Python's json.dumps accepts beyond them refuse by
 // name instead of being silently ignored.

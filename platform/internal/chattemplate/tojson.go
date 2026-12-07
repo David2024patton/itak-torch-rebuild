@@ -222,12 +222,8 @@ func writeJSONString(sb *strings.Builder, s string) {
 
 // jsonNumber formats a float the way Python's repr does for the
 // magnitudes chat data carries: integral values print without a
-// fraction, others in the shortest decimal that round-trips.
-// strconv's shortest form differs from repr only in exponent
-// formatting (Go writes 1e+21 where Python writes 1e+21 as well
-// for floats this size; both agree on the plain range), which is
-// acceptable here: the values tojson serializes from templates
-// are tool schemas, names, and arguments, not float extremes.
+// fraction, others go through pythonNumber, the one shared
+// Python-repr formatter for both number exits in this package.
 func jsonNumber(n float64) string {
 	if n != n {
 		return "NaN"
@@ -241,7 +237,66 @@ func jsonNumber(n float64) string {
 	if n == float64(int64(n)) && n < 9.0e15 && n > -9.0e15 {
 		return strconv.FormatInt(int64(n), 10)
 	}
-	return strconv.FormatFloat(n, 'g', -1, 64)
+	return pythonNumber(n)
+}
+
+// pythonNumber formats a finite float the way Python's repr does:
+// the shortest digit string that round-trips, in plain decimal
+// notation while the decimal exponent stays in [-4, 16), and in
+// scientific notation outside that range, with the mantissa
+// carrying a decimal point only when it has more than one digit
+// and the exponent signed and at least two digits. The tojson
+// encoder and direct printing (values.go stringify) both call
+// this, so one value renders as one text under either construct.
+func pythonNumber(n float64) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	// strconv's 'e' form carries the shortest round-trip digit
+	// string with its decimal exponent: d.dddde±XX.
+	s := strconv.FormatFloat(n, 'e', -1, 64)
+	ePos := strings.IndexByte(s, 'e')
+	exp, _ := strconv.Atoi(s[ePos+1:])
+	digits := s[:ePos]
+	if len(digits) > 1 {
+		digits = digits[:1] + digits[2:] // drop the point
+	}
+	var out string
+	if exp >= -4 && exp < 16 {
+		// Plain notation: the point sits after exp+1 digits.
+		point := exp + 1
+		switch {
+		case point >= len(digits):
+			out = digits + strings.Repeat("0", point-len(digits))
+		case point > 0:
+			out = digits[:point] + "." + digits[point:]
+		default:
+			out = "0." + strings.Repeat("0", -point) + digits
+		}
+	} else {
+		mant := digits
+		if len(digits) > 1 {
+			mant = digits[:1] + "." + digits[1:]
+		}
+		sign := "+"
+		if exp < 0 {
+			sign = "-"
+			exp = -exp
+		}
+		es := strconv.Itoa(exp)
+		if len(es) < 2 {
+			es = "0" + es
+		}
+		out = mant + "e" + sign + es
+	}
+	if neg {
+		return "-" + out
+	}
+	return out
 }
 
 func sortStrings(s []string) {

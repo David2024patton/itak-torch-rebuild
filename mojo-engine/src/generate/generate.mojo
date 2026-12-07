@@ -132,6 +132,8 @@ trait ForwardModel:
         step loop (Wave B/C semantics, statement for
         statement). Models may override with a batched path
         whose per-position semantics are identical."""
+        if len(prompt_ids) == 0:
+            raise Error("generate_empty_prompt: prompt has no token ids")
         var hidden = self.step(prompt_ids[0], 0)
         for i in range(1, len(prompt_ids)):
             hidden = self.step(prompt_ids[i], i)

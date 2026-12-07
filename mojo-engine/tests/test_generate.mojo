@@ -90,6 +90,19 @@ struct MockModel(Copyable, ForwardModel, Movable):
         return row^
 
 
+def test_prefill_default_refuses_empty_prompt() raises:
+    # Cycle-3 fix G149 (S1-31): the trait default prefill
+    # refuses an empty prompt by name instead of indexing
+    # element 0 and trapping.
+    var model = MockModel()
+    var refused = False
+    try:
+        _ = model.prefill(List[Int]())
+    except e:
+        refused = String(e).find("generate_empty_prompt") != -1
+    assert_true(refused, "default prefill must refuse an empty prompt by name")
+
+
 def assert_ids(got: List[Int], expected: List[Int], what: String) raises:
     assert_equal(len(got), len(expected), what + ": length")
     for i in range(len(expected)):

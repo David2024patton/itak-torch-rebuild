@@ -17,6 +17,21 @@ RULES:
 -->
 # CHANGELOG: iTaK Torch Rebuild
 
+## 2026-12-05: The cycle-2 critic fix round landed in full (478 merged groups, ten serial landings, 966e31e7..5dae6a6c)
+- Cycle 2's fresh five-critic panel read the rebuilt tree cold and returned 478 merged groups; the fix round landed 452 of the 468 queue groups in ten serial landings, with 16 parked under named reasons and the gate calls held for David. Final merged totals on the landing tree: host suite 878 TestSuite green, settings registry 123 knobs (84 behavior, 39 memory), relational map 103 nodes / 181 wires, validator clean. The tree at 5dae6a6c is the cycle-3 freeze head (record: the cycle-2 fix-round report and ROUND-LEDGER in the critic loop package).
+
+## 2026-12-05: Micro test kernels landed (tools/microkernels, David's order of 2026-12-04)
+- The per-module micro test kernel harness: 19 hammers in mojo-engine/tools/microkernels/ behind its own switch in the tool's config (no registry knob added), each hammer aimed at one module's contract (module commit 5ee603f7; landing commits b115a257 and 5dae6a6c).
+
+## 2026-12-05: Reason ledger landed (src/reasons, David's order of 2026-12-04)
+- The reason ledger module: every refusal and verdict in the engine records its reason through one ledger seam, so a run can be read back as why each decision was taken (module commit 4f0a6952; landing commits 3d13bfc8, 6bfb50f6, and 1f4a1f1c; map node MJ-REASONS).
+
+## 2026-12-04: Effective speed monitor landed (src/speedmon, David's order of the same day)
+- The effective speed monitor: generation loops report committed tokens into time slices that sample GPU clock, board power, and busy percent from the server's amdgpu sysfs counters, so speed claims are measured, not guessed (module commit 7eaff8a4; landing commits 89e49134 and 221421cc; map node MJ-SPEEDMON; registry grows by its 3 knobs).
+
+## 2026-12-04: Telemetry lockdown landed (David's telemetry rule, 2026-12-01)
+- Every launcher in the tree (tests runner, config probes, wave timing harnesses, tuner harness, bench drivers and card windows, the golden regeneration script) is baked with MODULAR_TELEMETRY_ENABLED=0 and MAX_SERVE_DISABLE_TELEMETRY=1, so vendor telemetry never leaves the machine; the engine's own telemetry rides the OpenTelemetry seam to our collector only (commits 826a4b9f, e46d64ea, 1b871fc7, and b2a363e8; verified by strace on the launchers, zero phone-home).
+
 ## 2026-12-03: Mojo engine tree frozen for the five-critic loop at dcb07789 (STATUS.md head block: host suite 737 green, registry 83 knobs, map 99 nodes / 166 wires)
 
 ## 2026-12-03: Q6_K r2 variant and the cycle-1 critic fix round

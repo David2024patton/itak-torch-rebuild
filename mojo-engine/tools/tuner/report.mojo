@@ -132,6 +132,27 @@ def combo_flags(rows: List[LedgerRow], combo: String) -> List[String]:
                 var p1022 = parse_number_opt(d1022.value())
                 if not p1022 or p1022.value() != 0.0:
                     flagged = True
+        # Cycle-3 fix G182: the consistency check runs in
+        # all branches. When a drift_max is on record and
+        # parses, a recorded distance larger than that
+        # drift can explain over the 6,656-wide hidden
+        # row (6656 * drift_max) cannot both be true:
+        # flag it instead of letting the small drift
+        # number carry a moved fingerprint as in-bound.
+        if drift:
+            var parsed_drift = parse_number_opt(drift.value())
+            if parsed_drift:
+                var bound = 6656.0 * parsed_drift.value() + 1.0e-9
+                for key in ["dist512", "dist1022"]:
+                    var dv = detail_value(detail, key)
+                    if dv:
+                        var pd = parse_number_opt(dv.value())
+                        if pd:
+                            var a = pd.value()
+                            if a < 0:
+                                a = -a
+                            if a > bound:
+                                flagged = True
         if flagged:
             var already = False
             for i in range(len(flags)):
@@ -160,6 +181,15 @@ def _ranked_rows(
             # A combination that failed the golden gate is
             # not a candidate for best-known, however fast
             # its (wrong) numbers are.
+            continue
+        if _golden_verdict_of(rows, combo) == "NUMERICS-REVIEW":
+            # Cycle-3 fix G213: a combination whose tokens
+            # diverged with no frozen record
+            # (NUMERICS-REVIEW) is not a candidate either;
+            # it is listed unranked under "Held for
+            # David's call" by generate_report, and any
+            # promotion from that list is David's gate
+            # call (C3-N12), never the harness's.
             continue
         var row_opt = row_for(rows, combo, stage)
         if not row_opt:
@@ -336,6 +366,26 @@ def generate_report(
         for i in range(len(dups)):
             var row = row_for(rows, dups[i], "resolve").value().copy()
             out += "- " + dups[i] + ": " + row.detail + "\n"
+        out += "\n"
+    out += "## Held for David's call\n\n"
+    out += (
+        "Combinations whose golden verdict is"
+        " NUMERICS-REVIEW (tokens diverged, no frozen"
+        " record of their own) are listed here unranked"
+        " (cycle-3 fix G213). They are never ranked and"
+        " never best-known; promoting one is David's"
+        " gate call, not the harness's.\n\n"
+    )
+    var held_combos = List[String]()
+    for ci in range(len(combos)):
+        if _golden_verdict_of(rows, combos[ci].id) == "NUMERICS-REVIEW":
+            held_combos.append(combos[ci].id)
+    if len(held_combos) == 0:
+        out += "None.\n\n"
+    else:
+        for i in range(len(held_combos)):
+            var grow = row_for(rows, held_combos[i], "golden").value().copy()
+            out += "- " + held_combos[i] + ": " + grow.detail + "\n"
         out += "\n"
     out += "## Held routes (named in a lane overlay, not rowed on this tree)\n\n"
     if len(inv.held) == 0:

@@ -37,9 +37,13 @@
 # clears them; a direct caller must too.
 
 from tuner.battery import (
-    golden_verdict,
+    REFERENCE_FP1022,
+    REFERENCE_FP512,
+    GoldenRecord,
+    golden_verdict_multi,
     legs_for,
     load_golden_records,
+    reference_records,
     stage_executor,
     stage_is_card,
     stage_order,
@@ -61,6 +65,7 @@ from tuner.ledger import (
     LedgerRow,
     append_row,
     completed_stages,
+    detail_value,
     ledger_jsonl_path,
     read_ledger,
     row_for,
@@ -82,6 +87,7 @@ from tuner.resolve import env_contamination, resolve_combination
 from tuner.textutil import (
     find_sub,
     join_strings,
+    parse_number_opt,
     read_file_opt,
     trim,
     write_file,
@@ -514,34 +520,223 @@ def run_prepare_card(opts: Options) raises:
     print("tuner: prepared card scripts: " + String(written))
 
 
-def _parse_observed_first8(detail: String) raises -> List[Int]:
-    """The observed first-8 a golden record call must carry
-    in --detail as observed=<8 comma-separated ints>."""
-    var at = find_sub(detail, "observed=")
-    if at < 0:
-        raise Error(
-            "tuner_bad_args: a golden record needs --detail"
-            " observed=<8 comma-separated ints>"
-        )
-    var tail = String(detail[byte=at + 9 : detail.byte_length()])
-    var tokens = tail.split(",")
-    var first8 = List[Int]()
-    for t in range(len(tokens)):
-        try:
-            first8.append(Int(trim(String(tokens[t]))))
-        except:
+def _parse_observed_records(detail: String) raises -> List[GoldenRecord]:
+    """The observed first-8s a golden record call must
+    carry in --detail: one observed_<prompt-id>=<8
+    comma-separated ints> per battery reference record
+    (cycle-3 fix G185). A missing prompt, a non-integer
+    token, or a token count other than 8 refuses with
+    the same tuner_bad_args family as before."""
+    var refs = reference_records()
+    var out = List[GoldenRecord]()
+    for r in range(len(refs)):
+        var key = refs[r].key
+        var marker = "observed_" + key + "="
+        var at = find_sub(detail, marker)
+        if at < 0:
             raise Error(
-                "tuner_bad_args: observed token "
-                + String(t + 1)
-                + " is not an integer"
+                "tuner_bad_args: a golden record needs --detail "
+                + marker
+                + "<8 comma-separated ints> for every battery prompt"
             )
-    if len(first8) != 8:
-        raise Error(
-            "tuner_bad_args: observed carries "
-            + String(len(first8))
-            + " tokens, expected 8"
+        var tail = String(
+            detail[byte=at + marker.byte_length() : detail.byte_length()]
         )
-    return first8^
+        var semi = find_sub(tail, ";")
+        if semi >= 0:
+            var head = String(tail[byte=0:semi])
+            tail = head^
+        var tokens = tail.split(",")
+        var first8 = List[Int]()
+        for t in range(len(tokens)):
+            try:
+                first8.append(Int(trim(String(tokens[t]))))
+            except:
+                raise Error(
+                    "tuner_bad_args: observed token "
+                    + String(t + 1)
+                    + " for prompt "
+                    + key
+                    + " is not an integer"
+                )
+        if len(first8) != 8:
+            raise Error(
+                "tuner_bad_args: observed for prompt "
+                + key
+                + " carries "
+                + String(len(first8))
+                + " tokens, expected 8"
+            )
+        out.append(GoldenRecord(key, first8^, "recorded observation"))
+    return out^
+
+
+def _is_hex(text: String, length: Int) -> Bool:
+    """True when text is exactly `length` hex digits."""
+    if text.byte_length() != length:
+        return False
+    var bytes = text.as_bytes()
+    for i in range(len(bytes)):
+        var b = bytes[i]
+        var ok = (
+            (b >= 48 and b <= 57)
+            or (b >= 97 and b <= 102)
+            or (b >= 65 and b <= 70)
+        )
+        if not ok:
+            return False
+    return True
+
+
+def _require_provenance(opts: Options) raises:
+    """Cycle-3 fix G061: a card-stage record must carry
+    its provenance in the detail: commit= (40-hex),
+    executor= (exactly battery.stage_executor(stage))
+    and log_sha256= (64-hex). Anything missing or
+    malformed refuses with the one named refusal."""
+    var commit = detail_value(opts.detail, "commit")
+    var executor = detail_value(opts.detail, "executor")
+    var log_sha = detail_value(opts.detail, "log_sha256")
+    var ok = True
+    if not commit or not _is_hex(commit.value(), 40):
+        ok = False
+    if not executor or executor.value() != stage_executor(opts.stage):
+        ok = False
+    if not log_sha or not _is_hex(log_sha.value(), 64):
+        ok = False
+    if not ok:
+        raise Error(
+            "tuner_record_unprovenanced: card stage "
+            + opts.stage
+            + " for "
+            + opts.combo
+            + " lacks commit/executor/log_sha256"
+        )
+
+
+def _refuse_unwired_metrics(opts: Options) raises:
+    """Cycle-3 fix G060 (interim branch): while the
+    prefill and long_context stages are unwired, a
+    record for them carrying any of the metrics no
+    in-tree executor produces refuses by name instead
+    of filing numbers with no measurement behind them.
+    The fingerprint stage's fp metrics are governed by
+    the G182 recomputation below, not this refusal."""
+    if opts.stage != "prefill" and opts.stage != "long_context":
+        return
+    for key in ["prefill512", "prefill4096", "fp512", "fp1022"]:
+        if detail_value(opts.detail, key):
+            raise Error(
+                "tuner_record_unwired_metric: stage "
+                + opts.stage
+                + " for "
+                + opts.combo
+                + " carries "
+                + key
+                + ", which no in-tree executor produces ("
+                + stage_executor(opts.stage)
+                + ")"
+            )
+
+
+def _replace_detail_value(detail: String, key: String, value: String) -> String:
+    """The detail string with one key's value replaced
+    (the key must be present; callers check first)."""
+    var pairs = detail.split(";")
+    var out = String("")
+    for i in range(len(pairs)):
+        var pair = trim(String(pairs[i]))
+        var eq = find_sub(pair, "=")
+        if eq > 0 and String(pair[byte=0:eq]) == key:
+            pair = key + "=" + value
+        if i > 0:
+            out += ";"
+        out += pair
+    return out
+
+
+def _recompute_fingerprint_detail(opts: Options) raises -> String:
+    """Cycle-3 fix G182: a fingerprint record's five
+    metrics are recomputed, never filed on the caller's
+    say-so. fp512/fp1022/dist512/dist1022/drift_max
+    must all be present and parse (tuner_record_mismatch
+    naming the field); the distances are recomputed
+    from the fp values against the battery reference
+    pair, a recorded distance off by more than
+    max(1e-6, 1e-9*|fp|) refuses, and the recomputed
+    distances are filed in place of the caller's."""
+    var detail = opts.detail
+    var names = List[String]()
+    names.append("fp512")
+    names.append("fp1022")
+    names.append("dist512")
+    names.append("dist1022")
+    names.append("drift_max")
+    var values = List[Float64]()
+    for i in range(len(names)):
+        var raw = detail_value(detail, names[i])
+        if not raw:
+            raise Error(
+                "tuner_record_mismatch: fingerprint record for "
+                + opts.combo
+                + " lacks "
+                + names[i]
+            )
+        var parsed = parse_number_opt(raw.value())
+        if not parsed:
+            raise Error(
+                "tuner_record_mismatch: fingerprint record for "
+                + opts.combo
+                + " carries unparseable "
+                + names[i]
+                + " '"
+                + raw.value()
+                + "'"
+            )
+        values.append(parsed.value())
+    var fp512 = values[0]
+    var fp1022 = values[1]
+    var dist512 = fp512 - REFERENCE_FP512
+    var dist1022 = fp1022 - REFERENCE_FP1022
+    var tol512 = 1.0e-6
+    var rel512 = 1.0e-9 * (fp512 if fp512 >= 0 else -fp512)
+    if rel512 > tol512:
+        tol512 = rel512
+    var tol1022 = 1.0e-6
+    var rel1022 = 1.0e-9 * (fp1022 if fp1022 >= 0 else -fp1022)
+    if rel1022 > tol1022:
+        tol1022 = rel1022
+    var d = values[2] - dist512
+    if d < 0:
+        d = -d
+    if d > tol512:
+        raise Error(
+            "tuner_record_mismatch: fingerprint record for "
+            + opts.combo
+            + " carries dist512 "
+            + String(values[2])
+            + " but fp512 "
+            + String(fp512)
+            + " recomputes to "
+            + String(dist512)
+        )
+    d = values[3] - dist1022
+    if d < 0:
+        d = -d
+    if d > tol1022:
+        raise Error(
+            "tuner_record_mismatch: fingerprint record for "
+            + opts.combo
+            + " carries dist1022 "
+            + String(values[3])
+            + " but fp1022 "
+            + String(fp1022)
+            + " recomputes to "
+            + String(dist1022)
+        )
+    detail = _replace_detail_value(detail, "dist512", String(dist512))
+    detail = _replace_detail_value(detail, "dist1022", String(dist1022))
+    return detail
 
 
 def run_record(opts: Options) raises:
@@ -597,16 +792,29 @@ def run_record(opts: Options) raises:
             + " is the record"
         )
     var detail = opts.detail
+    if stage_is_card(opts.stage):
+        # Card-stage records carry provenance (G061) and
+        # may not file metrics no in-tree executor
+        # produces (G060); both checks run before any
+        # stage recomputation, on the caller's raw detail.
+        _refuse_unwired_metrics(opts)
+        _require_provenance(opts)
+    if opts.stage == "fingerprint":
+        # The fingerprint metrics are recomputed from
+        # the fp values (G182), never filed as the
+        # caller's unverified numbers; the recomputed
+        # distances replace the caller's in the detail.
+        detail = _recompute_fingerprint_detail(opts)
     if opts.stage == "golden":
         # The golden verdict is recomputed from the observed
-        # first-8 against the loaded records, never filed as
+        # first-8s against the loaded records, never filed as
         # the caller's unverified string; the computed detail
         # replaces the caller's free text.
-        var observed = _parse_observed_first8(opts.detail)
+        var observed = _parse_observed_records(opts.detail)
         var records = load_golden_records(opts.golden_path)
         var combo = combo_opt.value().copy()
         var resolved = resolve_combination(combo, inv)
-        var computed = golden_verdict(records, resolved.signature, observed)
+        var computed = golden_verdict_multi(records, resolved.signature, observed)
         if opts.verdict != computed[0]:
             raise Error(
                 "tuner_record_mismatch: caller verdict '"

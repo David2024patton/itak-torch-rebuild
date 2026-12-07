@@ -9,9 +9,11 @@
 # minus a 1 GiB reserve) BEFORE the allocation it guards:
 # reserve_*() refuses by name first, and only then does the
 # caller create buffers. The scratch envelope is accounted
-# from birth (it is a plan figure, 512 MiB, never allocated as
-# one buffer; the largest single activation is the 808,192 B
-# logits row).
+# from birth as a plan figure (512 MiB, charged once in the
+# ledger, never allocated as one buffer); it is not an
+# allocation bound: the scratch pool caps only parked bytes
+# at that figure, and the dequant and upstream arenas are
+# sized separately.
 #
 # Release law (Wave E, Lane E3; owed since Wave C): a
 # reservation is returned with unreserve_*() when the

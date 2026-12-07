@@ -35,11 +35,14 @@
 # releases past either cap destroy the
 # buffer instead (its device memory returns to the driver),
 # so a pathological caller cannot pin unbounded memory in
-# the pool. All pooled bytes live inside GpuRuntime's
-# 512 MiB scratch envelope (GPU_SCRATCH_ENVELOPE_BYTES, the
-# budget plan figure these allocations were always charged
-# against); the pool changes WHEN buffers are created, not
-# the envelope they are accounted under.
+# the pool. Parked bytes are capped at GpuRuntime's 512 MiB
+# scratch envelope figure (SCRATCH_POOL_MAX_FREE_BYTES =
+# GPU_SCRATCH_ENVELOPE_BYTES); live checked-out buffers are
+# NOT capped by the pool, and the envelope is a budget ledger
+# figure charged once, not a bound on total scratch
+# allocations (the runtime's dequant and upstream arenas are
+# separately sized). The pool changes WHEN buffers are
+# created, not the figure they are accounted under.
 #
 # Ownership law for callers: a DeviceBuffer obtained from
 # acquire_f32 is owned by the caller until it is handed back

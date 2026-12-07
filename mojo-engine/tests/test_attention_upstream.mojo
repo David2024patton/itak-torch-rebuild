@@ -47,13 +47,26 @@
 #   operand-rounding class (~0.25% of full scale),
 #   NOT bit-identity: this combination's tier is
 #   Tier 2 (design Part 4.2), its token identity a
-#   card-stage question. Per-element relative diff
+#   card-stage question. Those build figures were
+#   measured on fixtures whose every element was
+#   exactly representable in BF16 (multiples of 1/8),
+#   so the twin's rounding primitive was the identity
+#   on them and the figures understated the class.
+#   Cycle-3 fix G046 re-measured with non-BF16-exact
+#   fixtures (the _det generator's added 1/1024 term):
+#   worst abs diff 0.010808 / 0.004692 / 0.004222;
+#   worst abs as a share of peak magnitude 0.005722 /
+#   0.002691 / 0.002422 at spans 18 / 512 / 2,048. The
+#   frozen bounds below are the smallest {1,2,5} x 10^n
+#   values at or above 2x those worsts. Per-element
+#   relative diff
 #   is deliberately not the bar: attention outputs
 #   cross zero, and the measured worst per-element
 #   rel (0.53 - 0.98) sits on near-zero elements.
-#   The frozen bounds below are ~2x the measured
-#   figures (the LOGIT_BOUND pattern): a change that
-#   moves the class trips them by name.
+#   The frozen bounds below are the smallest
+#   {1,2,5} x 10^n values at or above 2x the
+#   re-measured worsts (the LOGIT_BOUND pattern): a
+#   change that moves the class trips them by name.
 #
 # The device side (the route actually running on the
 # card) is the owed card stage: tests/
@@ -95,10 +108,13 @@ from dispatch.table import (
 from model.gpu_layer_batch import attention_batch_causal_cpu
 
 comptime COMBO_NAME = "path_combo_upstream_attn_needs_bf16_or_fp8_cache"
-# The drift study's frozen bounds (measured at the
-# build, ~2x headroom; see the header).
-comptime DRIFT_ABS_BOUND = Float32(0.01)
-comptime DRIFT_SCALE_BOUND = Float32(0.005)
+# The drift study's frozen bounds (cycle-3 fix G046):
+# the smallest {1,2,5} x 10^n values at or above 2x the
+# re-measured worsts (abs worst 0.010808 -> 2x 0.021616
+# -> 0.05; scale worst 0.005722 -> 2x 0.011444 -> 0.02;
+# see the header's derivation).
+comptime DRIFT_ABS_BOUND = Float32(0.05)
+comptime DRIFT_SCALE_BOUND = Float32(0.02)
 
 
 def _view_from(text: String) raises -> EnvView:
@@ -107,7 +123,16 @@ def _view_from(text: String) raises -> EnvView:
 
 
 def _det(i: Int) -> Float32:
-    return Float32(((i * 37 + 13) % 31) - 15) / Float32(8.0)
+    # Cycle-3 fix G046: the added term is a multiple of
+    # 1/1024, below BF16 resolution at these magnitudes,
+    # so no fixture element is BF16-exact and the twin's
+    # rounding primitive is genuinely exercised (the old
+    # values were all multiples of 1/8, exactly
+    # representable in BF16, so the rounding was the
+    # identity and the study measured nothing).
+    return Float32(((i * 37 + 13) % 31) - 15) / Float32(8.0) + Float32(
+        ((i * 91 + 7) % 17)
+    ) / Float32(1024.0)
 
 
 def _make(n: Int, seed: Int) -> List[Float32]:
@@ -437,8 +462,8 @@ def _drift_case(
 
 
 def test_drift_study_bf16_class_not_identity() raises:
-    # The route's drift class, frozen at ~2x the
-    # build's measured figures (see the header): the
+    # The route's drift class, frozen from the
+    # G046 re-measured figures (see the header): the
     # twin must sit inside the class at every span -
     # and outside bit-identity, which is the honesty
     # check: a twin that agreed exactly would not be

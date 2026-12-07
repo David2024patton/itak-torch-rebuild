@@ -154,17 +154,19 @@ def compare_results(
     current: List[KernelResult], baseline: List[BaselineRow], tolerance_pct: Float64
 ) -> Tuple[List[String], Int]:
     """Compare current rates against the baseline.
+    Rows match on name AND module (cycle-3 fix G225:
+    the same kernel name in two modules is two rows).
     Returns the verdict lines and the regression
-    count. A regression, a missing kernel, or a
-    changed shape counts; a new kernel is reported
-    but does not count."""
+    count. A regression, a missing kernel, a changed
+    shape, or a changed unit counts; a new kernel is
+    reported but does not count."""
     var lines = List[String]()
     var regressions = 0
     for b in range(len(baseline)):
         var brow = baseline[b].copy()
         var found: Optional[KernelResult] = None
         for c in range(len(current)):
-            if current[c].name == brow.name:
+            if current[c].name == brow.name and current[c].module == brow.module:
                 found = Optional[KernelResult](current[c].copy())
                 break
         if not found:
@@ -188,6 +190,19 @@ def compare_results(
                 + brow.shape
                 + " current_shape="
                 + cur.shape
+            )
+            regressions += 1
+            continue
+        if cur.unit != brow.unit:
+            lines.append(
+                "MICROKERNEL-COMPARE name="
+                + brow.name
+                + " module="
+                + brow.module
+                + " status=UNIT-CHANGED baseline_unit="
+                + brow.unit
+                + " current_unit="
+                + cur.unit
             )
             regressions += 1
             continue
@@ -222,7 +237,7 @@ def compare_results(
     for c in range(len(current)):
         var known = False
         for b in range(len(baseline)):
-            if baseline[b].name == current[c].name:
+            if baseline[b].name == current[c].name and baseline[b].module == current[c].module:
                 known = True
                 break
         if not known:

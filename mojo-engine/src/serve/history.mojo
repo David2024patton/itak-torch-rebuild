@@ -204,7 +204,9 @@ def csv_of_raw_array(raw: String) raises -> String:
     optional surrounding brackets/whitespace and a
     comma-separated list of integers (optional leading '-',
     at least one digit per element; an empty array reads
-    ""). Any other byte refuses serve_ingest_bad_record
+    ""; a trailing comma refuses too, the shape
+    split_json_array refuses by name). Any other byte
+    refuses serve_ingest_bad_record
     naming the byte position - the old strip-and-keep
     rewrite silently merged [1 2] into the single id "12"
     and the hash chain then certified the rewritten ids.
@@ -215,6 +217,12 @@ def csv_of_raw_array(raw: String) raises -> String:
 
     var ids = List[Int]()
     var i = 0
+    # Cycle-3 fix G292: element-expected state, so a
+    # trailing comma ("[1,]") refuses like the bundle
+    # splitter's shape discipline instead of reading as a
+    # clean array; an empty array still reads "".
+    var element_expected = True
+    var saw_comma = False
     while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
         i += 1
     if i < n and bytes[i] == 91:  # '['
@@ -223,6 +231,11 @@ def csv_of_raw_array(raw: String) raises -> String:
         while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
             i += 1
         if i >= n or bytes[i] == 93:  # ']' or end: done
+            if element_expected and saw_comma:
+                raise Error(
+                "serve_ingest_bad_record: token id array is malformed"
+                " near byte " + String(i)
+            )
             if i < n:
                 i += 1
             break
@@ -247,10 +260,13 @@ def csv_of_raw_array(raw: String) raises -> String:
                 " near byte " + String(i)
             )
         ids.append(-value if neg else value)
+        element_expected = False
         while i < n and (bytes[i] == 32 or bytes[i] == 9 or bytes[i] == 10 or bytes[i] == 13):
             i += 1
         if i < n and bytes[i] == 44:  # ','
             i += 1
+            saw_comma = True
+            element_expected = True
             continue
         if i >= n or bytes[i] == 93:
             if i < n:

@@ -50,6 +50,24 @@ def _do_chat(
     var body_ids = st.tok.encode(text)
     for i in range(len(body_ids)):
         prompt_ids.append(body_ids[i])
+    # Cycle-3 fix G158 (S1-44): a request that cannot fit
+    # the configured context refuses by name here, at the
+    # serve layer that owns the name, before any generation
+    # or record. (The load plan's yielded context is not
+    # threaded to this path yet; the configured context is
+    # the bound this check can honestly claim.)
+    if (
+        len(prompt_ids) >= st.config.model.context_len
+        or len(prompt_ids) + req.max_tokens > st.config.model.context_len
+    ):
+        raise Error(
+            "serve_context_too_large: prompt is "
+            + String(len(prompt_ids))
+            + " tokens and max_tokens "
+            + String(req.max_tokens)
+            + " exceeds the configured context "
+            + String(st.config.model.context_len)
+        )
     # Trace mode, the cheap part only (addendum): the debug
     # stream gets the tokenized prompt ids before generation,
     # and one plain line about what trace does NOT emit in

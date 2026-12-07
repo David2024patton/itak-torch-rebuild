@@ -71,3 +71,5 @@ Named exceptions the gate carries:
 ## Hand notes
 
 Notes written by hand live here and in any text outside the tuner markers; regeneration preserves them.
+
+- Pure-default prefill (cycle 3, S5-03): the prefill rate with every knob at its shipped default is not on record. The standing figure above (503.94 tok/s @512) is the promoted default combination named in the defaults table (prefill attention attn_gqa_splitdot at prefill.attention, wave 12; plain decode FFN gate_up_separate_vdr; head GEMV q5k_vdr_hoist; verify residency verify_resident; grid IQ decode on), and MOJO_ENGINE_PREFILL_WMMA ships OFF, so the batched prefill projections run the scalar GEMM route at the shipped default. Owed measurement: the pure-default (switches-off) prefill rate at pp512 and at the 433-token head-to-head shape, filed beside the standing figure. The WMMA promotion itself is David's gate call (C3-R4), not taken here.

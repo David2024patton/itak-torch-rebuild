@@ -3,10 +3,15 @@
 This is the full inventory for the relational diagram of this repo.
 First built from the code at branch head b5522f2 (mojo-max-engine)
 on 2026-11-18; the Wave F1-B rows were refreshed against head
-71722cc on 2026-11-29. Verified against the code at branch head
-6440d0a0 on 2026-12-03 (relmap visual verification pass). Code beats paper: every LIVE node below was read in
-the tree at that head, and every PLANNED or ABSENT node names the
-doc or comment that promises it.
+71722cc on 2026-11-29. Base verification pass against the code at branch head 6440d0a0
+on 2026-12-03 (relmap visual verification pass). Rows added by
+later landings (MJ-SPEEDMON 2026-12-04; MJ-REASONS and
+MJ-MICROKERNELS 2026-12-05; PL-Q6K-R2 2026-12-03) were verified
+by their own landing gates, not by that pass. Code beats
+paper: every LIVE node in the base pass was read in the tree at
+that head; later rows carry their landing dates in their text,
+and every PLANNED or ABSENT node names the doc or comment that
+promises it.
 
 Companion files in this folder:
 

@@ -5,8 +5,11 @@ Compact node table for the relational diagram. The full inventory
 folder. The connections are WIRES.md. The pictures are DIAGRAM.md.
 
 First built from the code at branch head b5522f2 (mojo-max-engine),
-2026-11-18. Verified against the code at branch head 6440d0a0,
-2026-12-03 (relmap visual verification pass).
+2026-11-18. Base verification pass against the code at branch head 6440d0a0
+on 2026-12-03 (relmap visual verification pass). Rows added by
+later landings (MJ-SPEEDMON 2026-12-04; MJ-REASONS and
+MJ-MICROKERNELS 2026-12-05; PL-Q6K-R2 2026-12-03) were verified
+by their own landing gates, not by that pass.
 
 State key: LIVE means code exists and does the job. LIVE, paused
 means code exists on a line paused by David's 2026-11-07 order

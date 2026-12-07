@@ -237,8 +237,14 @@ struct KvCheckpointBf16(Copyable, Movable):
 
     def snapshot_bytes(self) raises -> Int:
         """Snapshot bytes at this cache's element price:
-        the paths module's definition at bf16."""
-        return self.snapshot_elements() * cache_bytes_per_element("bf16")
+        the paths module's definition at bf16. Checked
+        arithmetic (cycle-3 fix G290), like every other
+        size figure in the KV family."""
+        return checked_mul(
+            self.snapshot_elements(),
+            cache_bytes_per_element("bf16"),
+            "snapshot bytes",
+        )
 
 
 # ---------------------------------------------------------------------------

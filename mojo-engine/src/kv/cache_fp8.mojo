@@ -648,10 +648,20 @@ struct KvCheckpointFp8(Copyable, Movable):
     def snapshot_bytes(self) raises -> Int:
         """Snapshot bytes, honestly split: codes at the
         paths definition's fp8 element price plus the
-        scales at F32 (4 B each)."""
-        return self.snapshot_elements() * cache_bytes_per_element(
-            "fp8"
-        ) + self.snapshot_scale_count() * 4
+        scales at F32 (4 B each). Checked arithmetic
+        (cycle-3 fix G290), like every other size figure
+        in the KV family."""
+        return checked_add(
+            checked_mul(
+                self.snapshot_elements(),
+                cache_bytes_per_element("fp8"),
+                "snapshot code bytes",
+            ),
+            checked_mul(
+                self.snapshot_scale_count(), 4, "snapshot scale bytes"
+            ),
+            "snapshot bytes",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -932,7 +942,6 @@ struct KvCacheFp8(Copyable, Movable):
         v_codes: List[UInt8],
         v_scales: List[Float32],
         position: Int,
-        stored: Bool,
     ) raises:
         """Place already-narrowed (or pooled) rows into a
         layer at `position`: the one placement path both
@@ -1166,7 +1175,7 @@ struct KvCacheFp8(Copyable, Movable):
             raise Error(_refusal_msg_30)
         var k = narrow_row_fp8(k_row, self.head_dim)
         var v = narrow_row_fp8(v_row, self.head_dim)
-        self._place(layer, k[0], k[1], v[0], v[1], position, False)
+        self._place(layer, k[0], k[1], v[0], v[1], position)
 
     def append_stored(
         mut self,
@@ -1184,9 +1193,7 @@ struct KvCacheFp8(Copyable, Movable):
         scale-derived format (the module header); pooled
         rows must arrive bit-exact. Same validation and
         refusals as append, over the stored shapes."""
-        self._place(
-            layer, k_codes, k_scales, v_codes, v_scales, position, True
-        )
+        self._place(layer, k_codes, k_scales, v_codes, v_scales, position)
 
 
     # -- reads (cast-on-read: every value read widens to f32) ----------

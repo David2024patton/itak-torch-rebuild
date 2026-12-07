@@ -518,8 +518,14 @@ struct KvCheckpoint(Copyable, Movable):
     def snapshot_bytes(self) raises -> Int:
         """Snapshot bytes at this cache's element price:
         the paths module's definition at f32 (this cache
-        is the standing route's store)."""
-        return self.snapshot_floats() * cache_bytes_per_element("f32")
+        is the standing route's store). Checked arithmetic
+        (cycle-3 fix G290), like every other size figure
+        in the KV family."""
+        return checked_mul(
+            self.snapshot_floats(),
+            cache_bytes_per_element("f32"),
+            "snapshot bytes",
+        )
 
 
 struct KvCache(Copyable, Movable):

@@ -318,8 +318,8 @@ def test_topk_distribution_support() raises:
         cfg,
     )
     assert_equal(_nonzero(probs), 2, "top-2 support size")
-    assert_true(_close(probs[0], Float32(0.731059), Float32(0.001)), "p0")
-    assert_true(_close(probs[1], Float32(0.268941), Float32(0.001)), "p1")
+    assert_true(_close(probs[0], Float32(0.731059), Float32(1.0e-5)), "p0")
+    assert_true(_close(probs[1], Float32(0.268941), Float32(1.0e-5)), "p1")
     for i in range(2, 6):
         assert_equal(probs[i], Float32(0.0), "dropped ids carry no mass")
 
@@ -335,8 +335,8 @@ def test_topp_keeps_smallest_reaching_set() raises:
     var cfg = SamplerConfig(temperature=Float32(1.0), top_p=Float32(0.7))
     var probs = sampler_distribution(logits, cfg)
     assert_equal(_nonzero(probs), 2, "nucleus at p=0.7 keeps 2")
-    assert_true(_close(probs[0], Float32(0.731059), Float32(0.001)), "np0")
-    assert_true(_close(probs[1], Float32(0.268941), Float32(0.001)), "np1")
+    assert_true(_close(probs[0], Float32(0.731059), Float32(1.0e-5)), "np0")
+    assert_true(_close(probs[1], Float32(0.268941), Float32(1.0e-5)), "np1")
     assert_equal(probs[2], Float32(0.0), "outside the nucleus: 0")
     assert_equal(probs[3], Float32(0.0), "outside the nucleus: 0")
     # p = 0.5: the first mass already reaches it, nucleus {0}.
@@ -349,10 +349,10 @@ def test_topp_keeps_smallest_reaching_set() raises:
     var probs_full = sampler_distribution(logits, cfg_full)
     assert_equal(_nonzero(probs_full), 4, "p=1 keeps the whole row")
     assert_true(
-        _close(probs_full[0], Float32(0.643914), Float32(0.001)), "full p0"
+        _close(probs_full[0], Float32(0.643914), Float32(1.0e-5)), "full p0"
     )
     assert_true(
-        _close(probs_full[3], Float32(0.032059), Float32(0.001)), "full p3"
+        _close(probs_full[3], Float32(0.032059), Float32(1.0e-5)), "full p3"
     )
 
 
@@ -558,8 +558,8 @@ def test_minp_filter_exact() raises:
         _row([Float32(0.5), Float32(0.3), Float32(0.15), Float32(0.05)]),
         Float32(0.4),
     )
-    assert_true(_close(out[0], Float32(0.625), Float32(0.001)), "minp p0")
-    assert_true(_close(out[1], Float32(0.375), Float32(0.001)), "minp p1")
+    assert_true(_close(out[0], Float32(0.625), Float32(1.0e-5)), "minp p0")
+    assert_true(_close(out[1], Float32(0.375), Float32(1.0e-5)), "minp p1")
     assert_equal(out[2], Float32(0.0), "minp drops below threshold")
     assert_equal(out[3], Float32(0.0), "minp drops below threshold")
     # min_p 0 is the identity.

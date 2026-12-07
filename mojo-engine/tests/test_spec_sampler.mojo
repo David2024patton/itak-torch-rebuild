@@ -201,6 +201,75 @@ def test_correct_sampled_nonfinite_refuses_by_name() raises:
     assert_true(refused, "+Inf in p off the proposed token must refuse")
 
 
+def test_correct_sampled_bonus_and_negative_refuse_by_name() raises:
+    # Cycle-3 fix G065: (S1-33) a NaN or +Inf in the
+    # bonus row refuses instead of silently minting
+    # token 0 through spec_sample_from; (S2C-F2) a
+    # negative q at the proposed token refuses before
+    # consuming a draw, and the residual refuses a
+    # negative p or q entry by name.
+    var inf = Float32(1.0) / Float32(0.0)
+    var nan_val = Float32(0.0) * inf
+    var proposal = List[Int]()
+    proposal.append(0)
+    var q_ok = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5)]:
+        q_ok.append(v)
+    # p = q on row 0 accepts with certainty, so the
+    # walk reaches the bonus row (row 1).
+    var p_bonus_nan = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5), nan_val, Float32(0.5)]:
+        p_bonus_nan.append(v)
+    var rng = SpecRng(UInt64(11))
+    var refused = False
+    try:
+        _ = correct_sampled(p_bonus_nan, q_ok, 2, proposal, rng)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "NaN bonus row must refuse by name")
+    var p_bonus_inf = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5), Float32(0.5), inf]:
+        p_bonus_inf.append(v)
+    refused = False
+    try:
+        _ = correct_sampled(p_bonus_inf, q_ok, 2, proposal, rng)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "+Inf bonus row must refuse by name")
+    # Negative q at the proposed token: refuse before
+    # any draw is consumed.
+    var p_ok = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5)]:
+        p_ok.append(v)
+    var q_neg = List[Float32]()
+    for v in [Float32(-0.5), Float32(0.5)]:
+        q_neg.append(v)
+    var rng2 = SpecRng(UInt64(13))
+    var state_before = rng2.state
+    refused = False
+    try:
+        _ = correct_sampled(p_ok, q_neg, 2, proposal, rng2)
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "negative q at proposed token must refuse")
+    assert_equal(
+        rng2.state, state_before, "sign refusal consumes zero draws"
+    )
+    # The residual refuses a negative entry by name.
+    var p_neg = List[Float32]()
+    for v in [Float32(0.5), Float32(-0.25)]:
+        p_neg.append(v)
+    var q_half = List[Float32]()
+    for v in [Float32(0.5), Float32(0.5)]:
+        q_half.append(v)
+    refused = False
+    try:
+        _ = spec_sample_residual(p_neg, q_half, Float64(0.5))
+    except e:
+        refused = String(e).find("spec_sampler_contract") != -1
+    assert_true(refused, "negative residual entry must refuse")
+
+
 def test_greedy_walk_prefix_bonus_and_refusals() raises:
     var p = List[Int]()
     for v in [10, 20, 30, 40]:

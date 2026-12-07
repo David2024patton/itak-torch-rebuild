@@ -304,12 +304,14 @@ def spec_sample_residual(
             or isinf(Float64(p[i]))
             or isnan(Float64(q[i]))
             or isinf(Float64(q[i]))
+            or p[i] < Float32(0.0)
+            or q[i] < Float32(0.0)
         ):
             raise Error(
                 "spec_sampler_contract: residual row element"
                 " at index "
                 + String(i)
-                + " is not finite (p="
+                + " is negative or not finite (p="
                 + String(p[i])
                 + ", q="
                 + String(q[i])
@@ -437,12 +439,19 @@ def correct_sampled(
         # would accept with accept_below = 1.0 (certain
         # acceptance of a corrupt row). Refuse by name
         # before any draw is consumed for this token.
-        if isnan(p_t) or isinf(p_t) or isnan(q_t) or isinf(q_t):
+        if (
+            isnan(p_t)
+            or isinf(p_t)
+            or isnan(q_t)
+            or isinf(q_t)
+            or p_t < 0.0
+            or q_t < 0.0
+        ):
             raise Error(
                 "spec_sampler_contract: correct_sampled row element"
                 " at position "
                 + String(k)
-                + " is not finite (p="
+                + " is negative or not finite (p="
                 + String(p_t)
                 + ", q="
                 + String(q_t)
@@ -478,5 +487,23 @@ def correct_sampled(
     var bonus_row = List[Float32](capacity=row_len)
     for i in range(row_len):
         bonus_row.append(p_rows[n * row_len + i])
+    # Cycle-3 fix G065 (S1-33): the bonus row gets the
+    # same G049 finiteness gate as every other arm of
+    # this walk; without it a NaN bonus row falls
+    # through spec_sample_from and silently mints
+    # token 0. The check consumes no RNG draws, so the
+    # documented n+1 draw accounting on full acceptance
+    # is unchanged for every valid row.
+    for i in range(row_len):
+        var bv = Float64(bonus_row[i])
+        if isnan(bv) or isinf(bv):
+            raise Error(
+                "spec_sampler_contract: correct_sampled bonus row"
+                " element at index "
+                + String(i)
+                + " is not finite ("
+                + String(bv)
+                + "); refusing a non-finite correction walk"
+            )
     var bonus = spec_sample_from(bonus_row, rng.next_f64())
     return SpecWalkOutcome(n, bonus, -1)

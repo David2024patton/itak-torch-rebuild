@@ -243,6 +243,9 @@ struct Tokenizer(Movable):
     # "rescan" because the dispatch tests for "queued"
     # exactly. Bit-identical by the parity proof.
     var merge_mode: String
+    # The file's tokenizer.ggml.pre, recorded at build
+    # (cycle-3 fix G162); empty when the file named none.
+    var pre: String
 
     def __init__(
         out self,
@@ -262,6 +265,7 @@ struct Tokenizer(Movable):
         unk: Int,
         pad: Int,
         merge_mode: String = "rescan",
+        pre: String = "",
     ):
         self.family = family
         self.tokens = tokens^
@@ -279,6 +283,7 @@ struct Tokenizer(Movable):
         self.unk = unk
         self.pad = pad
         self.merge_mode = merge_mode
+        self.pre = pre
 
     @staticmethod
     def build(var data: TokenizerData) raises -> Tokenizer:
@@ -300,6 +305,24 @@ struct Tokenizer(Movable):
                 "tokenizer_unsupported_model: unsupported"
                 " tokenizer.ggml.model family: "
                 + data.model
+            )
+        # Pre-tokenizer selection (cycle-3 fix G162,
+        # S1-48): the byte-level scanner in this tree is
+        # the GPT-4o / llama4 scanner, so "llama4" is the
+        # one pre name it implements. A file naming any
+        # other pre refuses by name instead of being
+        # silently encoded with the wrong splits; a file
+        # naming none keeps the standing behavior.
+        if data.has_pre and data.pre != "llama4":
+            _ = log_debug(
+                "tokenizer",
+                "refusing unsupported pre-tokenizer " + data.pre,
+            )
+            raise Error(
+                "tokenizer_unsupported_pre: unsupported"
+                " tokenizer.ggml.pre: "
+                + data.pre
+                + " (this build implements the llama4 scanner)"
             )
         if len(data.tokens) == 0:
             _ = log_debug("tokenizer", "refusing empty vocabulary")
@@ -424,7 +447,9 @@ struct Tokenizer(Movable):
             + " merges="
             + String(len(data.merges))
             + " specials="
-            + String(len(specials_texts)),
+            + String(len(specials_texts))
+            + " pre="
+            + (data.pre if data.has_pre else String("absent")),
         )
         var bos_id = data.bos_token_id
         var eos_id = data.eos_token_id
@@ -446,6 +471,8 @@ struct Tokenizer(Movable):
             eos_id,
             unk_id,
             pad_id,
+            "rescan",
+            data.pre if data.has_pre else String(""),
         )
 
     def family_kind(self) -> Int:

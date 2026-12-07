@@ -266,6 +266,30 @@ def test_digits_split_in_runs_of_at_most_three() raises:
     assert_equal(tok.decode(ids), "1234567")
 
 
+def test_unsupported_pre_refuses_by_name() raises:
+    # Cycle-3 fix G162 (S1-48): a TokenizerData naming a
+    # pre the built-in scanner does not implement refuses
+    # tokenizer_unsupported_pre at build; the supported
+    # pre ("llama4") builds and is recorded on the
+    # Tokenizer; an absent pre keeps the standing behavior.
+    var data = synthetic_data()
+    data.has_pre = True
+    data.pre = String("qwen2")
+    var refused = False
+    try:
+        _ = Tokenizer.build(data^)
+    except e:
+        refused = String(e).find("tokenizer_unsupported_pre") != -1
+    assert_true(refused, "unsupported pre must refuse by name")
+    var ok = synthetic_data()
+    ok.has_pre = True
+    ok.pre = String("llama4")
+    var tok = Tokenizer.build(ok^)
+    assert_equal(tok.pre, String("llama4"))
+    var absent = Tokenizer.build(synthetic_data())
+    assert_equal(absent.pre, String(""))
+
+
 def test_named_refusals() raises:
     var tok = Tokenizer.build(synthetic_data())
     # Unknown token id on decode.

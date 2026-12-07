@@ -27,7 +27,7 @@ Read in full text form (core sections read closely; Mamba-3 read end to end thro
 - SSD algorithm: chunk the sequence (block_len 64 in the reference code). Intra-chunk: quadratic dual form (attention-like, matmuls). Inter-chunk: recurrence over chunk-boundary states via the low-rank factorization (right B factors, center A scan, left C factors). Total cost O(T N^2) FLOPs, O(T N) memory, essentially all matmuls. 2-8x faster than Mamba-1's selective scan; allows ~8x larger states.
 - Architecture changes: all projections (A, B, C, X) produced in parallel at the start of the block (like Q, K, V); extra RMSNorm after the gate branch before the output projection (NormFormer-style, for stability at scale); head patterns named by attention analogy (MHA, MQA becomes multi-contract, and Mamba's own pattern is multi-input/multi-value: B and C are a single shared group across the X heads); tensor-parallel friendly.
 - State size comparison that matters for engine design: attention's state grows with T, SSM/SSD state is fixed at N. Inference FLOPs per token scale with N^2 for SSD, T*N for attention.
-- Results: Mamba-2 2.7B (Pile, 300B tokens) beats Mamba-2.8B, Pythia-2.8B, and Pythia-6.9B on downstream average.
+- Results: Mamba-2 2.7B (Pile, 300B tokens) beats Pythia-2.8B and Pythia-6.9B on downstream average.
 
 ## Mamba-3, "Mamba-3: Improved Sequence Modeling using State Space Principles"
 

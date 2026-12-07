@@ -98,6 +98,24 @@ build_fixture "$TMP/badentry"
 printf 'README.md\n' >> "$TMP/badentry/lists/core.txt"
 expect_refusal "$TMP/badentry" test_list_bad_entry README.md
 
+# Case 9: discovery completeness on the real tree. The
+# assembler must accept the real lists and claim every
+# test_*.mojo on disk exactly once (the helper itself refuses
+# duplicates and unclaimed files; here the counts must agree).
+# Claims run through two channels: the module lists (the
+# assembler's TestSuite lines) and lists/assets.txt, which
+# claims the non-TestSuite test_*.mojo files by name (the
+# tokenizer parity harness is the standing example: a
+# TestSuite-shaped name with an explicit gate leg in
+# run_tests.sh instead). Both channels count here.
+real_out=$(bash "$HELPER" tests) || fail "real tree assembly refused"
+listed=$(printf '%s\n' "$real_out" | grep -c '^tests/test_.*\.mojo$')
+asset_claimed=$(grep -v '^[[:space:]]*#' tests/lists/assets.txt | grep -c '^test_.*\.mojo$')
+ondisk=$(ls tests/test_*.mojo | wc -l)
+[ "$((listed + asset_claimed))" -eq "$ondisk" ] \
+    || fail "real tree: $listed listed + $asset_claimed asset-claimed vs $ondisk on disk"
+
+
 # Case 10 (negative control): a planted unclaimed shell gate
 # on disk fires the unclaimed alarm and names the file (the
 # completeness gate covers shell harnesses, not only
@@ -143,22 +161,5 @@ expect_refusal "$TMP/roguefixture" test_list_unclaimed_file rogue_fixture.bin
 build_fixture "$TMP/roguepy"
 : > "$TMP/roguepy/gen_rogue.py"
 expect_refusal "$TMP/roguepy" test_list_unclaimed_file gen_rogue.py
-
-# Case 9: discovery completeness on the real tree. The
-# assembler must accept the real lists and claim every
-# test_*.mojo on disk exactly once (the helper itself refuses
-# duplicates and unclaimed files; here the counts must agree).
-# Claims run through two channels: the module lists (the
-# assembler's TestSuite lines) and lists/assets.txt, which
-# claims the non-TestSuite test_*.mojo files by name (the
-# tokenizer parity harness is the standing example: a
-# TestSuite-shaped name with an explicit gate leg in
-# run_tests.sh instead). Both channels count here.
-real_out=$(bash "$HELPER" tests) || fail "real tree assembly refused"
-listed=$(printf '%s\n' "$real_out" | grep -c '^tests/test_.*\.mojo$')
-asset_claimed=$(grep -v '^[[:space:]]*#' tests/lists/assets.txt | grep -c '^test_.*\.mojo$')
-ondisk=$(ls tests/test_*.mojo | wc -l)
-[ "$((listed + asset_claimed))" -eq "$ondisk" ] \
-    || fail "real tree: $listed listed + $asset_claimed asset-claimed vs $ondisk on disk"
 
 echo "test_list_check_test: PASS"

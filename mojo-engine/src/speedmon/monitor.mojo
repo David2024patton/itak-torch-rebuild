@@ -68,6 +68,41 @@ struct SpeedMonitor[S: MetricsSource](Movable):
     var cur_start_ns: Int64
     var cur_tokens: Int
 
+    @staticmethod
+    def new(
+        enabled: Bool,
+        slice_ms: Int,
+        ring_slices: Int,
+        var source: Self.S,
+    ) raises -> SpeedMonitor[Self.S]:
+        """The validating constructor (cycle-3 critic fix
+        G066): slice_ms <= 0 refuses speedmon_bad_slice
+        and ring_slices <= 0 refuses speedmon_bad_ring,
+        both by name through the diag seam, before any
+        state exists. The raw __init__ stays for the
+        config-guarded construction paths, whose parser
+        already refuses non-positive values; a direct
+        caller who skips that parser comes through here,
+        because with slice_ns == 0 record_tokens would
+        spin forever closing zero-width slices and with
+        ring_capacity == 0 _close_slice would trap on
+        the modulo."""
+        if slice_ms <= 0:
+            var _msg = (
+                "speedmon_bad_slice: slice_ms must be positive, got "
+                + String(slice_ms)
+            )
+            _ = log_debug("speedmon", "refusing: " + _msg)
+            raise Error(_msg)
+        if ring_slices <= 0:
+            var _msg2 = (
+                "speedmon_bad_ring: ring_slices must be positive, got "
+                + String(ring_slices)
+            )
+            _ = log_debug("speedmon", "refusing: " + _msg2)
+            raise Error(_msg2)
+        return SpeedMonitor[Self.S](enabled, slice_ms, ring_slices, source^)
+
     def __init__(
         out self,
         enabled: Bool,
@@ -155,15 +190,27 @@ struct SpeedMonitor[S: MetricsSource](Movable):
         """Close the tail slice at now_ns and end the
         run. The tail keeps its true partial width, so
         its rate is honest; a finish at or before the
-        slice start with no tokens closes nothing (there
-        is no window to report)."""
+        slice start with tokens still open folds those
+        tokens into the run totals instead of minting a
+        zero-width slice whose rate would read as a
+        measured 0 tok/s, and with no tokens it closes
+        nothing (there is no window to report)."""
         if not self.enabled or not self.open:
             return
         var width = now_ns - self.cur_start_ns
-        if width > 0 or self.cur_tokens > 0:
-            if width <= 0:
-                width = Int64(0)
+        if width > 0:
             self._close_slice(width)
+        elif self.cur_tokens > 0:
+            # No measurable window: credit the tokens to the run
+            # totals without minting a zero-width slice whose
+            # rate would read as a measured 0 tok/s.
+            self.tokens_total += self.cur_tokens
+            self.cur_tokens = 0
+            _ = log_debug(
+                "speedmon",
+                "finish_clamped: tail tokens folded into run totals"
+                " (no measurable window)",
+            )
         self.open = False
 
     def retained_slices(self) -> List[SpeedSlice]:

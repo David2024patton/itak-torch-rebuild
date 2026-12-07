@@ -12,7 +12,7 @@
 # so a token reported at t=100 ms lands in the second
 # slice, not the first.
 
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from generate.generate import ForwardModel, generate
 from speedmon import (
@@ -343,6 +343,74 @@ def test_monitored_twin_matches_plain_loop() raises:
     var s = mon.summary()
     assert_equal(s.tokens_total, 2)
     assert_true(s.windows_total >= 1)
+
+
+def test_new_refuses_bad_slice_and_ring() raises:
+    # Cycle-3 critic fix G066 (S1-37): the validating
+    # factory refuses non-positive slice / ring values
+    # by name, before any monitor state exists.
+    var refused = 0
+    try:
+        _ = SpeedMonitor[SyntheticSource].new(
+            True, 0, 8, SyntheticSource()
+        )
+    except e:
+        if String(e).find("speedmon_bad_slice") != -1:
+            refused += 1
+    try:
+        _ = SpeedMonitor[SyntheticSource].new(
+            True, -1, 8, SyntheticSource()
+        )
+    except e:
+        if String(e).find("speedmon_bad_slice") != -1:
+            refused += 1
+    try:
+        _ = SpeedMonitor[SyntheticSource].new(
+            True, 100, 0, SyntheticSource()
+        )
+    except e:
+        if String(e).find("speedmon_bad_ring") != -1:
+            refused += 1
+    try:
+        _ = SpeedMonitor[SyntheticSource].new(
+            True, 100, -1, SyntheticSource()
+        )
+    except e:
+        if String(e).find("speedmon_bad_ring") != -1:
+            refused += 1
+    assert_equal(refused, 4)
+
+
+def test_new_builds_minimal_monitor() raises:
+    # The smallest legal values build, record, and
+    # finish correctly (S1-37's proof).
+    var mon = SpeedMonitor[SyntheticSource].new(
+        True, 1, 1, SyntheticSource()
+    )
+    mon.begin(Int64(0))
+    mon.record_step(MS // 2)
+    mon.finish(MS)
+    var s = mon.summary()
+    assert_equal(s.tokens_total, 1)
+    assert_equal(s.windows_total, 1)
+    assert_false(mon.open)
+
+
+def test_finish_same_tick_folds_tail_tokens() raises:
+    # Cycle-3 critic fix G066 (S2E-F9): begin, record,
+    # and finish all in the same tick: the tail token
+    # folds into the run totals, windows_total is
+    # unchanged by the tail, and no retained slice is
+    # a zero-width slice carrying tokens.
+    var mon = SpeedMonitor[SyntheticSource](True, 100, 8, SyntheticSource())
+    mon.begin(Int64(500))
+    mon.record_step(Int64(500))
+    mon.finish(Int64(500))
+    var s = mon.summary()
+    assert_equal(s.windows_total, 0)
+    assert_equal(s.tokens_total, 1)
+    for sl in mon.retained_slices():
+        assert_false(sl.width_ns == 0 and sl.tokens > 0)
 
 
 def main() raises:

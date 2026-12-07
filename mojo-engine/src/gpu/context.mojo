@@ -644,7 +644,12 @@ struct GpuRuntime(Movable):
         for entry (rope_span_position), but the host and
         device buffers are created fresh for this call,
         written once, and never refilled; ownership passes
-        to the caller.
+        to the caller. That guarantee holds only on the
+        default per_call route: on the ring4 route
+        (MOJO_ENGINE_ROPE_SPAN_POOL=ring4) the returned
+        handle is a ring slot the runtime keeps and
+        rewrites every fourth call, so callers must not
+        hold it across later span calls.
 
         Why private: the shared span cache this replaces
         was refilled in place whenever its (start, vectors,

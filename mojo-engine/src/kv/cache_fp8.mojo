@@ -62,8 +62,9 @@
 # kv_* set and the kv_checkpoint_* set), so a refusal
 # reads the same whichever store raised it.
 #
-# The prefix pool for this route (PrefixPoolFp8) lives
-# here with the cache: it stores codes AND scales,
+# The prefix pool for this route (PrefixPoolFp8) lives in
+# kv/prefix_fp8.mojo (split out, cycle-2 G115); this file
+# re-exports it. The pool: it stores codes AND scales,
 # records cache_dtype "fp8", and shares kv/prefix.mojo's
 # salted identity machinery unchanged. One difference
 # from the BF16 pool, by necessity: materialize writes

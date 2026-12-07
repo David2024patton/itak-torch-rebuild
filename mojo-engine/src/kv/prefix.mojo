@@ -337,7 +337,7 @@ struct PrefixPool(Copyable, Movable):
     var max_blocks: Int
     # The cache dtype this pool's rows are stored under
     # (Pathways Stage 1): "f32" for this pool, whose rows
-    # are f32 verbatim. The BF16 pool in kv/cache_bf16
+    # are f32 verbatim. The BF16 pool in kv/prefix_bf16
     # records "bf16". Materialize refuses across the
     # record (path_combo_prefix_dtype_mismatch): a pool
     # never reinterprets another route's rows.
@@ -450,7 +450,7 @@ struct PrefixPool(Copyable, Movable):
         f32 verbatim, so a pool recording anything else
         refuses at its store / materialize doors through
         check_prefix_cache_dtype; the BF16 pool that
-        actually holds bf16 rows lives in kv/cache_bf16.
+        actually holds bf16 rows lives in kv/prefix_bf16.
         This constructor exists so the dtype record and
         its refusal are exercisable, and so later stages
         stamp their pools through one door."""

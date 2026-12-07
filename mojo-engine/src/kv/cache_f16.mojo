@@ -69,8 +69,9 @@
 # kv_checkpoint_* family), so a refusal reads the same
 # whichever store raised it.
 #
-# The prefix pool for this route (PrefixPoolF16) lives
-# here with the cache: it stores FP16 bit rows, records
+# The prefix pool for this route (PrefixPoolF16) lives in
+# kv/prefix_f16.mojo (split out, cycle-2 G115); this file
+# re-exports it. The pool: it stores FP16 bit rows, records
 # cache_dtype "f16", and shares kv/prefix.mojo's salted
 # identity machinery unchanged (same hashes, same
 # isolation refusal, same stats shape). A pool serves

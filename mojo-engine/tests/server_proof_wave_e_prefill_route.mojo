@@ -23,6 +23,11 @@
 # (k1_check metrics) and the finished-logits argmax must
 # agree exactly. Verdict bar (the Wave C/D full-forward
 # class): cosine >= 0.999999, rel <= 1e-4, argmax exact.
+# Each arm also decodes 8 greedy tokens after the timed
+# prefill (untimed; cycle-3 fix G179): the two arms'
+# continuations must be exactly equal at every size, so
+# a route whose rows agree at the bar but whose decode
+# diverges still fails the proof.
 #
 # The routing output: per length, both arms' min-of-rounds
 # ms; WAVE_E_CROSSOVER names the smallest measured length
@@ -67,10 +72,13 @@ def arm_prefill(
     tiled_min: Int,
     gemm_min: Int,
     tokens: List[Int],
-) raises -> Tuple[Int, Int, List[Float32], Int]:
+) raises -> Tuple[Int, Int, List[Float32], Int, List[Int]]:
     """One fresh model, one timed forward_rows over the
     prompt. Returns (load_ms, prefill_ms, last_hidden,
-    argmax)."""
+    argmax, continuation): the continuation is the 8
+    greedy decode token ids after the timed prefill (the
+    prefill argmax, then 7 stepped argmaxes), untimed
+    (cycle-3 fix G179)."""
     var t0 = perf_counter_ns()
     var model = GpuGlimmerModel.open(
         path, PROOF_CONTEXT_LEN, budget, gemm_min, tiled_min, ROUTE_MIN_TOKENS
@@ -81,7 +89,14 @@ def arm_prefill(
     var prefill_ms = Int((perf_counter_ns() - t1) // 1_000_000)
     var logits = model.logits(hidden.copy())
     var argmax = greedy_argmax(logits)
-    return (load_ms, prefill_ms, hidden^, argmax)
+    var continuation = List[Int]()
+    continuation.append(argmax)
+    var next_id = argmax
+    for i in range(7):
+        var h = model.step(next_id, len(tokens) + i)
+        next_id = greedy_argmax(model.logits(h))
+        continuation.append(next_id)
+    return (load_ms, prefill_ms, hidden^, argmax, continuation^)
 
 
 def compare_rows(a: List[Float32], b: List[Float32]) -> Tuple[Float64, Float64]:
@@ -127,6 +142,7 @@ def run() raises:
         var rows_ms = List[Int]()
         var ref_hidden = List[Float32]()
         var ref_argmax = -1
+        var ref_continuation = List[Int]()
         for round in range(2):
             for arm in range(2):
                 var is_batch = (arm + round) % 2 == 0
@@ -162,8 +178,14 @@ def run() raises:
                 if ref_argmax == -1:
                     ref_hidden = res[2].copy()
                     ref_argmax = res[3]
+                    ref_continuation = res[4].copy()
                 else:
                     var cmp = compare_rows(res[2], ref_hidden)
+                    var cont_match = len(res[4]) == len(ref_continuation)
+                    if cont_match:
+                        for ci in range(len(ref_continuation)):
+                            if res[4][ci] != ref_continuation[ci]:
+                                cont_match = False
                     print(
                         "WAVE_E_ROUTE_COMPARE n="
                         + String(n)
@@ -177,11 +199,14 @@ def run() raises:
                         + String(cmp[1])
                         + " argmax_match="
                         + String(1 if res[3] == ref_argmax else 0)
+                        + " continuation_match="
+                        + String(1 if cont_match else 0)
                     )
                     if (
                         cmp[0] > 1.0e-4
                         or cmp[1] < 0.999999
                         or res[3] != ref_argmax
+                        or not cont_match
                     ):
                         ok = False
         var b_min = batch_ms[0] if batch_ms[0] < batch_ms[1] else batch_ms[1]

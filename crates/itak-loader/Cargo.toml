@@ -9,6 +9,7 @@ description = "The loader bridge of the iTaK Torch Rust engine (ARCHITECTURE.md 
 [dependencies]
 dflash = { path = "../dflash" }
 gguf = { path = "../gguf" }
+engine-diag = { path = "../engine-diag" }
 muse-glimmer = { path = "../muse-glimmer" }
 
 [dev-dependencies]

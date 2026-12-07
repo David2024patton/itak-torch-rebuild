@@ -20,6 +20,12 @@
 //!   module owns one static channel configured with its own env
 //!   var name and line prefix, so the per-module surface (flag,
 //!   env var, prefix) is unchanged.
+//!
+//! One documented exception: `torch-math` keeps its own private
+//! flag channel. That crate is dependency-free by design (its
+//! Cargo.toml states the intent), so it cannot take this crate as
+//! a dependency; it is the single named exception to the
+//! consolidation, not silent drift.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -140,6 +146,20 @@ impl FlagChannel {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+}
+
+/// The shared emission macro for flag channels: the gated,
+/// formatted emit that the flag-shaped crates used to copy per
+/// crate. A crate binds it to its own channel in its `diag`
+/// module (for example `flag_diag!(CHANNEL; "x={x}")`), so the
+/// gating and formatting body lives here, once.
+#[macro_export]
+macro_rules! flag_diag {
+    ($channel:expr; $($arg:tt)*) => {
+        if $channel.debug_enabled() {
+            $channel.emit_debug(&::std::format!($($arg)*));
+        }
+    };
 }
 
 #[cfg(test)]

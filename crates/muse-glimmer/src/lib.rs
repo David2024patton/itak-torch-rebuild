@@ -59,7 +59,7 @@ mod testkit;
 pub use cache::{Cache, PositionCache};
 pub use compute::{AttentionRequest, Compute, UnimplementedCompute};
 pub use config::{GlimmerConfig, ARCHITECTURE};
-pub use diag::{Diag, NullDiag, StderrDiag};
+pub use diag::{stderr_diag, Diag, NullDiag, StderrDiag};
 pub use error::{GlimmerError, Result};
 pub use layer::{LayerKind, PatternSource};
 pub use metadata::{MapMetadata, Metadata};

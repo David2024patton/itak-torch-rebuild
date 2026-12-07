@@ -11,6 +11,7 @@ description = "Strict GGUF v3 loader: header, metadata, tensor directory, and f3
 # mapped, not read into anonymous RAM. This is the crate's only
 # dependency; the parser, metadata, and dequantizers are std-only.
 memmap2 = "0.9"
+engine-diag = { path = "../engine-diag" }
 
 [lints]
 workspace = true

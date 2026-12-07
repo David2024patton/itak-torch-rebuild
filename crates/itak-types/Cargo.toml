@@ -8,3 +8,6 @@ description = "The shared Rust types of the iTaK Torch engine (docs/RULES.md con
 
 [lints]
 workspace = true
+
+[dependencies]
+engine-diag = { path = "../engine-diag" }

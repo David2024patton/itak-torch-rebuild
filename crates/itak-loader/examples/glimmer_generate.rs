@@ -42,7 +42,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use muse_glimmer::{GlimmerModel, PositionCache, StderrDiag};
+use muse_glimmer::{stderr_diag, GlimmerModel, PositionCache};
 use tokenizer::{TokenType, Tokenizer, TokenizerData};
 
 /// EXPERIMENT ONLY (overnight logit-scale run, 2026-11-05): the
@@ -332,7 +332,7 @@ fn run(
         if gpu_trait { "wgpu-trait" } else { "cpu" },
         t_backend.elapsed().as_millis()
     );
-    let model = GlimmerModel::with_diag(cfg, weights, backend, Arc::new(StderrDiag));
+    let model = GlimmerModel::with_diag(cfg, weights, backend, Arc::new(stderr_diag()));
     let mut cache = PositionCache::new();
 
     let mut generated: Vec<u32> = Vec::new();

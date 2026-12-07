@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use cpu_compute::CpuCompute;
-use muse_glimmer::{Compute, GlimmerConfig, GlimmerModel, PositionCache, StderrDiag, Weights};
+use muse_glimmer::{stderr_diag, Compute, GlimmerConfig, GlimmerModel, PositionCache, Weights};
 use tokenizer::{TokenType, Tokenizer, TokenizerData};
 
 use crate::sampler::{Sampler, SamplerConfig};
@@ -749,7 +749,7 @@ fn generate_inner(
         loaded.cfg.clone(),
         loaded.weights.clone(),
         Box::new(CpuCompute::new()),
-        Arc::new(StderrDiag),
+        Arc::new(stderr_diag()),
     );
     let mut cache = PositionCache::new();
     let mut sampler = Sampler::new(sampler_cfg);

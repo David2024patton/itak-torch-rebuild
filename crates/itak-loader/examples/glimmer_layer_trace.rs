@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use muse_glimmer::{GlimmerModel, PositionCache, StderrDiag, TraceLog};
+use muse_glimmer::{stderr_diag, GlimmerModel, PositionCache, TraceLog};
 use tokenizer::{TokenType, Tokenizer, TokenizerData};
 
 /// The prompt ids Integration Run B fed both engines, from
@@ -192,7 +192,7 @@ fn run(
         cfg,
         weights,
         Box::new(cpu_compute::CpuCompute::new()),
-        Arc::new(StderrDiag),
+        Arc::new(stderr_diag()),
     );
     let mut cache = PositionCache::new();
     let mut log = TraceLog::new(first_n);

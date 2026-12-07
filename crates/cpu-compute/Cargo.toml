@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 attention.workspace = true
+engine-diag = { path = "../engine-diag" }
 gguf.workspace = true
 muse-glimmer.workspace = true
 torch-math.workspace = true

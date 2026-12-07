@@ -4,24 +4,14 @@
 //! same shape and a host can route them wherever its own
 //! diagnostics go.
 //!
-//! The trait and the dropping sink live here. Each consuming
+//! The trait and the dropping sink live in the `engine-diag`
+//! crate, the single home of both diag shapes, and are
+//! re-exported here for this crate's consumers. Each consuming
 //! crate keeps only its own stderr sink, whose line format is
 //! that crate's historical operator log format and therefore
 //! not shared.
 
-/// One sink for structured diagnostic events.
-pub trait Diag: Send + Sync {
-    /// Record one event: a dotted name plus `key=value` detail fields.
-    fn event(&self, name: &str, detail: &str);
-}
-
-/// A sink that drops every event (tests and quiet embeddings).
-#[derive(Debug, Default)]
-pub struct NullDiag;
-
-impl Diag for NullDiag {
-    fn event(&self, _name: &str, _detail: &str) {}
-}
+pub use engine_diag::{Diag, NullDiag};
 
 #[cfg(test)]
 mod tests {

@@ -8,3 +8,6 @@ description = "Muse Glimmer architecture module for the iTaK Torch Rust engine: 
 
 [lints]
 workspace = true
+
+[dependencies]
+engine-diag = { path = "../engine-diag" }

@@ -19,7 +19,7 @@ use engine_diag::FlagChannel;
 
 /// This crate's flag channel: the `ITAK_KV_DEBUG` env twin and the
 /// `[itak-kv::diag]` line prefix.
-static CHANNEL: FlagChannel = FlagChannel::new("ITAK_KV_DEBUG", "itak-kv::diag");
+pub(crate) static CHANNEL: FlagChannel = FlagChannel::new("ITAK_KV_DEBUG", "itak-kv::diag");
 
 /// Turn debug logging on or off at runtime.
 pub fn set_debug_enabled(enabled: bool) {
@@ -53,15 +53,17 @@ pub(crate) fn captured_lines() -> Vec<String> {
 
 /// Emit one structured diagnostic line to stderr when debug is on.
 ///
-/// Usage: `crate::diag!("put tokens={} bytes={}", n, bytes)`.
+/// Usage: `crate::diag!("put tokens={} bytes={}", ...)`. The gating and
+/// formatting body is the shared `engine_diag::flag_diag` macro;
+/// this binding only ties it to this crate's channel.
 #[macro_export]
 macro_rules! diag {
     ($($arg:tt)*) => {
-        if $crate::diag::debug_enabled() {
-            $crate::diag::emit_debug(&::std::format!($($arg)*));
-        }
+        ::engine_diag::flag_diag!($crate::diag::CHANNEL; $($arg)*)
     };
 }
+
+#[cfg(test)]
 
 #[cfg(test)]
 mod tests {

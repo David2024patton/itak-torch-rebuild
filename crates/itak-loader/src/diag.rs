@@ -17,26 +17,31 @@
 //!   kind of value is exactly the fact a debugging session needs, and
 //!   the `Metadata` trait's `Option` return has no room to carry it).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+// The error level below stays local on purpose: `FlagChannel`
+// has no ungated emit, and refusals must emit with debug off, so
+// the ungated error path (and its test capture) is not part of
+// the migrated flag channel.
 
-static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
+use engine_diag::FlagChannel;
+
+/// This crate's flag channel, on the shared `engine_diag`
+/// machinery: the `ITAK_LOADER_DEBUG` env twin. The configured
+/// prefix is `itak-loader][debug` because `FlagChannel` wraps its
+/// prefix in one pair of brackets and this crate's historical
+/// debug lines carry two tags, `[itak-loader][debug]`; the
+/// emitted line is unchanged.
+static CHANNEL: FlagChannel = FlagChannel::new("ITAK_LOADER_DEBUG", "itak-loader][debug");
 
 /// Turn structured debug logging on or off for the whole process.
 pub fn set_debug_enabled(enabled: bool) {
-    DEBUG_ENABLED.store(enabled, Ordering::Relaxed);
+    CHANNEL.set_debug_enabled(enabled);
 }
 
 /// Whether debug logging is active: the explicit flag, or
 /// `ITAK_LOADER_DEBUG` present in the environment (any value other
 /// than `0`).
 pub fn debug_enabled() -> bool {
-    if DEBUG_ENABLED.load(Ordering::Relaxed) {
-        return true;
-    }
-    match std::env::var("ITAK_LOADER_DEBUG") {
-        Ok(v) => v != "0" && !v.is_empty(),
-        Err(_) => false,
-    }
+    CHANNEL.debug_enabled()
 }
 
 /// Emit one structured debug line if diagnostics are enabled.
@@ -47,7 +52,7 @@ pub fn debug_enabled() -> bool {
 /// dependency-free.
 pub fn debug(event: &str, fields: &str) {
     if debug_enabled() {
-        eprintln!("[itak-loader][debug] event={event} {fields}");
+        CHANNEL.emit_debug(&format!("event={event} {fields}"));
     }
 }
 

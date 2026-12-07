@@ -167,6 +167,7 @@ name = "cpu-compute"
 version = "0.1.0"
 dependencies = [
  "attention",
+ "engine-diag",
  "gguf",
  "muse-glimmer",
  "torch-math",
@@ -311,6 +312,7 @@ dependencies = [
 name = "gguf"
 version = "0.1.0"
 dependencies = [
+ "engine-diag",
  "memmap2",
 ]
 
@@ -476,6 +478,7 @@ version = "0.1.0"
 dependencies = [
  "cpu-compute",
  "dflash",
+ "engine-diag",
  "gguf",
  "muse-glimmer",
  "tokenizer",
@@ -499,6 +502,9 @@ dependencies = [
 [[package]]
 name = "itak-types"
 version = "0.1.0"
+dependencies = [
+ "engine-diag",
+]
 
 [[package]]
 name = "jni-sys"
@@ -635,6 +641,9 @@ dependencies = [
 [[package]]
 name = "muse-glimmer"
 version = "0.1.0"
+dependencies = [
+ "engine-diag",
+]
 
 [[package]]
 name = "naga"

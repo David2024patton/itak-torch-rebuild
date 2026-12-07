@@ -265,3 +265,66 @@ modules the build order adds), each independently testable,
 each with the diag seam wired and named refusals for bad
 inputs from birth. Operational limits are config with defaults
 (`src/config/`), never compiled-in constants.
+
+## Module contract: speedmon (the effective speed monitor)
+
+Owns: achieved performance during generation runs, sampled in
+fine time slices: tokens per second, GPU shader clock, board
+power, and busy percent, so reported settings can be checked
+against real behavior (landed 2026-12-04, David's order; the
+module law's contract section for src/speedmon/, added at
+cycle 3, G314).
+
+Files, one job each: slice.mojo (the slice type and the pure
+summary math), source.mojo (the MetricsSource seam and the
+synthetic source), sysfs.mojo (the device source over the
+server's amdgpu sysfs counters), monitor.mojo (the monitor
+itself: ring, totals, diag and telemetry emission),
+wiring.mojo and wiring_device.mojo (the monitored generation
+loops the runners choose when the switch is on).
+
+Interface: a generation loop reports each committed decode
+token with its perf_counter_ns reading; reports accumulate
+into time slices (default 100 ms) that close in order, each
+sampling the metrics source once at its close. A reading the
+source cannot supply is recorded ABSENT, never as a number,
+in the struct, the diag line, and the span alike.
+
+Refusals: the monitor raises none of its own; an unreadable
+counter is ABSENT data, not an error. The monitored loops
+keep the generate family's named refusals (for example
+generate_empty_prompt).
+
+Knobs (config/speedmon.mojo, all BEHAVIOR class):
+MOJO_ENGINE_SPEED_MONITOR (the switch, off by default),
+MOJO_ENGINE_SPEEDMON_SLICE_MS (100),
+MOJO_ENGINE_SPEEDMON_RING_SLICES (1024).
+
+## Module contract: reasons (the reason ledger)
+
+Owns: the engine's queryable record of why it refused,
+capped, gated, or slowed down (Order 2 module 2, built
+2026-12-04; the module law's contract section for
+src/reasons/, added at cycle 3, G314).
+
+Files, one job each: entry.mojo (what one entry is, and the
+classifier that reads verdicts off diag seam lines),
+ledger.mojo (the bounded store and its queries), seam.mojo
+(the wiring: construction from config, the dispatch choke
+point, the readback dump, the one-shot path for early
+refusals).
+
+Interface: ledger_from_knobs builds the ledger from config;
+record_dispatch_decisions files the dispatch table's
+decisions at the choke point; print_reason_dump is the
+readback; report_reason_oneshot records a refusal that
+happens before a ledger exists. Entry kinds: KIND_REFUSAL,
+KIND_CAP, KIND_GATE, KIND_SLOWDOWN.
+
+Refusals: the ledger records refusals; it raises none of
+its own. A full ledger sheds by its configured bound rather
+than failing the work it is recording.
+
+Knobs (config/reasons.mojo, restart-only, off by default):
+MOJO_ENGINE_REASON_LEDGER (the switch) and
+MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES (the bound).

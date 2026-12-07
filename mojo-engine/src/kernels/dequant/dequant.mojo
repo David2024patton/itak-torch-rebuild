@@ -736,7 +736,10 @@ def dequant_i32_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
 
 def dequant_i64_row(w: List[UInt8], elements: Int) raises -> List[Float32]:
     """I64 -> F32 narrows through f64 (stated, never silent):
-    only magnitudes below 2^24 survive exactly."""
+    an integer survives exactly iff it is representable in
+    f32 - every magnitude below 2^24, and above that only
+    values with at most 24 significant bits; all others
+    round to the nearest representable f32."""
     _dequant_check("I64", elements, 1, 8, w)
     var out = List[Float32](capacity=elements)
     out.resize(elements, Float32(0.0))

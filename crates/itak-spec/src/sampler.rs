@@ -598,7 +598,6 @@ mod tests {
         // Hand-built adversarial rows: maxima duplicated across
         // lane boundaries, all-special rows, signed-zero pairs.
         let fixed: Vec<Vec<f32>> = vec![
-            Vec::new(),
             vec![f32::NAN; 64],
             vec![f32::NEG_INFINITY; 65],
             vec![0.0, -0.0],
@@ -642,6 +641,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "argmax_f32: empty logits row")]
+    fn argmax_refuses_an_empty_row_by_name() {
+        // Reconciliation with G145: an empty row is a caller bug
+        // and refuses by name through the shared scalar scan this
+        // crate's argmax delegates small rows to, so the empty row
+        // no longer takes part in the equivalence sweep above.
+        let _ = argmax(&[]);
     }
 
     #[test]

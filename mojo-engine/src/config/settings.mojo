@@ -19,7 +19,8 @@
 #
 # Sections are the config module names (core, model,
 # attention, kernels, prefill, spec, lookup, load_plan,
-# prefix, sampler, dispatch, serve, telemetry, speedmon, paths). Keys are the env
+# prefix, kv, sampler, dispatch, serve, telemetry,
+# speedmon, paths, tokenizer, reasons). Keys are the env
 # names with the MOJO_ENGINE_ prefix dropped. A file value
 # is parsed by the exact parse_* def that parses the env
 # value, so every named refusal (mojo_engine_config: ...)

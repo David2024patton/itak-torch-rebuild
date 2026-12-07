@@ -47,10 +47,13 @@
 # entries; their keys miss loudly instead.
 #
 # Identity law: entry.identity is True only where the
-# variant's arithmetic is the reference path's own (the
-# reference variant itself, and the verify GEMV twin, which
-# delegates per row to the decode GEMV twin and is proven
-# bit-identical on host). Everything else carries the
+# row's cited evidence proves the variant byte-identical
+# to the reference path for that key (the definition in
+# dispatch/keys.mojo, which the pairing test mode
+# checks). A row whose evidence proves identity only to
+# another non-reference variant, or only
+# route/provisioning equivalence, carries identity=False
+# with that evidence named in its tolerance. Everything else carries the
 # tolerance class its wave declared (fp16-class for WMMA,
 # golden-gated card proof for the fusions and VDR), and the
 # pairing test mode (tests/test_dispatch_pairing.mojo)

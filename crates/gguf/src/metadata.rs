@@ -106,9 +106,11 @@ impl MetadataValue {
     }
 
     /// View as f64: exact for f32/f64, and for integers only when
-    /// the value converts to f64 and back exactly (integers beyond
-    /// 2^53 round silently in f64, so they have no f64 view at all
-    /// and readers refuse through the named mismatch).
+    /// the value converts to f64 and back exactly. Every integer
+    /// at or below 2^53 in magnitude is exact in f64; larger
+    /// integers are not all exact, so no view or conversion in
+    /// this path grants an integer above the bound, and readers
+    /// refuse those through the named mismatch.
     fn as_f64(&self) -> Option<f64> {
         const TWO_POW_53: u64 = 1 << 53;
         match self {
@@ -539,10 +541,11 @@ mod tests {
 
     #[test]
     fn get_f64_refuses_integers_beyond_exact_range() {
-        // 2^53 is the largest integer f64 holds exactly and reads
-        // fine; 2^53 + 1 rounds to 2^53 in f64, so both the signed
-        // and unsigned routes must return no view and get_f64 must
-        // refuse through the named mismatch.
+        // Every integer at or below 2^53 in magnitude is exact in
+        // f64 and reads fine; larger integers are not all exact
+        // (2^53 + 1 rounds to 2^53 in f64), so both the signed and
+        // unsigned routes must return no view for them and get_f64
+        // must refuse through the named mismatch.
         let md = Metadata::from_entries(vec![
             (
                 "lane_f64_probe.exact".to_string(),

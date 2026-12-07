@@ -15,8 +15,13 @@ pub enum Value {
     Null,
     /// JSON true or false.
     Bool(bool),
-    /// A JSON number, held as f64 (token ids and counts in this
-    /// protocol are far below 2^53, so the representation is exact).
+    /// A JSON number, held as f64. Every integer at or below
+    /// 2^53 in magnitude is exact in f64, and token ids and counts
+    /// in this protocol are far below that bound, so their
+    /// representation is exact; larger integers are not all
+    /// exact, JSON literals above the bound round at parse time,
+    /// and no view or conversion in these paths grants an
+    /// integer above the bound.
     Num(f64),
     /// A JSON string, fully unescaped.
     Str(String),
@@ -69,7 +74,8 @@ impl Value {
     }
 
     /// The numeric value as u64, if it is a non-negative integer
-    /// exactly representable in f64 (at or below 2^53).
+    /// at or below 2^53 in magnitude, the range in which every
+    /// integer is exact in f64.
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             Value::Num(n) if *n >= 0.0 && n.fract() == 0.0 && *n <= 9_007_199_254_740_992.0 => {

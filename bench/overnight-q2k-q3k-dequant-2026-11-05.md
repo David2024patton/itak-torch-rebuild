@@ -1,7 +1,7 @@
 # Q2_K / Q3_K dequantizers: port and cross-check against ggml (2026-11-05)
 
 Branch `lane/overnight-q2q3` (from main `bda7ff5`). Verdict up front:
-**both dequantizers are bit-exact against ggml's reference implementation on every vector tried: 223,744 values, 0 diffs, measured with the cross-check harness built against a local llama.cpp checkout whose six relevant ggml texts were verified byte-identical to the server tree's by sha256 prefix; the server-tree run of the same harness was still queued at filing time (see 'Where the harness ran').**
+**both dequantizers are bit-exact against ggml's reference implementation on every vector tried: 223,744 values, 0 diffs, measured with the cross-check harness built against a local llama.cpp checkout whose six relevant ggml texts were verified prefix-identical at 16 hex digits to the server tree's by sha256 prefix; the server-tree run of the same harness was still queued at filing time (see 'Where the harness ran').**
 
 ## What landed
 
@@ -96,7 +96,7 @@ still queued and will drop its outputs and `SHA256SUMS` in
 The results below come from the identical harness built locally
 against the checkout at
 `~/workspace/meta-cookbook/build-site/repos/ggerganov__llama.cpp/`,
-after verifying that checkout's ggml is byte-identical to the
+after verifying that checkout's ggml is prefix-identical at 16 hex digits to the
 server tree's for everything this check touches (sha256 of the
 extracted texts, first 16 hex digits):
 

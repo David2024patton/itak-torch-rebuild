@@ -11,11 +11,12 @@
 # global, one windowed at 2048), kv_heads 4, head_dim 128.
 # One position of one layer costs 4 * 128 * 4 B * 2 (K and
 # V) = 4,096 B. The global layer prices at the context;
-# the windowed layer prices at its full window at every
-# context (the ring buffer is allocated at window size),
-# so KV at context C is (C + 2048) * 4,096 B:
+# the windowed layer prices at min(window, context)
+# positions (cycle-1 fix L93: a context shorter than the
+# window never pays for positions it cannot hold), so KV
+# at context C is (C + min(2048, C)) * 4,096 B:
 #   C = 8192 -> 41,943,040    C = 4096 -> 25,165,824
-#   C = 2048 -> 16,777,216    C = 1024 -> 12,582,912
+#   C = 2048 -> 16,777,216    C = 1024 -> 8,388,608
 
 from std.testing import TestSuite, assert_true, assert_equal
 

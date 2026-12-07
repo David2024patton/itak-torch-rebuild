@@ -16,14 +16,17 @@ exec >> "$(dirname "$0")/run.log" 2>&1
 echo "=== run-server.sh start $(date -Is) ==="
 
 # Wait for any cargo/test processes tied to ~/gpu-wave6 to clear.
+CLEARED=0
 for i in $(seq 1 240); do
     if pgrep -af "gpu-wave6" | grep -Eq "cargo|rustc"; then
         echo "gpu-wave6 build still running, waiting ($i)"
         sleep 30
     else
+        CLEARED=1
         break
     fi
 done
+if [ "$CLEARED" -ne 1 ]; then echo "run-server: gpu-wave6 build still running after 240 waits; refusing to run against a busy tree"; exit 2; fi
 
 TREE=/home/server/llama.cpp
 BIN=""

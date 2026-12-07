@@ -13,6 +13,10 @@
 #   gpu_layer_step_resident(...) - same signature minus the
 #     knobs, the config-default resident form (the D4 proof's
 #     entry point, delegating to gpu_layer_step_cfg).
+#   gpu_layer_step_buf(...) - the Wave F buffer-in/buffer-out
+#     form of the resident step (gpu_layer_step_cfg is its
+#     host-row wrapper), and
+#   gpu_logits_buf(...) - the buffer form of gpu_logits.
 #   gpu_layer_step_hostchain(...) - the original Wave C
 #     per-op host-chained step, kept as the A/B baseline the
 #     residency proof measures against (and the only path
@@ -46,9 +50,11 @@
 # attention output, and the MLP intermediates are device
 # buffers passed op to op, the KV append is device-to-device
 # (DeviceKvCache.append_device), and the residual adds are
-# device adds (residual_add_kernel). The host sees exactly
-# two crossings per layer: the input row upload and the
-# output row download. gpu_logits chains the same way
+# device adds (residual_add_kernel). On the host-row surface
+# (gpu_layer_step_cfg) the host sees exactly two crossings
+# per layer: the input row upload and the output row
+# download. The buffer surface (gpu_layer_step_buf, Wave F)
+# has no per-layer host crossing at all. gpu_logits chains the same way
 # (upload the hidden row once, download the logits once).
 # Remaining host crossings in the resident path, stated
 # plainly: (1) the layer boundary itself, one upload + one

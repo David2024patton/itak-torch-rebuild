@@ -584,9 +584,7 @@ window 1.
   cache route is not the decode wall at depth.
 - Item 5, prefill tok/s (prefill_batch, steady reps):
   f32 468.62 / 467.46 at 512 and ~408 at 1,022; bf16
-  466.07 / 465.15 at 512 and ~408 at 1,022. Level
-  within noise; the f32 arm re-confirms the standing
-  default's 468.86 at 512.
+  466.07 / 465.15 at 512 and ~408 at 1,022. Both f32 reps read below the standing default's 468.86 at 512 (468.62 / 467.46, mean 468.04, -0.18%); this window does not re-confirm 468.86, it reads 0.05% to 0.30% under it, and no noise band for this harness is on file to call that level.
 - Item 9, draft acceptance: window 2's DFlash legs
   cleared the budget refusal at CONTEXT_LEN=8192 and
   then hit spec_verify_t_out_of_range at the compiled

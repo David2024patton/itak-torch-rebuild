@@ -68,13 +68,18 @@ vocabulary (gguf_vocab route); encode(text) returns token
 ids, decode(ids) returns text. The tokenizer family is
 chosen from the file's own metadata, never from a flag.
 
-Refusals, by name: tokenizer_empty_vocab,
-tokenizer_duplicate_token, tokenizer_invalid_merge,
-tokenizer_invalid_token_id,
-tokenizer_malformed_byte_token,
+Refusals, by name: tokenizer_duplicate_token,
+tokenizer_empty_vocab, tokenizer_gguf_type_mismatch,
+tokenizer_invalid_merge, tokenizer_invalid_token_id,
+tokenizer_invalid_utf8, tokenizer_malformed_byte_token,
 tokenizer_missing_byte_token,
-tokenizer_gguf_type_mismatch, and the invalid-UTF-8
-refusal (tokenizer_invalid_utf*).
+tokenizer_missing_vocab_metadata,
+tokenizer_scores_length_mismatch,
+tokenizer_special_token_out_of_range,
+tokenizer_token_type_length_mismatch,
+tokenizer_undefined_token_type,
+tokenizer_unencodable_symbol,
+tokenizer_unsupported_model, tokenizer_unsupported_pre.
 
 Knobs: the tokenizer knobs live in config/tokenizer.mojo
 (MOJO_ENGINE_TOKENIZER_MERGE among them); the module
@@ -95,8 +100,16 @@ is total or the load refuses: a tensor the directory
 promises and the file does not deliver is a refusal, not
 a zero fill.
 
-Refusals, by name: gguf_invalid_utf8, gguf_io_error,
-gguf_missing_metadata.
+Refusals, by name: gguf_bad_element_count,
+gguf_bad_magic, gguf_chat_template_untrusted,
+gguf_invalid_format, gguf_invalid_utf8, gguf_io_error,
+gguf_length_overflow, gguf_metadata_type_mismatch,
+gguf_missing_metadata, gguf_tensor_not_found,
+gguf_tensor_out_of_bounds, gguf_tensor_zero_dimension,
+gguf_trailing_audit_blind, gguf_trailing_bytes,
+gguf_truncated, gguf_unknown_dtype,
+gguf_unknown_metadata_type, gguf_unsupported_tensor_type,
+gguf_unsupported_version.
 
 Knobs: MOJO_ENGINE_GGUF_READ (the read route, in the
 settings registry under [model]).
@@ -176,7 +189,18 @@ pick is reproducible; the distribution is built once per
 row from the config's temperature, top-k, top-p, and
 min-p, in that order.
 
-Refusals, by name: sampler_empty_logits.
+Refusals, by name: sampler_bad_distribution,
+sampler_bad_min_p, sampler_bad_probs,
+sampler_bad_temperature, sampler_bad_top_k,
+sampler_bad_top_p, sampler_empty_logits,
+sampler_min_p_not_finite,
+sampler_upstream_greedy_distribution,
+sampler_upstream_minp_unsupported,
+sampler_upstream_pool_width,
+sampler_upstream_token_out_of_range, and
+spec_sampler_contract (the distribution contract
+refusal, raised here for the spec wave's shared
+construction).
 
 Knobs: MOJO_ENGINE_SAMPLE_UPSTREAM_POOL (the upstream
 pool route) and the sampler knobs in
@@ -190,11 +214,11 @@ Owns: engine configuration: one core pulling modules in
 (modularity restructure step 2, 2026-11-30). core.mojo
 holds the lookup seam (EnvView), the shared scalar
 parsers, and EngineConfig with its orchestrating load().
-Each module file (model, attention, kernels, prefill,
-spec, lookup, load_plan, prefix, sampler, dispatch,
-serve, settings, telemetry, speedmon, paths, reasons)
-owns its knobs' defaults, parsers, per-module struct,
-and cross-knob validation. settings.mojo owns the knob
+Each module file (model, attention, kernels, kv,
+prefill, spec, lookup, load_plan, prefix, sampler,
+dispatch, serve, settings, telemetry, speedmon, paths,
+reasons, tokenizer) owns its knobs' defaults, parsers,
+per-module struct, and cross-knob validation. settings.mojo owns the knob
 registry and the live-reload watch; paths.mojo owns the
 switchable-paths axes and their combination rules.
 
@@ -242,12 +266,20 @@ OpenAPI contract names. server.mojo's dispatch is pure
 testable without a socket; the socket layer only moves
 bytes.
 
-Refusals, by name: serve_bad_json, serve_empty_prompt,
-serve_missing_field, serve_http_bad_request,
-serve_ingest_bad_bundle, serve_fingerprint, and the
-socket family (serve_socket_create, serve_socket_bind,
+Refusals, by name: serve_attachment_type,
+serve_attachment_unpack, serve_bad_debug_level,
+serve_bad_json, serve_body_too_large,
+serve_context_too_large, serve_empty_prompt,
+serve_fingerprint, serve_history_io,
+serve_http_bad_request, serve_ingest_bad_bundle,
+serve_ingest_bad_record, serve_max_tokens_exceeded,
+serve_missing_field, serve_model_not_found,
+serve_models_dir, serve_number_out_of_range,
+serve_sampler_not_available, and the socket family
+(serve_socket_create, serve_socket_bind,
 serve_socket_listen, serve_socket_accept,
-serve_socket_recv, serve_socket_send).
+serve_socket_recv, serve_socket_send,
+serve_socket_set_timeout).
 
 Knobs: the serve knobs live in config/serve.mojo.
 

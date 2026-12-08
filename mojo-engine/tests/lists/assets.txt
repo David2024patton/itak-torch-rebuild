@@ -29,6 +29,7 @@ bench_prefix_row_move.mojo
 server_proof_decode_price9.mojo
 server_proof_decode_profile.mojo
 upstream_refusal_names_check.sh
+wave_d_refusal_names_check.sh
 # The config probe scripts (run by run_tests.sh's probe legs).
 probes/probe_config_dispatch.sh
 probes/probe_config_kernels.sh

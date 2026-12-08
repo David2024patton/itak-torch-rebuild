@@ -5,12 +5,15 @@ Status: Waves A, B, C, D, and E landed, 2026-11-07/08, branch
 Beat-It waves 1-12, Pathways stages 1-3, the grid IQ decoders
 with the IQ4_XS follow-on, the autotune sweep harness, the
 OpenTelemetry exporter, and the module splits have landed on
-the same branch; the tree stands at 1e7db81e
-(2026-12-08), the cycle-4 landing head: the five cycle-4
-fixes plus the relational map refresh, landed over the
-rebuilt tree after the five-critic loop's cycle-3 fix round
-landed in full (312 queue groups in six serial landings;
-host suite 916/916). The wave-by-wave record
+the same branch; the tree stands at 201c55d9
+(2026-12-08), the cycle-5 landing head: the four cycle-5
+fixes, landed over the cycle-4 landing head 1e7db81e (the
+five cycle-4 fixes plus the relational map refresh, landed
+over the rebuilt tree after the five-critic loop's cycle-3
+fix round landed in full: 312 queue groups in six serial
+landings; host suite 920/920). This sentence is authored
+in the landing's final docs commit, which sits directly
+on 201c55d9. The wave-by-wave record
 is bench/RUNS.md and bench/CURRENT.md. Wave E is CLOSED:
 the batch (GEMM) prefill step now runs the resident chain
 and the tiled split-KV attention (E1: 1,022-token batch arm

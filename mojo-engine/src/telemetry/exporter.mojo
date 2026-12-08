@@ -37,7 +37,8 @@
 # one trace. Flush points are explicit (the runners
 # flush after start, after load, at completion, and on
 # refusal), plus an automatic flush when the batch
-# reaches TELEMETRY_BATCH_MAX_SPANS.
+# reaches the configured batch cap
+# (MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS).
 
 from std.os import getenv
 
@@ -55,21 +56,26 @@ from telemetry.span import (
     payload_json,
 )
 
-comptime TELEMETRY_BATCH_MAX_SPANS = 32
-comptime TELEMETRY_POST_TIMEOUT_MS = 2000
-
-
 struct Telemetry(Copyable, Movable):
     """The sink. Construct from the configured endpoint
     ("" disables), the service name, the engine version,
     and the build sha stamp; all four are plain values
-    so this module imports nothing from config."""
+    so this module imports nothing from config. The
+    batch cap and the POST timeout are plain values
+    too, threaded in from config/telemetry.mojo by the
+    runners (cycle-4 fix C4-03: they were comptime
+    constants here until this fix, against the
+    limits-as-config law); the constructor defaults
+    repeat the config defaults so the config-free
+    one-shot paths below keep the standing behavior."""
 
     var enabled: Bool
     var endpoint: String
     var service: String
     var version: String
     var build_sha: String
+    var batch_max_spans: Int
+    var post_timeout_ms: Int
     var trace_id: String
     var ids: IdGen
     var batch: List[Span]
@@ -93,11 +99,15 @@ struct Telemetry(Copyable, Movable):
         version: String,
         build_sha: String,
         deferred: Bool = False,
+        batch_max_spans: Int = 32,
+        post_timeout_ms: Int = 2000,
     ):
         self.endpoint = endpoint
         self.service = service
         self.version = version
         self.build_sha = build_sha
+        self.batch_max_spans = batch_max_spans
+        self.post_timeout_ms = post_timeout_ms
         self.enabled = endpoint != ""
         self.ids = IdGen()
         self.trace_id = String("")
@@ -160,7 +170,7 @@ struct Telemetry(Copyable, Movable):
             + ("true" if span.error else "false"),
         )
         self.batch.append(span^)
-        if len(self.batch) >= TELEMETRY_BATCH_MAX_SPANS:
+        if len(self.batch) >= self.batch_max_spans:
             self.flush()
 
     def emit(
@@ -198,7 +208,7 @@ struct Telemetry(Copyable, Movable):
             self.batch, self._resource_attrs(), self.version
         )
         if self.deferred:
-            if len(self.pending) >= TELEMETRY_BATCH_MAX_SPANS:
+            if len(self.pending) >= self.batch_max_spans:
                 var dropped = self.pending_spans[0]
                 _ = self.pending.pop(0)
                 _ = self.pending_spans.pop(0)
@@ -216,7 +226,7 @@ struct Telemetry(Copyable, Movable):
             self.batch = List[Span]()
             return
         var res = post_json(
-            self.endpoint, body, TELEMETRY_POST_TIMEOUT_MS
+            self.endpoint, body, self.post_timeout_ms
         )
         if res.ok:
             self.flushed_spans += count
@@ -255,7 +265,7 @@ struct Telemetry(Copyable, Movable):
             var body = self.pending.pop(0)
             var count = self.pending_spans.pop(0)
             var res = post_json(
-                self.endpoint, body, TELEMETRY_POST_TIMEOUT_MS
+                self.endpoint, body, self.post_timeout_ms
             )
             if res.ok:
                 self.flushed_spans += count

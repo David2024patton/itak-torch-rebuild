@@ -140,9 +140,10 @@ the runners thread to the event choke points).
 Interface: the Telemetry sink receives spans at the
 choke points; emit_span_oneshot and
 report_refusal_oneshot serve callers that hold no sink
-(early refusals among them). Batches are bounded
-(TELEMETRY_BATCH_MAX_SPANS) and the POST is deadline
-bound (TELEMETRY_POST_TIMEOUT_MS).
+(early refusals among them). Batches are bounded by the
+batch-cap knob and the POST is deadline bound by the
+POST-timeout knob (cycle-4 fix C4-03: both were comptime
+constants in exporter.mojo until this fix).
 
 Refusals: none, by design. The exporter never raises: a
 dead or absent endpoint drops spans and says so on the
@@ -151,6 +152,10 @@ must never take the engine down with it.
 
 Knobs: MOJO_ENGINE_OTEL_ENDPOINT (config/telemetry.mojo)
 names the collector; unset means no export.
+MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS (default 32) caps
+the batch, and MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS
+(default 2000) bounds the POST; both are threaded into
+the sink at construction like the endpoint.
 
 ## sampler
 
@@ -195,8 +200,8 @@ switchable-paths axes and their combination rules.
 
 Interface: load() resolves an EngineConfig from the
 layers (default < settings file < environment);
-knob_specs() is the registry of record (123 knobs: 84
-behavior, 39 memory, counted from its appends and
+knob_specs() is the registry of record (125 knobs: 84
+behavior, 41 memory, counted from its appends and
 asserted by tests/test_config_settings.mojo). Behavior
 knobs re-read live; memory-sizing knobs refuse a live
 reload by name and take effect on restart.

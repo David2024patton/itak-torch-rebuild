@@ -12,12 +12,16 @@ from std.testing import TestSuite, assert_equal, assert_true
 
 from config import (
     DEFAULT_OTEL_ENDPOINT,
+    DEFAULT_TELEMETRY_BATCH_MAX_SPANS,
+    DEFAULT_TELEMETRY_POST_TIMEOUT_MS,
     EngineConfig,
     EnvView,
     TelemetryKnobs,
     knob_value,
     parse_otel_endpoint,
     parse_settings_text,
+    parse_telemetry_batch_max_spans,
+    parse_telemetry_post_timeout_ms,
     telemetry_export_endpoint,
 )
 
@@ -85,6 +89,79 @@ def test_parse_otel_endpoint_refuses_by_name() raises:
         assert_true(refused.find("mojo_engine_config:") != -1)
         assert_true(
             refused.find("MOJO_ENGINE_OTEL_ENDPOINT") != -1
+        )
+
+
+def test_telemetry_limit_knobs_default_to_the_standing_values() raises:
+    # Cycle-4 fix C4-03: the batch cap and the POST
+    # timeout are config knobs now; at defaults they
+    # carry exactly the values the exporter's old
+    # comptime constants held, so behavior is unchanged.
+    var cfg = EngineConfig.load()
+    assert_equal(
+        cfg.telemetry.batch_max_spans, DEFAULT_TELEMETRY_BATCH_MAX_SPANS
+    )
+    assert_equal(cfg.telemetry.batch_max_spans, 32)
+    assert_equal(
+        cfg.telemetry.post_timeout_ms, DEFAULT_TELEMETRY_POST_TIMEOUT_MS
+    )
+    assert_equal(cfg.telemetry.post_timeout_ms, 2000)
+    assert_equal(
+        knob_value(cfg, "MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS"),
+        String("32"),
+    )
+    assert_equal(
+        knob_value(cfg, "MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS"),
+        String("2000"),
+    )
+
+
+def test_telemetry_limit_knobs_load_from_the_settings_file() raises:
+    # The planted proof the C4-03 prescription names: a
+    # settings-file value is honored through the seam.
+    var view = _view_from(
+        "[telemetry]\n"
+        "TELEMETRY_BATCH_MAX_SPANS = 7\n"
+        "TELEMETRY_POST_TIMEOUT_MS = 450\n"
+    )
+    var cfg = EngineConfig.load_from(view)
+    assert_equal(cfg.telemetry.batch_max_spans, 7)
+    assert_equal(cfg.telemetry.post_timeout_ms, 450)
+    assert_equal(
+        knob_value(cfg, "MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS"),
+        String("7"),
+    )
+    assert_equal(
+        knob_value(cfg, "MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS"),
+        String("450"),
+    )
+
+
+def test_telemetry_limit_parses_refuse_by_name() raises:
+    assert_equal(parse_telemetry_batch_max_spans("48"), 48)
+    assert_equal(parse_telemetry_post_timeout_ms("250"), 250)
+    var cases = List[String]()
+    cases.append("0")
+    cases.append("-5")
+    cases.append("soon")
+    for i in range(len(cases)):
+        var refused = String("")
+        try:
+            _ = parse_telemetry_batch_max_spans(cases[i])
+        except e:
+            refused = String(e)
+        assert_true(refused.find("mojo_engine_config:") != -1)
+        assert_true(
+            refused.find("MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS") != -1
+        )
+        refused = String("")
+        try:
+            _ = parse_telemetry_post_timeout_ms(cases[i])
+        except e:
+            refused = String(e)
+        assert_true(refused.find("mojo_engine_config:") != -1)
+        assert_true(
+            refused.find("MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS") != -1
         )
 
 

@@ -69,7 +69,7 @@ than "" and "0", the runners build the GPU model; unset or "0", they
 build the CPU model. Both runners load the same configuration: the
 settings package in `src/config/` layers an editable
 `engine-settings.txt` under the environment (default < file < env),
-and every knob is named in the registry there (123 knobs at the
+and every knob is named in the registry there (125 knobs at the
 current tree).
 
 The paused line (Rust engine + Go platform) serves as two processes meeting on a Unix socket. Either start the engine by hand and point the platform at its socket, or let torchd supervise the engine. The full operator walkthrough is in SERVING.md; the short form:

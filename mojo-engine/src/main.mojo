@@ -39,6 +39,8 @@ def run() raises:
         ENGINE_NAME,
         ENGINE_VERSION,
         config.build_sha,
+        batch_max_spans=config.telemetry.batch_max_spans,
+        post_timeout_ms=config.telemetry.post_timeout_ms,
     )
     if tel.enabled:
         var from_default = 0

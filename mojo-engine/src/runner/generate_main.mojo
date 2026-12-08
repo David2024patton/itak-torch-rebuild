@@ -155,6 +155,8 @@ def run() raises:
         ENGINE_VERSION,
         config.build_sha,
         config.telemetry.flush_mode == "deferred",
+        batch_max_spans=config.telemetry.batch_max_spans,
+        post_timeout_ms=config.telemetry.post_timeout_ms,
     )
     # The reason ledger, built beside the sink from the
     # same config (MOJO_ENGINE_REASON_LEDGER, off by

@@ -96,7 +96,7 @@ struct KnobSpec(Copyable, Movable):
 
 
 def knob_specs() -> List[KnobSpec]:
-    """The registry: all 123 editable knobs, in module
+    """The registry: all 125 editable knobs, in module
     load order (the order the effective record prints).
     The classification is the audit's table, knob by knob:
     behavior knobs steer future work and size nothing;
@@ -364,6 +364,16 @@ def knob_specs() -> List[KnobSpec]:
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_ENDPOINT", "telemetry", True))
     specs.append(KnobSpec("MOJO_ENGINE_TELEMETRY", "telemetry", True))
     specs.append(KnobSpec("MOJO_ENGINE_OTEL_FLUSH_MODE", "telemetry", True))
+    # Cycle-4 fix C4-03: the exporter's batch cap and
+    # POST timeout, formerly comptime constants in the
+    # exporter; restart-only like their siblings because
+    # the sink reads them at construction.
+    specs.append(
+        KnobSpec("MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS", "telemetry", True)
+    )
+    specs.append(
+        KnobSpec("MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS", "telemetry", True)
+    )
     # speedmon: the effective speed monitor's switch and
     # sampling limits. The monitor is constructed fresh
     # per generation run from the loaded config and holds
@@ -945,6 +955,10 @@ def knob_value(cfg: EngineConfig, env_name: String) -> String:
         return cfg.telemetry.mode
     if env_name == "MOJO_ENGINE_OTEL_FLUSH_MODE":
         return cfg.telemetry.flush_mode
+    if env_name == "MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS":
+        return String(cfg.telemetry.batch_max_spans)
+    if env_name == "MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS":
+        return String(cfg.telemetry.post_timeout_ms)
     # speedmon
     if env_name == "MOJO_ENGINE_SPEED_MONITOR":
         return String(cfg.speedmon.enabled)
@@ -1177,6 +1191,10 @@ def _copy_memory_knob(
         dst.telemetry.mode = src.telemetry.mode
     elif env_name == "MOJO_ENGINE_OTEL_FLUSH_MODE":
         dst.telemetry.flush_mode = src.telemetry.flush_mode
+    elif env_name == "MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS":
+        dst.telemetry.batch_max_spans = src.telemetry.batch_max_spans
+    elif env_name == "MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS":
+        dst.telemetry.post_timeout_ms = src.telemetry.post_timeout_ms
     elif env_name == "MOJO_ENGINE_REASON_LEDGER":
         dst.reasons.enabled = src.reasons.enabled
     elif env_name == "MOJO_ENGINE_REASON_LEDGER_MAX_ENTRIES":

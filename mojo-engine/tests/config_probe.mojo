@@ -111,7 +111,7 @@ def main():
         # with its value through the registry's own
         # spelling (knob_value), and the count printed
         # beside it; the settings probe greps knob_count
-        # against the registry's proven count (123, held
+        # against the registry's proven count (125, held
         # by test_config_settings), so a knob added to a
         # module but never registered cannot slip past
         # the process-level probes.

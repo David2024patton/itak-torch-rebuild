@@ -293,13 +293,17 @@ from config.settings import (
 from config.telemetry import (
     DEFAULT_OTEL_ENDPOINT,
     DEFAULT_OTEL_FLUSH_MODE,
+    DEFAULT_TELEMETRY_BATCH_MAX_SPANS,
     DEFAULT_TELEMETRY_MODE,
+    DEFAULT_TELEMETRY_POST_TIMEOUT_MS,
     TelemetryKnobs,
     load_telemetry,
     telemetry_export_endpoint,
     parse_otel_endpoint,
     parse_otel_flush_mode,
+    parse_telemetry_batch_max_spans,
     parse_telemetry_mode,
+    parse_telemetry_post_timeout_ms,
 )
 from config.tokenizer import (
     DEFAULT_TOKENIZER_MERGE,

@@ -226,7 +226,7 @@ def test_effective_lines_values_and_sources() raises:
     )
     var cfg = EngineConfig.load_from(view)
     var lines = effective_lines(cfg, view)
-    assert_equal(len(lines), 124)
+    assert_equal(len(lines), 126)
     var saw_temp = False
     var saw_top_p = False
     for i in range(len(lines)):
@@ -240,15 +240,15 @@ def test_effective_lines_values_and_sources() raises:
     assert_true(saw_temp)
     assert_true(saw_top_p)
     var summary = lines[len(lines) - 1]
-    assert_true(summary.find("knobs=123") != -1)
+    assert_true(summary.find("knobs=125") != -1)
     assert_true(summary.find("from_file=2") != -1)
-    assert_true(summary.find("from_default=121") != -1)
+    assert_true(summary.find("from_default=123") != -1)
     assert_true(summary.find("from_env=0") != -1)
 
 
 def test_registry_completeness() raises:
     var specs = knob_specs()
-    assert_equal(len(specs), 123)
+    assert_equal(len(specs), 125)
     var sections = settings_sections()
     assert_equal(len(sections), 18)
     var memory = 0
@@ -314,9 +314,13 @@ def test_registry_completeness() raises:
     # REASON_LEDGER_MAX_ENTRIES to memory: the ledger
     # is constructed once at process start beside the
     # telemetry sink and holds both values for the
-    # process's life, the OTEL endpoint's class).
+    # process's life, the OTEL endpoint's class);
+    # cycle-4 fix C4-03 added TELEMETRY_BATCH_MAX_SPANS
+    # and TELEMETRY_POST_TIMEOUT_MS to memory under
+    # [telemetry]: the sink reads both at construction,
+    # the same class as the endpoint they join.
     assert_equal(behavior, 77)
-    assert_equal(memory, 46)
+    assert_equal(memory, 48)
 
 
 def test_construction_time_knobs_are_memory_class() raises:

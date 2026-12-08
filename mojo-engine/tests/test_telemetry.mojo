@@ -171,6 +171,34 @@ def test_batching_auto_flushes_at_the_cap() raises:
     assert_equal(len(tel.batch), 0)
 
 
+def test_sink_honors_the_threaded_limits() raises:
+    # Cycle-4 fix C4-03: the batch cap and POST timeout
+    # arrive as constructor values from config. A sink
+    # built with a cap of 2 auto-flushes at 2 spans
+    # (dropped here: dead endpoint), and the timeout
+    # value is carried on the sink.
+    var tel = Telemetry(
+        "http://127.0.0.1:1",
+        "mojo-engine",
+        "1.7.0",
+        "",
+        batch_max_spans=2,
+        post_timeout_ms=450,
+    )
+    assert_equal(tel.batch_max_spans, 2)
+    assert_equal(tel.post_timeout_ms, 450)
+    tel.emit("probe.span", List[Attr]())
+    assert_equal(len(tel.batch), 1)
+    tel.emit("probe.span", List[Attr]())
+    assert_equal(tel.dropped_spans, 2)
+    assert_equal(len(tel.batch), 0)
+    # The default construction keeps the standing
+    # values the old comptime constants held.
+    var plain = Telemetry("http://127.0.0.1:1", "mojo-engine", "1.7.0", "")
+    assert_equal(plain.batch_max_spans, 32)
+    assert_equal(plain.post_timeout_ms, 2000)
+
+
 def test_oneshot_refusal_never_raises() raises:
     report_refusal_oneshot("", "mojo-engine", "1.7.0", "x", "test")
     report_refusal_oneshot(

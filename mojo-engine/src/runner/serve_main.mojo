@@ -198,6 +198,8 @@ def run() raises:
         ENGINE_VERSION,
         st.config.build_sha,
         st.config.telemetry.flush_mode == "deferred",
+        batch_max_spans=st.config.telemetry.batch_max_spans,
+        post_timeout_ms=st.config.telemetry.post_timeout_ms,
     )
     # Cycle-2 fix G006: under the resident lifetime the model
     # is built ONCE here, beside the telemetry construction,

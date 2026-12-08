@@ -257,7 +257,7 @@ appears in this table.
 | W178 | MJ-MICROKERNELS | MJ-ATTN | calls (CPU twin) | The attention hammer times attention_cpu for one decode step over planted K/V rows at a named stored depth |
 | W179 | MJ-MICROKERNELS | MJ-KV | calls | The KV hammer times KvCache.append into one global layer over planted rows, timing the appends only (each rep's fresh cache is built outside the timed span) |
 | W180 | MJ-MICROKERNELS | MJ-GEN | calls | The sampler hammer times sampler_distribution (src/sampler) over planted logits under a planted sampling configuration; the bench shape's vocab is Glimmer's real 202,048 |
-| W181 | MJ-MICROKERNELS | MJ-CONFIG | reads | The harness's own switch, MOJO_ENGINE_MICRO_KERNELS (default off), is read through the config lookup seam (config.settings' production EnvView: settings file under environment) and parsed by config.core.parse_flag, so its spelling, layering and refusals are the engine's own; the switch lives in the tool's config (tools/microkernels/mkconfig.mojo), NOT in the settings registry, which stays at 123 knobs: no engine code consumes the switch, and a registry entry nothing reads would misstate the registry |
+| W181 | MJ-MICROKERNELS | MJ-CONFIG | reads | The harness's own switch, MOJO_ENGINE_MICRO_KERNELS (default off), is read through the config lookup seam (config.settings' production EnvView: settings file under environment) and parsed by config.core.parse_flag, so its spelling, layering and refusals are the engine's own; the switch lives in the tool's config (tools/microkernels/mkconfig.mojo), NOT in the settings registry, which stays at 125 knobs: no engine code consumes the switch, and a registry entry nothing reads would misstate the registry |
 
 ## Totals
 

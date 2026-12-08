@@ -2,8 +2,9 @@
 # the OpenTelemetry exporter (src/telemetry/).
 #
 # Owns: TelemetryKnobs, its default, its parse_* def, and
-# load_telemetry. Three knobs: the collector endpoint,
-# the telemetry mode, and the OTEL flush mode. The
+# load_telemetry. Five knobs: the collector endpoint,
+# the telemetry mode, the OTEL flush mode, the batch cap,
+# and the POST timeout. The
 # endpoint is config, never a compiled constant, and the
 # empty value is the disabled state, exactly the seam's
 # ""-is-unset rule: a launch that sets nothing exports
@@ -18,7 +19,7 @@
 # the same class as SERVE_HOST / SERVE_PORT, whose
 # consumers also bind once at startup.
 
-from config.core import EnvView
+from config.core import EnvView, _parse_positive
 
 # The disabled point: no endpoint, no exporter. Any
 # non-empty value must be an http(s) base URL. David's
@@ -51,6 +52,19 @@ comptime DEFAULT_TELEMETRY_MODE = "diag"
 # deferred.
 comptime DEFAULT_OTEL_FLUSH_MODE = "sync"
 
+# Cycle-4 fix C4-03: the exporter's batch cap and POST
+# timeout were comptime constants in telemetry/
+# exporter.mojo, against the limits-as-config law
+# (operational limits are config with sane defaults,
+# never constants compiled into logic). They are knobs
+# here now, with the same values as defaults, threaded
+# into the sink at construction the way the endpoint
+# already is; an operator can now size the batch and
+# the POST deadline for the collector's real latency
+# without recompiling.
+comptime DEFAULT_TELEMETRY_BATCH_MAX_SPANS = 32
+comptime DEFAULT_TELEMETRY_POST_TIMEOUT_MS = 2000
+
 
 struct TelemetryKnobs(Copyable, Movable):
     """The telemetry module's values."""
@@ -58,16 +72,42 @@ struct TelemetryKnobs(Copyable, Movable):
     var endpoint: String
     var mode: String
     var flush_mode: String
+    var batch_max_spans: Int
+    var post_timeout_ms: Int
 
     def __init__(
         out self,
         endpoint: String = DEFAULT_OTEL_ENDPOINT,
         mode: String = DEFAULT_TELEMETRY_MODE,
         flush_mode: String = DEFAULT_OTEL_FLUSH_MODE,
+        batch_max_spans: Int = DEFAULT_TELEMETRY_BATCH_MAX_SPANS,
+        post_timeout_ms: Int = DEFAULT_TELEMETRY_POST_TIMEOUT_MS,
     ):
         self.endpoint = endpoint
         self.mode = mode
         self.flush_mode = flush_mode
+        self.batch_max_spans = batch_max_spans
+        self.post_timeout_ms = post_timeout_ms
+
+
+def parse_telemetry_batch_max_spans(raw: String) raises -> Int:
+    """MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS: the
+    exporter's batch cap, in spans; a flush fires when
+    the batch reaches it (and the deferred queue is
+    capped at the same count of payloads)."""
+    return _parse_positive(
+        raw, "MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS"
+    )
+
+
+def parse_telemetry_post_timeout_ms(raw: String) raises -> Int:
+    """MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS: the
+    deadline on the exporter's one POST, in
+    milliseconds; a slow collector drops the batch by
+    name instead of stalling the caller past it."""
+    return _parse_positive(
+        raw, "MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS"
+    )
 
 
 def parse_otel_flush_mode(raw: String) raises -> String:
@@ -175,4 +215,14 @@ def load_telemetry(view: EnvView) raises -> TelemetryKnobs:
     var raw_flush = view.get("MOJO_ENGINE_OTEL_FLUSH_MODE")
     if raw_flush:
         knobs.flush_mode = parse_otel_flush_mode(raw_flush.value())
+    var raw_batch = view.get("MOJO_ENGINE_TELEMETRY_BATCH_MAX_SPANS")
+    if raw_batch:
+        knobs.batch_max_spans = parse_telemetry_batch_max_spans(
+            raw_batch.value()
+        )
+    var raw_timeout = view.get("MOJO_ENGINE_TELEMETRY_POST_TIMEOUT_MS")
+    if raw_timeout:
+        knobs.post_timeout_ms = parse_telemetry_post_timeout_ms(
+            raw_timeout.value()
+        )
     return knobs^

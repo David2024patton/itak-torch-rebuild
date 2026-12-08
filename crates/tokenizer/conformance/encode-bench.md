@@ -1,7 +1,7 @@
 # Byte-level BPE encode bench (critic cycle 2, G110)
 
 Bench: `cargo run --release -p tokenizer --example encode_bench`
-(best of 5 runs per corpus, this VM, shared CPU — treat the
+(best of 5 runs per corpus, this VM, shared CPU; treat the
 figures as ranges, not points). Corpus: a synthetic vocabulary of
 every byte-mapped single char plus an a–j merge ladder.
 

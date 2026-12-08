@@ -12,7 +12,10 @@ First built from the code at branch head b5522f2 (mojo-max-engine),
 on 2026-12-03 (relmap visual verification pass). Rows added by
 later landings (MJ-SPEEDMON 2026-12-04; MJ-REASONS and
 MJ-MICROKERNELS 2026-12-05; PL-Q6K-R2 2026-12-03) were verified
-by their own landing gates, not by that pass. The generated
+by their own landing gates, not by that pass. Map refresh against
+head 901166ce on 2026-12-08 (David's order): the diagrams are
+unchanged; no node or wire was added or removed by the cycle-3
+fix round. The generated
 visuals under docs/relational-map/visual/ are drawn by the tool in
 tools/relmap/ from NODES.md and WIRES.md directly and supersede
 these hand-kept pictures.

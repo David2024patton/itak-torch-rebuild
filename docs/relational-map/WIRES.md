@@ -5,7 +5,9 @@ the wire itself, and the backlink (the reverse relationship, named,
 or "none"). First built from the code at branch head b5522f2
 (mojo-max-engine), 2026-11-18; verified against head 6440d0a0 on
 2026-12-03 (relmap visual verification pass): Cargo manifests for the Rust wires,
-imports for the Go and Mojo wires.
+imports for the Go and Mojo wires. Map refresh against head
+901166ce on 2026-12-08 (David's order): no wire was added or
+removed by the cycle-3 fix round; the counts stand at 211.
 
 Wires to or from PLANNED and ABSENT nodes are marked in the Kind
 column. They describe the shape the plan promises, not code that

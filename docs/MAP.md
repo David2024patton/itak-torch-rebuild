@@ -40,7 +40,15 @@ short summary and the pointer. The detail lives there, not here.
 State key: LIVE means code exists and does the job. LIVE, paused
 means the line is paused by David's 2026-11-07 order and kept as
 the parity scorekeeper. (planned) means a doc names it and no code
-exists yet. The full map counts 104 nodes and 211 wires at the
+exists yet. The full map counts 104 nodes and 211 wires after the
+2026-12-08 map refresh against head 901166ce (David's order):
+no node or wire was added or removed; the refresh verified
+the cycle-3 fix-round batches B through C in the rows they
+touch and corrected stale figures in place (tuner self-tests
+30, microkernel self-tests 19, speedmon tests 16,
+reason-ledger tests 14, dated bench notes 153, the IQ proof
+values at the enlarged G189 fixture, and the config [kv]
+ownership in src/config/kv.mojo). The prior state was the
 cycle-3 critic fix round, Batch A (G313), 2026-12-06:
 wires W188 to W211 wire MJ-TESTS into the wire table (the
 suite verifies the Mojo engine's module nodes); three nodes
@@ -143,7 +151,7 @@ verification pass (they were missing 13 nodes by then).
 | Mojo serve and test bench (LIVE) | service, page | The Mojo only in-process HTTP API (mojo-engine/src/serve/): chat completions, model fact sheets, run history with hash chained records, the leaderboard, the debug log feed, the MCP style bridge, the OpenAPI contract, and the dashboard page that builds itself from those feeds. |
 | Rust workspace (LIVE, paused) | engine | The 15 crates in crates/: itak-engine (the serving binary, which also hosts the seam protocol), gguf, tokenizer, torch-math, attention, muse-glimmer, arch-llama, itak-loader, cpu-compute, wgpu-compute, dflash, itak-kv, itak-spec, itak-types, engine-diag. |
 | Go platform (LIVE, paused) | service | The front door, in platform/: cmd/torchd plus internal packages auth, cache, chattemplate, diag, engine (socket client), scheduler, server (HTTP routes and SSE), supervisor (engine lifecycle). |
-| Support records (LIVE) | records | bench/ (152 dated notes; every speed claim ties to one), golden/ (the golden token records both lines are checked against), the planning docs (PLAN.md, TODO.md, mojo-engine/DESIGN.md), and mojo-engine/licenses/ (the license texts and imports ledger for every third-party source the tree draws from). |
+| Support records (LIVE) | records | bench/ (153 dated notes; every speed claim ties to one), golden/ (the golden token records both lines are checked against), the planning docs (PLAN.md, TODO.md, mojo-engine/DESIGN.md), and mojo-engine/licenses/ (the license texts and imports ledger for every third-party source the tree draws from). |
 | Planned-origin work (state per node) | modules | the Qwen3.5 port, the vision generation path, streaming chat, itak-core, itak-types, itak-ssm, itak-moe, itak-train, itak-dissect, advanced KV tiers, more backends, and the Go platform Phase 6 expansion. Each one is a named node in docs/relational-map/. Wave F1-B striping and fusions landed 2026-11-29 (node PL-F1B, LIVE, flags off by default; card proof ran 2026-11-29: the Gate/Up fusion is the sole default-on candidate, wave32 measured slower and stays off, and the QKV fusion is inapplicable to the production checkpoint by named refusal). Wave F2 WMMA prefill landed 2026-11-29 (node PL-F2, LIVE, flag MOJO_ENGINE_PREFILL_WMMA off by default; the Trap 2 disassembly gate counts 3 v_wmma instructions in the suite; card execution pending). Wave W1 wide-tile WMMA prefill landed 2026-11-29 (node PL-W1, LIVE, flag MOJO_ENGINE_PREFILL_WMMA_WIDE off by default and requiring MOJO_ENGINE_PREFILL_WMMA; one 4-wavefront workgroup owns a 32x32 output tile over tiles staged once per K-step; the Trap 2 gate now counts 6 v_wmma instructions across both kernel families; card execution pending). The tuning wave landed the same day on lane/tuning-wave (QKV mixed-V variant and GEMV VDR variants extending MJ-KERNELS, both flag-gated and off by default, card execution pending; record in bench/mojo-engine-wave-tuning-2026-11-29.md). The Mojo speculative wave landed the same day (node PL-SPEC, LIVE, flag MOJO_ENGINE_SPEC_DFLASH and knobs off by default; CPU speculative path with host token-identity proof; GPU port built host-side the same day and card-proven token-identical on 2026-11-30 (acceptance 0.4286; correct but ~17x slower than plain decode, speed follow-ups named in the wave note); records in bench/mojo-engine-wave-spec-2026-11-29.md and the GPU-SPEC wave note). The sampler family landed 2026-11-29 (node PL-SAMPLER, LIVE, Wave S1: src/sampler/ with temperature / top-k / top-p sampling and seeded draws on the spec wave's RNG and distribution construction; greedy remains the default everywhere and default runs are bit-identical; record in bench/mojo-engine-wave-s1-sampler-2026-11-29.md).
 | External | external | The client, the RX 7900 XTX server, the model files, the model registries, llama.cpp (the reference both engines are benchmarked against), the original Torch repos, and the GOAgent repo. |
 

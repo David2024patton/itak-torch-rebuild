@@ -464,6 +464,24 @@ def _date_from_filename(filename: String) -> String:
     return ""
 
 
+def _title_for_index(title: String) -> String:
+    """The title as the runs index prints it (cycle-4
+    fix C4-05): an em dash in a copied filing title is
+    normalized to a colon when the row is emitted, per
+    the no-em-dash law. The historical filings keep
+    their own text; the generated index does not carry
+    the dash."""
+    var dash = String(" — ")
+    var at = find_sub(title, dash)
+    if at < 0:
+        return title
+    var head = String(title[byte=0:at])
+    var rest = String(
+        title[byte=at + dash.byte_length() : title.byte_length()]
+    )
+    return head + ": " + _title_for_index(rest)
+
+
 def filing_info(
     filename: String, link: String, text: String, headlines: Dict[String, String]
 ) -> FilingInfo:
@@ -493,7 +511,11 @@ def filing_info(
         else:
             headline = "see filing"
     return FilingInfo(
-        filename, link, _date_from_filename(filename), title, headline
+        filename,
+        link,
+        _date_from_filename(filename),
+        _title_for_index(title),
+        headline,
     )
 
 

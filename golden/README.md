@@ -12,17 +12,17 @@ is the reference.
 
 ## Layout
 
-- `prompts.jsonl` — the prompt set, version 1.0: 15 short raw
+- `prompts.jsonl`: the prompt set, version 1.0: 15 short raw
   completion prompts (factual, arithmetic, code, list continuation,
   accented French/German/Spanish text). Raw completions, not chat
   turns: the engine forward pass is what is being verified, so no
   chat template is applied anywhere in this harness. (The long-form
   Glimmer accuracy prompts live separately in
   `bench/accuracy-prompts.md` and are a different check.)
-- `gen_golden.py` — the generator. Runs llama.cpp on the host that
+- `gen_golden.py`: the generator. Runs llama.cpp on the host that
   has the binaries and the model, writes one fixture per model.
-- `fixtures/*.golden.jsonl` — the golden records.
-- `compare.py` — the differ. Any engine that can emit the record
+- `fixtures/*.golden.jsonl`: the golden records.
+- `compare.py`: the differ. Any engine that can emit the record
   shape below can be checked against a fixture.
 
 ## Fixture format

@@ -924,6 +924,34 @@ def test_planted_filing_appears_in_runs_index() raises:
     )
 
 
+def test_runs_index_titles_carry_no_em_dash() raises:
+    # Cycle-4 fix C4-05: the report stage normalizes an
+    # em dash in a copied filing title to a colon when
+    # it emits the row (the filings keep their own
+    # text; the generated index follows the
+    # no-em-dash law).
+    var headlines = load_headlines("")
+    var info = filing_info(
+        "mojo-engine-dash-2026-12-02.md",
+        "mojo-engine-dash-2026-12-02.md",
+        "# Grid IQ decoders (H4 completion) — 2026-12-02\n\nbody\n",
+        headlines,
+    )
+    assert_true(
+        info.title == "Grid IQ decoders (H4 completion): 2026-12-02",
+        "an em dash in a filing title must emit as a colon",
+    )
+    var filings = List[FilingInfo]()
+    filings.append(info.copy())
+    var sweep_rows = List[List[LedgerRow]]()
+    var sweep_ids = List[String]()
+    var index = runs_index(filings, sweep_rows, sweep_ids)
+    assert_true(
+        find_sub(index, "—") < 0,
+        "the generated runs index must carry no em dash",
+    )
+
+
 def test_facts_malformed_refuse_by_name() raises:
     # A malformed standing-facts line must refuse by name
     # (tuner_facts_malformed, with the line number), never

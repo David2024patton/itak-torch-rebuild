@@ -34,10 +34,10 @@ It lives in the tool's own config, not the engine registry, on purpose: the regi
 
 Host hammers (CPU twins, planted inputs, fixed shapes from `mkconfig`):
 
-- GEMV: `gemv_f32` (f32_gemv_cpu), `gemv_q4k` (k1_gemv_cpu), `gemv_q5k`, `gemv_q6k` — GB/s of weight bytes.
-- GEMM: `gemm_f32`, `gemm_q4k` — Gop/s.
-- Dequant: `dequant_f16`, `dequant_q8_0`, `dequant_q4_0`, `dequant_q2_k`, `dequant_q3_k`, `dequant_iq4_nl` — GB/s of stored bytes. The K families' decode lives inside their GEMV twins, so the GEMV hammers cover it.
-- `attention_step` (attention_cpu, one decode step) — steps/s. `kv_append` (KvCache.append) — ops/s. `sampler_step` (sampler_distribution over the planted vocab; bench shape uses Glimmer's real 202,048) — ops/s.
+- GEMV: `gemv_f32` (f32_gemv_cpu), `gemv_q4k` (k1_gemv_cpu), `gemv_q5k`, `gemv_q6k`: GB/s of weight bytes.
+- GEMM: `gemm_f32`, `gemm_q4k`: Gop/s.
+- Dequant: `dequant_f16`, `dequant_q8_0`, `dequant_q4_0`, `dequant_q2_k`, `dequant_q3_k`, `dequant_iq4_nl`: GB/s of stored bytes. The K families' decode lives inside their GEMV twins, so the GEMV hammers cover it.
+- `attention_step` (attention_cpu, one decode step): steps/s. `kv_append` (KvCache.append): ops/s. `sampler_step` (sampler_distribution over the planted vocab; bench shape uses Glimmer's real 202,048): ops/s.
 
 Device rows (registered, CARD-OWED on host): `gemv_device` (tests/server_proof_head_price11.mojo), `gemm_device` (tests/server_proof_gemm.mojo), `attention_device` (tests/server_proof_attention_gqa.mojo), `kv_append_device` (tests/server_proof_kv_append_batch.mojo).
 

@@ -17,6 +17,9 @@ RULES:
 -->
 # CHANGELOG: iTaK Torch Rebuild
 
+## 2026-12-07: The cycle-3 critic fix round landed in full (312 queue groups, six serial landings, 5dae6a6c..901166ce)
+- Cycle 3's five-critic panel read the cycle-2 tree cold and returned 321 merged groups; 312 entered the fix queue and 9 were held whole as gate calls for David. The round landed in six serial landings (records/docs, harness, bench, platform, Rust crates, Mojo engine): 287 groups fixed in full, 4 partial with named remainders, 1 no-change, 20 parked whole under named reasons. New surfaces in the round: the tokenizer and KV config probes (config probes 14 to 16) and the G312 tokenizer config test. Final merged totals on the landing tree: host suite 912/912 over 107 files, settings registry 123 knobs (84 behavior, 39 memory), relational map 104 nodes / 211 wires, validator clean; cargo 966 passed with the 2 by-design G005 guard failures standing until David rules on fixture regeneration (C3-R7). The gate calls (C3-N1..N12, C3-C1/C2, C3-R1..R7) stay open for David (record: the cycle-3 fix-round report and LANDING-1 through LANDING-6 in the critic loop package).
+
 ## 2026-12-05: The cycle-2 critic fix round landed in full (478 merged groups, ten serial landings, 966e31e7..5dae6a6c)
 - Cycle 2's fresh five-critic panel read the rebuilt tree cold and returned 478 merged groups; the fix round landed 452 of the 468 queue groups in ten serial landings, with 16 parked under named reasons and the gate calls held for David. Final merged totals on the landing tree: host suite 878 TestSuite green, settings registry 123 knobs (84 behavior, 39 memory), relational map 103 nodes / 181 wires, validator clean. The tree at 5dae6a6c is the cycle-3 freeze head (record: the cycle-2 fix-round report and ROUND-LEDGER in the critic loop package).
 

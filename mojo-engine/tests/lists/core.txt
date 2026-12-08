@@ -3,6 +3,7 @@
 # test_list.sh assembles the module lists in its documented order.
 test_diag.mojo
 test_poison_gates.mojo
+test_package_seams.mojo
 test_list_check_test.sh
 run_server_proofs_classify_test.sh
 wave_c_timing.sh

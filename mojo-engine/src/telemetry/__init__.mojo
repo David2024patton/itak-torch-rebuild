@@ -10,8 +10,6 @@
 # choke points. This __init__ is the thin public seam.
 
 from telemetry.exporter import (
-    TELEMETRY_BATCH_MAX_SPANS,
-    TELEMETRY_POST_TIMEOUT_MS,
     Telemetry,
     emit_span_oneshot,
     report_refusal_oneshot,

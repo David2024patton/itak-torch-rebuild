@@ -27,8 +27,9 @@ the current comparison record:
 | :--- | :--- |
 | llama.cpp Vulkan plain decode | 43.62 tok/s |
 | llama.cpp Vulkan decode with DFlash | 68.70 effective tok/s |
-| llama.cpp prefill at 512 | about 840 tok/s |
-| llama.cpp fork prefill at 512 | 931.92 tok/s |
+| llama.cpp prefill at 433 (head-to-head server timing, llama-server /completion shape) | about 840 tok/s |
+| llama.cpp fork prefill at 433 (same head-to-head) | 931.92 tok/s |
+| llama.cpp prefill at 512 (llama-bench pp512) | 995.99 ± 2.39 tok/s |
 
 October 2026 harness anchors (historical, harness-named):
 
